@@ -39,6 +39,10 @@ def auto_ok(reason: str, names_a: list[str], names_b: list[str]) -> bool:
     return False
 
 
+class BadMerge(ValueError):
+    """A hand merge that asks for something impossible (a name neither entry has)."""
+
+
 class Identity:
     def __init__(self, data_dir: Path, library, catalog, jobs, checker=lambda: None, judge_checker=None) -> None:
         self.dir = data_dir / "merges"
@@ -186,6 +190,7 @@ class Identity:
                 self._check_error[gid] = str(e)
         last = self._journal(gid)[-1:] if self._journal(gid) else []
         return {"pairs": pairs, "writable": writable, "busy": self._busy(items),
+                "distinct": sorted(sorted(p) for p in self.distinct(gid)),
                 "checking": self._checking.get(gid), "checkError": self._check_error.get(gid),
                 "checker": getattr(model, "name", None), "unjudged": unjudged,
                 "undo": ({"id": last[0]["id"], "keepNames": last[0]["keepNames"], "dropNames": last[0]["dropNames"],
@@ -330,12 +335,18 @@ class Identity:
         return self.merge(key, pairs, auto=True, because=why) if pairs else {"merged": 0}
 
     def merge(self, key: str, pairs: list[tuple[str, str, str | None]], auto: bool = False,
-              because: dict[str, str] | None = None) -> dict:
+              because: dict[str, str] | None = None, manual: bool = False, record=None) -> dict:
         """Apply merges (keep, drop, display name or None) in order to every generated index of the
-        group, as one undoable step."""
+        group, as one undoable step. A `manual` merge (the person picked the pair) takes the pair out of
+        "not the same" in the same step (undo puts it back), must name one of the two entries' names, and
+        is handed to `record(docs, changed, entry, done, names, chosen)` so it can outlive a rebuild."""
         with self._lock:
             gid, items, docs = self._writable(key)
-            ents = {e["id"]: [n["value"] for n in e.get("names", [])] for d in docs for e in d.get("entities", [])}
+            ents: dict[str, list[str]] = {}   # every name an entry has in any book of the group
+            for d in docs:
+                for e in d.get("entities", []):
+                    have = ents.setdefault(e["id"], [])
+                    have.extend(n["value"] for n in e.get("names", []) if n["value"].casefold() not in {h.casefold() for h in have})
             counts = merge.word_counts(docs)
             proposals = self._proposals(gid, docs)   # still valid for this cast: carried over to the merged one
             changed: set[int] = set()
@@ -346,19 +357,39 @@ class Identity:
                 while i in into:
                     i = into[i]
                 return i
+            names = {k: list(v) for k, v in ents.items()}   # names before the merge, for a manual one's record
+            chosen: dict[str, str] = {}
+            gone: list[list[str]] = []                      # "not the same" pairs this merge removes
+            dist = {frozenset(p) for p in self.catalog.state().get("distinct", {}).get(gid, [])} if manual else set()
             for keep, drop, name in pairs:
+                if manual and name and keep in ents and drop in ents and \
+                        name.casefold() not in {n.casefold() for n in ents[keep] + ents[drop]}:
+                    raise BadMerge("the name has to be one of the two entries' names")
+                was = frozenset((keep, drop))
                 keep, drop = live(keep), live(drop)
                 if keep == drop or keep not in ents or drop not in ents:
                     continue
                 changed |= set(merge.merge(docs, keep, drop, name, counts))
                 into[drop] = keep
                 done.append((keep, drop))
+                if was in dist:      # only a pair that really merged leaves "not the same"
+                    gone.append(sorted(was))
+                if name:
+                    chosen[keep] = name
             if not changed:
                 return {"merged": 0, "files": 0}
             entry = self._commit(gid, items, docs, changed, {
                 "keepNames": [ents[k][0] if ents[k] else k for k, _ in done],
                 "dropNames": [ents[d][0] if ents[d] else d for _, d in done], "auto": auto,
+                **({"manual": True} if manual else {}), **({"undistinct": gone} if gone else {}),
                 **({"because": {k: v for k, v in because.items() if tuple(k.split("|")) in set(done)}} if because else {})})
+            if gone:
+                def drop_pairs(st):
+                    lst = st.setdefault("distinct", {}).setdefault(gid, [])
+                    st["distinct"][gid] = [p for p in lst if sorted(p) not in gone]
+                self.catalog.update_state(drop_pairs)
+            if manual and record is not None:
+                record(docs, changed, entry, done, names, chosen)
             for i in sorted(changed):
                 self._fix_state(items[i]["path"], done)
             if proposals is not None:
@@ -370,7 +401,7 @@ class Identity:
                         moved.append({"keep": k, "drop": d})
                 sig = self._cast_sig(docs)
                 self.catalog.update_state(lambda st: st.setdefault("proposals", {}).__setitem__(gid, {"sig": sig, "pairs": moved}))
-            return {"merged": len(done), "files": len(changed), "undo": entry["id"]}
+            return {"merged": len(done), "files": len(changed), "undo": entry["id"], **({"undistinct": True} if gone else {})}
 
     def tidy_names(self, key: str) -> dict:
         """Give every entity with more than one name its best display name (merge.rank_names): the
@@ -489,6 +520,12 @@ class Identity:
                 if state.exists():
                     shutil.copy2(state, p.with_name(p.name + ".state"))
             shutil.rmtree(snap)
+            back = journal[-1].get("undistinct")
+            if back:    # a hand merge had taken these pairs out of "not the same"
+                def put_back(st):
+                    lst = st.setdefault("distinct", {}).setdefault(gid, [])
+                    lst.extend(p for p in back if p not in lst)
+                self.catalog.update_state(put_back)
             return {"undone": merge_id, "kind": journal[-1].get("kind", "merge"), "what": journal[-1].get("what"),
                     **({"art": journal[-1]["art"]} if journal[-1].get("art") else {})}
 

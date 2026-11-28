@@ -4,7 +4,8 @@
 // merges). Index content and book text are untrusted, so all text is rendered through h().
 import { api } from "./api.js";
 import { confirmDialog, modal } from "./build.js";
-import { clear, foldList, h, icon, toast, TYPE_LABEL } from "./dom.js";
+import { clear, foldList, h, icon, sheet, toast, TYPE_LABEL, typeTag } from "./dom.js";
+import { candidates, countsLine, earlierPrimary, isDisplayName, keepAndDrop, mergeWarnings, nameOptions, sameName, shownFromLine, visibleCounts } from "./namemerge.js";
 
 const TYPES = ["person", "creature", "place", "group", "object", "concept", "term"];
 const NAME_KINDS = ["primary", "alias", "title", "nickname", "descriptive"];
@@ -20,6 +21,11 @@ const BASIS_HELP = "Stated: the text says it outright. Inferred: a careful reade
  *   view     the gated view at the current position
  *   book     this book's series key, or null
  *   reload   re-reads the index after a change; given an anchor id, moves the position forward to it
+ *   chapterAt    (optional) the chapter's name for a paragraph seq, "Chapter 7" or its title, for the quiet line under the names
+ *   distinct     (optional) the pairs marked "not the same", [[a, b], ...]; null until the server has said
+ *   loadDistinct (optional) async: asks the server for them (rejects when it cannot)
+ *   discardOk    (optional) async: false when the person keeps a form with typed text open instead of leaving it
+ *   merged       (optional) called after a hand merge, with the dropped id (the open entry may be gone)
  */
 export function createEditor(ctx) {
   // ---- plumbing ------------------------------------------------------------------------------
@@ -251,22 +257,34 @@ export function createEditor(ctx) {
       }, done));
   }
 
-  function namesSection(entityId) {
+  function namesSection(entityId, display) {
     const found = findEntity(entityId);
     if (!mine(found)) return null;
     const names = found.item.names || [];
     const list = h("ul.name-list", names.map((n, i) => {
       const li = h("li");
       const seq = seqOfAnchor(found.doc, n.from);
-      clear(li, h("span.nm", n.value), h("span.hint", `${n.kind}${seq != null ? `, ${whereLabel(seq)}` : ""}`),
+      const use = display != null && !isDisplayName(n.value, display)
+        ? h("button.btn.small.quiet.use-name", { type: "button", "aria-label": `Use ${n.value} as the name`,
+          on: { click: (ev) => { ev.currentTarget.disabled = true; apply({ op: "set-display-name", entity: entityId, index: i }).then((ok) => { if (!ok) ev.currentTarget.disabled = false; }); } } }, "Use as the name")
+        : null;
+      clear(li, h("span.nm-text", h("span.nm", n.value), " ", h("span.hint", `${n.kind}${seq != null ? `, ${whereLabel(seq)}` : ""}`)), h("span.nm-tools", use,
         rowActions(() => inline(li, (restore) => nameForm({ entity: entityId, index: i, name: n }, restore)),
-          () => confirmDelete("name", `“${n.value}” is removed from this entry's names.`, { op: "delete-name", entity: entityId, index: i }), "name"));
+          () => confirmDelete("name", `“${n.value}” is removed from this entry's names.`, { op: "delete-name", entity: entityId, index: i }), "name")));
       return li;
     }));
+    // The name shown now takes over at the point the book first uses it; before that the entry keeps the one the reader knew.
+    let line = null;
+    if (display != null) {
+      const ords = new Map((found.doc.anchors || []).map((a, i) => [a.id, i]));
+      const { shown, before } = earlierPrimary(names, ords, display);
+      const seq = shown ? seqOfAnchor(found.doc, shown.from) : null;
+      if (before && seq != null) line = h("p.hint.name-from", shownFromLine((ctx.chapterAt && ctx.chapterAt(seq)) || whereLabel(seq), before.value));
+    }
     const add = h("button.btn.small", { type: "button" }, icon("sparkle"), "Add a name");
     const slot = h("div.add-slot");
     add.addEventListener("click", () => { add.hidden = true; clear(slot, nameForm({ entity: entityId }, () => { clear(slot); add.hidden = false; })); slot.querySelector("input")?.focus(); });
-    return h("div.d-sec", h("span.eyebrow", "Names"), list, h("div.add-wrap", add, slot));
+    return h("div.d-sec", h("span.eyebrow", "Names"), list, line, h("div.add-wrap", add, slot));
   }
 
   // ---- connections -----------------------------------------------------------------------------
@@ -414,6 +432,129 @@ export function createEditor(ctx) {
   const addEventButton = (preset = []) => addButton("Add an event", (done) => eventForm({ preset }, done));
   const addRecapButton = () => addButton("Add a recap", (done) => recapForm({}, done));
 
+  // ---- merging two entries by hand ----------------------------------------------------------------
+
+  /** Where the book first meets an entry: "book:anchor" of the entry's own `from`, so two entries met at one point compare equal. */
+  function metAt(id) {
+    for (const d of ctx.docs()) {
+      const e = (d.entities || []).find((x) => x.id === id);
+      if (e) return `${d.series?.book || ""}:${e.from ?? ""}`;
+    }
+    return null;
+  }
+
+  let openMerge = null;   // the Merge with… sheet being shown: { refresh() }
+
+  /** "Merge with…": a sheet to find the other entry among those visible now, a preview of what the merged entry
+   *  holds (counts as visible at the position), the name to keep, the warnings, and one confirm. It follows the view:
+   *  every repaint rebuilds the search and the preview from what is visible now, and the sheet closes (with a toast)
+   *  when either entry is no longer visible. */
+  async function mergeWith(id) {
+    if (ctx.discardOk && !(await ctx.discardOk())) return;
+    if (openMerge) openMerge.close();
+    let v = ctx.view();
+    const me0 = v.entities.find((e) => e.id === id);
+    if (!me0) return;
+    let picked = null;      // the other entry's id once chosen
+    let choice = null;      // the name to keep, as chosen
+    // The pairs marked "not the same": the reply may not be in yet; asked once here, and a failure says so.
+    let distinct = ctx.distinct ? ctx.distinct() : null;   // null: not known yet
+    let distinctFailed = false;
+    const search = h("input.input", { type: "search", placeholder: "Find the other entry", "aria-label": "Find the other entry" });
+    const results = h("ul.dup-pick");
+    const body = h("div.merge-sheet");
+    const sh = sheet({ title: `Merge “${me0.name}” with…`, content: body, className: "merge-sheet-dlg", onClose: () => { if (openMerge === handle) openMerge = null; } });
+    const handle = { close: () => sh.close(true), refresh: () => repaint(true) };
+    openMerge = handle;
+    if (distinct == null && ctx.loadDistinct) {
+      ctx.loadDistinct().then((d) => { distinct = d || []; }, () => { distinctFailed = true; }).then(() => { if (!sh.finished && picked) repaint(false); });
+    }
+    const gone = () => { sh.close(true); plainToast("The merge sheet closed: one of the two entries is not shown at your position any more."); };
+
+    function pickList() {
+      const found = candidates(v, id, search.value);
+      clear(results, found.length ? found.map((e) => h("li", h("button", { type: "button", on: { click: () => { picked = e.id; choice = null; preview(); } } },
+        h(`span.g-swatch.t-${e.type}`), h("span", e.name), h("span.hint", TYPE_LABEL[e.type]))))
+        : h("li.hint", "No match among what you've read so far."));
+    }
+    function showPicker() {
+      picked = null;
+      const me = v.entities.find((e) => e.id === id);
+      clear(body, search, results); sh.setTitle(`Merge “${me.name}” with…`); pickList();
+    }
+    search.addEventListener("input", pickList);
+
+    function side(e) {
+      return h(`div.dup-side.t-${e.type}`, typeTag(e.type), h("div.dup-name", e.name),
+        e.aliases.length ? h("div.hint", `also ${e.aliases.slice(0, 4).join(", ")}`) : null,
+        h("p.hint.merge-counts", countsLine(visibleCounts(v, e.id))));
+    }
+    function preview() {
+      const other = v.entities.find((e) => e.id === picked);
+      const [keep, drop] = keepAndDrop(v, id, other.id);
+      const options = nameOptions(keep, drop);
+      if (choice == null || !options.some((n) => sameName(n, choice))) choice = keep.name;
+      const group = `merge-name-${keep.id}-${drop.id}`;
+      const radios = options.map((n) => {
+        const input = h("input", { type: "radio", name: group, value: n, checked: sameName(n, choice) });
+        input.addEventListener("change", () => { choice = n; });
+        return h("label.dup-opt", input, h("span", n));
+      });
+      const warn = [...mergeWarnings(keep.id, drop.id, metAt, distinct || [])];
+      if (distinctFailed) warn.push("Couldn't check whether these were marked as not the same.");
+      const err = h("p.field-error", { role: "alert" });
+      const back = h("button.btn", { type: "button" }, "Back");
+      const go = h("button.btn.primary", { type: "button" }, "Merge");
+      go.disabled = distinct == null && !distinctFailed;   // wait for the answer: the note depends on it
+      back.addEventListener("click", showPicker);
+      go.addEventListener("click", async () => {
+        v = ctx.view();   // only a pair both visible at this moment is sent
+        if (!v.entities.some((e) => e.id === keep.id) || !v.entities.some((e) => e.id === drop.id)) { gone(); return; }
+        go.disabled = true; err.textContent = "";
+        try {
+          const r = await api.merge(ctx.key(), [{ keep: keep.id, drop: drop.id, name: choice }], { manual: true });
+          if (!r || !r.merged || !r.undo) {
+            go.disabled = false;
+            err.textContent = "Nothing was merged; the entries may have changed. Try again.";
+            ctx.reload(null);
+            return;
+          }
+          sh.close(true);
+          ctx.merged?.(drop.id);   // the dropped entry's id is gone: close it before the repaint
+          await ctx.reload(null);
+          savedToast(`Merged ${drop.name} into ${keep.name}${r.undistinct ? ". They are no longer marked as not the same" : ""}.`, r.undo);
+        } catch (e) {
+          go.disabled = false;
+          err.textContent = e.status === 409 ? "A run is writing this index right now, or it can't be changed. Nothing was merged." : e.message;
+        }
+      });
+      sh.setTitle("Merge these two entries");
+      clear(body,
+        h("div.dup-sides", side(keep), side(drop)),
+        h("p.hint", `${keep.name} keeps its place in the book; ${drop.name} is folded into it. Each detail still appears only from where the book reveals it.`),
+        h("fieldset.merge-name", h("legend", "Keep the name"), h("div.dup-choose", { role: "radiogroup", "aria-label": "Keep the name" }, radios)),
+        warn.map((w) => h("div.notice.warn", icon("alert"), h("div", w))),
+        err, h("div.dup-actions", back, h("span.g-spacer"), go));
+    }
+    /** Rebuild from the view now (a repaint, or the distinct answer arriving); `follow` re-reads the view first. */
+    function repaint(follow) {
+      if (sh.finished) return;
+      if (follow) {
+        v = ctx.view();
+        if (!v.entities.some((e) => e.id === id) || (picked && !v.entities.some((e) => e.id === picked))) { gone(); return; }
+      }
+      if (picked) { const focused = body.contains(document.activeElement) ? document.activeElement : null; preview(); if (focused) body.querySelector(".btn.primary")?.focus?.({ preventScroll: true }); }
+      else pickList();
+    }
+    showPicker();
+    search.focus();
+  }
+  /** Called on every repaint of the Reader: an open Merge sheet follows the position. */
+  const viewChanged = () => openMerge?.refresh();
+
+  /** The small button on a Cast row (and in an entry's edit mode). */
+  const mergeButton = (id, { label = "Merge with…", cls = "" } = {}) => h(`button.btn.small.quiet.merge-with${cls}`, { type: "button", "data-merge": id, on: { click: () => mergeWith(id) } }, icon("layers"), label);
+
   // ---- the drawer in edit mode ---------------------------------------------------------------
 
   /** The title block: an input to rename (the latest primary name) and a select for the kind. */
@@ -466,7 +607,8 @@ export function createEditor(ctx) {
     return h("div.body.editing",
       h("p.hint.edit-help", "Write what a reader knows at the reveal point, in your own words. The index refuses hindsight and long quotes."),
       profileRow, addProfile,
-      namesSection(e.id),
+      namesSection(e.id, e.name),
+      mine(found) ? h("div.d-sec.merge-sec", mergeButton(e.id)) : null,
       h("div.d-sec", eyebrow("Details", e.facets.length), e.facets.length ? facts(e.facets) : h("p.muted", "Nothing beyond the name yet."), addFact),
       e.history.length ? h("details.history", h("summary", `Earlier impressions (${e.history.length})`), facts(e.history)) : null,
       h("div.d-sec", eyebrow("Connections", rels.length),
@@ -484,5 +626,5 @@ export function createEditor(ctx) {
       mine(found) ? h("div.drawer-foot", del) : null);
   }
 
-  return { apply, pickParagraph, drawerTitle, drawerBody, addEntityButton, addEventButton, addRecapButton, eventRowActions, recapRowActions };
+  return { apply, pickParagraph, drawerTitle, drawerBody, addEntityButton, addEventButton, addRecapButton, eventRowActions, recapRowActions, mergeWith, mergeButton, viewChanged };
 }

@@ -727,3 +727,25 @@ ol.ov-chapters { list-style: none; margin: 0; padding: 0; display: grid; grid-te
   .ov-sec-head .linkish { min-height: 44px; display: inline-flex; align-items: center; }
   .ov-more { min-height: 40px; }
 }
+
+/* Edit mode: choosing a name and merging by hand */
+.name-list li { flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; }
+.name-list .nm-text { flex: 1; min-width: 0; }
+.name-list .nm-tools { display: flex; align-items: center; gap: 6px; flex: none; }
+.name-list .nm-tools .row-actions { float: none; margin-left: 0; }
+.name-list .use-name { min-height: 28px; }
+.name-from { margin: 6px 0 0; }
+.merge-sec { display: flex; }
+li.cast-edit { display: flex; align-items: center; gap: 8px; }
+li.cast-edit > .ent-row { flex: 1; min-width: 0; }
+li.cast-edit .cast-merge { flex: none; }
+.merge-sheet { display: grid; gap: var(--space-3); }
+.merge-name { border: 0; margin: 0; padding: 0; }
+.merge-name legend { padding: 0; margin-bottom: 6px; font-weight: 600; font-size: var(--text-sm); }
+.merge-name .dup-choose { display: grid; gap: 4px; }
+.merge-counts { margin: 4px 0 0; }
+@media (max-width: 640px) {
+  .name-list .use-name { min-height: 44px; }
+  li.cast-edit .cast-merge { min-height: 44px; }
+  .merge-name .dup-opt { min-height: 44px; }
+}

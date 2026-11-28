@@ -753,6 +753,15 @@ export function mountReader(root) {
   const editor = createEditor({
     key: () => s.key, hash: () => s.hash, chapters: () => s.map.chapters, seqAt: () => s.map.seqAt(s.p),
     docs: () => currentIndexes(), view: () => s.view, book: () => s.book,
+    // The quiet line under an entry's names: the chapter holding a paragraph, by the book's own number.
+    chapterAt: (seq) => {
+      const c = (s.map.chapters || []).filter((x) => x.start <= seq).pop();
+      return c ? (chapterLabel(c.title, mapNumbers().get(c.start)) || tidyTitle(c.title)) : null;
+    },
+    distinct: () => (s.dupes ? s.dupes.distinct || [] : null),   // pairs marked "not the same"; null until the reply is in
+    loadDistinct: async () => (await api.duplicates(s.key)).distinct || [],
+    discardOk: async () => !drawerDirty() || confirmDialog({ title: "Discard what you wrote?", message: "Merging closes the form you were editing.", confirmLabel: "Discard", cancelLabel: "Keep editing" }),
+    merged: (dropped) => { if (s.drawer === dropped) closeDrawer({ focus: false }); },
     reload: async (anchor) => {
       await reloadAfterMerge();
       const at = anchor ? s.map.anchorPos(anchor) : null;   // something new just ahead: read up to it so it shows
@@ -1091,6 +1100,7 @@ export function mountReader(root) {
       // each picture by its id now or the one it opened with (a fix files a new id before the art set is fetched again)
       if (lightboxHides(s.art.lightbox.ids(), shown)) { s.art.lightbox.close(); s.art.lightbox = null; }
     }
+    editor.viewChanged();   // an open Merge with… sheet follows the view, or closes when an entry left it
     if (s.art.sheet && !sheetVisible(s.art.sheet)) { const o = s.art.sheet.opened; s.art.sheet = null; o.then((sh) => sh?.close(true)); }
     else if (s.art.sheet?.sh && !sheetTextVisible(s.art.sheet.sh)) {
       // The moments are still revealed but the prompt or the World line was written from further on: drop both and write
@@ -1210,7 +1220,9 @@ export function mountReader(root) {
         return h(`section.cast-group.t-${t}`, { "aria-label": TYPE_PLURAL[t] },
           h("h2.cast-group-head", h("span.cast-group-dot", { "aria-hidden": "true" }), TYPE_PLURAL[t], h("span.n", String(rows.length)),
             fresh ? h("span.new-badge", `${fresh} new`) : null),
-          h("ul.cast-rows", rows.map((e) => h("li", row(e)))));
+          h("ul.cast-rows", rows.map((e) => (s.edit && editable(e.id)
+            ? h("li.cast-edit", row(e), editor.mergeButton(e.id, { label: "Merge", cls: ".cast-merge" }))
+            : h("li", row(e))))));
       }));
     }
     clear(el.panel, h("div.filters", h("div.search", icon("search"), search), h("div.type-chips", { role: "group", "aria-label": "Show types" }, chips, earlierChip), sort), el.dupesSlot = h("div.dupes-slot", dupesNotice()),
@@ -1218,6 +1230,9 @@ export function mountReader(root) {
     paintList();
     el.dupesSlot.dataset.key = dupesKey();
   }
+
+  /** Edit mode's per-row Merge: only for an entry of this book's own index (the same rule as the entry's edit forms). */
+  const editable = (id) => (currentIndexes().find((d) => (d.entities || []).some((x) => x.id === id)) || null) !== null && canEdit();
 
   /** After a merge or undo: reload the (rewritten) indexes and stay where the reader is. */
   const reloadAfterMerge = () => load(s.key, { keepPosition: true, book: s.book });

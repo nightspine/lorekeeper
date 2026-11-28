@@ -46,8 +46,16 @@ class EditError(ValueError):
     """A malformed or impossible edit (HTTP 400)."""
 
 
+class NoChange(EditError):
+    """The edit would change nothing (it already holds); a rebuild counts it as applied."""
+
+
 class WordingError(ValueError):
     """Text that breaks a content rule (HTTP 422, code "wording")."""
+
+
+def _norm(s) -> str:
+    return " ".join(str(s or "").split()).casefold()
 
 
 def _now() -> str:
@@ -316,11 +324,31 @@ class Editor:
     def undo(self, key: str, entry_id: str) -> dict:
         """Undo the latest journal entry, a merge or an edit; an edit also leaves the sidecar."""
         with self._lock:
+            _, group = self.identity.group(key)
             out = self.identity.undo(key, entry_id)
-            item = self.library.scan().get(key)
-            if item:
-                self._forget(item["doc"], entry_id)
+            seen: set = set()
+            for it in group:      # a hand merge is recorded in every book it changed
+                p = self._sidecar(it["doc"])
+                if p not in seen:
+                    seen.add(p)
+                    self._forget(it["doc"], entry_id)
             return out
+
+    def merge(self, key: str, pairs: list[tuple[str, str, str | None]]) -> dict:
+        """A merge the person picked: the identity merge, plus a record in the edits of every book it
+        changed so a rebuild brings the two entries together again (`reapply`)."""
+        def record(docs: list[dict], changed: set[int], entry: dict, done: list[tuple[str, str]], names: dict, chosen: dict) -> None:
+            seen: set = set()
+            for i in sorted(changed):
+                p = self._sidecar(docs[i])
+                if p is None or p in seen:
+                    continue
+                seen.add(p)
+                for keep, drop in done:
+                    self._record(docs[i], {"op": "merge", "keep": keep, "drop": drop, "name": chosen.get(keep) or None},
+                                 {"keepNames": names.get(keep, []), "dropNames": names.get(drop, [])}, entry["id"])
+        with self._lock:
+            return self.identity.merge(key, pairs, manual=True, record=record)
 
     @staticmethod
     def _touch(doc: dict, user: str) -> None:
@@ -507,6 +535,47 @@ class Editor:
         ctx.changed.add(ctx.i)
         what = f"Renamed {old} to {nm['value']}" if nm["value"] != old else f"Edited the name {old} of {ctx.names(ent['id'])[0]}"
         return what, {"entity": ent["id"], "text": old}
+
+    def _op_set_display_name(self, ctx: _Ctx, op: dict) -> tuple[str, dict]:
+        """Make one of an entry's names its display name from the point the book first uses it, in every
+        index of the series that holds the entry. SPEC §7 shows the latest visible `primary`, so the chosen
+        name becomes `primary` and each other `primary` that comes after it (by anchor ordinal; in a later
+        book, all of them) becomes an `alias`; primaries before it stay, so the reader still sees the name
+        they knew at that point. Nothing is added to a book that lacks the name."""
+        ent, nm = self._name_at(ctx, op)
+        value = nm["value"]
+        want = _norm(value)
+        mine = (ctx.doc.get("series") or {}).get("book")
+        changed = False
+        for j, d in enumerate(ctx.docs):
+            e = next((x for x in d.get("entities", []) if x["id"] == ent["id"]), None)
+            if e is None:
+                continue
+            hit = next((n for n in e["names"] if _norm(n["value"]) == want), None)
+            if d is ctx.doc:
+                hit = nm
+            if hit is not None:
+                ords = ctx.ords(d)
+                at = ords.get(hit["from"], 0)
+                if hit.get("kind") != "primary":
+                    hit["kind"] = "primary"
+                    changed = True
+                    ctx.changed.add(j)
+                for n in e["names"]:
+                    # Later primaries step down; so does one at the very same point, or the two would tie.
+                    if n is not hit and n.get("kind") == "primary" and ords.get(n["from"], 0) >= at:
+                        n["kind"] = "alias"
+                        changed = True
+                        ctx.changed.add(j)
+            elif j > ctx.i and (d.get("series") or {}).get("book") != mine:
+                for n in e["names"]:
+                    if n.get("kind") == "primary":
+                        n["kind"] = "alias"
+                        changed = True
+                        ctx.changed.add(j)
+        if not changed:
+            raise NoChange(f"{value} is already the name of {ctx.names(ent['id'])[0]}")
+        return f"Made {value} the name of {ctx.names(ent['id'])[0]}", {"entity": ent["id"], "text": value}
 
     def _op_delete_name(self, ctx: _Ctx, op: dict) -> tuple[str, dict]:
         ent, nm = self._name_at(ctx, op)
@@ -837,7 +906,9 @@ class Editor:
 
     def reapply(self, path: Path, user: str = "admin") -> dict:
         """Apply the recorded edits for this book to a freshly built index at `path`, by id where it
-        survived and by the original text otherwise. Nothing is journaled: the build is the baseline."""
+        survived and by the original text otherwise. Nothing is journaled: the build is the baseline.
+        Hand merges go first, so an edit aimed at the entry that was merged away lands on the one it
+        went into."""
         doc = json.loads(path.read_text())
         edits = self.edits_for(doc)
         if not edits:
@@ -845,13 +916,33 @@ class Editor:
         book = self.book_for(doc)
         ctx = _Ctx([], [doc], 0, book, self.eligible(book) if book else [])
         applied, skipped = 0, []
+        into: dict[str, str] = {}
         for e in edits:
-            op = self._retarget(ctx, e.get("op") or {}, e.get("target") or {})
+            if (e.get("op") or {}).get("op") != "merge":
+                continue
+            try:
+                got = self._replay_merge(doc, e.get("op") or {}, e.get("target") or {})
+            except (KeyError, TypeError, ValueError):
+                got = None
+            if got is None:
+                skipped.append(e)
+                continue
+            applied += 1
+            keep, drop, k, d = got
+            into[drop] = into[d] = k
+            into.setdefault(keep, k)
+        for e in edits:
+            if (e.get("op") or {}).get("op") == "merge":
+                continue
+            op, target = self._remap(e.get("op") or {}, e.get("target") or {}, into)
+            op = self._retarget(ctx, op, target)
             if op is None:
                 skipped.append(e)
                 continue
             try:
                 self._apply(ctx, op)
+                applied += 1
+            except NoChange:
                 applied += 1
             except (EditError, WordingError, KeyError, TypeError, ValueError):
                 skipped.append(e)
@@ -867,6 +958,63 @@ class Editor:
         return {"applied": applied, "skipped": len(skipped)}
 
     @staticmethod
+    def _replay_merge(doc: dict, op: dict, target: dict) -> tuple[str, str, str, str] | None:
+        """Merge the two entries a recorded hand merge joined, in a fresh index: (recorded keep, recorded
+        drop, the id that stands now, the id merged away) or None. Both ids still there means those two;
+        otherwise each side is found again by its recorded names, and a side that is gone or fits
+        several entries means the merge no longer applies."""
+        ents = {e["id"]: e for e in doc.get("entities", [])}
+        keep, drop = op.get("keep"), op.get("drop")
+        if keep in ents and drop in ents and keep != drop:
+            k, d = keep, drop
+        else:
+            kn = {_norm(n) for n in target.get("keepNames") or []}
+            dn = {_norm(n) for n in target.get("dropNames") or []}
+            kn, dn = kn - dn, dn - kn      # a name both sides carry says nothing about which is which
+
+            def find(want: set) -> str | None:
+                hits = [i for i, e in ents.items() if any(_norm(n["value"]) in want for n in e.get("names", []))]
+                return hits[0] if len(hits) == 1 else None
+            k, d = find(kn), find(dn)
+            if not k or not d or k == d:
+                return None
+        name = op.get("name") or None
+        have = {_norm(n["value"]) for i in (k, d) for n in ents[i].get("names", [])}
+        if name and _norm(name) not in have:
+            # The kept name is another book's: as the live merge did, no primary stays here (the reader
+            # sees the earliest name), rather than whichever name `rank_names` would crown.
+            merge.merge([doc], k, d, ents[k]["names"][0]["value"])
+            for n in next(e for e in doc["entities"] if e["id"] == k)["names"]:
+                if n.get("kind") == "primary":
+                    n["kind"] = "alias"
+        else:
+            merge.merge([doc], k, d, name)
+        return keep or k, drop or d, k, d
+
+    @staticmethod
+    def _remap(op: dict, target: dict, into: dict[str, str]) -> tuple[dict, dict]:
+        """The op and target with every entry id that a hand merge folded away replaced by the one it
+        went into."""
+        if not into:
+            return op, target
+        def m(x):
+            """Follow merges to the end: B into A, then A into C, lands on C."""
+            seen = set()
+            while isinstance(x, str) and x in into and x not in seen and into[x] != x:
+                seen.add(x)
+                x = into[x]
+            return x
+        op, target = dict(op), dict(target)
+        for f in ("entity", "src", "dst"):
+            if f in op:
+                op[f] = m(op[f])
+            if f in target:
+                target[f] = m(target[f])
+        if isinstance(op.get("entities"), list):
+            op["entities"] = list(dict.fromkeys(m(x) for x in op["entities"]))
+        return op, target
+
+    @staticmethod
     def _retarget(ctx: _Ctx, op: dict, target: dict) -> dict | None:
         """The op with ids that exist in the new document, or None when its target is gone."""
         op = dict(op)
@@ -877,7 +1025,7 @@ class Editor:
             return op
         if name in ("set-type", "delete-entity", "add-name", "add-facet"):
             return op if op.get("entity") in ents else None
-        if name in ("edit-name", "delete-name"):
+        if name in ("edit-name", "delete-name", "set-display-name"):
             ent = ents.get(op.get("entity"))
             if not ent:
                 return None
