@@ -758,7 +758,8 @@ export function mountReader(root) {
       const c = (s.map.chapters || []).filter((x) => x.start <= seq).pop();
       return c ? (chapterLabel(c.title, mapNumbers().get(c.start)) || tidyTitle(c.title)) : null;
     },
-    distinct: () => s.dupes?.distinct || [],   // pairs marked "not the same", when the server lists them
+    distinct: () => (s.dupes ? s.dupes.distinct || [] : null),   // pairs marked "not the same"; null until the reply is in
+    loadDistinct: async () => (await api.duplicates(s.key)).distinct || [],
     discardOk: async () => !drawerDirty() || confirmDialog({ title: "Discard what you wrote?", message: "Merging closes the form you were editing.", confirmLabel: "Discard", cancelLabel: "Keep editing" }),
     merged: (dropped) => { if (s.drawer === dropped) closeDrawer({ focus: false }); },
     reload: async (anchor) => {
@@ -1099,6 +1100,7 @@ export function mountReader(root) {
       // each picture by its id now or the one it opened with (a fix files a new id before the art set is fetched again)
       if (lightboxHides(s.art.lightbox.ids(), shown)) { s.art.lightbox.close(); s.art.lightbox = null; }
     }
+    editor.viewChanged();   // an open Merge with… sheet follows the view, or closes when an entry left it
     if (s.art.sheet && !sheetVisible(s.art.sheet)) { const o = s.art.sheet.opened; s.art.sheet = null; o.then((sh) => sh?.close(true)); }
     else if (s.art.sheet?.sh && !sheetTextVisible(s.art.sheet.sh)) {
       // The moments are still revealed but the prompt or the World line was written from further on: drop both and write
