@@ -140,7 +140,8 @@ export const api = {
   index: (key) => request("GET", `/api/library/${encodeURIComponent(key)}`),
   duplicates: (key) => request("GET", `/api/library/${encodeURIComponent(key)}/duplicates`),
   checkDuplicates: (key) => request("POST", `/api/library/${encodeURIComponent(key)}/duplicates/check`),
-  merge: (key, pairs) => request("POST", `/api/library/${encodeURIComponent(key)}/merge`, { pairs }),
+  /** `manual: true` marks a merge the person picked (the server records it so a rebuild keeps it). */
+  merge: (key, pairs, { manual = false } = {}) => request("POST", `/api/library/${encodeURIComponent(key)}/merge`, manual ? { pairs, manual: true } : { pairs }),
   undoMerge: (key, id) => request("POST", `/api/library/${encodeURIComponent(key)}/merge/${encodeURIComponent(id)}/undo`),
   markDistinct: (key, a, b) => request("POST", `/api/library/${encodeURIComponent(key)}/distinct`, { a, b }),
   /** One change to an index built here (see editor.js); the response carries an undo id. */
