@@ -49,6 +49,7 @@ class Identity:
         self.library, self.catalog, self.jobs = library, catalog, jobs
         self.checker = checker            # () → a model for proposing pairs (reads the whole cast), or None
         self.judge_checker = judge_checker or checker   # () → the model that judges pairs (few, short, so a strong one)
+        self.recorder = None              # the editor's: called with every merge so a rebuild can redo it
         self._lock = threading.Lock()
         self._checking: dict[str, str] = {}   # group id → model name while a check runs
         self._check_error: dict[str, str] = {}
@@ -339,7 +340,8 @@ class Identity:
         """Apply merges (keep, drop, display name or None) in order to every generated index of the
         group, as one undoable step. A `manual` merge (the person picked the pair) takes the pair out of
         "not the same" in the same step (undo puts it back), must name one of the two entries' names, and
-        is handed to `record(docs, changed, entry, done, names, chosen)` so it can outlive a rebuild."""
+        and every merge (manual or not) is handed to `record(docs, changed, entry, done, names, chosen)`, by
+        default the editor's `recorder`, so it can outlive a rebuild."""
         with self._lock:
             gid, items, docs = self._writable(key)
             ents: dict[str, list[str]] = {}   # every name an entry has in any book of the group
@@ -388,7 +390,8 @@ class Identity:
                     lst = st.setdefault("distinct", {}).setdefault(gid, [])
                     st["distinct"][gid] = [p for p in lst if sorted(p) not in gone]
                 self.catalog.update_state(drop_pairs)
-            if manual and record is not None:
+            record = record or self.recorder      # every merge outlives a rebuild, not just a hand one
+            if record is not None:
                 record(docs, changed, entry, done, names, chosen)
             for i in sorted(changed):
                 self._fix_state(items[i]["path"], done)

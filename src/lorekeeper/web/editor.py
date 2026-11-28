@@ -102,6 +102,7 @@ class _Ctx:
         self.doc = docs[i]
         self.changed: set[int] = set()
         self.extra: dict = {}
+        self.modes: dict[int, str] = {}   # set-display-name: how each changed book redoes it alone
 
     # ---- lookups ----------------------------------------------------------------------------
 
@@ -223,6 +224,8 @@ class Editor:
         self._lock = threading.Lock()
         self._elig: dict[tuple, list[int]] = {}
         self._shingles: dict[tuple, set] = {}
+        if identity is not None:
+            identity.recorder = self._record_merge   # every merge, the checker's included, outlives a rebuild
 
     # ---- books ---------------------------------------------------------------------------------
 
@@ -317,7 +320,18 @@ class Editor:
                     self._touch(docs[j], user)
             entry = self.identity._commit(gid, items, docs, ctx.changed,
                                           {"kind": "edit", "what": what, "keepNames": [], "dropNames": []})
-            if op["op"] != "set-license":
+            if op["op"] == "set-display-name":
+                # A name choice reaches every book of the series that holds the entry: each book's own
+                # sidecar says how to redo it alone, so a rebuild of any of them puts it back.
+                seen: set = set()
+                for j in sorted(ctx.modes, key=lambda x: (x != i, x)):
+                    p = self._sidecar(docs[j])
+                    if p is None or p in seen:
+                        continue
+                    seen.add(p)
+                    self._record(docs[j], {"op": "set-display-name", "entity": target["entity"],
+                                           "value": target["text"], "mode": ctx.modes[j]}, target, entry["id"])
+            elif op["op"] != "set-license":
                 self._record(docs[i], op, target, entry["id"])
             return {"undo": entry["id"], "what": what, **ctx.extra}
 
@@ -335,20 +349,22 @@ class Editor:
             return out
 
     def merge(self, key: str, pairs: list[tuple[str, str, str | None]]) -> dict:
-        """A merge the person picked: the identity merge, plus a record in the edits of every book it
-        changed so a rebuild brings the two entries together again (`reapply`)."""
-        def record(docs: list[dict], changed: set[int], entry: dict, done: list[tuple[str, str]], names: dict, chosen: dict) -> None:
-            seen: set = set()
-            for i in sorted(changed):
-                p = self._sidecar(docs[i])
-                if p is None or p in seen:
-                    continue
-                seen.add(p)
-                for keep, drop in done:
-                    self._record(docs[i], {"op": "merge", "keep": keep, "drop": drop, "name": chosen.get(keep) or None},
-                                 {"keepNames": names.get(keep, []), "dropNames": names.get(drop, [])}, entry["id"])
+        """A merge the person picked: the identity merge with its manual checks. Like every merge it is
+        recorded in the edits of each book it changed (`_record_merge`), so a rebuild redoes it."""
         with self._lock:
-            return self.identity.merge(key, pairs, manual=True, record=record)
+            return self.identity.merge(key, pairs, manual=True)
+
+    def _record_merge(self, docs: list[dict], changed: set[int], entry: dict, done: list[tuple[str, str]],
+                      names: dict, chosen: dict) -> None:
+        seen: set = set()
+        for i in sorted(changed):
+            p = self._sidecar(docs[i])
+            if p is None or p in seen:
+                continue
+            seen.add(p)
+            for keep, drop in done:
+                self._record(docs[i], {"op": "merge", "keep": keep, "drop": drop, "name": chosen.get(keep) or None},
+                             {"keepNames": names.get(keep, []), "dropNames": names.get(drop, [])}, entry["id"])
 
     @staticmethod
     def _touch(doc: dict, user: str) -> None:
@@ -542,9 +558,21 @@ class Editor:
         name becomes `primary` and each other `primary` that comes after it (by anchor ordinal; in a later
         book, all of them) becomes an `alias`; primaries before it stay, so the reader still sees the name
         they knew at that point. Nothing is added to a book that lacks the name."""
+        if op.get("mode") == "demote" and "index" not in op:
+            # A later book without the chosen name (or a rebuild of one): every primary steps down.
+            ent, value = ctx.entity(op.get("entity")), " ".join(str(op.get("value") or "").split())
+            hit = [n for n in ent["names"] if n.get("kind") == "primary"]
+            if not hit:
+                raise NoChange(f"{value} is already the name of {ctx.names(ent['id'])[0]}")
+            for n in hit:
+                n["kind"] = "alias"
+            ctx.changed.add(ctx.i)
+            ctx.modes[ctx.i] = "demote"
+            return f"Made {value} the name of {ctx.names(ent['id'])[0]}", {"entity": ent["id"], "text": value}
         ent, nm = self._name_at(ctx, op)
         value = nm["value"]
         want = _norm(value)
+        ctx.modes[ctx.i] = "choose"
         mine = (ctx.doc.get("series") or {}).get("book")
         changed = False
         for j, d in enumerate(ctx.docs):
@@ -561,18 +589,21 @@ class Editor:
                     hit["kind"] = "primary"
                     changed = True
                     ctx.changed.add(j)
+                    ctx.modes[j] = "choose"
                 for n in e["names"]:
                     # Later primaries step down; so does one at the very same point, or the two would tie.
                     if n is not hit and n.get("kind") == "primary" and ords.get(n["from"], 0) >= at:
                         n["kind"] = "alias"
                         changed = True
                         ctx.changed.add(j)
+                        ctx.modes[j] = "choose"
             elif j > ctx.i and (d.get("series") or {}).get("book") != mine:
                 for n in e["names"]:
                     if n.get("kind") == "primary":
                         n["kind"] = "alias"
                         changed = True
                         ctx.changed.add(j)
+                        ctx.modes[j] = "demote"
         if not changed:
             raise NoChange(f"{value} is already the name of {ctx.names(ent['id'])[0]}")
         return f"Made {value} the name of {ctx.names(ent['id'])[0]}", {"entity": ent["id"], "text": value}
@@ -1031,7 +1062,8 @@ class Editor:
                 return None
             idx = next((k for k, n in enumerate(ent["names"]) if norm(n["value"]) == norm(target.get("text"))), None)
             if idx is None:
-                return None
+                # A later book without the name: only a recorded "demote" can still be redone there.
+                return {k: v for k, v in op.items() if k != "index"} if op.get("mode") == "demote" else None
             return {**op, "index": idx}
         if name in ("edit-facet", "delete-facet"):
             ent = ents.get(target.get("entity"))
