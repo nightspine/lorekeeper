@@ -217,11 +217,67 @@ def test_a_hand_merge_is_recorded_and_undo_removes_the_record(client, tmp_path):
     assert len(json.loads(p.read_text())["entities"]) == 2
 
 
-def test_other_merges_are_not_recorded(client, tmp_path):
+def test_a_panel_merge_is_recorded_too(client, tmp_path):
     p, key = pair(tmp_path)
     p.write_text(json.dumps({**json.loads(p.read_text()), "editions": [{"textHash": "b" * 64, "builtFrom": True}]}))
-    assert client.post(f"/api/library/{key}/merge", json={"pairs": [{"keep": "dior", "drop": "dior-lachance"}]}).json()["merged"] == 1
-    assert not (tmp_path / "data" / "edits" / f"{'b' * 64}.json").exists()
+    r = client.post(f"/api/library/{key}/merge", json={"pairs": [{"keep": "dior", "drop": "dior-lachance"}]}).json()
+    assert r["merged"] == 1
+    side = tmp_path / "data" / "edits" / f"{'b' * 64}.json"
+    edits = json.loads(side.read_text())["edits"]
+    assert edits[0]["op"]["op"] == "merge" and edits[0]["journal"] == r["undo"]
+    assert edits[0]["target"] == {"keepNames": ["Dior"], "dropNames": ["Dior LaChance"]}
+    # The rebuild brings the two apart again; replay joins them before anyone looks.
+    fresh_doc = {**_index([_ent("dior", ["Dior"], "a1"), _ent("dior-lachance", ["Dior LaChance"], "a3")]),
+                 "editions": [{"textHash": "b" * 64, "builtFrom": True}]}
+    p.write_text(json.dumps(fresh_doc))
+    ed = editor_mod.Editor(None, SimpleNamespace(edition_path=lambda h: None), tmp_path / "data")
+    assert ed.reapply(p) == {"applied": 1, "skipped": 0}
+    assert [e["id"] for e in json.loads(p.read_text())["entities"]] == ["dior"]
+
+
+@pytest.fixture
+def seen_identity(monkeypatch):
+    from lorekeeper.web import identity
+    box = []
+    init = identity.Identity.__init__
+
+    def grab(self, *a, **kw):
+        init(self, *a, **kw)
+        box.append(self)
+    monkeypatch.setattr(identity.Identity, "__init__", grab)
+    return box
+
+
+def test_an_automatic_merge_is_recorded_replayed_and_undone(seen_identity, client, tmp_path):
+    p, key = pair(tmp_path, "auto")
+    th = "c" * 64
+    p.write_text(json.dumps({**json.loads(p.read_text()), "editions": [{"textHash": th, "builtFrom": True}]}))
+    ident = seen_identity[0]
+    gid, _ = ident.group(key)
+    from lorekeeper import merge as merge_mod
+
+    def seed(st):
+        st["judgeVersion"] = merge_mod.JUDGE_VERSION
+        st.setdefault("verdicts", {}).setdefault(gid, {})["dior|dior-lachance"] = "same"
+    ident.catalog.update_state(seed)
+    out = ident.auto_merge(key)
+    assert out["merged"] == 1, out
+    side = tmp_path / "data" / "edits" / f"{th}.json"
+    edits = json.loads(side.read_text())["edits"]
+    assert len(edits) == 1 and edits[0]["op"]["op"] == "merge" and edits[0]["journal"] == out["undo"]
+    # Rebuild: replay by id, and by names when the ids changed.
+    ed = editor_mod.Editor(ident, SimpleNamespace(edition_path=lambda h: None), tmp_path / "data")
+    for ids in (("dior", "dior-lachance"), ("d1", "d2")):
+        doc = {**_index([_ent(ids[0], ["Dior"], "a1"), _ent(ids[1], ["Dior LaChance"], "a3")]),
+               "editions": [{"textHash": th, "builtFrom": True}]}
+        p.write_text(json.dumps(doc))
+        assert ed.reapply(p) == {"applied": 1, "skipped": 0}
+        assert len(json.loads(p.read_text())["entities"]) == 1
+    # Undo takes the records away (the file as the merge left it is what undo restores over).
+    p.write_text(json.dumps({**_index([_ent("dior", ["Dior"], "a1")]), "editions": [{"textHash": th, "builtFrom": True}]}))
+    assert side.exists() and json.loads(side.read_text())["edits"]
+    ed.undo(key, out["undo"])
+    assert json.loads(side.read_text())["edits"] == []
 
 
 def test_a_hand_merge_takes_the_pair_out_of_not_the_same_and_undo_puts_it_back(client, tmp_path):
@@ -285,3 +341,115 @@ def test_only_a_pair_that_merges_leaves_not_the_same(client, tmp_path):
         {"keep": "a", "drop": "zzz"}, {"keep": "a", "drop": "c"}]}).json()
     assert r["merged"] == 1 and "undistinct" not in r
     assert client.get(f"/api/library/{key}/duplicates").json()["distinct"] == [["a", "b"], ["a", "zzz"]]
+
+
+def test_a_series_name_choice_is_redone_by_a_rebuild_of_any_book_and_undone_everywhere(client, tmp_path):
+    paths = series(tmp_path)
+    originals = []
+    for n, p in enumerate(paths):
+        d = json.loads(p.read_text())
+        d["editions"] = [{"textHash": "abc"[n] * 64, "builtFrom": True}]
+        p.write_text(json.dumps(d))
+        originals.append(d)
+    # Chosen from book two: book one holds the name (choose), book three does not (demote).
+    r = post(client, "generated--two.lore", op="set-display-name", entity="g", index=1)
+    after = [json.loads(p.read_text()) for p in paths]
+    modes = {}
+    for n in range(3):
+        side = tmp_path / "data" / "edits" / f"{'abc'[n] * 64}.json"
+        recs = json.loads(side.read_text())["edits"] if side.exists() else []
+        modes[n] = [(e["op"].get("mode"), e["journal"]) for e in recs]
+    assert modes == {0: [("choose", r["undo"])], 1: [("choose", r["undo"])], 2: [("demote", r["undo"])]}
+    ed = editor_mod.Editor(None, SimpleNamespace(edition_path=lambda h: None), tmp_path / "data")
+    for n in (0, 2, 1):   # a rebuild of each book alone puts its part back
+        paths[n].write_text(json.dumps(originals[n]))
+        got = ed.reapply(paths[n])
+        assert got == {"applied": 1, "skipped": 0}, (n, got)
+        assert names(json.loads(paths[n].read_text()), "g") == names(after[n], "g")
+    assert names(after[2], "g") == [("The Black Lion", "alias", "a1")]
+    # Undo removes every record.
+    assert client.post("/api/library/generated--two.lore/undo/" + r["undo"]).status_code == 200
+    for n in range(3):
+        side = tmp_path / "data" / "edits" / f"{'abc'[n] * 64}.json"
+        assert not side.exists() or json.loads(side.read_text())["edits"] == []
+
+
+def test_a_name_choice_recorded_without_a_mode_still_applies_as_a_choice(tmp_path):
+    ed, doc, path = fresh(tmp_path, [stranger()])
+    record(ed, doc, {"op": "set-display-name", "entity": "gabriel", "index": 1}, {"entity": "gabriel", "text": "Gabriel"})
+    assert ed.reapply(path) == {"applied": 1, "skipped": 0}
+    assert ("Gabriel", "primary", "a3") in names(json.loads(path.read_text()), "gabriel")
+
+
+def test_a_demote_record_in_a_book_that_now_has_the_name_chooses_it(tmp_path):
+    ed, doc, path = fresh(tmp_path, [stranger()])
+    record(ed, doc, {"op": "set-display-name", "entity": "gabriel", "value": "Gabriel", "mode": "demote"},
+           {"entity": "gabriel", "text": "Gabriel"})
+    assert ed.reapply(path) == {"applied": 1, "skipped": 0}
+    assert names(json.loads(path.read_text()), "gabriel")[1] == ("Gabriel", "primary", "a3")
+
+
+def test_a_demote_record_for_an_entry_that_is_gone_is_skipped(tmp_path):
+    ed, doc, path = fresh(tmp_path, [_ent("other", ["Other"], "a1")])
+    record(ed, doc, {"op": "set-display-name", "entity": "gabriel", "value": "Gabriel", "mode": "demote"},
+           {"entity": "gabriel", "text": "Gabriel"})
+    assert ed.reapply(path) == {"applied": 0, "skipped": 1}
+
+
+def test_a_book_whose_names_did_not_change_still_gets_the_choice_recorded(client, tmp_path):
+    def book(name, ents, n):
+        d = {**_index(ents), "id": f"s.{name}", "series": {"id": "s", "book": name}, "editions": [{"textHash": "abc"[n] * 64, "builtFrom": True}]}
+        return put(tmp_path, name, d)
+    one = _ent("g", ["Gabriel"], "a1")                       # already the only primary
+    two = _ent("g", ["The Stranger"], "a1")
+    two["names"].append({"value": "Gabriel", "kind": "alias", "from": "a2"})
+    three = _ent("g", ["The Black Lion"], "a1")
+    three["names"][0]["kind"] = "alias"                     # a later book with no primary at all
+    paths = [book("one", [one], 0), book("two", [two], 1), book("three", [three], 2)]
+    (tmp_path / "data" / "indexes" / "s.series.json").write_text(json.dumps(
+        {"lorekeeper": "0.1", "kind": "series", "id": "s", "title": "S",
+         "books": [{"key": k, "title": k} for k in ("one", "two", "three")],
+         "orders": {"publication": ["one", "two", "three"]}, "defaultOrder": "publication"}))
+    before_one = paths[0].read_text()
+    r = post(client, "generated--two.lore", op="set-display-name", entity="g", index=1)
+    assert paths[0].read_text() == before_one      # not rewritten
+    modes = {}
+    for n in range(3):
+        side = tmp_path / "data" / "edits" / f"{'abc'[n] * 64}.json"
+        modes[n] = [e["op"]["mode"] for e in json.loads(side.read_text())["edits"]] if side.exists() else []
+    assert modes == {0: ["choose"], 1: ["choose"], 2: ["demote"]}
+    ed = editor_mod.Editor(None, SimpleNamespace(edition_path=lambda h: None), tmp_path / "data")
+    # Rebuild book one with a generator that crowns "The Stranger"; book three with a primary crowned.
+    d1 = json.loads(before_one)
+    d1["entities"][0]["names"] = [{"value": "The Stranger", "kind": "primary", "from": "a1"},
+                                  {"value": "Gabriel", "kind": "alias", "from": "a1"}]
+    paths[0].write_text(json.dumps(d1))
+    assert ed.reapply(paths[0]) == {"applied": 1, "skipped": 0}
+    assert ("Gabriel", "primary", "a1") in names(json.loads(paths[0].read_text()), "g")
+    assert ("The Stranger", "alias", "a1") in names(json.loads(paths[0].read_text()), "g")
+    d3 = json.loads(paths[2].read_text())
+    d3["entities"][0]["names"][0]["kind"] = "primary"
+    paths[2].write_text(json.dumps(d3))
+    assert ed.reapply(paths[2]) == {"applied": 1, "skipped": 0}
+    assert names(json.loads(paths[2].read_text()), "g") == [("The Black Lion", "alias", "a1")]
+    assert client.post("/api/library/generated--two.lore/undo/" + r["undo"]).status_code == 200
+    for n in range(3):
+        side = tmp_path / "data" / "edits" / f"{'abc'[n] * 64}.json"
+        assert not side.exists() or json.loads(side.read_text())["edits"] == []
+
+
+def test_a_recorded_merge_is_not_replayed_onto_ids_that_now_belong_to_other_people(tmp_path):
+    ed, doc, path = fresh(tmp_path, [_ent("a", ["Zed"], "a1"), _ent("b", ["Yara"], "a2")])
+    record(ed, doc, {"op": "merge", "keep": "a", "drop": "b", "name": None},
+           {"keepNames": ["Dior"], "dropNames": ["Dior LaChance"]})
+    before = path.read_text()
+    assert ed.reapply(path) == {"applied": 0, "skipped": 1}
+    assert path.read_text() == before
+
+
+def test_a_recorded_merge_with_changed_ids_finds_its_people_by_name(tmp_path):
+    ed, doc, path = fresh(tmp_path, [_ent("a", ["Zed"], "a1"), _ent("dior", ["Dior"], "a2"), _ent("dl", ["Dior LaChance"], "a3")])
+    record(ed, doc, {"op": "merge", "keep": "a", "drop": "dl", "name": None},
+           {"keepNames": ["Dior"], "dropNames": ["Dior LaChance"]})
+    assert ed.reapply(path) == {"applied": 1, "skipped": 0}
+    assert sorted(e["id"] for e in json.loads(path.read_text())["entities"]) == ["a", "dior"]
