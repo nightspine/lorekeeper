@@ -234,3 +234,10 @@ def test_a_hand_merge_is_refused_while_a_run_writes_the_index(client, tmp_path, 
     assert r.status_code == 409 and len(json.loads(p.read_text())["entities"]) == 2
     assert client.post(f"/api/library/{key}/edits", json={"op": "set-display-name", "entity": "dior", "index": 0}).status_code == 409
 
+
+
+def test_the_duplicates_answer_lists_the_pairs_marked_not_the_same(client, tmp_path):
+    p, key = pair(tmp_path)
+    assert client.get(f"/api/library/{key}/duplicates").json()["distinct"] == []
+    client.post(f"/api/library/{key}/distinct", json={"a": "dior-lachance", "b": "dior"})
+    assert client.get(f"/api/library/{key}/duplicates").json()["distinct"] == [["dior", "dior-lachance"]]

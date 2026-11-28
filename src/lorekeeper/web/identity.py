@@ -190,6 +190,7 @@ class Identity:
                 self._check_error[gid] = str(e)
         last = self._journal(gid)[-1:] if self._journal(gid) else []
         return {"pairs": pairs, "writable": writable, "busy": self._busy(items),
+                "distinct": sorted(sorted(p) for p in self.distinct(gid)),
                 "checking": self._checking.get(gid), "checkError": self._check_error.get(gid),
                 "checker": getattr(model, "name", None), "unjudged": unjudged,
                 "undo": ({"id": last[0]["id"], "keepNames": last[0]["keepNames"], "dropNames": last[0]["dropNames"],
