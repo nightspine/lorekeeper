@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.33.0](https://github.com/nightspine/lorekeeper/compare/v0.32.1...v0.33.0) (2026-11-28)
+
+
+### Features
+
+* choose which name an entry shows, and merge two entries yourself, in edit mode ([#189](https://github.com/nightspine/lorekeeper/issues/189)) ([734aedd](https://github.com/nightspine/lorekeeper/commit/734aedde4fc0462416c2383f8badf41549a65b6f))
+
+
+### Bug Fixes
+
+* every merge and every series name choice survive a rebuild of any book ([#191](https://github.com/nightspine/lorekeeper/issues/191)) ([12de132](https://github.com/nightspine/lorekeeper/commit/12de132333f7dc3159f4dae95ed395c6c16b15f6))
+
 ## [0.32.1](https://github.com/nightspine/lorekeeper/compare/v0.32.0...v0.32.1) (2026-11-28)
 
 
