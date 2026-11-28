@@ -583,27 +583,26 @@ class Editor:
             if d is ctx.doc:
                 hit = nm
             if hit is not None:
+                ctx.modes[j] = "choose"      # recorded even when nothing changes: a rebuild may crown another
                 ords = ctx.ords(d)
                 at = ords.get(hit["from"], 0)
                 if hit.get("kind") != "primary":
                     hit["kind"] = "primary"
                     changed = True
                     ctx.changed.add(j)
-                    ctx.modes[j] = "choose"
                 for n in e["names"]:
                     # Later primaries step down; so does one at the very same point, or the two would tie.
                     if n is not hit and n.get("kind") == "primary" and ords.get(n["from"], 0) >= at:
                         n["kind"] = "alias"
                         changed = True
                         ctx.changed.add(j)
-                        ctx.modes[j] = "choose"
             elif j > ctx.i and (d.get("series") or {}).get("book") != mine:
+                ctx.modes[j] = "demote"
                 for n in e["names"]:
                     if n.get("kind") == "primary":
                         n["kind"] = "alias"
                         changed = True
                         ctx.changed.add(j)
-                        ctx.modes[j] = "demote"
         if not changed:
             raise NoChange(f"{value} is already the name of {ctx.names(ent['id'])[0]}")
         return f"Made {value} the name of {ctx.names(ent['id'])[0]}", {"entity": ent["id"], "text": value}
@@ -996,11 +995,16 @@ class Editor:
         several entries means the merge no longer applies."""
         ents = {e["id"]: e for e in doc.get("entities", [])}
         keep, drop = op.get("keep"), op.get("drop")
-        if keep in ents and drop in ents and keep != drop:
+        kn = {_norm(n) for n in target.get("keepNames") or []}
+        dn = {_norm(n) for n in target.get("dropNames") or []}
+
+        def carries(i: str, want: set) -> bool:
+            return not want or any(_norm(n["value"]) in want for n in ents[i].get("names", []))
+        # Ids are first-come slugs, so a rebuild can hang the same id on another person: trust the ids
+        # only while each side still carries one of the names it had.
+        if keep in ents and drop in ents and keep != drop and carries(keep, kn) and carries(drop, dn):
             k, d = keep, drop
         else:
-            kn = {_norm(n) for n in target.get("keepNames") or []}
-            dn = {_norm(n) for n in target.get("dropNames") or []}
             kn, dn = kn - dn, dn - kn      # a name both sides carry says nothing about which is which
 
             def find(want: set) -> str | None:

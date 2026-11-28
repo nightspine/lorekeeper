@@ -3377,8 +3377,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             raise HTTPException(400, "nothing to merge")
         try:
             if body.get("manual") is True:
-                return editor.merge(key, pairs)    # the person's own pick: recorded, so a rebuild keeps it
-            return identity.merge(key, pairs)
+                return editor.merge(key, pairs)    # the person's own pick: the manual checks apply (every merge is recorded)
+            return identity.merge(key, pairs)   # a panel or suggestion merge: recorded too
         except KeyError as e:
             raise HTTPException(404, "no such index") from e
         except PermissionError as e:

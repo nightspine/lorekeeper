@@ -394,3 +394,62 @@ def test_a_demote_record_for_an_entry_that_is_gone_is_skipped(tmp_path):
     record(ed, doc, {"op": "set-display-name", "entity": "gabriel", "value": "Gabriel", "mode": "demote"},
            {"entity": "gabriel", "text": "Gabriel"})
     assert ed.reapply(path) == {"applied": 0, "skipped": 1}
+
+
+def test_a_book_whose_names_did_not_change_still_gets_the_choice_recorded(client, tmp_path):
+    def book(name, ents, n):
+        d = {**_index(ents), "id": f"s.{name}", "series": {"id": "s", "book": name}, "editions": [{"textHash": "abc"[n] * 64, "builtFrom": True}]}
+        return put(tmp_path, name, d)
+    one = _ent("g", ["Gabriel"], "a1")                       # already the only primary
+    two = _ent("g", ["The Stranger"], "a1")
+    two["names"].append({"value": "Gabriel", "kind": "alias", "from": "a2"})
+    three = _ent("g", ["The Black Lion"], "a1")
+    three["names"][0]["kind"] = "alias"                     # a later book with no primary at all
+    paths = [book("one", [one], 0), book("two", [two], 1), book("three", [three], 2)]
+    (tmp_path / "data" / "indexes" / "s.series.json").write_text(json.dumps(
+        {"lorekeeper": "0.1", "kind": "series", "id": "s", "title": "S",
+         "books": [{"key": k, "title": k} for k in ("one", "two", "three")],
+         "orders": {"publication": ["one", "two", "three"]}, "defaultOrder": "publication"}))
+    before_one = paths[0].read_text()
+    r = post(client, "generated--two.lore", op="set-display-name", entity="g", index=1)
+    assert paths[0].read_text() == before_one      # not rewritten
+    modes = {}
+    for n in range(3):
+        side = tmp_path / "data" / "edits" / f"{'abc'[n] * 64}.json"
+        modes[n] = [e["op"]["mode"] for e in json.loads(side.read_text())["edits"]] if side.exists() else []
+    assert modes == {0: ["choose"], 1: ["choose"], 2: ["demote"]}
+    ed = editor_mod.Editor(None, SimpleNamespace(edition_path=lambda h: None), tmp_path / "data")
+    # Rebuild book one with a generator that crowns "The Stranger"; book three with a primary crowned.
+    d1 = json.loads(before_one)
+    d1["entities"][0]["names"] = [{"value": "The Stranger", "kind": "primary", "from": "a1"},
+                                  {"value": "Gabriel", "kind": "alias", "from": "a1"}]
+    paths[0].write_text(json.dumps(d1))
+    assert ed.reapply(paths[0]) == {"applied": 1, "skipped": 0}
+    assert ("Gabriel", "primary", "a1") in names(json.loads(paths[0].read_text()), "g")
+    assert ("The Stranger", "alias", "a1") in names(json.loads(paths[0].read_text()), "g")
+    d3 = json.loads(paths[2].read_text())
+    d3["entities"][0]["names"][0]["kind"] = "primary"
+    paths[2].write_text(json.dumps(d3))
+    assert ed.reapply(paths[2]) == {"applied": 1, "skipped": 0}
+    assert names(json.loads(paths[2].read_text()), "g") == [("The Black Lion", "alias", "a1")]
+    assert client.post("/api/library/generated--two.lore/undo/" + r["undo"]).status_code == 200
+    for n in range(3):
+        side = tmp_path / "data" / "edits" / f"{'abc'[n] * 64}.json"
+        assert not side.exists() or json.loads(side.read_text())["edits"] == []
+
+
+def test_a_recorded_merge_is_not_replayed_onto_ids_that_now_belong_to_other_people(tmp_path):
+    ed, doc, path = fresh(tmp_path, [_ent("a", ["Zed"], "a1"), _ent("b", ["Yara"], "a2")])
+    record(ed, doc, {"op": "merge", "keep": "a", "drop": "b", "name": None},
+           {"keepNames": ["Dior"], "dropNames": ["Dior LaChance"]})
+    before = path.read_text()
+    assert ed.reapply(path) == {"applied": 0, "skipped": 1}
+    assert path.read_text() == before
+
+
+def test_a_recorded_merge_with_changed_ids_finds_its_people_by_name(tmp_path):
+    ed, doc, path = fresh(tmp_path, [_ent("a", ["Zed"], "a1"), _ent("dior", ["Dior"], "a2"), _ent("dl", ["Dior LaChance"], "a3")])
+    record(ed, doc, {"op": "merge", "keep": "a", "drop": "dl", "name": None},
+           {"keepNames": ["Dior"], "dropNames": ["Dior LaChance"]})
+    assert ed.reapply(path) == {"applied": 1, "skipped": 0}
+    assert sorted(e["id"] for e in json.loads(path.read_text())["entities"]) == ["a", "dior"]
