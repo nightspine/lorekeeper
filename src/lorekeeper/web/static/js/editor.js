@@ -267,9 +267,9 @@ export function createEditor(ctx) {
         ? h("button.btn.small.quiet.use-name", { type: "button", "aria-label": `Use ${n.value} as the name`,
           on: { click: (ev) => { ev.currentTarget.disabled = true; apply({ op: "set-display-name", entity: entityId, index: i }).then((ok) => { if (!ok) ev.currentTarget.disabled = false; }); } } }, "Use as the name")
         : null;
-      clear(li, h("span.nm", n.value), h("span.hint", `${n.kind}${seq != null ? `, ${whereLabel(seq)}` : ""}`), use,
+      clear(li, h("span.nm-text", h("span.nm", n.value), " ", h("span.hint", `${n.kind}${seq != null ? `, ${whereLabel(seq)}` : ""}`)), h("span.nm-tools", use,
         rowActions(() => inline(li, (restore) => nameForm({ entity: entityId, index: i, name: n }, restore)),
-          () => confirmDelete("name", `“${n.value}” is removed from this entry's names.`, { op: "delete-name", entity: entityId, index: i }), "name"));
+          () => confirmDelete("name", `“${n.value}” is removed from this entry's names.`, { op: "delete-name", entity: entityId, index: i }), "name")));
       return li;
     }));
     // The name shown now takes over at the point the book first uses it; before that the entry keeps the one the reader knew.
