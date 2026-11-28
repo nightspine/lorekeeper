@@ -978,7 +978,17 @@ class Editor:
             k, d = find(kn), find(dn)
             if not k or not d or k == d:
                 return None
-        merge.merge([doc], k, d, op.get("name") or None)
+        name = op.get("name") or None
+        have = {_norm(n["value"]) for i in (k, d) for n in ents[i].get("names", [])}
+        if name and _norm(name) not in have:
+            # The kept name is another book's: as the live merge did, no primary stays here (the reader
+            # sees the earliest name), rather than whichever name `rank_names` would crown.
+            merge.merge([doc], k, d, ents[k]["names"][0]["value"])
+            for n in next(e for e in doc["entities"] if e["id"] == k)["names"]:
+                if n.get("kind") == "primary":
+                    n["kind"] = "alias"
+        else:
+            merge.merge([doc], k, d, name)
         return keep or k, drop or d, k, d
 
     @staticmethod
@@ -987,7 +997,13 @@ class Editor:
         went into."""
         if not into:
             return op, target
-        m = lambda x: into.get(x, x) if isinstance(x, str) else x  # noqa: E731
+        def m(x):
+            """Follow merges to the end: B into A, then A into C, lands on C."""
+            seen = set()
+            while isinstance(x, str) and x in into and x not in seen and into[x] != x:
+                seen.add(x)
+                x = into[x]
+            return x
         op, target = dict(op), dict(target)
         for f in ("entity", "src", "dst"):
             if f in op:

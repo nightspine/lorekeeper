@@ -148,13 +148,30 @@ def test_a_recorded_merge_is_replayed_by_id_and_edits_follow_it(tmp_path):
     ed, doc, path = two_people(tmp_path)
     record(ed, doc, {"op": "merge", "keep": "dior", "drop": "dior-lachance", "name": "Dior LaChance"},
            {"keepNames": ["Dior"], "dropNames": ["Dior LaChance"]}, "m1")
-    record(ed, doc, {"op": "add-facet", "entity": "dior-lachance", "text": "Carries a knife.", "seq": 1}, {"entity": "dior-lachance"}, "e1")
+    record(ed, doc, {"op": "set-type", "entity": "dior-lachance", "type": "creature"}, {"entity": "dior-lachance"}, "e1")
     got = ed.reapply(path)
     out = json.loads(path.read_text())
     assert [e["id"] for e in out["entities"]] == ["dior"]
     assert names(out, "dior")[0][:2] == ("Dior", "alias") and ("Dior LaChance", "primary", "a3") in names(out, "dior")
-    # The edit aimed at the merged-away entry was retargeted; with no book file it can't pick a paragraph.
-    assert got["applied"] == 1 and got["skipped"] == 1
+    # The edit aimed at the merged-away entry was retargeted to the one it went into.
+    assert got == {"applied": 2, "skipped": 0} and out["entities"][0]["type"] == "creature"
+
+
+def test_edits_follow_a_chain_of_merges(tmp_path):
+    ed, doc, path = fresh(tmp_path, [_ent("a", ["Aa"], "a1"), _ent("b", ["Bb"], "a2"), _ent("c", ["Cc"], "a3")])
+    record(ed, doc, {"op": "merge", "keep": "a", "drop": "b", "name": None}, {"keepNames": ["Aa"], "dropNames": ["Bb"]}, "m1")
+    record(ed, doc, {"op": "merge", "keep": "c", "drop": "a", "name": None}, {"keepNames": ["Cc"], "dropNames": ["Aa", "Bb"]}, "m2")
+    record(ed, doc, {"op": "set-type", "entity": "b", "type": "place"}, {"entity": "b"}, "e1")
+    assert ed.reapply(path) == {"applied": 3, "skipped": 0}
+    out = json.loads(path.read_text())
+    assert [(e["id"], e["type"]) for e in out["entities"]] == [("c", "place")]
+
+
+def test_replaying_a_merge_whose_kept_name_is_not_in_this_book_leaves_no_primary(tmp_path):
+    ed, doc, path = fresh(tmp_path, [_ent("a", ["Aa"], "a1"), _ent("b", ["Bb"], "a2")])
+    record(ed, doc, {"op": "merge", "keep": "a", "drop": "b", "name": "The Black Lion"}, {"keepNames": ["Aa", "The Black Lion"], "dropNames": ["Bb"]})
+    assert ed.reapply(path) == {"applied": 1, "skipped": 0}
+    assert [k for _, k, _ in names(json.loads(path.read_text()), "a")] == ["alias", "alias"]
 
 
 def test_a_recorded_merge_finds_each_side_again_by_names(tmp_path):
@@ -241,3 +258,30 @@ def test_the_duplicates_answer_lists_the_pairs_marked_not_the_same(client, tmp_p
     assert client.get(f"/api/library/{key}/duplicates").json()["distinct"] == []
     client.post(f"/api/library/{key}/distinct", json={"a": "dior-lachance", "b": "dior"})
     assert client.get(f"/api/library/{key}/duplicates").json()["distinct"] == [["dior", "dior-lachance"]]
+
+
+def test_a_hand_merge_accepts_a_name_the_entry_has_in_any_book_and_records_them_all(client, tmp_path):
+    one, two, three = series(tmp_path)
+    for p in (one, two, three):
+        d = json.loads(p.read_text())
+        d["editions"] = [{"textHash": ("abc"[(one, two, three).index(p)] * 64), "builtFrom": True}]
+        d["entities"].append(_ent("other", ["Someone"], "a2"))
+        p.write_text(json.dumps(d))
+    key = "generated--one.lore"
+    # "The Stranger" is on g only in books one and two; book three (the last) knows it as "The Black Lion".
+    r = client.post(f"/api/library/{key}/merge", json={"manual": True, "pairs": [{"keep": "g", "drop": "other", "name": "The Stranger"}]})
+    assert r.status_code == 200 and r.json()["merged"] == 1
+    side = json.loads(next((tmp_path / "data" / "edits").glob("a*.json")).read_text())
+    assert {n.casefold() for n in side["edits"][0]["target"]["keepNames"]} == {"the stranger", "gabriel", "the black lion"}
+
+
+def test_only_a_pair_that_merges_leaves_not_the_same(client, tmp_path):
+    ix = _index([_ent("a", ["Aa"], "a1"), _ent("b", ["Bb"], "a2"), _ent("c", ["Cc"], "a3")])
+    put(tmp_path, "q", ix)
+    key = "generated--q.lore"
+    client.post(f"/api/library/{key}/distinct", json={"a": "a", "b": "b"})
+    client.post(f"/api/library/{key}/distinct", json={"a": "a", "b": "zzz"})
+    r = client.post(f"/api/library/{key}/merge", json={"manual": True, "pairs": [
+        {"keep": "a", "drop": "zzz"}, {"keep": "a", "drop": "c"}]}).json()
+    assert r["merged"] == 1 and "undistinct" not in r
+    assert client.get(f"/api/library/{key}/duplicates").json()["distinct"] == [["a", "b"], ["a", "zzz"]]
