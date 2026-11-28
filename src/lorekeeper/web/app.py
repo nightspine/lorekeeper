@@ -43,7 +43,7 @@ from . import styles as stylesmod
 from .catalog import Catalog, series_num, story_chapters
 from .community import KEEP, Community, CommunityError
 from .editor import EditError, Editor, WordingError
-from .identity import Identity
+from .identity import BadMerge, Identity
 from .jobs import (SIDE_KINDS, BookStore, JobManager, art_config, chapter_choice, describe, entity_run, is_story,
                    previews_config, run_limits, text_choice_config)
 from .secrets import Keys, SecretStore, mask
@@ -3371,11 +3371,15 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if not pairs:
             raise HTTPException(400, "nothing to merge")
         try:
+            if body.get("manual") is True:
+                return editor.merge(key, pairs)    # the person's own pick: recorded, so a rebuild keeps it
             return identity.merge(key, pairs)
         except KeyError as e:
             raise HTTPException(404, "no such index") from e
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
+        except BadMerge as e:
+            raise HTTPException(400, str(e)) from e
         except (RuntimeError, ValueError) as e:
             raise HTTPException(409, str(e)) from e
 
