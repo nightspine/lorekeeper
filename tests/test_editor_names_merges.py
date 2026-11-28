@@ -1,0 +1,236 @@
+"""Choosing an entry's display name and merging two entries by hand: the editor op, the merge route's
+extra checks, and both surviving a rebuild."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("fastapi")
+
+from lorekeeper.web import editor as editor_mod  # noqa: E402
+
+from .test_merge import _ent, _index  # noqa: E402
+from .test_web import client  # noqa: E402, F401
+
+
+def post(client, key, status=200, **op):
+    r = client.post(f"/api/library/{key}/edits", json=op)
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def names(doc, eid):
+    return [(n["value"], n["kind"], n["from"]) for e in doc["entities"] if e["id"] == eid for n in e["names"]]
+
+
+def put(tmp_path, stem, doc):
+    p = tmp_path / "data" / "indexes" / f"{stem}.lore.json"
+    p.write_text(json.dumps(doc))
+    return p
+
+
+def stranger(extra_primary=True):
+    e = _ent("gabriel", ["The Stranger"], "a1")
+    e["names"] += [{"value": "Gabriel", "kind": "alias", "from": "a3"}]
+    if extra_primary:
+        e["names"] += [{"value": "Lord Gabriel", "kind": "primary", "from": "a4"}]
+    return e
+
+
+def test_a_name_becomes_the_display_name_from_its_own_point(client, tmp_path):
+    p = put(tmp_path, "b", _index([stranger()]))
+    key = "generated--b.lore"
+    r = post(client, key, op="set-display-name", entity="gabriel", index=1)
+    assert r["what"] == "Made Gabriel the name of The Stranger"
+    # Before the chosen name the reader keeps the name they knew; the later primary steps down.
+    assert names(json.loads(p.read_text()), "gabriel") == [
+        ("The Stranger", "primary", "a1"), ("Gabriel", "primary", "a3"), ("Lord Gabriel", "alias", "a4")]
+    assert post(client, key, 400, op="set-display-name", entity="gabriel", index=1)["detail"].endswith("is already the name of The Stranger")
+    assert post(client, key, 400, op="set-display-name", entity="gabriel", index=9)["detail"]
+    assert client.post(f"/api/library/{key}/undo/{r['undo']}").status_code == 200
+    assert names(json.loads(p.read_text()), "gabriel")[2] == ("Lord Gabriel", "primary", "a4")
+    sidecar = [json.loads(f.read_text()) for f in (tmp_path / "data" / "edits").glob("*.json")]
+    assert not sidecar or not sidecar[0]["edits"]
+
+
+def test_the_chosen_name_wins_a_tie_at_its_own_anchor(client, tmp_path):
+    e = _ent("x", ["Old"], "a2")
+    e["names"].append({"value": "New", "kind": "alias", "from": "a2"})
+    p = put(tmp_path, "t", _index([e]))
+    post(client, "generated--t.lore", op="set-display-name", entity="x", index=1)
+    assert names(json.loads(p.read_text()), "x") == [("Old", "alias", "a2"), ("New", "primary", "a2")]
+
+
+def series(tmp_path):
+    def book(name, ents):
+        d = {**_index(ents), "id": f"s.{name}", "series": {"id": "s", "book": name}}
+        return put(tmp_path, name, d)
+    one = _ent("g", ["The Stranger"], "a1")
+    one["names"].append({"value": "Gabriel", "kind": "alias", "from": "a3"})
+    two = _ent("g", ["The Stranger"], "a1")
+    two["names"] += [{"value": "Gabriel", "kind": "alias", "from": "a2"}, {"value": "The Black Lion", "kind": "primary", "from": "a4"}]
+    three = _ent("g", ["The Black Lion"], "a1")
+    paths = [book("one", [one]), book("two", [two]), book("three", [three])]
+    (tmp_path / "data" / "indexes" / "s.series.json").write_text(json.dumps(
+        {"lorekeeper": "0.1", "kind": "series", "id": "s", "title": "S",
+         "books": [{"key": k, "title": k} for k in ("one", "two", "three")],
+         "orders": {"publication": ["one", "two", "three"]}, "defaultOrder": "publication"}))
+    return paths
+
+
+def test_the_name_reaches_every_book_of_the_series(client, tmp_path):
+    one, two, three = series(tmp_path)
+    post(client, "generated--one.lore", op="set-display-name", entity="g", index=1)
+    d1, d2, d3 = (json.loads(p.read_text()) for p in (one, two, three))
+    assert names(d1, "g") == [("The Stranger", "primary", "a1"), ("Gabriel", "primary", "a3")]
+    # Book two holds the name too: from its own point, and its later primary steps down.
+    assert names(d2, "g") == [("The Stranger", "primary", "a1"), ("Gabriel", "primary", "a2"), ("The Black Lion", "alias", "a4")]
+    # Book three lacks it: nothing is added, its primaries are later than anything in book one.
+    assert names(d3, "g") == [("The Black Lion", "alias", "a1")]
+
+
+def test_a_later_book_is_not_touched_by_a_name_chosen_in_an_earlier_one_only_when_it_has_none(client, tmp_path):
+    one, two, three = series(tmp_path)
+    # Chosen in book two: book one holds the name too, and keeps its earlier primary.
+    post(client, "generated--two.lore", op="set-display-name", entity="g", index=1)
+    d1 = json.loads(one.read_text())
+    assert names(d1, "g") == [("The Stranger", "primary", "a1"), ("Gabriel", "primary", "a3")]
+
+
+def fresh(tmp_path, ents, th="a" * 64):
+    """An editor with no library (no book file) and a freshly built index on disk."""
+    ed = editor_mod.Editor(None, SimpleNamespace(edition_path=lambda h: None), tmp_path / "data")
+    tmp_path.mkdir(exist_ok=True)
+    doc = {**_index(ents), "editions": [{"textHash": th, "builtFrom": True}]}
+    path = tmp_path / "fresh.lore.json"
+    path.write_text(json.dumps(doc))
+    return ed, doc, path
+
+
+def record(ed, doc, op, target, j="j1"):
+    ed._record(doc, op, target, j)
+
+
+def test_a_chosen_name_survives_a_rebuild_that_picked_another(tmp_path):
+    ed, doc, path = fresh(tmp_path, [stranger()])
+    record(ed, doc, {"op": "set-display-name", "entity": "gabriel", "index": 1}, {"entity": "gabriel", "text": "Gabriel"})
+    # The rebuild's own ranking made "Lord Gabriel" the one primary, "Gabriel" an alias at a3.
+    got = ed.reapply(path)
+    assert got == {"applied": 1, "skipped": 0}
+    assert names(json.loads(path.read_text()), "gabriel") == [
+        ("The Stranger", "primary", "a1"), ("Gabriel", "primary", "a3"), ("Lord Gabriel", "alias", "a4")]
+    # Already so in the new build: counted as applied, not skipped.
+    assert ed.reapply(path) == {"applied": 1, "skipped": 0}
+
+
+def test_a_rename_after_the_choice_still_lands(tmp_path):
+    ed, doc, path = fresh(tmp_path, [stranger()])
+    record(ed, doc, {"op": "set-display-name", "entity": "gabriel", "index": 1}, {"entity": "gabriel", "text": "Gabriel"}, "j1")
+    record(ed, doc, {"op": "edit-name", "entity": "gabriel", "index": 1, "value": "Gabriel de León"}, {"entity": "gabriel", "text": "Gabriel"}, "j2")
+    assert ed.reapply(path) == {"applied": 2, "skipped": 0}
+    assert ("Gabriel de León", "primary", "a3") in names(json.loads(path.read_text()), "gabriel")
+
+
+def test_the_choice_is_skipped_when_the_name_is_gone(tmp_path):
+    ed, doc, path = fresh(tmp_path, [_ent("gabriel", ["The Stranger"], "a1")])
+    record(ed, doc, {"op": "set-display-name", "entity": "gabriel", "index": 1}, {"entity": "gabriel", "text": "Gabriel"})
+    assert ed.reapply(path) == {"applied": 0, "skipped": 1}
+
+
+def two_people(tmp_path):
+    a = _ent("dior", ["Dior"], "a1", facets=[("a1", "A street thief.")])
+    b = _ent("dior-lachance", ["Dior LaChance"], "a3", facets=[("a3", "Gives a full name.")])
+    return fresh(tmp_path, [a, b])
+
+
+def test_a_recorded_merge_is_replayed_by_id_and_edits_follow_it(tmp_path):
+    ed, doc, path = two_people(tmp_path)
+    record(ed, doc, {"op": "merge", "keep": "dior", "drop": "dior-lachance", "name": "Dior LaChance"},
+           {"keepNames": ["Dior"], "dropNames": ["Dior LaChance"]}, "m1")
+    record(ed, doc, {"op": "add-facet", "entity": "dior-lachance", "text": "Carries a knife.", "seq": 1}, {"entity": "dior-lachance"}, "e1")
+    got = ed.reapply(path)
+    out = json.loads(path.read_text())
+    assert [e["id"] for e in out["entities"]] == ["dior"]
+    assert names(out, "dior")[0][:2] == ("Dior", "alias") and ("Dior LaChance", "primary", "a3") in names(out, "dior")
+    # The edit aimed at the merged-away entry was retargeted; with no book file it can't pick a paragraph.
+    assert got["applied"] == 1 and got["skipped"] == 1
+
+
+def test_a_recorded_merge_finds_each_side_again_by_names(tmp_path):
+    a = _ent("dior-1", ["Dior"], "a1")
+    b = _ent("dior-lachance-2", ["Dior LaChance"], "a3")
+    ed, doc, path = fresh(tmp_path, [a, b])
+    record(ed, doc, {"op": "merge", "keep": "dior", "drop": "dior-lachance", "name": None},
+           {"keepNames": ["Dior"], "dropNames": ["Dior LaChance"]})
+    assert ed.reapply(path) == {"applied": 1, "skipped": 0}
+    assert [e["id"] for e in json.loads(path.read_text())["entities"]] == ["dior-1"]
+
+
+def test_a_recorded_merge_that_no_longer_applies_is_skipped(tmp_path):
+    for n, ents in enumerate([[_ent("dior-1", ["Dior"], "a1")],                                            # one side gone
+                 [_ent("d1", ["Dior"], "a1"), _ent("d2", ["Dior"], "a2"), _ent("d3", ["Dior LaChance"], "a3")]]):   # ambiguous
+        (tmp_path / str(n)).mkdir()
+        ed, doc, path = fresh(tmp_path / str(n), ents)
+        record(ed, doc, {"op": "merge", "keep": "dior", "drop": "dior-lachance", "name": None},
+               {"keepNames": ["Dior"], "dropNames": ["Dior LaChance"]})
+        before = path.read_text()
+        assert ed.reapply(path) == {"applied": 0, "skipped": 1}
+        assert path.read_text() == before
+
+
+def pair(tmp_path, key="m"):
+    ix = _index([_ent("dior", ["Dior"], "a1", facets=[("a1", "A thief.")]),
+                 _ent("dior-lachance", ["Dior LaChance"], "a3", facets=[("a3", "Gives a full name.")])])
+    return put(tmp_path, key, ix), f"generated--{key}.lore"
+
+
+def test_a_hand_merge_is_recorded_and_undo_removes_the_record(client, tmp_path):
+    p, key = pair(tmp_path)
+    p.write_text(json.dumps({**json.loads(p.read_text()), "editions": [{"textHash": "b" * 64, "builtFrom": True}]}))
+    body = {"manual": True, "pairs": [{"keep": "dior", "drop": "dior-lachance", "name": "Dior LaChance"}]}
+    r = client.post(f"/api/library/{key}/merge", json=body).json()
+    assert r["merged"] == 1 and "undistinct" not in r
+    side = tmp_path / "data" / "edits" / f"{'b' * 64}.json"
+    edits = json.loads(side.read_text())["edits"]
+    assert edits[0]["op"] == {"op": "merge", "keep": "dior", "drop": "dior-lachance", "name": "Dior LaChance"}
+    assert edits[0]["target"] == {"keepNames": ["Dior"], "dropNames": ["Dior LaChance"]} and edits[0]["journal"] == r["undo"]
+    assert client.post(f"/api/library/{key}/undo/{r['undo']}").status_code == 200
+    assert json.loads(side.read_text())["edits"] == []
+    assert len(json.loads(p.read_text())["entities"]) == 2
+
+
+def test_other_merges_are_not_recorded(client, tmp_path):
+    p, key = pair(tmp_path)
+    p.write_text(json.dumps({**json.loads(p.read_text()), "editions": [{"textHash": "b" * 64, "builtFrom": True}]}))
+    assert client.post(f"/api/library/{key}/merge", json={"pairs": [{"keep": "dior", "drop": "dior-lachance"}]}).json()["merged"] == 1
+    assert not (tmp_path / "data" / "edits" / f"{'b' * 64}.json").exists()
+
+
+def test_a_hand_merge_takes_the_pair_out_of_not_the_same_and_undo_puts_it_back(client, tmp_path):
+    p, key = pair(tmp_path)
+    assert client.post(f"/api/library/{key}/distinct", json={"a": "dior", "b": "dior-lachance"}).json()["ok"]
+    body = {"manual": True, "pairs": [{"keep": "dior", "drop": "dior-lachance", "name": "Dior"}]}
+    r = client.post(f"/api/library/{key}/merge", json=body).json()
+    assert r["undistinct"] is True
+    assert client.post(f"/api/library/{key}/undo/{r['undo']}").status_code == 200
+    # Back as it was: still marked "not the same", so the pair is not offered.
+    assert client.get(f"/api/library/{key}/duplicates").json()["pairs"] == []
+    assert client.post(f"/api/library/{key}/merge", json=body).json()["undistinct"] is True
+
+
+def test_a_hand_merge_name_must_be_one_of_the_two(client, tmp_path):
+    p, key = pair(tmp_path)
+    r = client.post(f"/api/library/{key}/merge", json={"manual": True, "pairs": [{"keep": "dior", "drop": "dior-lachance", "name": "Nobody"}]})
+    assert r.status_code == 400
+    assert len(json.loads(p.read_text())["entities"]) == 2
+
+
+def test_a_hand_merge_is_refused_while_a_run_writes_the_index(client, tmp_path, monkeypatch):
+    p, key = pair(tmp_path)
+    from lorekeeper.web import identity
+    monkeypatch.setattr(identity.Identity, "_busy", lambda self, items: True)
+    r = client.post(f"/api/library/{key}/merge", json={"manual": True, "pairs": [{"keep": "dior", "drop": "dior-lachance"}]})
+    assert r.status_code == 409 and len(json.loads(p.read_text())["entities"]) == 2
+    assert client.post(f"/api/library/{key}/edits", json={"op": "set-display-name", "entity": "dior", "index": 0}).status_code == 409
+

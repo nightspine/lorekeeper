@@ -812,6 +812,8 @@ def test_a_community_index_cannot_be_edited_or_merged(env):
     for method, url, body in (
             ("post", f"/api/library/{key}/edits", {"op": "set-complete", "complete": False}),
             ("post", f"/api/library/{key}/merge", {"pairs": [{"keep": "a", "drop": "b"}]}),
+            ("post", f"/api/library/{key}/merge", {"manual": True, "pairs": [{"keep": "a", "drop": "b", "name": "a"}]}),
+            ("post", f"/api/library/{key}/edits", {"op": "set-display-name", "entity": "a", "index": 0}),
             ("post", f"/api/library/{key}/tidy-names", {}),
             ("post", f"/api/library/{key}/duplicates/check", {}),
             ("post", f"/api/library/{key}/distinct", {"a": "a", "b": "b"}),
