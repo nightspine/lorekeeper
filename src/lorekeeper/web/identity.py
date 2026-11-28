@@ -342,7 +342,11 @@ class Identity:
         is handed to `record(docs, changed, entry, done, names, chosen)` so it can outlive a rebuild."""
         with self._lock:
             gid, items, docs = self._writable(key)
-            ents = {e["id"]: [n["value"] for n in e.get("names", [])] for d in docs for e in d.get("entities", [])}
+            ents: dict[str, list[str]] = {}   # every name an entry has in any book of the group
+            for d in docs:
+                for e in d.get("entities", []):
+                    have = ents.setdefault(e["id"], [])
+                    have.extend(n["value"] for n in e.get("names", []) if n["value"].casefold() not in {h.casefold() for h in have})
             counts = merge.word_counts(docs)
             proposals = self._proposals(gid, docs)   # still valid for this cast: carried over to the merged one
             changed: set[int] = set()
@@ -361,14 +365,15 @@ class Identity:
                 if manual and name and keep in ents and drop in ents and \
                         name.casefold() not in {n.casefold() for n in ents[keep] + ents[drop]}:
                     raise BadMerge("the name has to be one of the two entries' names")
-                if manual and frozenset((keep, drop)) in dist:
-                    gone.append(sorted((keep, drop)))
+                was = frozenset((keep, drop))
                 keep, drop = live(keep), live(drop)
                 if keep == drop or keep not in ents or drop not in ents:
                     continue
                 changed |= set(merge.merge(docs, keep, drop, name, counts))
                 into[drop] = keep
                 done.append((keep, drop))
+                if was in dist:      # only a pair that really merged leaves "not the same"
+                    gone.append(sorted(was))
                 if name:
                     chosen[keep] = name
             if not changed:
