@@ -22,7 +22,8 @@ const BASIS_HELP = "Stated: the text says it outright. Inferred: a careful reade
  *   book     this book's series key, or null
  *   reload   re-reads the index after a change; given an anchor id, moves the position forward to it
  *   chapterAt    (optional) the chapter's name for a paragraph seq, "Chapter 7" or its title, for the quiet line under the names
- *   distinct     (optional) the pairs marked "not the same", [[a, b], ...], when the server says
+ *   distinct     (optional) the pairs marked "not the same", [[a, b], ...]; null until the server has said
+ *   loadDistinct (optional) async: asks the server for them (rejects when it cannot)
  *   discardOk    (optional) async: false when the person keeps a form with typed text open instead of leaving it
  *   merged       (optional) called after a hand merge, with the dropped id (the open entry may be gone)
  */
@@ -442,24 +443,45 @@ export function createEditor(ctx) {
     return null;
   }
 
+  let openMerge = null;   // the Merge with… sheet being shown: { refresh() }
+
   /** "Merge with…": a sheet to find the other entry among those visible now, a preview of what the merged entry
-   *  holds (counts as visible at the position), the name to keep, the warnings, and one confirm. */
+   *  holds (counts as visible at the position), the name to keep, the warnings, and one confirm. It follows the view:
+   *  every repaint rebuilds the search and the preview from what is visible now, and the sheet closes (with a toast)
+   *  when either entry is no longer visible. */
   async function mergeWith(id) {
     if (ctx.discardOk && !(await ctx.discardOk())) return;
-    const v = ctx.view();
-    const me = v.entities.find((e) => e.id === id);
-    if (!me) return;
+    if (openMerge) openMerge.close();
+    let v = ctx.view();
+    const me0 = v.entities.find((e) => e.id === id);
+    if (!me0) return;
+    let picked = null;      // the other entry's id once chosen
+    let choice = null;      // the name to keep, as chosen
+    // The pairs marked "not the same": the reply may not be in yet; asked once here, and a failure says so.
+    let distinct = ctx.distinct ? ctx.distinct() : null;   // null: not known yet
+    let distinctFailed = false;
     const search = h("input.input", { type: "search", placeholder: "Find the other entry", "aria-label": "Find the other entry" });
     const results = h("ul.dup-pick");
     const body = h("div.merge-sheet");
-    const sh = sheet({ title: `Merge “${me.name}” with…`, content: body, className: "merge-sheet-dlg" });
-    const pickList = () => {
+    const sh = sheet({ title: `Merge “${me0.name}” with…`, content: body, className: "merge-sheet-dlg", onClose: () => { if (openMerge === handle) openMerge = null; } });
+    const handle = { close: () => sh.close(true), refresh: () => repaint(true) };
+    openMerge = handle;
+    if (distinct == null && ctx.loadDistinct) {
+      ctx.loadDistinct().then((d) => { distinct = d || []; }, () => { distinctFailed = true; }).then(() => { if (!sh.finished && picked) repaint(false); });
+    }
+    const gone = () => { sh.close(true); plainToast("The merge sheet closed: one of the two entries is not shown at your position any more."); };
+
+    function pickList() {
       const found = candidates(v, id, search.value);
-      clear(results, found.length ? found.map((e) => h("li", h("button", { type: "button", on: { click: () => preview(e) } },
+      clear(results, found.length ? found.map((e) => h("li", h("button", { type: "button", on: { click: () => { picked = e.id; choice = null; preview(); } } },
         h(`span.g-swatch.t-${e.type}`), h("span", e.name), h("span.hint", TYPE_LABEL[e.type]))))
         : h("li.hint", "No match among what you've read so far."));
-    };
-    const showPicker = () => { clear(body, search, results); sh.setTitle(`Merge “${me.name}” with…`); pickList(); search.focus(); };
+    }
+    function showPicker() {
+      picked = null;
+      const me = v.entities.find((e) => e.id === id);
+      clear(body, search, results); sh.setTitle(`Merge “${me.name}” with…`); pickList();
+    }
     search.addEventListener("input", pickList);
 
     function side(e) {
@@ -467,24 +489,36 @@ export function createEditor(ctx) {
         e.aliases.length ? h("div.hint", `also ${e.aliases.slice(0, 4).join(", ")}`) : null,
         h("p.hint.merge-counts", countsLine(visibleCounts(v, e.id))));
     }
-    function preview(other) {
+    function preview() {
+      const other = v.entities.find((e) => e.id === picked);
       const [keep, drop] = keepAndDrop(v, id, other.id);
-      let choice = keep.name;
+      const options = nameOptions(keep, drop);
+      if (choice == null || !options.some((n) => sameName(n, choice))) choice = keep.name;
       const group = `merge-name-${keep.id}-${drop.id}`;
-      const radios = nameOptions(keep, drop).map((n) => {
+      const radios = options.map((n) => {
         const input = h("input", { type: "radio", name: group, value: n, checked: sameName(n, choice) });
         input.addEventListener("change", () => { choice = n; });
         return h("label.dup-opt", input, h("span", n));
       });
-      const warn = mergeWarnings(keep.id, drop.id, metAt, ctx.distinct ? ctx.distinct() : []);
+      const warn = [...mergeWarnings(keep.id, drop.id, metAt, distinct || [])];
+      if (distinctFailed) warn.push("Couldn't check whether these were marked as not the same.");
       const err = h("p.field-error", { role: "alert" });
       const back = h("button.btn", { type: "button" }, "Back");
       const go = h("button.btn.primary", { type: "button" }, "Merge");
+      go.disabled = distinct == null && !distinctFailed;   // wait for the answer: the note depends on it
       back.addEventListener("click", showPicker);
       go.addEventListener("click", async () => {
+        v = ctx.view();   // only a pair both visible at this moment is sent
+        if (!v.entities.some((e) => e.id === keep.id) || !v.entities.some((e) => e.id === drop.id)) { gone(); return; }
         go.disabled = true; err.textContent = "";
         try {
           const r = await api.merge(ctx.key(), [{ keep: keep.id, drop: drop.id, name: choice }], { manual: true });
+          if (!r || !r.merged || !r.undo) {
+            go.disabled = false;
+            err.textContent = "Nothing was merged; the entries may have changed. Try again.";
+            ctx.reload(null);
+            return;
+          }
           sh.close(true);
           ctx.merged?.(drop.id);   // the dropped entry's id is gone: close it before the repaint
           await ctx.reload(null);
@@ -501,10 +535,22 @@ export function createEditor(ctx) {
         h("fieldset.merge-name", h("legend", "Keep the name"), h("div.dup-choose", { role: "radiogroup", "aria-label": "Keep the name" }, radios)),
         warn.map((w) => h("div.notice.warn", icon("alert"), h("div", w))),
         err, h("div.dup-actions", back, h("span.g-spacer"), go));
-      go.focus();
+    }
+    /** Rebuild from the view now (a repaint, or the distinct answer arriving); `follow` re-reads the view first. */
+    function repaint(follow) {
+      if (sh.finished) return;
+      if (follow) {
+        v = ctx.view();
+        if (!v.entities.some((e) => e.id === id) || (picked && !v.entities.some((e) => e.id === picked))) { gone(); return; }
+      }
+      if (picked) { const focused = body.contains(document.activeElement) ? document.activeElement : null; preview(); if (focused) body.querySelector(".btn.primary")?.focus?.({ preventScroll: true }); }
+      else pickList();
     }
     showPicker();
+    search.focus();
   }
+  /** Called on every repaint of the Reader: an open Merge sheet follows the position. */
+  const viewChanged = () => openMerge?.refresh();
 
   /** The small button on a Cast row (and in an entry's edit mode). */
   const mergeButton = (id, { label = "Merge with…", cls = "" } = {}) => h(`button.btn.small.quiet.merge-with${cls}`, { type: "button", "data-merge": id, on: { click: () => mergeWith(id) } }, icon("layers"), label);
@@ -580,5 +626,5 @@ export function createEditor(ctx) {
       mine(found) ? h("div.drawer-foot", del) : null);
   }
 
-  return { apply, pickParagraph, drawerTitle, drawerBody, addEntityButton, addEventButton, addRecapButton, eventRowActions, recapRowActions, mergeWith, mergeButton };
+  return { apply, pickParagraph, drawerTitle, drawerBody, addEntityButton, addEventButton, addRecapButton, eventRowActions, recapRowActions, mergeWith, mergeButton, viewChanged };
 }
