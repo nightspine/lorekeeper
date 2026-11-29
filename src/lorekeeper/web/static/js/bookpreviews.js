@@ -118,7 +118,7 @@ export function pictureStyleRow(key, row) {
  * Returns the sheet (with `at`, the position it was opened at, so the Reader can close it when that no longer holds).
  */
 export function openBookStyle(key, { at = null, onChange = null } = {}) {
-  let style = null, est = null, job = null, timer = null, closed = false, saving = 0, drawers = [];
+  let failedNow = false, style = null, est = null, job = null, timer = null, closed = false, saving = 0, drawers = [];
   const lede = h("p.hint.pv-style-lede", "New pictures of this book start in the style you choose here. Pictures already drawn stay as they are.");
   const failNote = h("p.hint.pv-failed", { role: "status", hidden: true });
   const body = h("div.pv-style-body", lede, failNote);
@@ -174,8 +174,9 @@ export function openBookStyle(key, { at = null, onChange = null } = {}) {
     job = data?.drawing ? await previewsJob(key) : null;
     if (closed) return;
     current = data; est = e;
+    failedNow = ps.failed;
     paintFailed(ps.failed);
-    if (picker) picker.reload(data, { offered: keyed() });
+    if (picker) picker.reload(data, { offered: keyed(), failed: failedNow });
     if (data?.drawing) timer = setTimeout(() => load(true), 5000);
   }
 
@@ -189,7 +190,7 @@ export function openBookStyle(key, { at = null, onChange = null } = {}) {
 
   async function draw(req) {
     if (await drawPreviews(key, req, at, host)) { onChange?.(style); await load(true); }
-    else if (!closed && picker) picker.reload(current, { offered: keyed() });   // the Draw buttons come back
+    else if (!closed && picker) picker.reload(current, { offered: keyed(), failed: failedNow });   // the Draw buttons come back
   }
 
   async function pick(s) {
@@ -254,9 +255,9 @@ export function openBookStyle(key, { at = null, onChange = null } = {}) {
     style = s0 || { style: null, name: "", text: "", builtin: false };
     await load();
     if (closed) return;
-    picker = stylePicker({ value: style.style, book: key, at, providers: keyed(), missing: true, cardExtra, headExtra, onPick: pick });
+    picker = stylePicker({ value: style.style, book: key, at, providers: keyed(), missing: true, preloaded: true, cardExtra, headExtra, onPick: pick });
     body.append(picker.el);
-    picker.reload(current, { offered: keyed() });
+    picker.reload(current, { offered: keyed(), failed: failedNow });
     requestAnimationFrame(() => { if (!closed) (sh.el.querySelector(".style-card.on .style-pick") || sh.el.querySelector(".style-pick"))?.focus({ preventScroll: true }); });
   })();
   return sh;
