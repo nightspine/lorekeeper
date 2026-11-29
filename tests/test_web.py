@@ -332,14 +332,16 @@ def test_obvious_duplicates_merge_automatically(client, tmp_path, monkeypatch):
 def test_checker_policy_proper_names_proposals_and_different_pairs(client, tmp_path, monkeypatch):
     """A shared proper-name alias merges on "same"; a shared descriptor does not. Pairs a model proposes
     from descriptions are judged too: merged when every name is proper, listed otherwise, and gone when
-    judged different. Pairs judged different are not listed at all, and the merge records why."""
+    judged different. Pairs judged different are not listed at all, and the merge records why.
+    (Two full names with no word in common, "Edmund Hale" and "Nedley Brook", never merge by a shared
+    alias, see `merge.two_people`, so the second entry here has a single name.)"""
     from lorekeeper.web.secrets import SecretStore
 
     from .test_merge import _ent, _index
     f = lambda *t: [("a1", x) for x in t]   # noqa: E731
     ix = _index([
         _ent("edmund", ["Edmund Hale", "Ned"], "a1", facets=f("Heir to the Hale estate.")),
-        _ent("nedley", ["Nedley Brook", "Ned"], "a2", facets=f("Heir to the Hale estate, called Ned.")),
+        _ent("nedley", ["Nedley", "Ned"], "a2", facets=f("Heir to the Hale estate, called Ned.")),
         _ent("gabriel", ["Gabriel", "The Stranger"], "a1", facets=f("A knight.")),
         _ent("stranger", ["The Stranger"], "a2", facets=f("A knight in grey.")),
         _ent("aldous", ["Aldous Venn"], "a1", facets=f("Keeper of the lighthouse.")),

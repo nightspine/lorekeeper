@@ -472,4 +472,38 @@ def test_an_entry_holding_two_people_is_never_merged_automatically(seen_identity
     assert ident.auto_merge(key) == {"merged": 0}
     assert len(json.loads(p.read_text())["entities"]) == 2
     pair_ = next(q for q in ident.duplicates(key)["pairs"] if q["drop"] == "mr-holmwood")
-    assert pair_["sure"] is False and pair_["twoPeople"] and pair_["caution"]
+    assert pair_["sure"] is False and pair_["caution"]
+
+
+def _auto(seen_identity, tmp_path, ents, verdict, stem):
+    ix = _index([_ent(i, ns, a) for i, ns, a in ents])
+    p = tmp_path / "data" / "indexes" / f"{stem}.lore.json"
+    p.write_text(json.dumps(ix))
+    key = f"generated--{stem}.lore"
+    ident = seen_identity[0]
+    gid, _ = ident.group(key)
+    from lorekeeper import merge as merge_mod
+
+    def seed(st):
+        st["judgeVersion"] = merge_mod.JUDGE_VERSION
+        st.setdefault("verdicts", {}).setdefault(gid, {})[f"{ents[0][0]}|{ents[1][0]}"] = verdict
+    ident.catalog.update_state(seed)
+    ident.auto_merge(key)
+    return len(json.loads(p.read_text())["entities"]), ident, key
+
+
+def test_a_judged_same_titled_surname_pair_still_merges_automatically(seen_identity, client, tmp_path):
+    # Professor Snape / Severus Snape, Dr. Seward / John Seward: the judge read both entries and said same.
+    n, ident, key = _auto(seen_identity, tmp_path, [("snape", ["Severus Snape"], "a1"), ("prof", ["Professor Snape"], "a3")], "same", "snape")
+    assert n == 1
+    n, _, _ = _auto(seen_identity, tmp_path, [("john", ["John Seward"], "a1"), ("dr", ["Dr. Seward"], "a3")], "same", "seward")
+    assert n == 1
+
+
+def test_the_relative_shape_merges_only_on_a_same_verdict(seen_identity, client, tmp_path):
+    ents = [("mary", ["Mary Morstan", "Miss Morstan"], "a1"), ("captain", ["Captain Morstan"], "a3")]
+    n, ident, key = _auto(seen_identity, tmp_path, ents, "different", "morstan-d")
+    assert n == 2
+    # Accepted: with "same" it merges, as before; the judge's reading of both entries is the guard here.
+    n, _, _ = _auto(seen_identity, tmp_path, ents, "same", "morstan-s")
+    assert n == 1

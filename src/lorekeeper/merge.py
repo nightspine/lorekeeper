@@ -215,6 +215,40 @@ def two_people(names: list[str]) -> list[tuple[str, str]]:
     return out
 
 
+CAUTION_TWO = "an entry holds the names of two different people"
+CAUTION_RELATIVE = "a titled surname beside another entry's full name with that surname: it may be a relative"
+
+
+def caution_kind(names_a: list[str], names_b: list[str]) -> str | None:
+    """Why a pair that looks alike by name is not sure, or None.
+
+    "two-people": an entry holds the names of two people (`two_people`, over both entries' names together
+    too). No verdict clears it: the judge may rightly call the pair one person and the merge would still
+    carry another person's names.
+    "relative": a titled surname ("Captain Morstan") on one side with a full personal name of the other
+    that ends in the same surname and no such full name on its own side ("Mary Morstan"): a daughter or a
+    brother as often as the same person, so names alone never fold it; a judge's "same", which reads both
+    entries, may."""
+    if two_people(names_a) or two_people(names_b) or two_people([*names_a, *names_b]):
+        return "two-people"
+    for x, y in ((names_a, names_b), (names_b, names_a)):
+        mine = [core(n) for n in x if _full_personal(n)]
+        theirs = [core(n) for n in y if _full_personal(n)]
+        for n in x:
+            if _titles(n) and len(core(n)) == 1 and not _possessive(n) and not any(c[-1] == core(n)[0] for c in mine) \
+                    and any(c[-1] == core(n)[0] for c in theirs):
+                return "relative"
+    return None
+
+
+CAUTIONS = {"two-people": CAUTION_TWO, "relative": CAUTION_RELATIVE}
+
+
+def caution(names_a: list[str], names_b: list[str]) -> str | None:
+    """The sentence for `caution_kind`, or None."""
+    return CAUTIONS.get(caution_kind(names_a, names_b))
+
+
 def reason(names_a: list[str], names_b: list[str]) -> str:
     """Why two entities look alike, for people deciding: "same name", "shared alias" or "fuller name"."""
     if core(names_a[0]) == core(names_b[0]) or same_words(core(names_a[0]), core(names_b[0])):
@@ -280,11 +314,10 @@ def candidates(indexes: list[dict], distinct: set[frozenset] = frozenset()) -> l
                 stack.append(o)
         done |= group
         members = sorted(group, key=lambda i: ents[i]["first"])
-        two = ents[a]["type"] == "person" and any(two_people(ents[x]["names"]) for x in group)
         if all(match[x] | {x} == group for x in group):
             # Everyone matches everyone: fold the group into its earliest member.
             for d in members[1:]:
-                out.append({"keep": members[0], "drop": d, "sure": not two, "twoPeople": two,
+                out.append({"keep": members[0], "drop": d, "sure": True,
                             "reason": reason(ents[members[0]]["names"], ents[d]["names"]),
                             "keepNames": ents[members[0]]["names"], "dropNames": ents[d]["names"]})
         else:
@@ -293,12 +326,13 @@ def candidates(indexes: list[dict], distinct: set[frozenset] = frozenset()) -> l
             for i, x in enumerate(members):
                 for y in members[i + 1:]:
                     if y in match[x]:
-                        out.append({"keep": x, "drop": y, "sure": False, "twoPeople": two,
+                        out.append({"keep": x, "drop": y, "sure": False,
                                     "reason": reason(ents[x]["names"], ents[y]["names"]),
                                     "keepNames": ents[x]["names"], "dropNames": ents[y]["names"]})
     for p in out:
-        if p.get("twoPeople"):
-            p["caution"] = "an entry holds the names of two different people"
+        kind = caution_kind(ents[p["keep"]]["names"], ents[p["drop"]]["names"]) if ents[p["keep"]]["type"] == "person" else None
+        if kind:
+            p["sure"], p["caution"], p["cautionKind"] = False, CAUTIONS[kind], kind
         p["ranked"] = rank_names([*ents[p["keep"]]["names"], *ents[p["drop"]]["names"]], counts, surnames)
     return out
 
