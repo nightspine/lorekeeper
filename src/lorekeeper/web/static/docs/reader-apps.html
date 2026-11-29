@@ -23,7 +23,7 @@
 <h2 id="concepts">Concepts in 200 words</h2>
 <p>An index is a JSON file for one book. Every fact in it has a <strong>from</strong> anchor, the paragraph after which the fact may be shown. An anchor is not a page or a percentage. It is a <strong>fingerprint</strong>: a hash of a paragraph's first twelve words, normalized so that punctuation and letter case do not matter. Your reader holds its own copy of the book, so it computes the same fingerprints and finds each anchor's paragraph in its own edition. That is why one index fits every edition and every font size.</p>
 <p>A <strong>position</strong> is a paragraph, never a screen. Your reader knows where the reader is in its own terms, as a CFI, a word offset or an XPointer, and that is a <strong>locator</strong>. A locator maps to one paragraph, and that paragraph maps to the last anchor the reader has passed.</p>
-<p><strong>Gating</strong> is the filter. Given the index and the position, it returns only the items whose anchor the reader has passed, merged across the books of a series the reader has finished. It is a small pure function, so it runs on the device and nothing about the reader's position has to leave it. A server can run the same function if you prefer to keep your app thin.</p>
+<p><strong>Gating</strong> is the filter. Given the index and the position, it returns only the items whose anchor the reader has passed, merged across the books of a series the reader has said they finished. With none named, nothing of an earlier book is shown. It is a small pure function, so it runs on the device and nothing about the reader's position has to leave it. A server can run the same function if you prefer to keep your app thin.</p>
 <p>The next sections show both ways. The specification behind them is <a href="spec.html#3-text-model-and-anchors">section 3</a> for the text model and <a href="spec.html#7-gating-algorithm-normative">section 7</a> for gating.</p>
 
 <h2 id="fat">The fat client: gate on the device</h2>
@@ -95,7 +95,7 @@ console.log(index.lookup(&quot;Holmes&quot;, { cfi }));</code></pre>
 ]</code></pre>
 <p>The result is an array with one element per matching entity, empty when nothing visible matches. <code>entity</code> is the entity as the view renders it, <code>facets</code> repeats its current facets for convenience, and <code>relations</code> and <code>events</code> list only the visible ones that involve it. Relations appear only when both ends are visible.</p>
 <p>Try the same call with the CFI from the locator page, <code>epubcfi(/6/10!/4/2/14/1:12)</code>, which sits eight paragraphs earlier. It returns <code>[]</code>. Holmes has not been introduced yet, so the lookup finds nothing, and that is the point of the exercise.</p>
-<p>For a series, pass the earlier books' indexes and the manifest: <code>new LorekeeperIndex(indexJson, edition, { series, others: [book1Json] })</code>. Options <code>order</code> and <code>finished</code> match the protocol parameters of the same names. <code>index.at(locator)</code> returns just the anchor id.</p>
+<p>For a series, pass the earlier books' indexes and the manifest: <code>new LorekeeperIndex(indexJson, edition, { series, others: [book1Json] })</code>. Options <code>order</code> and <code>finished</code> match the protocol parameters of the same names. Leave <code>finished</code> out and no earlier book counts as read, so pass the keys of the books the reader has read. <code>index.at(locator)</code> returns just the anchor id.</p>
 
 <h2 id="thin">The thin client: ask the server over HTTP</h2>
 <p>If your app cannot parse the EPUB, or you want the smallest possible integration, ask a server that holds the book. The server turns the locator into a paragraph and gates for you. The cost is that the reading position is sent to the server, which is fine for a server you run yourself. The server must hold your edition of the book, and tells you with a <code>409</code> when it does not. Then fall back to the fat client.</p>
@@ -202,12 +202,12 @@ curl -G &quot;http://localhost:8765/v0/indexes/examples--sherlock-holmes--study-
 <li>Show no counts, placeholders or orderings that disclose hidden items. "3 more facts about this character" is a spoiler. So is a sorted list whose gaps reveal what is missing.</li>
 <li>Do not derive a position from a percentage of the whole book or from a page number. Use a locator. The only fraction allowed is <code>progress</code> inside one document, and it is approximate.</li>
 <li>When a locator cannot be mapped, fail. Do not guess. When two guesses are possible, pick the earlier paragraph.</li>
-<li>Let the reader override which books they have finished only as an explicit choice, never as a default.</li>
+<li>Treat no earlier book of a series as finished until the reader says so. Ask once per book, remember the answer, and let the reader change it. Without <code>finished</code>, the specification and the server show nothing of an earlier book.</li>
 <li>Treat index text as untrusted. Show it as text, never as markup.</li>
 </ul>
 
 <h2 id="testing">Testing your port</h2>
-<p>The <code>conformance/</code> folder is the contract. It holds fourteen gating cases and twenty-two locator cases, as plain JSON, and any language can read them. The <a href="conformance.html">conformance page</a> has their exact shapes.</p>
+<p>The <code>conformance/</code> folder is the contract. It holds twenty gating cases and twenty-two locator cases, as plain JSON, and any language can read them. The <a href="conformance.html">conformance page</a> has their exact shapes.</p>
 <ul>
 <li><strong>Gating cases</strong> (<code>conformance/*.json</code>) give index files, an optional series, and a position. They assert the whole view. Compare it with JSON equality, array order significant. Cases cover a position before the first anchor, facets replaced by later facts, a series whose earlier book is finished or not, and carried entities.</li>
 <li><strong>Locator cases</strong> (<code>conformance/locators/*.json</code>) give an EPUB, an index and a locator, and assert the block number, whether it is exact, and the anchor in each mode. They need the Project Gutenberg EPUB, which the README shows how to download.</li>
@@ -235,6 +235,7 @@ node tests/js/run_conformance.mjs        # the JavaScript client against the gat
 <li>Restart KOReader.</li>
 <li>Open the plugin's menu and set the server address, for example <code>http://192.168.1.20:8765</code>. If the server has a token, enter that too.</li>
 </ol>
+<p>In a book that belongs to a series, the plugin asks once for each earlier book: "Have you read A Study in Scarlet?" It fetches the series from <code>/v0/series/{id}</code>, keeps your answers in its settings, and sends the books you read as <code>finished</code> with every view and entity request. The first book of a series is not asked about. Until you say yes, nothing of an earlier book shows. <strong>Earlier books I've read</strong> in the menu changes an answer later. The plugin uses the series' default reading order.</p>
 <p>The server must hold the same EPUB file you read, which is the case when you built the index from it, and must be reachable from the device. See <a href="self-hosting.html#exposing">exposing the server</a>.</p>
 
 </main>
