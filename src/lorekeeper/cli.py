@@ -471,6 +471,8 @@ def cmd_repair_names(args) -> int:
             print(f"  {c.line()}")
         for eid, name in res.unused:
             print(f"  left: {eid} {name!r} is never used in the story text")
+        for eid, name, seq in res.relative_only:
+            print(f"  left: {eid} {name!r} is used only for a relative (first at seq {seq})")
         if res.coverage:
             print(f"  coverage.through -> {res.coverage}")
         if not res.ok:

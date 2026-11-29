@@ -187,3 +187,97 @@ def test_the_mrs_harker_shape_on_dracula(tmp_path):
     assert not [i for i in validate.check_against_book(res.doc, book.blocks, book.chapters)
                 if i.level == "error" and "spoiler: name" in i.message]
     assert not repair.repair(res.doc, book, []).changed
+
+
+# ---- a name first used for a relative (QA-005) -----------------------------------------------------------------
+
+KIN_TEXTS = [
+    "Chapter I",                                                                                  # 0
+    "Mr. Holmwood is the Hon. Arthur Holmwood, only son of Lord Godalming, and he comes soon.",    # 1 the father's name
+    "The coach rattled on through the dark pass toward the castle.",                              # 2
+    "Lord Godalming, though so dear a friend, would have no claim in the world now.",             # 3 Arthur's own
+]
+
+
+def kin_book() -> epub.Book:
+    blocks = [epub.Block(i, 0, text.words(t), t) for i, t in enumerate(KIN_TEXTS)]
+    return epub.Book(blocks=blocks, chapters=[epub.Chapter("Chapter I", 0)])
+
+
+def kin_index(book, last_block=True) -> dict:
+    th = text.text_hash(b.words for b in book.blocks)
+    anchors = [anchor(book, 1), anchor(book, 2)] + ([anchor(book, 3)] if last_block else [])
+    return {
+        "lorekeeper": "0.1", "kind": "index", "id": "test.kin",
+        "work": {"title": "Test", "authors": ["Someone"], "language": "en"},
+        "editions": [{"textHash": th, "builtFrom": True}],
+        "coverage": {"complete": False, "through": "a2"},
+        "provenance": {"created": "2026-11-29T00:00:00Z", "license": "CC0-1.0"},
+        "anchors": anchors,
+        "entities": [
+            {"id": "arthur", "type": "person", "from": "a1",
+             "names": [{"value": "Arthur Holmwood", "kind": "primary", "from": "a1"},
+                       {"value": "Lord Godalming", "kind": "primary", "from": "a1"}],
+             "facets": []},
+            {"id": "father", "type": "person", "from": "a1",       # the father: his name at 1 is right
+             "names": [{"value": "Lord Godalming", "kind": "primary", "from": "a1"},
+                       {"value": "Godalming", "kind": "alias", "from": "a1"}],
+             "facets": [{"id": "f.1", "from": "a1", "basis": "stated", "evidence": ["a1"], "text": "Father of Arthur."}]},
+        ],
+        "relations": [], "events": [], "recaps": [],
+    }
+
+
+def test_is_relative_use_reads_a_kin_phrase_about_the_entry():
+    s = KIN_TEXTS[1]
+    assert validate.is_relative_use("Lord Godalming", ["Arthur Holmwood", "Lord Godalming"], s)
+    assert not validate.is_relative_use("Lord Godalming", ["Lord Godalming", "Godalming"], s)   # part of the name
+    assert not validate.is_relative_use("Lord Godalming", ["Arthur Holmwood"], KIN_TEXTS[3])    # no kin phrase
+    assert validate.is_relative_use("Mrs. Westenra", ["Lucy"], "Lucy, the daughter of Mrs. Westenra, was ill.")
+    assert validate.is_relative_use("Mrs. Westenra", ["Lucy"], "Mrs. Westenra's daughter Lucy was ill.")
+    assert not validate.relative_use("Mrs. Westenra", ["Lucy"], "Lucy was ill. Her mother Mrs. Westenra sat by.")
+    assert validate.relative_use("Lord Godalming", ["Arthur Holmwood"], KIN_TEXTS[1])
+    # a block that also uses the name for the entry is no relative use
+    assert not validate.relative_use("Lord Godalming", ["Arthur Holmwood"],
+                                     KIN_TEXTS[1] + " Lord Godalming came in at last.")
+
+
+def test_sentences_keep_titles_and_initials():
+    assert validate.sentences("Mr. Holmwood met Dr. J. Seward. Then he left! Did he? Yes.") == [
+        "Mr. Holmwood met Dr. J. Seward.", "Then he left!", "Did he?", "Yes."]
+
+
+def test_the_generator_reads_kin_phrases_the_same_way():
+    from lorekeeper import generate
+    assert generate.KIN_WORDS == validate.RELATIVE_WORDS
+    assert generate.names_a_relative("Mrs. Westenra", ["her mother Mrs. Westenra"])
+    assert not generate.names_a_relative("Mrs. Westenra", ["Mrs. Westenra came in"])
+
+
+def test_a_relatives_name_is_early_for_the_entry_but_not_for_the_relative():
+    book = kin_book()
+    doc = kin_index(book)
+    own = validate.own_first_uses(doc, book.blocks, book.chapters)
+    assert own == {("arthur", tuple(text.words("Lord Godalming"))): 3}
+    errs = [(i.where, i.message) for i in validate.check_against_book(doc, book.blocks, book.chapters)
+            if i.level == "error"]
+    assert errs == [("entities[0].names[1] (arthur)", "spoiler: name 'Lord Godalming' is revealed before the book "
+                     "first uses it for this entry (first used at seq 3)")]
+    res = repair.repair(doc, book, [])
+    assert res.ok, res.problems
+    [ch] = res.changes
+    assert (ch.entity, ch.name, ch.old_seq, ch.new_seq, ch.relative) == ("arthur", "Lord Godalming", 1, 3, 1)
+    assert res.doc["entities"][0]["from"] == "a1"                  # Arthur Holmwood still names him at 1
+    assert res.doc["entities"][1] == doc["entities"][1]            # the father is left alone
+    assert not repair.repair(res.doc, book, []).changed
+
+
+def test_a_name_used_only_for_a_relative_is_reported_and_left():
+    book = kin_book()
+    book.blocks[3] = epub.Block(3, 0, text.words(KIN_TEXTS[2] + " again"), KIN_TEXTS[2] + " again")
+    doc = kin_index(book)
+    issues = [(i.level, i.message) for i in validate.check_against_book(doc, book.blocks, book.chapters)]
+    assert ("warning", "name 'Lord Godalming' is used only for a relative in the story text (first at seq 1)") in issues
+    res = repair.repair(doc, book, [])
+    assert res.ok and not res.changed                              # kept; the identity repair removes such names
+    assert res.relative_only == [("arthur", "Lord Godalming", 1)]
