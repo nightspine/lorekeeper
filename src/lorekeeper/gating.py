@@ -37,8 +37,10 @@ def view(
 ) -> dict:
     """Compute what a reader at `position` may see.
 
-    finished: book keys the reader has completed. Defaults to every book that
-    precedes `position.book` in the chosen reading order.
+    finished: book keys the reader has completed. Defaults to none (SPEC §7.1):
+    a reader of book 2 may not have read book 1, and a wrong guess spoils, so a
+    caller that means "every earlier book" (a generator run, not a reader) must
+    pass that set itself.
     """
     if series is None:
         if len(indexes) != 1:
@@ -51,9 +53,7 @@ def view(
         if current not in reading_order:
             raise ValueError(f"book {current!r} is not in reading order {order!r}")
 
-    if finished is None:
-        finished = set(reading_order[: reading_order.index(current)])
-    finished = set(finished) - {current}
+    finished = set(finished or ()) - {current}
     book_rank = {k: i for i, k in enumerate(reading_order)}
 
     by_book = {_book_key(ix): ix for ix in indexes}
