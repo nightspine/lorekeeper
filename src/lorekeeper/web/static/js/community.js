@@ -301,7 +301,7 @@ export function openShare(libraryKey, title) {
           r.ok ? bundleLink : h("span.btn", { "aria-disabled": "true" }, icon("download"), "Save the bundle")),
         h("li", h("b", "2. Open the submission form"),
           h("p.hint", "Drag the saved file into the form. It is filed under your GitHub name."),
-          h(`a.btn${r.ok ? ".primary" : ""}`, { href: SHARE_FORM + encodeURIComponent(title), target: "_blank", rel: "noopener noreferrer" }, "Open the form"))));
+          h("a.btn", { href: SHARE_FORM + encodeURIComponent(title), target: "_blank", rel: "noopener noreferrer" }, "Open the form"))));
   }
   /** Which items a count refers to: a closed disclosure, since names may come from anywhere in the book. Text only, never book text. */
   function detailsList(i) {
