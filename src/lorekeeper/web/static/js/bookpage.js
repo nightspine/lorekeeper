@@ -171,7 +171,11 @@ export function mountBook(root) {
         m.close();
         toast("Drawing pictures");
         if (job?.id) location.hash = `#/studio/job/${encodeURIComponent(job.id)}`;
-      } catch (e) { err.textContent = e.message; sending = false; start.disabled = Boolean(form.reason()); }
+      } catch (e) {
+        // A missing image key or text model: the sentence says which, and the link goes where it is added.
+        err.replaceChildren(e.message, ...(e.code === "no-key" ? [" ", h("a", { href: "#/settings/cloud" }, "Open Settings")] : []));
+        sending = false; start.disabled = Boolean(form.reason());
+      }
     } } }, icon("sparkle"), "Start drawing");
     m.body.append(h("p.muted", { style: { margin: 0 } }, "Pictures for the index as it is now, drawn one chapter at a time. The image provider sees only the written prompts."),
       form.el, err, h("div.confirm-actions", h("button.btn", { type: "button", on: { click: () => m.close() } }, "Cancel"), start));

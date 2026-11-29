@@ -12,6 +12,7 @@ import asyncio
 import copy
 import gzip
 import hashlib
+import html
 import json
 import logging
 import os
@@ -27,8 +28,9 @@ from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .. import art as artmod
 from .. import ask as askmod
@@ -45,11 +47,36 @@ from .catalog import Catalog, series_num, story_chapters
 from .community import KEEP, Community, CommunityError
 from .editor import EditError, Editor, WordingError
 from .identity import BadMerge, Identity
-from .jobs import (MAX_UPLOAD_BYTES, SIDE_KINDS, BookStore, JobManager, art_config, chapter_choice, describe, entity_run, is_story,
+from .jobs import (MAX_UPLOAD_BYTES, SIDE_KINDS, BookStore, JobManager, MissingKey, art_config, chapter_choice, describe, entity_run, is_story,
                    previews_config, run_limits, text_choice_config)
 from .secrets import Keys, SecretStore, mask
 
 STATIC = Path(__file__).parent / "static"
+
+NOT_FOUND_PAGE = """<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1">
+<title>Page not found - Lorekeeper</title>
+<script>try{var t=localStorage.getItem("lk-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}</script>
+<link rel="stylesheet" href="/css/base.css">
+<style>
+main.nf{max-width:560px;margin:0 auto;padding:96px 24px}
+main.nf h1{font-size:18px;margin:0 0 12px}
+main.nf p{color:var(--text-2);margin:0 0 20px;overflow-wrap:anywhere}
+main.nf nav{display:flex;gap:16px}
+</style>
+</head>
+<body>
+<main class="nf">
+<h1>Page not found</h1>
+<p>There is nothing at <code>{path}</code>.</p>
+<nav><a href="/">Library</a><a href="/docs/">Docs</a></nav>
+</main>
+</body>
+</html>
+"""
 # Words per second with the support check on, measured on a 16 GB M4; replaced by observed rates.
 DEFAULT_THROUGHPUT = {"gemma4:12b-it-qat": 9.9, "qwen3.5:9b-q4_K_M": 13, "granite4.2:8b": 11,
                       "claude-haiku-5-5": 300}
@@ -455,7 +482,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     def throttled(key: tuple) -> JSONResponse | None:
         wait = accounts.throttle.wait(key)
         if wait:
-            return JSONResponse({"detail": f"Too many attempts. Try again in {wait} seconds."},
+            return JSONResponse({"detail": f"Too many attempts. Try again in {wait} {'second' if wait == 1 else 'seconds'}."},
                                 status_code=429, headers={"Retry-After": str(wait)})
         return None
 
@@ -773,12 +800,20 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     async def create_job(request: Request):
         body = await request.json()
         config = body.get("config", {})
-        check_config(config)
+        try:
+            check_config(config)
+        except MissingKey as e:     # a chosen picture model's provider has no key
+            return JSONResponse(e.json("start"), status_code=409)
+        miss = jobs.missing_key(config, "index")    # before submit_for, which may download the book first
+        if miss:
+            return JSONResponse(miss.json("start"), status_code=409)
         try:
             job = (submit_for(config["catalog_key"], config) if config.get("catalog_key")
                    else jobs.submit(body["book_id"], config))
         except KeyError as e:
             raise HTTPException(400, f"unknown book or missing field: {e}") from e
+        except MissingKey as e:
+            return JSONResponse(e.json("start"), status_code=409)
         return job_json(job)
 
     # ---- catalog -------------------------------------------------------------------------------
@@ -842,10 +877,16 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         """Queue several books in the given order (e.g. a series' missing books, earliest first)."""
         body = await request.json()
         config = body.get("config", {})
-        check_config(config)
-        out = []
-        for key in body.get("keys", []):
-            out.append(job_json(submit_for(key, dict(config))))
+        try:
+            check_config(config)
+            miss = jobs.missing_key(config, "index")    # before any book is fetched or queued
+            if miss:
+                raise miss
+            out = []
+            for key in body.get("keys", []):
+                out.append(job_json(submit_for(key, dict(config))))
+        except MissingKey as e:
+            return JSONResponse(e.json("start"), status_code=409)
         return {"jobs": out}
 
     @app.get("/api/catalog/cover/{key}")
@@ -941,6 +982,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     def resume_job(job_id: str):
         try:
             return job_json(jobs.resume(_job(job_id).id))
+        except MissingKey as e:     # the run is left as it was: a stopped run stays stopped
+            return JSONResponse(e.json("resume"), status_code=409)
         except ValueError as e:
             raise HTTPException(409, str(e)) from e
 
@@ -1105,7 +1148,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     return ask_error(422, "bad-position", "That reading order does not exist.")
                 try:
                     view = gating.view(indexes, gating.Position(sref["book"] if series else None, anchor),
-                                       series, order, None if finished is None else set(finished))
+                                       series, order, set(finished or ()))     # absent: no earlier book (SPEC §7.1)
                 except ValueError as e:
                     return ask_error(422, "bad-position", str(e))
                 titles = None
@@ -1338,7 +1381,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         (the last finished block, counted: names are gated inclusively there).
         Names are the ones the Reader's view shows at that position, gated by the same helpers as `/v0` and the
         Reader (`protocol.locate_anchor`, `gated_view`) under its reading order `order` and the comma-separated
-        finished books `fin` (absent: the Reader's defaults), and chapters after it are not even titled.
+        finished books `fin` (absent: none, SPEC §7.1), and chapters after it are not even titled.
         Snippets carry `para` (1-based paragraph within the chapter) and `start`/`end` as UTF-16 code-unit
         offsets into `text`, since the consumer is JavaScript."""
         from .. import mentions
@@ -1576,12 +1619,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     m["world"] = a.get("before")
                     arts.save(h, slug_, m)
 
-    def art_finished(ctx: dict, body: dict) -> list[str] | None:
-        """The reader's finished books (`finished`: series book keys, each an earlier book of this one); None = the Reader's
-        default, every earlier book."""
+    def art_finished(ctx: dict, body: dict) -> list[str]:
+        """The reader's finished books (`finished`: series book keys, each an earlier book of this one). Absent or null means
+        none (SPEC §7.1): a reader of book 2 may not have read book 1, so a request that does not say so reveals nothing of
+        an earlier book. Only a run started from the book page (no `entities`, no `until`) keeps every earlier book, and it
+        never comes through here."""
         fin = body.get("finished")
         if fin is None:
-            return None
+            return []
         if not isinstance(fin, list) or not all(isinstance(k, str) for k in fin):
             raise ArtRefusal(422, "bad-position", "finished must be a list of book keys.")
         earlier = [(d.get("series") or {}).get("book") for d in art_prior(ctx)]
@@ -1693,7 +1738,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             at = ctx["doc"]["anchors"][-1]["id"]
         cfg = {**cfg, "finished": fin, "until": {"p": at, "book": sbook} if until else None}
         il = illustrator(ctx, cfg["style"], cfg["quality"], cfg["provider"], cfg["model"], text_needed=False)[0]
-        v = il.view(len(il.books) - 1, at, None if fin is None else frozenset(fin))
+        v = il.view(len(il.books) - 1, at, frozenset(fin))     # never None here: None would be a run's "every book"
         types = {e["id"]: e["type"] for e in v["entities"]}
         for eid in cfg.get("entities") or []:
             if eid not in types:
@@ -1752,7 +1797,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             # with no position the pipeline would take the whole chapter: a comic is only ever of what the reader reached
             raise ArtRefusal(422, "bad-position", "A comic needs the reader's position.")
         try:
-            fin_ = None if finished is None else set(finished)
+            fin_ = set(finished or ())       # a reader's job: absent is none finished, never a run's None ("every book")
             if looks == "make":
                 return il.job(kind, target, at=at, shape=shape, finished=fin_)
             return il.job(kind, target, at=at, shape=shape, finished=fin_, looks=looks)
@@ -1809,8 +1854,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         return out
 
     def prompt_key(key: str, job, fin) -> tuple:
-        """What a cached Prompt is for: never the style or the shape, which change no word the writer wrote. `finished`
-        None (every earlier book read) and [] (none read) are two keys: ("*",) and (). The reader's frontier (`job.reach`) is
+        """What a cached Prompt is for: never the style or the shape, which change no word the writer wrote. `finished` is
+        the reader's list (`art_finished`: absent is [], none read); a None (every earlier book, a run's) would be ("*",). The reader's frontier (`job.reach`) is
         part of it too, kept as a safe margin: a comic's panels are chosen among the moments reached, so a page written
         further on is never reused for a reader who is further back."""
         return (key, job.kind, job.target, job.anchor, ("*",) if fin is None else tuple(fin), getattr(job, "reach", None))
@@ -2202,7 +2247,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         totals (`pictures`, `plates`, `portraits`, `price`) count what a run would still draw: the chosen chapters'
         pictures not drawn yet, plus the new portraits, which the chapter choice never limits; `planned` has the same
         three counts with what is already drawn included. `entities` ("id,id"), `until` (an anchor id or the fraction of
-        the book read) and `finished` ("key,key"; absent: every earlier book) estimate an entry's portraits through the book
+        the book read) and `finished` ("key,key"; absent: none) estimate an entry's portraits through the book
         as the run route would check them: the portraits of those entries only, at or before the position, in this book and
         the earlier books the reader finished, without what is drawn. `portraitsMax`, `picturesMax` and `priceMax` are the
         top of the range: an entity whose looks no run has checked yet counts one portrait in `portraits` but up to
@@ -2376,6 +2421,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 job = jobs.submit_art(key, cfg, index_path=str(ctx["item"]["path"]),
                                       book_id=(owner or {}).get("localId") or "", text_hash=ctx["hash"],
                                       title=ctx["doc"].get("work", {}).get("title") or key, also=also)
+            except MissingKey as e:
+                raise ArtRefusal(409, "no-key", e.detail("start"), extra={"provider": e.provider}) from e
             except ValueError as e:
                 raise ArtRefusal(422, "bad-config", str(e)) from e
             except RuntimeError as e:
@@ -2482,7 +2529,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     if not own:
                         at_position(il, job, at)
                 try:
-                    pr = il.soften(job, refused, reason, finished=None if fin is None else set(fin))
+                    pr = il.soften(job, refused, reason, finished=set(fin))
                 except artmod.NotVisible as e:
                     raise ArtRefusal(422, "not-visible", "You haven't reached that yet.") from e
                 except artmod.TextFailed as e:
@@ -2789,7 +2836,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             fin = art_finished(ctx, body)
             with arts.lock(ctx["hash"], slug_):
                 slug_, rec = art_record(ctx, pid)       # read again under the lock
-                if body.get("p", body.get("anchor")) is not None or fin is not None:
+                if body.get("p", body.get("anchor")) is not None or body.get("finished") is not None:
                     il, _, _ = illustrator(ctx, slug_, text_needed=False)
                     art_gate(ctx, il, rec, body, fin)
                 known = known_descriptions(ctx, rec)
@@ -3743,4 +3790,17 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     proto = protocol.install(app, library, parsed, api_token_value=api_token)   # /v0 and /.well-known/lorekeeper, see protocol.py
+
+    NOT_FOUND_JSON = ("/api/", "/v0/", "/static/", "/docs/", "/css/", "/fonts/", "/vendor/", "/.well-known/")
+
+    other_errors = app.exception_handlers[StarletteHTTPException]   # the protocol's: problem+json under /v0, JSON elsewhere
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException):
+        path = request.url.path
+        if (exc.status_code == 404 and request.method == "GET" and "text/html" in request.headers.get("accept", "")
+                and not any(path.startswith(p) for p in NOT_FOUND_JSON) and path != "/openapi.json"):
+            page = NOT_FOUND_PAGE.replace("{path}", html.escape(path))
+            return HTMLResponse(page, status_code=404, headers={"Cache-Control": "no-cache"})
+        return await other_errors(request, exc)
     return app

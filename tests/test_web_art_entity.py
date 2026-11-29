@@ -129,7 +129,7 @@ def test_the_run_stores_the_position_as_an_anchor_and_hands_the_pipeline_its_lim
     assert cfg["until"] == {"p": doc["anchors"][-1]["id"], "book": None} and cfg["entities"] == ["mira"]
     ran = seen[-1]
     assert ran["portraits"] == frozenset({"mira"}) and ran["until"] == (0, len(doc["anchors"]) - 1)
-    assert ran["finished"] is None
+    assert ran["finished"] == frozenset()       # absent: none finished, which for a standalone book is every one
 
 
 def test_an_ordinary_run_hands_the_pipeline_nothing_new(env, seen):

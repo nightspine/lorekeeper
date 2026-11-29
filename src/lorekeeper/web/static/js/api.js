@@ -1,6 +1,6 @@
 /**
- * The query string of a mentions request. `fin` is the Reader's own value: null means its URL has no `fin` (the
- * default, earlier books finished), "" means none finished and is sent as `fin=`, never left out.
+ * The query string of a mentions request. `fin` is "key,key" of the finished earlier books, "" for none (sent as
+ * `fin=`, never left out); null only outside a series, where it is not sent.
  */
 export function mentionsQuery({ entity, seq, order = null, fin = null }) {
   return `entity=${encodeURIComponent(entity)}&seq=${seq}${order ? `&order=${encodeURIComponent(order)}` : ""}${fin != null ? `&fin=${encodeURIComponent(fin)}` : ""}`;
@@ -76,8 +76,9 @@ function fileForm(file) {
 
 let catalogCache = null;
 let aboutCache = null;
-/** The Reader's position as query pairs (`p`, and `finished` as "key,key"); none without a position. */
-const atPairs = (at) => (at && at.p != null ? [["p", String(at.p)], ...(at.finished?.length ? [["finished", at.finished.join(",")]] : [])] : []);
+/** The Reader's position as query pairs (`p`, and `finished` as "key,key", sent as `finished=` when none is finished so
+ *  the request never leans on a server default); none without a position. */
+const atPairs = (at) => (at && at.p != null ? [["p", String(at.p)], ...(Array.isArray(at.finished) ? [["finished", at.finished.join(",")]] : [])] : []);
 const atQuery = (at) => { const q = new URLSearchParams(atPairs(at)).toString(); return q ? `?${q}` : ""; };
 const atBody = (at) => (at && at.p != null ? { p: at.p, finished: at.finished || [] } : {});
 
