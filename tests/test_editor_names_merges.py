@@ -507,3 +507,30 @@ def test_the_relative_shape_merges_only_on_a_same_verdict(seen_identity, client,
     # Accepted: with "same" it merges, as before; the judge's reading of both entries is the guard here.
     n, _, _ = _auto(seen_identity, tmp_path, ents, "same", "morstan-s")
     assert n == 1
+
+
+def test_a_union_conflict_is_never_merged_automatically(seen_identity, client, tmp_path):
+    """"Edmund Hale" and "Nedley Brook" share only the alias "Ned": no verdict merges two full names."""
+    ents = [("edmund", ["Edmund Hale", "Ned"], "a1"), ("nedley", ["Nedley Brook", "Ned"], "a3")]
+    n, ident, key = _auto(seen_identity, tmp_path, ents, "same", "ned")
+    assert n == 2
+    pair_ = next(q for q in ident.duplicates(key)["pairs"] if q["drop"] == "nedley")
+    assert pair_["sure"] is False and pair_["cautionKind"] == "two-people"
+
+
+def test_a_proposal_is_cautioned_from_the_names_of_every_book(seen_identity, client, tmp_path):
+    """Book 1's entry holds two people; book 2's copy holds one name. The caution reads both."""
+    one = _index([_ent("arthur", ["Arthur Holmwood", "Quincey Morris"], "a1"), _ent("art", ["Art"], "a2")])
+    two = _index([_ent("arthur", ["Arthur Holmwood"], "a1"), _ent("art", ["Art"], "a2")])
+    ident = seen_identity[0]
+    items = [{"source": "generated", "doc": one, "key": "k1"}, {"source": "generated", "doc": two, "key": "k2"}]
+    ident.group = lambda key: ("g", items)
+    ident._candidates = lambda gid, its: []
+    ident._proposals = lambda gid, docs: [{"keep": "arthur", "drop": "art"}]
+    ident.verdicts = lambda gid: {"arthur|art": "same"}
+    ident._busy = lambda its: False
+    ident._texted = lambda gid: {}
+    ident._tried.add("g")
+    out = ident.duplicates("any")
+    p = next(q for q in out["pairs"] if q["drop"] == "art")
+    assert p["sure"] is False and p["cautionKind"] == "two-people"

@@ -560,3 +560,14 @@ def test_a_titled_surname_beside_another_full_name_is_not_sure():
     # A full name on both sides that agree is the same person.
     ix = _index([_ent("a", ["Mary Morstan", "Miss Morstan"], "a1"), _ent("b", ["Mary Morstan"], "a2")])
     assert all(p["sure"] for p in merge.candidates([ix]))
+
+
+def test_two_titled_surnames_with_different_titles_are_the_relative_kind():
+    for a, b in (("Miss Morstan", "Mrs. Morstan"), ("Captain Morstan", "Major Morstan")):
+        ix = _index([_ent("x", [a], "a1"), _ent("y", [b], "a2")])
+        ps = merge.candidates([ix])
+        # (a man's and a woman's title never match at all, see `extends`)
+        assert [p["sure"] for p in ps] == [False] and ps[0]["cautionKind"] == "relative", (a, b)
+    ix = _index([_ent("x", ["Mrs. Morstan"], "a1"), _ent("y", ["Mrs. Morstan"], "a2")])
+    ps = merge.candidates([ix])
+    assert [p["sure"] for p in ps] == [True] and "caution" not in ps[0]

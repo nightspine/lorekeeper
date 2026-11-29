@@ -160,10 +160,10 @@ class Identity:
         have = {frozenset((p["keep"], p["drop"])) for p in pairs} | self.distinct(gid)
         alive = {e["id"]: e for d in docs for e in d.get("entities", [])}
         proposed = self._proposals(gid, docs)
+        all_names = merge._entities(docs)   # every name an entry has in any book of the series
         for q in proposed or []:
             if frozenset((q["keep"], q["drop"])) not in have and q["keep"] in alive and q["drop"] in alive:
-                kind = merge.caution_kind([n["value"] for n in alive[q["keep"]]["names"]],
-                                          [n["value"] for n in alive[q["drop"]]["names"]])
+                kind = merge.caution_kind(all_names[q["keep"]]["names"], all_names[q["drop"]]["names"])
                 pairs.append({**q, "sure": False, "reason": "described alike",
                               **({"caution": merge.CAUTIONS[kind], "cautionKind": kind} if kind else {}),
                               "keepNames": [n["value"] for n in alive[q["keep"]]["names"]],
