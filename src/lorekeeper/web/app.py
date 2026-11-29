@@ -1885,6 +1885,16 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 return f"/api/art/{h}/{sl}/{pid_}"
         return None
 
+    def worn_json(f: dict) -> dict:
+        """A labelled figure's clothes as the record or Prompt carries them (`art.Illustrator._worn`): "clothes", a string,
+        and a comic's "panels", panel numbers, each only when present and well formed; {} for an older figure."""
+        c = f.get("clothes")
+        if not isinstance(c, str) or not c.strip():
+            return {}
+        ps = f.get("panels")
+        ok = isinstance(ps, list) and ps and all(isinstance(x, int) and not isinstance(x, bool) for x in ps)
+        return {"clothes": c, **({"panels": list(ps)} if ok else {})}
+
     def picture_json(ctx: dict, slug_: str, rec: dict, hashes: list[str] | None = None) -> dict:
         out = {**rec, "url": f"/api/art/{ctx['hash']}/{slug_}/{rec['id']}"}
         if isinstance(rec.get("userRefs"), list):   # the person's own pictures, each served from the edition's `refs/`
@@ -1892,7 +1902,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                                if isinstance(r, dict) and artstore.SHA.fullmatch(str(r.get("sha") or ""))]
         if isinstance(rec.get("figures"), list):    # each reference as a URL (or null), as the prompt route answers
             hashes = hashes if hashes is not None else edition_hashes(ctx)
-            out["figures"] = [{"label": f.get("label"), "entity": f.get("entity"), "ref": figure_ref_url(hashes, slug_, f.get("ref"))}
+            out["figures"] = [{"label": f.get("label"), "entity": f.get("entity"), "ref": figure_ref_url(hashes, slug_, f.get("ref")),
+                               **worn_json(f)}
                               for f in rec["figures"] if isinstance(f, dict)]
         return out
 
@@ -1908,7 +1919,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if pr.figures is None:
             return None
         return [{"label": f["label"], "entity": f["entity"],
-                 "ref": (ref_json(il, [hit], slug_)[0]["url"] if hit else None)}
+                 "ref": (ref_json(il, [hit], slug_)[0]["url"] if hit else None), **worn_json(f)}
                 for f, hit in artmod.Illustrator.pair_figures(pr.figures, pr.references)]
 
     def art_busy(h: str) -> None:
@@ -1984,7 +1995,23 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     def server_written(il, h: str, style: str, k: tuple, text_: str, fresh=None) -> bool:
         """Whether `text_` was written by the server from the material at the job's anchor (`k` its `prompt_key`): the
         prompt cached for it (or `fresh`, the one just written), or one of its remembered soften replies."""
-        return any(written_as(il, h, style, pr, text_) for pr in [fresh or recall_prompt(k), *recall_softs(k)] if pr)
+        return server_match(il, h, style, k, text_, fresh=fresh) is not None
+
+    def server_match(il, h: str, style: str, k: tuple, text_: str, fresh=None):
+        """The server-written Prompt `text_` is (see `server_written`), the latest soften reply first among equals: None
+        when the text is not the server's."""
+        cands = [fresh or recall_prompt(k), *recall_softs(k)]
+        return next((pr for pr in reversed(cands) if pr and written_as(il, h, style, pr, text_)), None)
+
+    def dress_as(pr, written) -> None:
+        """Set the figures' clothes of the Prompt being drawn (`pr`) from the server-written Prompt the text is (`written`),
+        or take every clothes line off when the text is not the server's (None): the person's own words may dress the
+        figures otherwise, so nothing the writer said about clothes is recorded for them."""
+        if pr.figures is None:
+            return
+        worn = {f.get("label"): worn_json(f) for f in (written.figures or [])} if written is not None else {}
+        pr.figures = [{**{x: v for x, v in f.items() if x not in ("clothes", "panels")}, **worn.get(f.get("label"), {})}
+                      for f in pr.figures]
 
     def comic_matches(il, h: str, style: str, k: tuple, text_: str) -> list[tuple[tuple, object]]:
         """Every server-written comic text of the same chapter of this index under another key (`prompt_key`: another
@@ -2514,11 +2541,13 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     remember_prompt(prompt_key(key, job, fin), copy.copy(pr), slug_)
                     made_in = slug_
                 k = prompt_key(key, job, fin)
-                own = server_written(il, ctx["hash"], style, k, text_, fresh=copy.copy(pr))
+                written = server_match(il, ctx["hash"], style, k, text_, fresh=copy.copy(pr))
+                own = written is not None
                 if job.kind == "comic" and not isinstance(placed, tuple):
                     placed = comic_place(il, ctx["hash"], style, k, job, text_, at, fresh=copy.copy(pr))
                     if isinstance(placed, tuple):       # the page the sheet kept while the reader moved on
                         pr, made_in = placed[0], ""     # its references are taken again at its anchor
+                        written = placed[0]
                     elif placed == "position":
                         # the person's own text, or a page written for another set of finished books: shown from where it
                         # was drawn, and its words hidden until every earlier book is finished, on a cache hit too, since
@@ -2527,6 +2556,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                             job.anchor = pr.anchor = at
                         pr.inherits = sorted(set(pr.inherits) | set(earlier_keys(ctx)))
                 pr = restyled(il, job, pr, slug_, made_in)
+                # clothes are recorded only for the server's own text, as that text (or its soften reply) names them
+                dress_as(pr, placed[0] if isinstance(placed, tuple) else written)
                 if missed and text_ != " ".join(pr.text.split()):
                     # The text drawn is not the prompt just written for this reader, so it may come from one written for a
                     # reader with more books finished: it is hidden until every earlier book is (`partial` is this request's).
@@ -2855,7 +2886,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 refs = [(j, r) for j, r in redraw_references(il, rec, pid) if il.reference_reached(job, j, r)]
                 figures = None      # older records and non-scenes: no labels, drawn as before
                 if rec.get("kind") in artmod.SCENE_KINDS and isinstance(rec.get("figures"), list):
-                    figures = [{"label": f["label"], "entity": f["entity"]} for f in rec["figures"]
+                    figures = [{"label": f["label"], "entity": f["entity"], **worn_json(f)} for f in rec["figures"]
                                if isinstance(f, dict) and isinstance(f.get("label"), str) and isinstance(f.get("entity"), str)]
                 # a portrait drawn with the older half-length frame is drawn again with the mid-chest one
                 text_ = (note.rstrip(".") + ". " if note else "") + artmod.with_label_note(
