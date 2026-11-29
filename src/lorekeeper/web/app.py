@@ -45,7 +45,7 @@ from .catalog import Catalog, series_num, story_chapters
 from .community import KEEP, Community, CommunityError
 from .editor import EditError, Editor, WordingError
 from .identity import BadMerge, Identity
-from .jobs import (SIDE_KINDS, BookStore, JobManager, art_config, chapter_choice, describe, entity_run, is_story,
+from .jobs import (SIDE_KINDS, BookStore, JobManager, MissingKey, art_config, chapter_choice, describe, entity_run, is_story,
                    previews_config, run_limits, text_choice_config)
 from .secrets import Keys, SecretStore, mask
 
@@ -769,12 +769,20 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     async def create_job(request: Request):
         body = await request.json()
         config = body.get("config", {})
-        check_config(config)
+        try:
+            check_config(config)
+        except MissingKey as e:     # a chosen picture model's provider has no key
+            return JSONResponse(e.json("start"), status_code=409)
+        miss = jobs.missing_key(config, "index")    # before submit_for, which may download the book first
+        if miss:
+            return JSONResponse(miss.json("start"), status_code=409)
         try:
             job = (submit_for(config["catalog_key"], config) if config.get("catalog_key")
                    else jobs.submit(body["book_id"], config))
         except KeyError as e:
             raise HTTPException(400, f"unknown book or missing field: {e}") from e
+        except MissingKey as e:
+            return JSONResponse(e.json("start"), status_code=409)
         return job_json(job)
 
     # ---- catalog -------------------------------------------------------------------------------
@@ -838,10 +846,16 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         """Queue several books in the given order (e.g. a series' missing books, earliest first)."""
         body = await request.json()
         config = body.get("config", {})
-        check_config(config)
-        out = []
-        for key in body.get("keys", []):
-            out.append(job_json(submit_for(key, dict(config))))
+        try:
+            check_config(config)
+            miss = jobs.missing_key(config, "index")    # before any book is fetched or queued
+            if miss:
+                raise miss
+            out = []
+            for key in body.get("keys", []):
+                out.append(job_json(submit_for(key, dict(config))))
+        except MissingKey as e:
+            return JSONResponse(e.json("start"), status_code=409)
         return {"jobs": out}
 
     @app.get("/api/catalog/cover/{key}")
@@ -937,6 +951,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     def resume_job(job_id: str):
         try:
             return job_json(jobs.resume(_job(job_id).id))
+        except MissingKey as e:     # the run is left as it was: a stopped run stays stopped
+            return JSONResponse(e.json("resume"), status_code=409)
         except ValueError as e:
             raise HTTPException(409, str(e)) from e
 
@@ -2372,6 +2388,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 job = jobs.submit_art(key, cfg, index_path=str(ctx["item"]["path"]),
                                       book_id=(owner or {}).get("localId") or "", text_hash=ctx["hash"],
                                       title=ctx["doc"].get("work", {}).get("title") or key, also=also)
+            except MissingKey as e:
+                raise ArtRefusal(409, "no-key", e.detail("start"), extra={"provider": e.provider}) from e
             except ValueError as e:
                 raise ArtRefusal(422, "bad-config", str(e)) from e
             except RuntimeError as e:
