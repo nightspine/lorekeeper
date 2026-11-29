@@ -178,7 +178,9 @@ export function mountSettings(root) {
       h("div.set-rows",
         row("Ollama", o.ok ? h("span", state_("ok", "Running"), " at ", h("span.num", url))
           : h("span", state_("bad", "Not running"), " at ", h("span.num", url))),
-        o.ok ? null : row("To start it", h("span", h("span.mono", "brew services start ollama"), ", or install it from ollama.com."))),
+        o.ok ? null : row("To start it", h("span", h("span.mono", "brew services start ollama"), ", or install it from ollama.com.",
+          url.replace(/\/+$/, "") === "http://localhost:11434" || url.replace(/\/+$/, "") === "http://127.0.0.1:11434" ? null
+            : ` That starts the usual install, which listens on http://127.0.0.1:11434; Lorekeeper is set to look at ${url}.`))),
       o.ok
         ? (o.models.length
           ? h("div.table-wrap.set-table", h("table.data",
@@ -304,7 +306,9 @@ export function mountSettings(root) {
       h(`td.pm${p.ok ? "" : ".subtle"}`, modelText),
       // Images: the provider's image model and its price for one picture, or "Can't draw" (Claude and the rest).
       h(`td.pi${p.ok && drawsPictures(p) ? "" : ".subtle"}`, drawsPictures(p) ? imageLine(p, artDefaults().quality) : "Can't draw"),
-      h(`td.pp.r${p.ok ? "" : ".subtle"}`, cost != null ? money(cost) : "Unknown"),
+      h(`td.pp.r${p.ok ? "" : ".subtle"}`, cost != null ? money(cost) : "Unknown",
+        // A figure that covers only the index must not read as the whole price while pictures are unpriced.
+        cost != null && drawsPictures(p) && /price unknown/.test(imageLine(p, artDefaults().quality)) ? h("span.subtle.pp-note", "For the index. Picture price unknown.") : null),
       h("td.pa", h("div.act", actions)));
     const out = [tr];
 
