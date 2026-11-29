@@ -284,17 +284,7 @@ def _example(rel):
 def test_the_examples_say_nothing_before_the_book_does(rel, book, earlier):
     bk = epub.read(corpus_epub(book))
     prior = [epub.blocks(corpus_epub(p)) for p in earlier]
-    found = [str(i) for i in validate.early_text(_example(rel), bk.blocks, bk.chapters, earlier=prior)
-             if "talks about the text" not in i.message]
-    assert found == []
-
-
-@pytest.mark.parametrize("rel, book, earlier", EXAMPLES, ids=[e[0] for e in EXAMPLES])
-@pytest.mark.xfail(reason="the Dracula example's pictures-era profiles still say \"the passages\" "
-                          "(spec-keeper to rewrite); drop this mark and the filter above when it does", strict=False)
-def test_the_examples_never_talk_about_the_text(rel, book, earlier):
-    bk = epub.read(corpus_epub(book))
-    found = [str(i) for i in validate.early_text(_example(rel), bk.blocks, bk.chapters) if "talks about the text" in i.message]
+    found = [str(i) for i in validate.early_text(_example(rel), bk.blocks, bk.chapters, earlier=prior)]
     assert found == []
 
 
