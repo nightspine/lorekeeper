@@ -170,14 +170,17 @@ def spoiler_gate(index: dict, blocks: list[Block], chapters=None) -> dict:
 
     For every name of every entity, its first use is `validate.first_uses`: the first block that counts as a use
     (never a table of contents or a cast list, `validate.counts_as_use`; `chapters` is the book's toc, which finds
-    them more surely) whose words contain the name's words as a contiguous run. `found` counts names that occur;
+    them more surely) whose words contain the name's words as a contiguous run, and for a person or creature not where it names a
+    relative of theirs (`validate.own_first_uses`). `found` counts names that occur;
     `early` counts names whose own `from` anchor sits at a lower seq than that block. Anchor locations come from
     `anchors.resolve` (an unresolved anchor takes the next resolved one's, as gating does).
     """
     resolved = anchor_mod.resolve(index["anchors"], blocks)
     eff = anchor_mod.effective_locations(index["anchors"], resolved)
     loc = {a["id"]: eff[i] for i, a in enumerate(index["anchors"])}
-    firsts = validate.first_uses(index, blocks, chapters)
+    uses = validate.counts_as_use(blocks, chapters)
+    firsts = validate.first_uses(index, blocks, chapters, uses)
+    own = validate.own_first_uses(index, blocks, chapters, uses, firsts)   # a person's name first used for a relative
     names = found = early = 0
     examples: list[dict] = []
     for ent in index["entities"]:
@@ -186,7 +189,7 @@ def spoiler_gate(index: dict, blocks: list[Block], chapters=None) -> dict:
             nw = text.words(nm.get("value", ""))
             if not nw:
                 continue
-            seq = firsts.get(tuple(nw))
+            seq = own.get((ent["id"], tuple(nw)), firsts.get(tuple(nw)))
             if seq is None:
                 continue
             found += 1

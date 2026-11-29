@@ -183,3 +183,99 @@ def test_an_item_cannot_replace_itself(scarlet):
     rel = scarlet["relations"][0]
     rel["replaces"] = [rel["id"]]
     assert any("cannot replace itself" in e for e in _errors(validate.check_index(scarlet)))
+
+
+# ---- names before their first use ---------------------------------------------------------------------------
+
+def _names(index, book, prior=None):
+    return [(i.level, i.message) for i in validate.check_names(index, book.blocks, book.chapters, prior)]
+
+
+def test_counts_as_use_skips_a_contents_list_but_not_the_front_matter():
+    from .test_repair import make_book
+    book = make_book()
+    assert validate.counts_as_use(book.blocks, book.chapters) == set(range(4, 12))     # the "Contents" toc section
+    assert validate.counts_as_use(book.blocks) == set(range(4, 12))                    # no toc: by the lines' shape
+    real = epub.read(corpus_epub("pg345/pg345.epub"))
+    skipped = {b.seq for b in real.blocks} - validate.counts_as_use(real.blocks, real.chapters)
+    assert skipped == set(range(11, 39))           # the contents list; the dedication (10) and the note (39) count
+    assert validate.counts_as_use(real.blocks) == validate.counts_as_use(real.blocks, real.chapters)
+
+
+def test_a_cast_list_section_never_counts():
+    real = epub.read(corpus_epub("pg1524/pg1524.epub"))
+    cast = next(c for c in real.chapters if c.title.startswith("Dramatis"))
+    assert cast.start not in validate.counts_as_use(real.blocks, real.chapters)
+
+
+def test_first_uses_is_the_spoiler_gates_rule():
+    from lorekeeper import registry, text
+
+    from .test_repair import make_book, make_index
+    book = make_book()
+    doc = make_index(book)
+    firsts = validate.first_uses(doc, book.blocks, book.chapters)
+    assert firsts[tuple(text.words("Mrs. Harker"))] == 8            # not 2, the contents line
+    assert firsts[tuple(text.words("Jonathan Harker"))] == 5
+    assert firsts[tuple(text.words("the ghost"))] is None
+    gate = registry.spoiler_gate(doc, book.blocks, book.chapters)
+    assert (gate["found"], gate["early"]) == (2, 1)
+
+
+def test_an_early_name_is_an_error_and_a_never_used_one_a_warning():
+    from .test_repair import make_book, make_index
+    book = make_book()
+    doc = make_index(book)
+    assert _names(doc, book) == [
+        ("error", "spoiler: name 'Mrs. Harker' is revealed before the book first uses it (first used at seq 8)"),
+        ("warning", "name 'the ghost' is never used in the story text")]
+    # exactly at its first-use block passes
+    doc["anchors"].insert(2, {"id": "a8", "fp": book.blocks[8].fingerprint, "seq": 8})
+    m = doc["entities"][1]
+    m["names"][0]["from"] = "a8"
+    assert ("error", "spoiler: name 'Mrs. Harker' is revealed before the book first uses it (first used at seq 8)") \
+        not in _names(doc, book)
+
+
+def test_an_earlier_books_name_is_exempt_and_unknown_earlier_books_warn():
+    from .test_repair import make_book, make_index
+    book = make_book()
+    doc = make_index(book, series={"id": "s", "book": "two"})
+    early = "spoiler: name 'Mrs. Harker' is revealed before the book first uses it (first used at seq 8)"
+    assert ("warning", early) in _names(doc, book, None)           # a returning name, maybe
+    assert ("error", early) in _names(doc, book, [{"entities": []}])
+    earlier = {"entities": [{"id": "mrs-harker", "type": "person", "names": [{"value": "mrs. harker", "from": "x"}]}]}
+    assert not [m for _, m in _names(doc, book, [earlier]) if "Mrs. Harker" in m]
+    other = {"entities": [{"id": "someone-else", "type": "person", "names": [{"value": "Mrs. Harker", "from": "x"}]}]}
+    assert ("error", early) in _names(doc, book, [other])          # the same name on another entity is no exemption
+
+
+def test_series_prior_needs_every_earlier_book(scarlet, four, series):
+    assert validate.series_prior(series, [scarlet, four], 1) == [scarlet]
+    assert validate.series_prior(series, [four], 0) is None
+    assert validate.series_prior(series, [scarlet], 0) == []
+
+
+def test_validate_cli_with_series_exempts_earlier_books_names(capsys):
+    from lorekeeper import cli
+    corpus_epub("pg2097/pg2097.epub")
+    ex = "examples/sherlock-holmes"
+    assert cli.main(["validate", f"{ex}/study-in-scarlet.json", f"{ex}/sign-of-four.json", "--series",
+                     f"{ex}/series.json", "--epub", str(corpus_epub("pg2097/pg2097.epub"))]) == 0
+    out = capsys.readouterr().out
+    assert "'Watson' is revealed" not in out
+    assert cli.main(["validate", f"{ex}/sign-of-four.json", "--epub", str(corpus_epub("pg2097/pg2097.epub"))]) == 0
+    assert "warning: entities[1].names[0] (watson): spoiler: name 'Watson'" in capsys.readouterr().out
+
+
+def test_an_early_name_is_a_finding_not_a_refusal_when_sharing():
+    from lorekeeper import registry
+
+    from .test_repair import make_book, make_index
+    book = make_book()
+    doc = make_index(book)
+    bundle, rep = registry.make_bundle(doc, blocks=book.blocks, chapters=book.chapters, now="2026-11-29T00:00:00Z")
+    assert bundle is not None
+    assert rep["spoilerGate"]["early"] == 1
+    assert any(i.level == "warning" and i.message.startswith("spoiler: name") for i in rep["issues"])
+    assert {a["kind"] for a in bundle["attestations"]} == {"book-checks", "spoiler-gate"}

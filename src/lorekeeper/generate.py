@@ -160,13 +160,9 @@ KIN_WORDS = TIE_WORDS + ("grandmother", "grandfather", "stepmother", "stepfather
 
 def names_a_relative(name: str, texts) -> bool:
     """True when any of the texts uses `name` for a relative or companion of the subject ("her mother Mrs.
-    Westenra", "daughter of Mrs. Westenra", "Mrs. Westenra's daughter"): that name belongs to another person."""
-    kin = "|".join(sorted(KIN_WORDS, key=len, reverse=True))
-    n = re.escape(name)
-    pats = (rf"\b(?:her|his|their|its|my|your|our)\s+(?:{kin})s?\s*,?\s+{n}(?![\w'’])",
-            rf"\b(?:{kin})s?\s+(?:of|to)\s+(?:the\s+late\s+)?{n}(?![\w'’])",
-            rf"(?<![\w'’]){n}['’]s\s+(?:{kin})\b")
-    return any(re.search(p, t, re.I) for t in texts if t for p in pats)
+    Westenra", "daughter of Mrs. Westenra", "Mrs. Westenra's daughter"): that name belongs to another person.
+    The patterns are `validate.kin_phrase`'s."""
+    return validate.kin_phrase(name, texts, KIN_WORDS)
 
 
 # A kin or role word is never a person's name by itself: "Mama" means a different person to each character,
