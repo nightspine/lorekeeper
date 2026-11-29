@@ -453,3 +453,23 @@ def test_a_recorded_merge_with_changed_ids_finds_its_people_by_name(tmp_path):
            {"keepNames": ["Dior"], "dropNames": ["Dior LaChance"]})
     assert ed.reapply(path) == {"applied": 1, "skipped": 0}
     assert sorted(e["id"] for e in json.loads(path.read_text())["entities"]) == ["a", "dior"]
+
+
+def test_an_entry_holding_two_people_is_never_merged_automatically(seen_identity, client, tmp_path):
+    ix = _index([_ent("arthur", ["Arthur Holmwood", "Mr. Quincey P. Morris", "Quincey Morris"], "a1"),
+                 _ent("mr-holmwood", ["Mr. Arthur Holmwood"], "a3")])
+    p = tmp_path / "data" / "indexes" / "q.lore.json"
+    p.write_text(json.dumps(ix))
+    key = "generated--q.lore"
+    ident = seen_identity[0]
+    gid, _ = ident.group(key)
+    from lorekeeper import merge as merge_mod
+
+    def seed(st):
+        st["judgeVersion"] = merge_mod.JUDGE_VERSION
+        st.setdefault("verdicts", {}).setdefault(gid, {})["arthur|mr-holmwood"] = "same"
+    ident.catalog.update_state(seed)
+    assert ident.auto_merge(key) == {"merged": 0}
+    assert len(json.loads(p.read_text())["entities"]) == 2
+    pair_ = next(q for q in ident.duplicates(key)["pairs"] if q["drop"] == "mr-holmwood")
+    assert pair_["sure"] is False and pair_["twoPeople"] and pair_["caution"]

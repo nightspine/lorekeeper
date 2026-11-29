@@ -188,6 +188,33 @@ def extends(a: str, b: str, person: bool = True, loose: bool = False) -> bool:
     return loose and len(short) < len(long_) and set(short) <= set(long_) and all(len(w) > 2 for w in short)
 
 
+def _full_personal(name: str) -> bool:
+    """A name that is a whole personal name: two or more core words, a proper name ("Arthur Holmwood",
+    "Mr. Quincey P. Morris"), not a titled surname ("Lord Godalming") or a bare given name."""
+    return len(core(name)) >= 2 and proper_name(name) and clean(name)
+
+
+def _identifying(name: str) -> set[str]:
+    return {w for w in core(name) if len(w) > 1 and _plain(w) not in PARTICLES}
+
+
+def two_people(names: list[str]) -> list[tuple[str, str]]:
+    """The pairs of names in one entry that name two different people: both are full personal names
+    (`_full_personal`) that share no core word and are not forms of one another (titles that say a man and
+    a woman included). "Arthur Holmwood" and "Quincey Morris" conflict; "Mina Murray" and "Mina Harker"
+    share a word, and "Lord Godalming" or "Mrs. Westenra" is a titled surname, which a person may gain
+    legitimately, so none of those do. A bare given name is never decided here, and the same last name on
+    two first names ("Jonathan Harker", "Mina Harker") is not caught either: the names alone cannot
+    say."""
+    full = [n for n in dict.fromkeys(names) if _full_personal(n)]
+    out = []
+    for i, a in enumerate(full):
+        for b in full[i + 1:]:
+            if not (_identifying(a) & _identifying(b)) and not extends(a, b) and not same_person_name(a, b):
+                out.append((a, b))
+    return out
+
+
 def reason(names_a: list[str], names_b: list[str]) -> str:
     """Why two entities look alike, for people deciding: "same name", "shared alias" or "fuller name"."""
     if core(names_a[0]) == core(names_b[0]) or same_words(core(names_a[0]), core(names_b[0])):
@@ -253,10 +280,11 @@ def candidates(indexes: list[dict], distinct: set[frozenset] = frozenset()) -> l
                 stack.append(o)
         done |= group
         members = sorted(group, key=lambda i: ents[i]["first"])
+        two = ents[a]["type"] == "person" and any(two_people(ents[x]["names"]) for x in group)
         if all(match[x] | {x} == group for x in group):
             # Everyone matches everyone: fold the group into its earliest member.
             for d in members[1:]:
-                out.append({"keep": members[0], "drop": d, "sure": True,
+                out.append({"keep": members[0], "drop": d, "sure": not two, "twoPeople": two,
                             "reason": reason(ents[members[0]]["names"], ents[d]["names"]),
                             "keepNames": ents[members[0]]["names"], "dropNames": ents[d]["names"]})
         else:
@@ -265,10 +293,12 @@ def candidates(indexes: list[dict], distinct: set[frozenset] = frozenset()) -> l
             for i, x in enumerate(members):
                 for y in members[i + 1:]:
                     if y in match[x]:
-                        out.append({"keep": x, "drop": y, "sure": False,
+                        out.append({"keep": x, "drop": y, "sure": False, "twoPeople": two,
                                     "reason": reason(ents[x]["names"], ents[y]["names"]),
                                     "keepNames": ents[x]["names"], "dropNames": ents[y]["names"]})
     for p in out:
+        if p.get("twoPeople"):
+            p["caution"] = "an entry holds the names of two different people"
         p["ranked"] = rank_names([*ents[p["keep"]]["names"], *ents[p["drop"]]["names"]], counts, surnames)
     return out
 
@@ -325,6 +355,15 @@ def clean(name: str) -> bool:
     return "(" not in name and not POSSESSIVE.search(name)
 
 
+def relatives_titled(names: list[str]) -> set[str]:
+    """Titled surnames ("Mrs. Westenra") among names that also hold a full personal name with that surname
+    ("Lucy Westenra"): a title and a surname only, which the book may use for a relative, so the entry
+    never takes one as its display name while a fuller name is there."""
+    full = [core(n) for n in names if _full_personal(n)]
+    return {n for n in names if _titles(n) and len(core(n)) == 1 and not _possessive(n)
+            and any(f[-1] == core(n)[0] and f[0] != core(n)[0] for f in full)}
+
+
 def rank_names(names: list[str], counts: dict[str, int], surnames: set[str] = frozenset()) -> list[str]:
     """Best display name first: the name a reader knows someone by, their actual name over any title.
 
@@ -341,6 +380,8 @@ def rank_names(names: list[str], counts: dict[str, int], surnames: set[str] = fr
             shared[w] = shared.get(w, 0) + 1
     key = max(shared, key=lambda w: (shared[w], counts.get(w, 0), len(w))) if shared else ""
 
+    relative = relatives_titled(list(cores))
+
     def score(n: str):
         c, words = cores[n], text.words(n)
         joined = f" {' '.join(words)} "
@@ -348,7 +389,7 @@ def rank_names(names: list[str], counts: dict[str, int], surnames: set[str] = fr
             or "," in n or "/" in n or any(_plain(w) in HONORIFICS for w in c)
         personal = len(c) > 1 and c[-1] in surnames
         titled = len(words) > len(c)
-        return (clean(n), not epithet, personal, key in c, not titled, bool(c) and c[0] == key, len(c), -len(n))
+        return (n not in relative, clean(n), not epithet, personal, key in c, not titled, bool(c) and c[0] == key, len(c), -len(n))
     return sorted(cores, key=score, reverse=True)
 
 
