@@ -749,3 +749,13 @@ li.cast-edit .cast-merge { flex: none; }
   li.cast-edit .cast-merge { min-height: 44px; }
   .merge-name .dup-opt { min-height: 44px; }
 }
+
+/* The once-per-book question: which earlier books of the series the reader has read (finished.js). */
+.fin-ask { display: grid; gap: var(--space-3); }
+.fin-ask .hint { margin: 0; color: var(--text-2); }
+.fin-ask-books { display: grid; border-top: 1px solid var(--line); }
+.fin-ask-book { display: flex; align-items: center; gap: var(--space-3); min-height: 44px; padding: 0 var(--space-1); border-bottom: 1px solid var(--line); cursor: pointer; }
+.fin-ask-book input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--beacon); }
+.fin-ask-book span { min-width: 0; overflow-wrap: anywhere; }
+@media (hover: hover) { .fin-ask-book:hover { background: var(--hover); } }
+@media (max-width: 640px) { .fin-ask-sheet .sheet-foot > .btn { min-height: 44px; } }
