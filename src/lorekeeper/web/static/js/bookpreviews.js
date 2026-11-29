@@ -8,7 +8,7 @@
 // (`at`: { p, finished }) the route offers moments up to it and shows a scene drawn further on only at a position that
 // reaches it; without one (the book page) only the opening's moments, and a later scene reads as hidden.
 import { api } from "./api.js";
-import { artDefaults, styleLabel } from "./art.js";
+import { artDefaults, imageProviders, styleLabel } from "./art.js";
 import { money } from "./artestimate.js";
 import { cleanBookStyle, previewsLine, styleSentence } from "./bookstyle.js";
 import { confirmDialog } from "./build.js";
@@ -95,7 +95,7 @@ export function pictureStyleRow(key, row) {
  * Returns the sheet (with `at`, the position it was opened at, so the Reader can close it when that no longer holds).
  */
 export function openBookStyle(key, { at = null, onChange = null } = {}) {
-  let style = null, est = null, job = null, timer = null, closed = false, saving = 0;
+  let style = null, est = null, job = null, timer = null, closed = false, saving = 0, drawers = [];
   const lede = h("p.hint.pv-style-lede", "New pictures of this book start in the style you choose here. Pictures already drawn stay as they are.");
   const body = h("div.pv-style-body", lede);
   const sh = sheet({ title: "Picture style", content: body, className: "style-sheet pv-style-sheet",
@@ -105,7 +105,8 @@ export function openBookStyle(key, { at = null, onChange = null } = {}) {
   let picker = null;
   /** The estimate's row for provider `p` (only providers with a key have one): { price each, pictures still to draw }. */
   const rowOf = (p) => (est?.providers || []).find((r) => r.provider === p) || null;
-  const keyed = () => (est?.providers || []).map((r) => r.provider);
+  /** The image providers that can draw now (with a key): the switch offers them, and drawing needs one. */
+  const keyed = () => drawers;
 
   function cardExtra(s, { prov, ofBook, stale }) {
     const data = current;
@@ -141,8 +142,10 @@ export function openBookStyle(key, { at = null, onChange = null } = {}) {
   let current = null;
   async function load(fresh = false) {
     clearTimeout(timer);
-    const [data, e] = await Promise.all([bookPreviews(key, { fresh, at }), api.previewsEstimate(key, { at }).catch(() => null)]);
+    const [data, e, provs] = await Promise.all([bookPreviews(key, { fresh, at }), api.previewsEstimate(key, { at }).catch(() => null),
+      imageProviders({ fresh })]);
     if (closed) return;
+    drawers = provs.map((x) => x.id).filter((x) => typeof x === "string");
     job = data?.drawing ? await previewsJob(key) : null;
     if (closed) return;
     current = data; est = e;
