@@ -165,7 +165,7 @@ details.advanced .advanced-body { display: grid; gap: var(--space-4); padding-bo
 }
 
 /* Toasts sit at the bottom right everywhere except the Runs page, whose monitor keeps its quality-gate legend and
-   timings there: on Runs the stack goes to the bottom left, just past the rail. */
-@media (min-width: 641px) {
+   timings there: above 1100px, where the monitor is a right-hand column, the stack on Runs goes to the bottom left, just past the rail. */
+@media (min-width: 1101px) {
   body:has(main[data-route="studio"]) .toasts { right: auto; left: calc(var(--rail-w) + 20px); }
 }

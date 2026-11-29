@@ -58,7 +58,7 @@ export function mountLibrary(root) {
   // Crossing 640px swaps the sheet and the pane for each other: the selection (and the address) stays; the pane or the
   // sheet is repainted for the same book. A close that comes from the swap must not deselect.
   let keepSelection = false;
-  const onPhoneChange = () => { paneSig = ""; filterSheet?.close(true); if (bookSheet) { keepSelection = true; bookSheet.close(true); } paintPane(); };
+  const onPhoneChange = () => { search.placeholder = phoneMq.matches ? "Search books" : "Search titles, authors, series"; paneSig = ""; filterSheet?.close(true); if (bookSheet) { keepSelection = true; bookSheet.close(true); } paintPane(); };
   phoneMq.addEventListener("change", onPhoneChange);
 
   // ---- the frame: built once ---------------------------------------------------------------
