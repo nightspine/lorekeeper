@@ -163,10 +163,18 @@ def test_a_second_run_resumes_and_draws_nothing_new(env):
 
 
 def test_without_an_image_key_the_run_says_so(env):
-    done = run_set(env)
-    assert done["status"] == "done" and done["report"]["art"] == {"skipped": "no image key"}
-    assert any("pictures: skipped" in json.loads(x).get("line", "")
-               for x in (env.data / "jobs" / f"{done['id']}.events.jsonl").read_text().splitlines())
+    r = env.c.post(f"/api/library/{KEY}/art/run", json={"art": {"style": "ink", "level": "main", "cap": 10}})
+    assert r.status_code == 409 and r.json() == {"code": "no-key", "provider": None,
+                                                 "detail": "Add a Gemini or OpenAI key in Settings to start this run."}
+    assert env.c.get("/api/jobs").json() == []
+
+
+def test_a_chosen_writer_without_its_key_is_no_key(env):
+    env.key()
+    r = env.c.post(f"/api/library/{KEY}/art/run", json={"art": {"style": "ink", "level": "main", "cap": 10,
+                                                                 "writer": {"provider": "claude", "model": "claude-haiku-5-5"}}})
+    assert r.status_code == 409 and r.json()["code"] == "no-key" and r.json()["provider"] == "claude"
+    assert r.json()["detail"] == "Add a Claude key in Settings to start this run."
 
 
 def test_a_failure_keeps_the_pictures_drawn_so_far(env, monkeypatch):
@@ -1806,13 +1814,16 @@ def test_a_run_without_choices_writes_portraits_with_the_strong_tier(env, monkey
 def test_a_choice_of_a_provider_not_set_up_or_a_model_it_does_not_list_is_refused(env, monkeypatch):
     models_env(env, monkeypatch, live=["gemini-live-x"])
     base = {"style": "ink", "cap": 1}
-    for bad in ({"writer": {"provider": "claude", "model": "claude-haiku-5-5"}},       # no Claude key
-                {"picker": {"provider": "gemini", "model": "gemini-9-ultra"}},          # neither a preset nor live
+    for bad in ({"picker": {"provider": "gemini", "model": "gemini-9-ultra"}},          # neither a preset nor live
                 {"portraitWriter": {"provider": "ollama", "model": "gemma4:12b-it-qat"}},
-                {"portraitProvider": "openai"},                                         # no OpenAI key
                 {"portraitModel": "gpt-image-2"}):                                      # not a model of Gemini
         r = env.c.post(f"/api/library/{KEY}/art/run", json={"art": {**base, **bad}})
         assert r.status_code == 422 and r.json()["code"] == "bad-config", (bad, r.text)
+    # a provider with no key is a missing key, said with the way to Settings, not a bad config
+    for bad, who in (({"writer": {"provider": "claude", "model": "claude-haiku-5-5"}}, "claude"),
+                     ({"portraitProvider": "openai"}, "openai")):
+        r = env.c.post(f"/api/library/{KEY}/art/run", json={"art": {**base, **bad}})
+        assert r.status_code == 409 and r.json()["code"] == "no-key" and r.json()["provider"] == who, (bad, r.text)
     assert env.c.get("/api/jobs").json() == [] or all(j["kind"] != "art" for j in env.c.get("/api/jobs").json())
 
 
@@ -1832,7 +1843,10 @@ def test_a_build_config_with_a_model_choice_is_checked_too(env, monkeypatch):
     models_env(env, monkeypatch)
     r = env.c.post("/api/jobs", json={"book_id": "nope", "config": {"provider": "gemini", "art": {
         "style": "ink", "cap": 1, "writer": {"provider": "claude", "model": "claude-haiku-5-5"}}}})
-    assert r.status_code == 422 and "Claude" in r.text
+    assert r.status_code == 409 and r.json()["code"] == "no-key" and "Claude" in r.text
+    r = env.c.post("/api/jobs", json={"book_id": "nope", "config": {"provider": "gemini", "art": {
+        "style": "ink", "cap": 1, "picker": {"provider": "gemini", "model": "gemini-9-ultra"}}}})
+    assert r.status_code == 422 and "gemini-9-ultra" in r.text
 
 
 def test_the_portrait_writer_writes_the_portraits_and_the_scene_writer_never_does(env, monkeypatch):

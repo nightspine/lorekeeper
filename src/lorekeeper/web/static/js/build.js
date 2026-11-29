@@ -190,8 +190,12 @@ export async function buildDialog(books, { title } = {}) {
       toast(`Queued ${jobs.length} build${jobs.length === 1 ? "" : "s"}`);
       location.hash = `#/studio/job/${jobs[0].id}`;
     } catch (e) {
-      toast(e.message, "error");
       go.disabled = false;
+      if (e.code === "no-key") {
+        // The key went after the dialog was painted: the sentence and the way to Settings, beside the button, not a toast.
+        clear(est, e.message, " ", h("a", { href: "#/settings/cloud" }, "Open Settings"));
+        est.querySelector("a")?.focus();
+      } else toast(e.message, "error");
     }
   });
 }

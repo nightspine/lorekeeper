@@ -173,6 +173,10 @@ class ScratchSink:
 
     def __init__(self, seed: dict | None = None) -> None:
         self.m = copy.deepcopy(seed) if seed else None
+        if self.m is not None:
+            # the seed is read only for its screening; it is of whatever style the real set has, and the body never
+            # depends on the style, so the copy takes the scratch Illustrator's (art.py refuses a sink of another style)
+            self.m["style"] = BODY_STYLE
 
     def manifest(self) -> dict | None:
         return copy.deepcopy(self.m) if self.m else None
