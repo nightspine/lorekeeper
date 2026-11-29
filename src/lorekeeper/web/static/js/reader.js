@@ -1602,12 +1602,11 @@ export function mountReader(root) {
     return i < 0 ? null : `Book ${i + 1}`;
   };
 
-  /** The cover fading into the ground with the book's title over it. As a summary it opens a collapsed book. */
+  /** A compact plain heading for a book on the Chapters and Timeline tabs: "Book 2" (in a series) and the title on
+   *  --pane, no cover (the cover art is the Overview's alone). As a summary it opens a collapsed earlier book. */
   function bookBanner(key, { summary = false } = {}) {
-    const cov = bookCover(key), label = bookNoLabel(key);
-    const img = cov ? h("img.banner-img", { src: cov, alt: "", loading: "lazy" }) : null;
-    if (img) img.addEventListener("error", () => img.remove());
-    return h(`${summary ? "summary" : "div"}.book-banner${cov ? ".has-cover" : ""}`, img,
+    const label = bookNoLabel(key);
+    return h(`${summary ? "summary" : "div"}.book-banner`,
       h("span.banner-text", label ? h("span.banner-no", label) : null, h("span.banner-title", bookTitleOf(key))),
       summary ? icon("chevron") : null);
   }
