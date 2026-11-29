@@ -680,6 +680,7 @@ class Generator:
         self._use_seqs: set[int] | None = None       # blocks that may hold a name's first use
         self._word_seqs: dict[str, list[int]] | None = None
         self._first_use: dict[tuple, int | None] = {}
+        self._prior_names: dict[str, set[str]] | None = None
 
         self.anchors: dict[int, str] = {}          # seq → anchor id
         self.seq_of: dict[str, int] = {}           # anchor id → seq
@@ -1295,9 +1296,7 @@ class Generator:
 
     def _uses(self) -> set[int]:
         if self._use_seqs is None:
-            uses = getattr(validate, "counts_as_use", None)   # TEMP until core-engineer's function is merged
-            self._use_seqs = (set(uses(self.book.blocks, self.book.chapters)) if uses
-                              else {b.seq for b in self.book.blocks})
+            self._use_seqs = validate.counts_as_use(self.book.blocks, self.book.chapters)
         return self._use_seqs
 
     def _has(self, seq: int, t) -> bool:
@@ -1323,7 +1322,9 @@ class Generator:
 
     def _prior_name(self, eid: str | None, name: str) -> bool:
         """An earlier book already gives this entity this name: the reader has met it, wherever this book uses it."""
-        return bool(eid) and name.casefold() in {n.casefold() for n in self.prior.get(eid, {}).get("names", [])}
+        if self._prior_names is None:
+            self._prior_names = validate.prior_names(self.opts.prior)   # the validator's exemption, carried names too
+        return bool(eid) and name.casefold() in self._prior_names.get(eid, set())
 
     def name_seq(self, name: str, seq: int, eid: str | None = None) -> int | None:
         """Where a name may be revealed when something asks for `seq`: there when the book has used it by then

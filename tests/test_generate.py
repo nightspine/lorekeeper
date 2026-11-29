@@ -1276,3 +1276,38 @@ def test_carried_name_of_an_earlier_book_is_exempt(tmp_path):
     e = g.entities["mina"]
     assert [n["value"] for n in e["names"]] == ["Mrs. Harker"] and g.seq_of[e["from"]] == 2
     assert e["facets"]
+
+
+def test_a_contents_line_is_never_a_first_use(tmp_path):
+    # The contents lists "A Letter for Mrs. Harker" before chapter one; reading it is not meeting her. The name is
+    # anchored where the story first writes it, never at the contents line, even when one part covers both.
+    path = make_epub(tmp_path / "toc.epub", ch1=HARKER_CH1, ch2=HARKER_CH2,
+                     front=("Contents", ["Chapter One. Munich", "Chapter Two. A Letter for Mrs. Harker"]))
+    book = epub.read(path)
+    story = next(b.seq for b in book.blocks if "came for Mrs. Harker" in b.raw)
+    listed = next(b.seq for b in book.blocks if "Letter for Mrs. Harker" in b.raw)
+    assert listed < story
+    llm = NameScript(new=[{"name": "Mrs. Harker", "type": "person", "p": story + 1, "desc": "", "desc_p": story + 1}])
+    g = generate.Generator(book, llm, generate.Options(verify=False), path, lambda m: None)
+    g.process(generate.Chunk(-1, 0, len(book.blocks) - 1))
+    assert g.first_use("Mrs. Harker") == story
+    assert g.seq_of[g.entities["mrs-harker"]["from"]] == g.snap_forward(story)
+    # Proposed from the contents line itself: not a use, so not named in the passage.
+    g = generate.Generator(book, NameScript(new=[{"name": "Mrs. Harker", "type": "person", "p": listed + 1, "desc": "",
+                                                  "desc_p": listed + 1}]), generate.Options(verify=False), path, lambda m: None)
+    g.process(generate.Chunk(-1, 0, listed))
+    assert not g.entities and g.stats["dropped: not named in the passage"] == 1
+
+
+def test_first_use_agrees_with_the_validator(tmp_path):
+    # One rule: the generator's lookup and validate.first_uses (the spoiler gate's and the check's) never disagree.
+    path = Path(__file__).parent.parent / "corpus" / "pg345" / "pg345.epub"
+    if not path.exists():
+        pytest.skip("corpus/pg345 not present")
+    book = epub.read(path)
+    g = generate.Generator(book, NameScript(), generate.Options(verify=False), path, lambda m: None)
+    names = ["Mrs. Harker", "Jonathan Harker", "Van Helsing", "Dr. Van Helsing", "the American", "the chapel",
+             "Count Dracula", "Lucy", "Quincey Morris", "the Sacred Wafer", "Board of Trade inspector", "Nobody Here At All"]
+    index = {"entities": [{"names": [{"value": n} for n in names]}]}
+    want = validate.first_uses(index, book.blocks, book.chapters)
+    assert {tuple(generate.text.words(n)): g.first_use(n) for n in names} == want
