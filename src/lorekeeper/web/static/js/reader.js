@@ -1,5 +1,6 @@
 import { api } from "./api.js";
-import { parseHash, setParams } from "./app.js";
+import { claimHash, parseHash, pushParams, setParams } from "./app.js";
+import { entryTab, readEntry, TAB_NAMES, tabOnlyChange, wayBack, wayBackLabel } from "./wayback.js";
 import { readingList, rememberReading } from "./reading.js";
 import { announce, clear, describe, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
 import { view as gate } from "./gating.js";
@@ -112,7 +113,8 @@ export function mountReader(root) {
     // No position in the address (Read in the Library, the book page, Switch book, the Runs monitor): the position
     // the person last set for this index, from the rail's Reading list. A Book Orbit sync still wins after load.
     p: params.has("p") ? Math.min(1, Math.max(0, +params.get("p") / 1000)) : (readingList().find((e) => e.key === params.get("i"))?.p ?? 0),
-    tab: !preview && ["ask", "read"].includes(params.get("tab")) ? params.get("tab") : "overview", types: new Set(), q: "", sort: "first", newestFirst: true, chaptersNewest: true, prevIds: null, prevP: null, view: null, drawer: null, bkAll: new Set(), bkOpen: new Set(),
+    // The tab: Read or Ask from the address, else the one this history entry last showed (wayback.js), else Overview.
+    tab: preview ? "overview" : entryTab(history.state, params), types: new Set(), q: "", sort: "first", newestFirst: true, chaptersNewest: true, prevIds: null, prevP: null, view: null, drawer: null, bkAll: new Set(), bkOpen: new Set(),
     sync: { on: false, override: false }, graph: { sel: null, mode: "map", hops: 1, together: false, things: false, hideMinor: false, history: false, list: false, q: "" }, reveals: null,
     edit: params.get("edit") === "1", hash: null,
     earlier: (() => { try { return localStorage.getItem("lk-earlier") === "1"; } catch { return false; } })(),
@@ -153,6 +155,7 @@ export function mountReader(root) {
     openEntry: (id, from) => openDrawer(id, { from }),
     canAsk: () => !preview && Boolean(ask.available?.available), ask: (text) => showAsk({ text }),
     jump: () => openJump(),
+    wayBack: () => wayBackLabel(wayBack(history.state).tab), goBack: () => goWayBack(), entryOpen: () => Boolean(s.drawer),
   });
 
   // The first load: a spinner after a moment, and a page that says what failed with a way to try again.
@@ -481,6 +484,63 @@ export function mountReader(root) {
     return anchor;
   }
 
+  /** The Reader's address now: the index, the position, the series choices, edit mode and the Read or Ask tab. */
+  function addressParams(tab = s.tab) {
+    const q = { i: s.key, p: String(Math.round(s.p * 1000)) };
+    if (s.series) { q.book = s.book; q.order = s.order; if (s.finished != null) q.fin = s.finished; }
+    if (s.edit) q.edit = "1";
+    if (tab === "ask" || tab === "read") q.tab = tab;
+    return q;
+  }
+
+  // ---- history: Read opened from another tab is one entry, so Back returns to that tab (wayback.js) ---------------
+  let paintedTab = null;   // the tab paintTabs last showed
+  let tabFromHistory = false;   // the tab change being painted came from Back or Forward: it adds no entry
+  /** A tab change is painted: entering Read from another tab adds an entry; any other change only records the tab in the
+   *  entry on screen. */
+  function noteTab(from, to) {
+    if (preview || disposed || from == null || from === to || parseHash().route !== "reader") return;
+    if (tabFromHistory) return;
+    if (to === "read") {
+      // The entry being left keeps the tab it showed and the position now; the new one is Read's.
+      setParams(addressParams(from), { state: { ...(history.state || {}), lkTab: from } });
+      pushParams(addressParams("read"), readEntry(from));
+    } else {
+      history.replaceState({ ...(history.state || {}), lkTab: to }, "", location.href);
+    }
+  }
+  /** Back or Forward between two entries of this index that differ only in tab and position: switch tab, keep the
+   *  position on screen (the entry's `p` is older; it is written over at once), never re-render the Reader. */
+  // Back and Forward between the Reader's tabs must not have the browser put back an older scroll: the text keeps its own
+  // place (lk-read-at), and a restored scroll in Read would count as reading. Put back as it was when the Reader goes.
+  const scrollWas = history.scrollRestoration;
+  try { history.scrollRestoration = "manual"; } catch {}
+  const releaseHash = claimHash((next, state) => {
+    if (disposed || preview || !s.doc || !s.view || !el.tabs) return false;
+    if (!state || typeof state.lkTab !== "string") return false;   // a link or a typed address, not an entry this page wrote
+    if (!tabOnlyChange(next, { route: "reader", parts: [], params: addressParams() })) return false;
+    const tab = entryTab(state, next.params);
+    if (tab !== s.tab) {
+      tabFromHistory = true;
+      try { s.tab = tab; paintTabs(); } finally { tabFromHistory = false; }
+      // Focus was in the text or its bar, which is gone now: it goes to the tab on screen.
+      const a = document.activeElement;
+      if (!a || a === document.body || !a.isConnected) document.getElementById(`tab-${s.tab}`)?.focus({ preventScroll: true });
+    }
+    clearTimeout(urlTimer);
+    setParams(addressParams(), { state: { ...(history.state || {}), lkTab: s.tab } });
+    saveUrl();
+    return true;
+  });
+  /** The way back from Read: Back when Read was opened from another tab here, else a switch to Overview. */
+  function goWayBack() {
+    if (s.tab !== "read") return;
+    const w = wayBack(history.state);
+    if (w.back) { history.back(); return; }
+    s.tab = w.tab; paintTabs(); saveUrl();
+    document.getElementById(`tab-${s.tab}`)?.focus({ preventScroll: true });
+  }
+
   let urlTimer;
   function saveUrl() {
     clearTimeout(urlTimer);
@@ -491,11 +551,8 @@ export function mountReader(root) {
         setParams({ catalog: preview.catalog, listing: preview.listing, p: String(Math.round(s.p * 1000)) });
         return;
       }
-      const q = { i: s.key, p: String(Math.round(s.p * 1000)) };
-      if (s.series) { q.book = s.book; q.order = s.order; if (s.finished != null) q.fin = s.finished; }
-      if (s.edit) q.edit = "1";
-      if (s.tab === "ask" || s.tab === "read") q.tab = s.tab;
-      setParams(q);
+      const q = addressParams();
+      setParams(q, { state: { ...(history.state || {}), lkTab: s.tab } });
       // The rail's "Reading" list: the title and the position the person set, nothing from the index.
       const back = { ...q };
       delete back.edit;   // reopening from the rail reads; it does not reopen edit mode
@@ -1139,12 +1196,17 @@ export function mountReader(root) {
     if (s.tab === "read" && !canRead()) s.tab = "overview";
     wrap.classList.toggle("reading-tab", s.tab === "read");
     if (s.tab !== "read") reading.leave();
+    noteTab(paintedTab, s.tab);
+    // Leaving Read deep in the book: the page height drops to the other tab's, so it opens at its top with its tab row.
+    if (paintedTab === "read" && s.tab !== "read") window.scrollTo({ top: 0, behavior: "instant" });
+    paintedTab = s.tab;
     // The short names are for a phone, where all four tabs share one row without scrolling sideways.
-    const tabs = [["overview", "Overview", null, "Home"], ...(canRead() ? [["read", "Read", null, "Read"]] : []), ["chapters", "Chapters", chapterGroups().length, "Chapters"], ["cast", "Cast & World", castEntities().length, "Cast"],
-      ["timeline", "Timeline", v.events.length, "Timeline"], ["links", "Connections", v.relations.length, "Map"]];
+    const tab = (k, n = null) => [k, TAB_NAMES[k][0], n, TAB_NAMES[k][1]];
+    const tabs = [tab("overview"), ...(canRead() ? [tab("read")] : []), tab("chapters", chapterGroups().length), tab("cast", castEntities().length),
+      tab("timeline", v.events.length), tab("links", v.relations.length)];
     // Ask needs a library key (not a community preview) and a model; opened by address it explains instead of hiding.
     const askInfo = ask.available;
-    if (!preview && (s.tab === "ask" || (askInfo && (askInfo.available || askInfo.reason === "ollama-busy")))) tabs.push(["ask", "Ask", null, "Ask"]);
+    if (!preview && (s.tab === "ask" || (askInfo && (askInfo.available || askInfo.reason === "ollama-busy")))) tabs.push(tab("ask"));
     const keys = tabs.map((x) => x[0]);
     el.tabs.classList.toggle("five", tabs.length > 4);   // a phone has no room for the counts beside five names
     const select = (k, focus) => {
@@ -3138,7 +3200,7 @@ export function mountReader(root) {
   import("./palette.js").then((m) => { if (!disposed) unregister = m.registerProvider("reader", paletteItems); }).catch((e) => { console.warn("palette provider", e); });
 
   return () => {
-    disposed = true; s.art.lightbox?.close(); s.art.sheet?.opened.then((sh) => sh?.close(true)); if (s.mergeToast && s.mergeToast.host?.contains(s.mergeToast.node) !== false && s.mergeToast.node?.isConnected) toastedMerges.delete(s.mergeToast.auto.id); s.dropMergeToast?.(); ask.dispose(); s.askPassage?.close(true); reading.dispose(); dropPending(); unregister?.(); clearTimeout(s.autoTimer); clearTimeout(s.dupesTimer); closeDrawer({ focus: false }); clearTimeout(urlTimer); clearInterval(pollTimer);
+    disposed = true; s.art.lightbox?.close(); s.art.sheet?.opened.then((sh) => sh?.close(true)); if (s.mergeToast && s.mergeToast.host?.contains(s.mergeToast.node) !== false && s.mergeToast.node?.isConnected) toastedMerges.delete(s.mergeToast.auto.id); s.dropMergeToast?.(); ask.dispose(); s.askPassage?.close(true); reading.dispose(); dropPending(); unregister?.(); clearTimeout(s.autoTimer); clearTimeout(s.dupesTimer); closeDrawer({ focus: false }); clearTimeout(urlTimer); clearInterval(pollTimer); releaseHash(); try { history.scrollRestoration = scrollWas; } catch {}
     window.removeEventListener("resize", onResize);
     document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("focus", onVisible);
   };
