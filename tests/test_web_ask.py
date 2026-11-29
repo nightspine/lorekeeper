@@ -17,6 +17,8 @@ from .conftest import EXAMPLES  # noqa: E402
 SCARLET = "examples--sherlock-holmes--study-in-scarlet"
 SIGN = "examples--sherlock-holmes--sign-of-four"
 H = {"X-Lorekeeper": "1"}
+# A question about Holmes in the second book, from a reader who has read the first (absent `finished` means none).
+HOLMES = {"question": "Who is Holmes?", "finished": ["study-in-scarlet"]}
 
 
 class Model:
@@ -57,9 +59,6 @@ def ask(make):
     with build() as c:
         c.model, c.mp = model, mp
         yield c
-
-
-READ = ["study-in-scarlet"]   # the reader says they finished book 1 (no earlier book counts by default, SPEC §7.1)
 
 
 def doc(name):
@@ -148,7 +147,7 @@ def test_roster_is_for_a_cloud_model_only(ask):
         seen["r"] = roster_chars
         return real(view, question, llm_, history, budget, books, roster_chars)
     ask.mp.setattr(askmod, "answer", spy)
-    assert ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?"}).status_code == 200
+    assert ask.post(f"/api/library/{SIGN}/ask", json=HOLMES).status_code == 200
     assert seen["r"] == askmod.ROSTER_CHARS == 120_000
 
 
@@ -185,7 +184,7 @@ def test_csrf_header_is_required(ask):
 def test_no_model(make):
     build, model, _ = make
     with build() as c:
-        r = c.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?"})
+        r = c.post(f"/api/library/{SIGN}/ask", json=HOLMES)
     assert r.status_code == 409 and r.json()["code"] == "no-model" and not model.calls
 
 
@@ -204,18 +203,18 @@ def test_ollama_busy(make):
     mp.setattr(web_app.urllib.request, "urlopen", lambda *a, **kw: Tags())
     with build() as c:
         assert c.get("/api/ask").json()["local"] is True
-        ok = c.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?"})
+        ok = c.post(f"/api/library/{SIGN}/ask", json=HOLMES)
         assert ok.status_code == 200 and ok.json()["local"] and ok.json()["provider"] == "ollama"
         import lorekeeper.ask as askmod
         seen = {}
         real = askmod.answer
         mp.setattr(askmod, "answer", lambda *a, **kw: (seen.update(r=a[6] if len(a) > 6 else kw.get("roster_chars")), real(*a, **kw))[1])
-        assert c.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?"}).status_code == 200
+        assert c.post(f"/api/library/{SIGN}/ask", json=HOLMES).status_code == 200
         assert seen["r"] == 0                                  # Ollama's context cannot hold a roster
         mp.setattr(askmod, "answer", real)
         job = type("J", (), {"status": "running", "config": {"provider": "ollama"}})()
         c.app.state.jobs.jobs["busy"] = job
-        r = c.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?"})
+        r = c.post(f"/api/library/{SIGN}/ask", json=HOLMES)
         assert r.status_code == 409 and r.json()["code"] == "ollama-busy"
         assert c.get("/api/ask").json()["reason"] == "ollama-busy"
         del c.app.state.jobs.jobs["busy"]
@@ -223,10 +222,10 @@ def test_ollama_busy(make):
 
 def test_provider_failure_is_502_without_a_raw_body(ask):
     ask.model.fail = llm.ProviderError("rate limited", 429)
-    r = ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?", "finished": READ})
+    r = ask.post(f"/api/library/{SIGN}/ask", json=HOLMES)
     assert r.status_code == 502 and r.json() == {"detail": "rate limited", "code": "model-failed"}
     ask.model.fail = RuntimeError("secret test-key-123 in a body")
-    r = ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?", "finished": READ})
+    r = ask.post(f"/api/library/{SIGN}/ask", json=HOLMES)
     assert r.status_code == 502 and "test-key-123" not in r.text
 
 
@@ -235,7 +234,7 @@ def test_a_third_question_in_flight_is_refused(ask):
     out = []
 
     def go():
-        out.append(ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?", "finished": READ}).status_code)
+        out.append(ask.post(f"/api/library/{SIGN}/ask", json=HOLMES).status_code)
     ts = [threading.Thread(target=go) for _ in range(2)]
     for t in ts:
         t.start()
@@ -243,7 +242,7 @@ def test_a_third_question_in_flight_is_refused(ask):
         if len(ask.model.calls) >= 2:
             break
         threading.Event().wait(0.05)
-    r = ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?", "finished": READ})
+    r = ask.post(f"/api/library/{SIGN}/ask", json=HOLMES)
     ask.model.gate.set()
     for t in ts:
         t.join()
@@ -264,7 +263,7 @@ def test_sign_in_is_required(make):
     mp.setenv("ANTHROPIC_API_KEY", "test-key-123")
     with build(auth=True, initial_password="correct horse battery") as c:
         assert c.get("/api/ask").status_code == 401
-        r = c.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?"})
+        r = c.post(f"/api/library/{SIGN}/ask", json=HOLMES)
         assert r.status_code == 401 and not model.calls
 
 
@@ -282,7 +281,7 @@ def test_book_must_be_the_one_the_index_belongs_to(ask):
 
 def test_the_backend_gets_a_two_minute_timeout(ask):
     ask.model.timeout = 1800
-    ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?"})
+    ask.post(f"/api/library/{SIGN}/ask", json=HOLMES)
     assert ask.model.timeout == 120
 
 
@@ -294,7 +293,7 @@ def test_a_client_that_goes_away_does_not_free_the_slot_early(ask):
 
     class Req:
         async def json(self):
-            return {"question": "Who is Holmes?", "finished": READ}
+            return dict(HOLMES)
 
     async def cancelled():
         t = asyncio.ensure_future(route.endpoint(SIGN, Req()))
@@ -312,11 +311,11 @@ def test_a_client_that_goes_away_does_not_free_the_slot_early(ask):
         loop.run_until_complete(cancelled())
         ask.model.calls.clear()
     # two cancelled asks still run in their threads: a third is refused until they end
-    r = ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?", "finished": READ})
+    r = ask.post(f"/api/library/{SIGN}/ask", json=HOLMES)
     ask.model.gate.set()
     assert r.status_code == 429
     for _ in range(100):   # once the threads end, the slots come back
-        if ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?", "finished": READ}).status_code == 200:
+        if ask.post(f"/api/library/{SIGN}/ask", json=HOLMES).status_code == 200:
             break
         threading.Event().wait(0.05)
     else:
@@ -332,7 +331,7 @@ def test_a_client_that_leaves_before_the_job_starts_never_holds_a_slot(ask):
 
     class Req:
         async def json(self):
-            return {"question": "Who is Holmes?"}
+            return dict(HOLMES)
 
     async def leave_while_queued():
         pool = ThreadPoolExecutor(1)           # one thread, kept busy: the ask job waits in the queue
@@ -352,7 +351,7 @@ def test_a_client_that_leaves_before_the_job_starts_never_holds_a_slot(ask):
         asyncio.run(leave_while_queued())
     assert not ask.model.calls
     for _ in range(3):
-        assert ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?"}).status_code == 200
+        assert ask.post(f"/api/library/{SIGN}/ask", json=HOLMES).status_code == 200
 
 
 # ---- source: the book's own text before the position (Index and book, Book only) --------------------------------
@@ -652,3 +651,20 @@ def test_passage_cites_come_back_with_the_source(text_ask, monkeypatch):
     passages = [x for x in body["cites"] if x.get("kind") == "passage"]
     for x in passages:
         assert x["id"] == f"p::{x['seq']}" and x["book"] is None and x["seq"] <= x["end"] < len(book.blocks)
+
+
+def test_an_absent_finished_is_no_earlier_book(ask):
+    """QA-R-005: a reader of the second book who has not said they read the first sees nothing of it, so the notes sent
+    without `finished` are the ones sent with `finished: []`, and hold nothing only the first book has."""
+    sign = doc("sign-of-four")
+    a = sign["anchors"][3]["id"]
+    ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Sherlock Holmes?", "anchor": a})
+    absent = ask.model.calls[-1][1]
+    ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Sherlock Holmes?", "anchor": a, "finished": []})
+    assert absent == ask.model.calls[-1][1]
+    series = json.loads((EXAMPLES / "series.json").read_text())
+    ix = [doc("study-in-scarlet"), sign]
+    read = gating.view(ix, gating.Position("sign-of-four", a), series, None, {"study-in-scarlet"})
+    unread = gating.view(ix, gating.Position("sign-of-four", a), series, None, set())
+    only_scarlet = {s for s in strings(read) - strings(unread) if len(s) >= 26}
+    assert only_scarlet and not [s for s in only_scarlet if s in absent]

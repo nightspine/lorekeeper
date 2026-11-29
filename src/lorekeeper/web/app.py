@@ -1101,7 +1101,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     return ask_error(422, "bad-position", "That reading order does not exist.")
                 try:
                     view = gating.view(indexes, gating.Position(sref["book"] if series else None, anchor),
-                                       series, order, None if finished is None else set(finished))
+                                       series, order, set(finished or ()))     # absent: no earlier book (SPEC §7.1)
                 except ValueError as e:
                     return ask_error(422, "bad-position", str(e))
                 titles = None
@@ -1334,7 +1334,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         (the last finished block, counted: names are gated inclusively there).
         Names are the ones the Reader's view shows at that position, gated by the same helpers as `/v0` and the
         Reader (`protocol.locate_anchor`, `gated_view`) under its reading order `order` and the comma-separated
-        finished books `fin` (absent: the Reader's defaults), and chapters after it are not even titled.
+        finished books `fin` (absent: none, SPEC §7.1), and chapters after it are not even titled.
         Snippets carry `para` (1-based paragraph within the chapter) and `start`/`end` as UTF-16 code-unit
         offsets into `text`, since the consumer is JavaScript."""
         from .. import mentions
@@ -1572,12 +1572,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     m["world"] = a.get("before")
                     arts.save(h, slug_, m)
 
-    def art_finished(ctx: dict, body: dict) -> list[str] | None:
-        """The reader's finished books (`finished`: series book keys, each an earlier book of this one); None = the Reader's
-        default, every earlier book."""
+    def art_finished(ctx: dict, body: dict) -> list[str]:
+        """The reader's finished books (`finished`: series book keys, each an earlier book of this one). Absent or null means
+        none (SPEC §7.1): a reader of book 2 may not have read book 1, so a request that does not say so reveals nothing of
+        an earlier book. Only a run started from the book page (no `entities`, no `until`) keeps every earlier book, and it
+        never comes through here."""
         fin = body.get("finished")
         if fin is None:
-            return None
+            return []
         if not isinstance(fin, list) or not all(isinstance(k, str) for k in fin):
             raise ArtRefusal(422, "bad-position", "finished must be a list of book keys.")
         earlier = [(d.get("series") or {}).get("book") for d in art_prior(ctx)]
@@ -1689,7 +1691,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             at = ctx["doc"]["anchors"][-1]["id"]
         cfg = {**cfg, "finished": fin, "until": {"p": at, "book": sbook} if until else None}
         il = illustrator(ctx, cfg["style"], cfg["quality"], cfg["provider"], cfg["model"], text_needed=False)[0]
-        v = il.view(len(il.books) - 1, at, None if fin is None else frozenset(fin))
+        v = il.view(len(il.books) - 1, at, frozenset(fin))     # never None here: None would be a run's "every book"
         types = {e["id"]: e["type"] for e in v["entities"]}
         for eid in cfg.get("entities") or []:
             if eid not in types:
@@ -1748,7 +1750,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             # with no position the pipeline would take the whole chapter: a comic is only ever of what the reader reached
             raise ArtRefusal(422, "bad-position", "A comic needs the reader's position.")
         try:
-            fin_ = None if finished is None else set(finished)
+            fin_ = set(finished or ())       # a reader's job: absent is none finished, never a run's None ("every book")
             if looks == "make":
                 return il.job(kind, target, at=at, shape=shape, finished=fin_)
             return il.job(kind, target, at=at, shape=shape, finished=fin_, looks=looks)
@@ -1805,8 +1807,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         return out
 
     def prompt_key(key: str, job, fin) -> tuple:
-        """What a cached Prompt is for: never the style or the shape, which change no word the writer wrote. `finished`
-        None (every earlier book read) and [] (none read) are two keys: ("*",) and (). The reader's frontier (`job.reach`) is
+        """What a cached Prompt is for: never the style or the shape, which change no word the writer wrote. `finished` is
+        the reader's list (`art_finished`: absent is [], none read); a None (every earlier book, a run's) would be ("*",). The reader's frontier (`job.reach`) is
         part of it too, kept as a safe margin: a comic's panels are chosen among the moments reached, so a page written
         further on is never reused for a reader who is further back."""
         return (key, job.kind, job.target, job.anchor, ("*",) if fin is None else tuple(fin), getattr(job, "reach", None))
@@ -2198,7 +2200,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         totals (`pictures`, `plates`, `portraits`, `price`) count what a run would still draw: the chosen chapters'
         pictures not drawn yet, plus the new portraits, which the chapter choice never limits; `planned` has the same
         three counts with what is already drawn included. `entities` ("id,id"), `until` (an anchor id or the fraction of
-        the book read) and `finished` ("key,key"; absent: every earlier book) estimate an entry's portraits through the book
+        the book read) and `finished` ("key,key"; absent: none) estimate an entry's portraits through the book
         as the run route would check them: the portraits of those entries only, at or before the position, in this book and
         the earlier books the reader finished, without what is drawn. `portraitsMax`, `picturesMax` and `priceMax` are the
         top of the range: an entity whose looks no run has checked yet counts one portrait in `portraits` but up to
@@ -2478,7 +2480,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     if not own:
                         at_position(il, job, at)
                 try:
-                    pr = il.soften(job, refused, reason, finished=None if fin is None else set(fin))
+                    pr = il.soften(job, refused, reason, finished=set(fin))
                 except artmod.NotVisible as e:
                     raise ArtRefusal(422, "not-visible", "You haven't reached that yet.") from e
                 except artmod.TextFailed as e:
@@ -2785,7 +2787,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             fin = art_finished(ctx, body)
             with arts.lock(ctx["hash"], slug_):
                 slug_, rec = art_record(ctx, pid)       # read again under the lock
-                if body.get("p", body.get("anchor")) is not None or fin is not None:
+                if body.get("p", body.get("anchor")) is not None or body.get("finished") is not None:
                     il, _, _ = illustrator(ctx, slug_, text_needed=False)
                     art_gate(ctx, il, rec, body, fin)
                 known = known_descriptions(ctx, rec)
