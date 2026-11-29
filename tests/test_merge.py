@@ -514,3 +514,32 @@ def test_merge_rewrites_an_event_setting_place():
                          "evidence": ["a3"], "setting": {"text": "Baker Street", "place": "baker-street"}}])
     merge.merge([ix], "baker-st", "baker-street")
     assert ix["events"][0]["setting"] == {"text": "Baker Street", "place": "baker-st"}
+
+
+def test_two_people_in_one_entry():
+    assert merge.two_people(["Arthur Holmwood", "Mr. Quincey P. Morris", "Quincey Morris", "Art"]) == \
+        [("Arthur Holmwood", "Mr. Quincey P. Morris"), ("Arthur Holmwood", "Quincey Morris")]
+    assert merge.two_people(["Arthur Holmwood", "Lord Godalming", "Mr. Holmwood", "Art"]) == []
+    assert merge.two_people(["Mina Murray", "Mina Harker", "Mrs. Harker"]) == []
+    assert merge.two_people(["Lucy Westenra", "Mrs. Westenra", "Lucy"]) == []
+    assert merge.two_people(["Quincey Morris", "Mr. Quincey P. Morris", "Mr. Morris"]) == []
+
+
+def test_candidates_never_trust_an_entry_holding_two_people():
+    ix = _index([_ent("arthur", ["Arthur Holmwood", "Mr. Quincey P. Morris", "Quincey Morris"], "a1"),
+                 _ent("mr-holmwood", ["Mr. Arthur Holmwood"], "a2")])
+    c = merge.candidates([ix])
+    assert c and all(not p["sure"] and p["twoPeople"] and p["caution"] for p in c)
+    clean = _index([_ent("a", ["Arthur Holmwood"], "a1"), _ent("b", ["Mr. Arthur Holmwood"], "a2")])
+    assert all(p["sure"] for p in merge.candidates([clean]))
+
+
+def test_a_relatives_title_is_never_the_display_name():
+    names = ["Mrs. Westenra", "Lucy Westenra"]
+    assert merge.rank_names(names, {"westenra": 9})[0] == "Lucy Westenra"
+    ix = _index([_ent("lucy", ["Lucy Westenra", "Mrs. Westenra"], "a1")])
+    for n in ix["entities"][0]["names"]:
+        n["kind"] = "primary"
+    assert merge.canonicalize([ix], "lucy") == "Lucy Westenra"
+    assert [n["value"] for n in ix["entities"][0]["names"] if n["kind"] == "primary"] == ["Lucy Westenra"]
+    assert merge.relatives_titled(["Mrs. Westenra", "Mr. Filch"]) == set()
