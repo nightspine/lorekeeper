@@ -98,14 +98,26 @@ def cmd_validate(args) -> int:
             issues += [validate.Issue(i.level, f"{p}: {i.where}", i.message)
                        for i in validate.check_index(ix)]
     if args.epub:
-        if len(indexes) != 1 and not args.series:
-            print("--epub needs exactly one index (or --series, where it is the last index's book)", file=sys.stderr)
+        # One book: the only index's, or with --series the last index's. One book per index: each index against
+        # its own, the books before it (in the order given) read as earlier series books.
+        if len(args.epub) == len(indexes):
+            checked = list(range(len(indexes)))
+        elif len(args.epub) == 1 and (len(indexes) == 1 or args.series):
+            checked = [len(indexes) - 1]
+        else:
+            print("--epub needs one book per index, or one book for the only index (or, with --series, "
+                  "for the last index)", file=sys.stderr)
             return 2
-        book = epub.read(args.epub)
-        prior = validate.series_prior(_load(args.series), indexes, len(indexes) - 1) if args.series else None
-        where = f"{args.index[-1]}: " if len(indexes) > 1 else ""
-        issues += [validate.Issue(i.level, f"{where}{i.where}", i.message)
-                   for i in validate.check_against_book(indexes[-1], book.blocks, book.chapters, prior)]
+        series = _load(args.series) if args.series else None
+        earlier: list = []
+        for n, path in enumerate(args.epub):
+            k = checked[n]
+            book = epub.read(path)
+            prior = validate.series_prior(series, indexes, k) if series else None
+            where = f"{args.index[k]}: " if len(indexes) > 1 else ""
+            issues += [validate.Issue(i.level, f"{where}{i.where}", i.message)
+                       for i in validate.check_against_book(indexes[k], book.blocks, book.chapters, prior, earlier)]
+            earlier = [*earlier, book.blocks]
     for i in issues:
         print(i)
     errors = sum(1 for i in issues if i.level == "error")
@@ -808,8 +820,10 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("validate", help="validate index files")
     s.add_argument("index", nargs="+")
     s.add_argument("--series")
-    s.add_argument("--epub", help="also check anchors, quotes and names against this book (with --series: the last "
-                   "index's book, the indexes before it exempting the names they already list)")
+    s.add_argument("--epub", action="append",
+                   help="also check anchors, quotes, names and early text against this book (with --series: the last "
+                   "index's book, the indexes before it exempting the names they already list); or give one --epub "
+                   "per index, in the same order, to check each against its own book")
     s.set_defaults(fn=cmd_validate)
 
     s = sub.add_parser("share", help="turn an index into one share bundle for a registry (scrubbed, with book checks)")

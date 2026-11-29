@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from functools import cache
@@ -404,11 +405,102 @@ def refusing(issues: list[Issue]) -> list[Issue]:
     return [i for i in issues if i.level == "error" and not i.message.startswith("spoiler: ")]
 
 
+# Hindsight that generate.HINDSIGHT misses: a possessive that looks ahead ("her later marriage",
+# "his future wife", "their eventual fate"). Proposed for generate.HINDSIGHT; kept here until then.
+LOOKS_AHEAD = re.compile(r"\b(his|her|their|its) (later|future|eventual)\b", re.IGNORECASE)
+_CAPS = re.compile(r"[A-Z][a-z]{2,}")
+_UPPER = re.compile(r"\b[A-Z]{3,}\b")
+
+
+def _fold(s: str) -> str:
+    """Accents off ("Zoölogical" is "Zoological"), so a word is compared as it is spelled."""
+    return "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
+
+
+def _capitalised(raw: str) -> set[str]:
+    """The capitalised words of a block as the unknown-name rule compares them. A word set in
+    capitals ("JONATHAN HARKER’S JOURNAL", a heading) counts as its capitalised form."""
+    raw = _fold(raw)
+    return set(_CAPS.findall(raw)) | {w.capitalize() for w in _UPPER.findall(raw)}
+
+
+def early_text(index: dict, blocks: list[Block], chapters=None, prior: list[dict] | None = None,
+               earlier: list[list[Block]] = (), uses: set[int] | None = None) -> list[Issue]:
+    """What an item says before the book does (SPEC §6.1, §6.2), as warnings starting "spoiler:".
+
+    - A facet (profile, detail, arc) whose text uses a capitalised, name-like word, the generator's
+      own unknown-name rule (`portraits._PROPER`), that no block the reader has reached by the
+      facet's `from` uses: the book has not said it yet. The table of contents and cast lists never
+      count as a use (`counts_as_use`), the title page and dedication do.
+    - Hindsight wording (`generate.HINDSIGHT`, `LOOKS_AHEAD`) in any item's text.
+    - An item whose evidence lies only in the table of contents or a cast list.
+
+    Anchors are placed as gating places them: an unresolved anchor takes the next resolved one's
+    block, and an item whose anchor is never reached is not checked. A series book's reader has met
+    the earlier books before this one begins: every word of their names (`prior`, their indexes, as
+    in `check_names`) and, when given, of their text (`earlier`, their blocks) counts as used.
+    """
+    from .generate import HINDSIGHT
+    from .portraits import _PROPER
+
+    issues: list[Issue] = []
+    used = uses if uses is not None else counts_as_use(blocks, chapters)
+    resolved = anchor_mod.resolve(index["anchors"], blocks)
+    eff = anchor_mod.effective_locations(index["anchors"], resolved)
+    loc = {a["id"]: eff[i] for i, a in enumerate(index["anchors"])}
+    first: dict[str, int] = {}                  # capitalised word → first block that uses it
+    for b in blocks:
+        if b.seq in used:
+            for w in _capitalised(b.raw):
+                first.setdefault(w, b.seq)
+    for bs in earlier:                          # an earlier series book: all of it is read
+        for b in bs:
+            for w in _capitalised(b.raw):
+                first[w] = -1
+    for p in prior or []:
+        for e in [*p.get("entities", []), *p.get("carried", [])]:
+            for n in e.get("names", []):
+                for w in _capitalised(n.get("value", "") if isinstance(n, dict) else str(n)):
+                    first[w] = -1
+
+    def first_use(w: str) -> int | None:
+        seqs = [first[x] for x in (w, w + "s", w.removesuffix("s")) if x in first]
+        return min(seqs) if seqs else None
+
+    fields = {"facet": "text", "event": "summary", "recap": "text", "relation": "label"}
+    for kind, _, item in _items(index):
+        field = fields.get(kind)
+        if field is None:
+            continue
+        where = item["id"]
+        at = loc.get(item["from"])
+        body = _fold(" ".join(str(item.get(field, "")).split()))
+        bad = HINDSIGHT.search(body) or LOOKS_AHEAD.search(body)
+        if bad:
+            issues.append(Issue("warning", where, f'spoiler: hindsight wording "{bad.group(0)}"'))
+        ev = [loc.get(e) for e in item.get("evidence", [])]
+        if ev and all(e is not None and e not in used for e in ev):
+            issues.append(Issue("warning", where, "spoiler: evidence only in the table of contents"))
+        if kind != "facet" or at is None:
+            continue
+        seen: set[str] = set()
+        for m in _PROPER.finditer(body):
+            w = m.group(0)
+            q = first_use(w)
+            if w in seen or (q is not None and q <= at):
+                continue
+            seen.add(w)
+            when = f"first used at seq {q}" if q is not None else "never used in the story text"
+            issues.append(Issue("warning", where, f"spoiler: text uses {w} before the book does ({when})"))
+    return issues
+
+
 def check_against_book(index: dict, blocks: list[Block], chapters=None,
-                       prior: list[dict] | None = None) -> list[Issue]:
+                       prior: list[dict] | None = None, earlier: list[list[Block]] = ()) -> list[Issue]:
     """Rules that need the book text: anchors resolve, hints match, no long verbatim runs, no name before the book
     uses it (`check_names`; `chapters` the book's toc, `prior` the earlier series books' indexes as in
-    `check_index`)."""
+    `check_index`), and no text before the book says it (`early_text`, warnings; `earlier` the earlier series
+    books' blocks, when supplied)."""
     issues: list[Issue] = []
     resolved = anchor_mod.resolve(index["anchors"], blocks)
     book_hash = text.text_hash(b.words for b in blocks)
@@ -438,6 +530,7 @@ def check_against_book(index: dict, blocks: list[Block], chapters=None,
             issues.append(Issue("error", where,
                                 f"quotes more than {MAX_VERBATIM_WORDS} consecutive words: {runs[0]!r}"))
     issues += check_names(index, blocks, chapters, prior)
+    issues += early_text(index, blocks, chapters, prior, earlier)
     return issues
 
 
