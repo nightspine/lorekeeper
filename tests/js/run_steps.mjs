@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { nextName, statedAge, stepList, stepName, stepState, tickInfo, whereText } = await import(join(here, "../../src/lorekeeper/web/static/js/steps.js"));
+const { chapterCount, hereStep, nextName, statedAge, timelineShown, stepList, stepName, stepState, tickInfo, whereText } = await import(join(here, "../../src/lorekeeper/web/static/js/steps.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -90,6 +90,75 @@ test("a step's number does not change with which chapters are story steps", () =
   const withFront = [{ title: "Contents", start: 0, story: false }, ...isako];
   const list = stepList(withFront, null, pos20);
   assert.deepEqual(list.map((c) => [c.k, c.number]), [[1, null], [2, 1], [3, 2], [4, 3]]);
+});
+
+// QA-040: the card, the ruler and the Jump sheet name one chapter (hereStep); the button names the next step.
+// A Scarlet-like book: front matter, three story chapters, then a licence as back matter.
+const scarlet = [
+  { title: "Contents", start: 0, story: false },
+  { title: "Chapter I. Mr. Sherlock Holmes", start: 1, story: true },
+  { title: "Chapter II. The Science of Deduction", start: 3, story: true },
+  { title: "Chapter III. The Lauriston Garden Mystery", start: 5, story: true },
+  { title: "The Full Project Gutenberg License", start: 8, story: false },
+];
+const scarletToc = scarlet.map((c, i) => ({ n: i + 1, title: c.title, firstSeq: c.start, lastSeq: (scarlet[i + 1]?.start ?? 10) - 1 }));
+for (const [label, t] of [["with the table of contents", scarletToc], ["with the chapter map only", null]]) {
+  const list = stepList(scarlet, t, pos);
+  const [one, two, three] = list;
+  test(`${label}: the end of Chapter II is the start of Chapter III, and every label agrees`, () => {
+    const p = two.to;
+    assert.equal(p, three.from);
+    const st = stepState(list, p);
+    assert.equal(hereStep(st, p), two);
+    assert.equal(whereText(st, p), "You're at the end of Chapter II.");
+    // Chapter II is finished, so the next step really is Chapter III.
+    assert.equal(nextName(st), "Chapter III");
+    assert.equal(tickInfo(two, st, p).state, "done");
+  });
+  test(`${label}: part way into a chapter every label names it`, () => {
+    const p = three.from + 0.05;
+    const st = stepState(list, p);
+    assert.equal(hereStep(st, p), three);
+    assert.equal(whereText(st, p), "You're part way through Chapter III.");
+    assert.equal(nextName(st), "Chapter III");
+  });
+  test(`${label}: the first chapter, at its start and part way`, () => {
+    const st0 = stepState(list, one.from);
+    assert.equal(hereStep(st0, one.from), one);
+    assert.equal(whereText(st0, one.from), "You haven't started Chapter I yet.");
+    assert.equal(nextName(st0), "Chapter I");
+    const st1 = stepState(list, one.from + 0.05);
+    assert.equal(hereStep(st1, one.from + 0.05), one);
+  });
+  test(`${label}: front matter names no story chapter`, () => {
+    const st = stepState(list, 0.05);
+    assert.equal(hereStep(st, 0.05), null);
+    assert.equal(nextName(st), "Chapter 1");
+  });
+  test(`${label}: at the end of the last chapter and in the back matter, the last story chapter`, () => {
+    for (const p of [three.to, 0.9, 1]) {
+      const st = stepState(list, p);
+      assert.equal(hereStep(st, p), three, `p=${p}`);
+      assert.equal(whereText(st, p), "You've finished the book.");
+      assert.equal(nextName(st), null);
+    }
+  });
+}
+
+// QA-041: a tab counts what it shows.
+test("the Timeline count is the events shown under the chips", () => {
+  const evs = [{ id: 1, kind: "turn" }, { id: 2 }, { id: 3, kind: "minor" }, { id: 4, kind: "minor" }];
+  assert.equal(timelineShown(evs).length, 2);
+  assert.equal(timelineShown(evs, { minor: true }).length, 4);
+  assert.equal(timelineShown(evs, { turns: true }).length, 1);
+  // No kinds at all: every event shows.
+  assert.equal(timelineShown([{ id: 1 }, { id: 2 }]).length, 2);
+});
+test("the Chapters count is this book's rows, plus the earlier books' only when the whole series shows", () => {
+  assert.equal(chapterCount(23, [], false), 23);
+  assert.equal(chapterCount(23, [40], false), 23);
+  assert.equal(chapterCount(23, [40, 12], true), 75);
+  assert.equal(chapterCount(0, [], true), 0);
 });
 
 test("age: the profile's first sentence about the entry", () => {

@@ -68,11 +68,27 @@ export function stepState(list, p) {
 /** The name of the chapter "I finished …" would finish: its own wording once entered, else only its number. */
 export const nextName = (st) => (!st.next ? null : st.next === st.cur ? stepName(st.next) : aheadName(st.next));
 
-/** One sentence for where the reader is, naming only chapters entered or finished. */
+/** Whether p lies inside the chapter being read, past its first block (not at its very start). */
+const partWay = (st, p) => Boolean(st.cur && p > st.cur.from + 1e-6);
+
+/**
+ * The one chapter every "where you are" label names (the card, the ruler's chapter text, the Jump sheet's current row,
+ * the Reading list): the chapter being read once part way into it; at a chapter boundary (the end of one chapter is the
+ * first block of the next) and past the last story chapter (back matter), the last one finished; at the very start of
+ * the first chapter, that chapter. Null before the first story chapter (front matter): the caller names what the map
+ * has there. The "I finished …" button still names the next step to finish (nextName), which at a boundary is the
+ * chapter just begun.
+ */
+export function hereStep(st, p) {
+  if (partWay(st, p) || (st.cur && !st.last)) return st.cur;
+  return st.last || null;
+}
+
+/** One sentence for where the reader is, naming only chapters entered or finished (the chapter hereStep names). */
 export function whereText(st, p) {
   if (!st.list.length) return `You're ${Math.round(p * 100)}% of the way through.`;
   if (!st.next) return "You've finished the book.";
-  if (st.cur && p > st.cur.from + 1e-6) return `You're part way through ${stepName(st.cur)}.`;
+  if (partWay(st, p)) return `You're part way through ${stepName(st.cur)}.`;
   if (st.last) return `You're at the end of ${stepName(st.last)}.`;
   return `You haven't started ${nextName(st)} yet.`;
 }
@@ -87,6 +103,21 @@ export function tickInfo(c, st, p) {
       : `${aheadName(c)}, not read yet. Mark it finished`,
   };
 }
+
+// ---- the tab counts --------------------------------------------------------------------------
+// A tab's count is what the tab shows: never a total of something it hides, never 0 while it lists rows. The inputs are
+// already gated at the position (the view and the rows built from it), so the counts never reach past it.
+
+/** The events the Timeline shows under its chips: only turning points when `turns`; small moments only when `minor`.
+ *  An index whose events carry no kind shows them all. */
+export function timelineShown(events, { turns = false, minor = false } = {}) {
+  const hasKinds = events.some((ev) => ev.kind);
+  return events.filter((ev) => (!turns || ev.kind === "turn") && (minor || !hasKinds || ev.kind !== "minor"));
+}
+
+/** The Chapters tab's count: this book's rows, plus each earlier book's rows when "Whole series" shows them. */
+export const chapterCount = (current, earlier = [], wholeSeries = false) =>
+  current + (wholeSeries ? earlier.reduce((n, k) => n + k, 0) : 0);
 
 // ---- the entry's Age tile ---------------------------------------------------------------------
 
