@@ -30,6 +30,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from .. import anchors as anchormod
 from .. import art as artmod
 from .. import ask as askmod
 from .. import chapters as chaptersmod
@@ -1734,6 +1735,25 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             raise ArtRefusal(422, "bad-position", e.detail or e.title) from e
         return True, anchor
 
+    def reach_seq(ctx: dict, p) -> int | None:
+        """The block the reader is in at position `p` (an anchor id of the index, or the Reader's word fraction, finished
+        mode), for naming chapters: a chapter whose first block is at or before it is reached (the one being read and every
+        earlier one), one that starts after it is unread and is never named by its title. A fraction gives the block
+        holding word `floor(p × words)` (`frontier_seq`; the whole book at 1), an anchor id the block it resolves to (an
+        unresolved one the next resolved one's, as gating places it; -1, nothing reached, when it can't be placed). None
+        only without `p`."""
+        if p is None:
+            return None
+        book = art_epub(ctx)
+        if isinstance(p, str):
+            anchors_ = ctx["doc"].get("anchors") or []
+            found = anchormod.resolve(anchors_, book.blocks)
+            locs = dict(zip([a["id"] for a in anchors_], anchormod.effective_locations(anchors_, found)))
+            loc = locs.get(p)
+            # an anchor that can't be placed reaches nothing: never more than the reader is known to have read
+            return -1 if loc is None or loc == anchormod.INFINITY else int(loc)
+        return frontier_seq(book, p)
+
     def art_job(il, kind: str, target, given: bool, at: str | None, shape=None, finished: list[str] | None = None,
                 looks: str = "make"):
         if kind not in artmod.SHAPE_OF:
@@ -2263,7 +2283,17 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                                chaptersmod.numbering([c["title"] for c in got["chapters"]])))
         # the totals and the price are what a run would still draw (it skips what the set holds); `planned` the full plan
         plates = sum(c["pictures"] - c["drawn"] for c in got["chapters"] if c["chosen"])
-        chapters_ = [{"n": c["n"], "title": c["title"], "drawable": c["drawable"], "screened": c["drawable"] is not None,
+        # With `until` the reader's position is known: a chapter that starts after it is unread and keeps its number
+        # only (`title` null, `reached` false), never its title (the rule every place a chapter is named follows).
+        reach = reach_seq(ctx, query_position(ctx, until)) if until is not None else None
+        starts = {c["n"]: c["lo"] for c in il.books[-1].chapters}
+
+        def named(c: dict) -> dict:
+            if reach is None:
+                return {"title": c["title"]}
+            ok = c["n"] in starts and starts[c["n"]] <= reach
+            return {"title": c["title"] if ok else None, "reached": ok}
+        chapters_ = [{"n": c["n"], **named(c), "drawable": c["drawable"], "screened": c["drawable"] is not None,
                       "events": c["events"], "pictures": c["pictures"], "drawn": c["drawn"], "chosen": c["chosen"],
                       "number": numbers.get(c["n"], {}).get("number")}
                      for c in rows]
@@ -3171,19 +3201,20 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     # The scene comes from the opening, or from anything reached at the reader's position `p` (the Reader sends it); a
     # stored scene past the position asked with is never shown, nor its pictures served.
 
-    def preview_upto(ctx: dict, p, finished) -> str | None:
-        """The anchor of the reader's position (`p`: a word fraction or an anchor id, finished mode, as the art routes), or
-        None without `p` (or before the first anchor). `finished` ("key,key" or a list) is checked as the art routes check it;
-        the previews never use an earlier book, so it changes nothing else."""
+    def preview_upto(ctx: dict, p, finished) -> tuple[str | None, int | None]:
+        """(anchor, reach) of the reader's position (`p`: a word fraction or an anchor id, finished mode, as the art
+        routes): the anchor, None without `p` (or before the first anchor), and the block the reader is in (`reach_seq`,
+        None without `p`), so a chapter that starts after it is unread. `finished` ("key,key" or a list) is checked as the
+        art routes check it; the previews never use an earlier book, so it changes nothing else."""
         if isinstance(finished, str):
             finished = [k for k in finished.split(",") if k.strip()]
         art_finished(ctx, {"finished": finished})
         if p is None:
-            return None
+            return None, None
         if isinstance(p, str):
             p = query_position(ctx, p)
         _, at = art_position(ctx, {"p": p})
-        return at
+        return at, reach_seq(ctx, p)
 
     def preview_il(ctx: dict, need: bool = True):
         """An Illustrator over the index for the previews (no model, writes nothing); None without the EPUB unless `need`."""
@@ -3195,11 +3226,13 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             return None
         return previewsmod.illustrator(ctx["doc"], book, art_prior(ctx), None, preview_seed(ctx["hash"]))
 
-    def preview_moments(ctx: dict, need: bool = True, upto: str | None = None, keep: frozenset[str] = frozenset()):
+    def preview_moments(ctx: dict, need: bool = True, upto: str | None = None, keep: frozenset[str] = frozenset(),
+                        reach: int | None = None):
         """(Illustrator, moments) of an index, no model call: the opening's, plus everything reached at anchor `upto`
-        (`keep`: `previews.keeps`); (None, []) without the EPUB unless `need`."""
+        (`keep`: `previews.keeps`), never a moment of a chapter that starts after block `reach`; (None, []) without the
+        EPUB unless `need`."""
         il = preview_il(ctx, need)
-        return (None, []) if il is None else (il, previewsmod.moments(il, is_story, upto, keep))
+        return (None, []) if il is None else (il, previewsmod.moments(il, is_story, upto, keep, reach))
 
     def preview_seed(h: str) -> dict | None:
         sets = arts.styles(h)
@@ -3210,17 +3243,22 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         order = {a.get("id"): n for n, a in enumerate(doc.get("anchors") or [])}
         return anchor in order and upto in order and order[anchor] <= order[upto]
 
-    def preview_shown(ctx: dict, il, scene, upto: str | None) -> bool:
+    def preview_shown(ctx: dict, il, scene, upto: str | None, reach: int | None = None) -> bool:
         """Whether a stored scene may be shown to a reader at `upto` (None: no position): an opening scene (one drawn from
         the opening, `opening` absent on older records, all of which were) still in the opening as the book reads now, or
-        any scene whose anchor is reached at `upto`. Without the EPUB an opening scene as drawn."""
+        any scene whose anchor is reached at `upto`. With `reach` (the block the reader is in) an opening scene of a
+        chapter that starts after it is not shown: its chapter is unread. Without the EPUB an opening scene as drawn,
+        unless a position was sent (then nothing can be placed, so nothing is shown)."""
         if not isinstance(scene, dict):
             return False
         if upto is not None and doc_reached(ctx["doc"], scene.get("anchor"), upto):
             return True
         if scene.get("opening", True) is False:
             return False
-        return il is None or previewsmod.in_opening(il, scene, is_story)
+        if il is None:
+            return reach is None
+        return previewsmod.in_opening(il, scene, is_story) and \
+            previewsmod.chapter_reached(il, scene.get("kind"), scene.get("target"), scene.get("anchor"), reach)
 
     def preview_scene_json(scene: dict | None) -> dict | None:
         if not isinstance(scene, dict):
@@ -3234,13 +3272,13 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                                "model": r["model"], "quality": r["quality"], "price": r["price"],
                                "pictures": len(r["styles"])} for r in plan["providers"]]}
 
-    def preview_target(ctx: dict, raw, upto: str | None = None) -> tuple[dict, dict | None, bool]:
+    def preview_target(ctx: dict, raw, upto: str | None = None, reach: int | None = None) -> tuple[dict, dict | None, bool]:
         """(the moment a previews job would draw, the stored data, whether the scene is new): 422 `no-moments` when there are
         none, `not-visible` for a moment of the book past the position (asked for, or the stored scene when none is asked
         for), `bad-scene` for a target that is no moment at all."""
         cur = preview_store.get(ctx["hash"])
         stored = (cur or {}).get("scene")
-        il, moments = preview_moments(ctx, upto=upto, keep=previewsmod.keeps(raw, stored))
+        il, moments = preview_moments(ctx, upto=upto, keep=previewsmod.keeps(raw, stored), reach=reach)
         if not moments:
             raise ArtRefusal(422, "no-moments", "The first chapters of this book have no moments to draw.")
         m = previewsmod.choose(moments, raw, stored)
@@ -3250,7 +3288,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             if any(t == raw for _, t in later):
                 raise ArtRefusal(422, "not-visible", "You haven't reached that scene yet.")
             raise ArtRefusal(422, "bad-scene", "Choose one of the scenes offered.")
-        if raw is None and isinstance(stored, dict) and not preview_shown(ctx, il, stored, upto) and \
+        if raw is None and isinstance(stored, dict) and not preview_shown(ctx, il, stored, upto, reach) and \
                 (stored.get("kind"), stored.get("target")) in later:
             # never replace a scene the person chose further on from where it can't be seen: say so instead
             raise ArtRefusal(422, "not-visible", "These previews show a later scene. Choose a scene, or open the book "
@@ -3267,15 +3305,15 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         ctx = art_index(key)
         h = ctx["hash"]
         try:
-            upto = preview_upto(ctx, p, finished)
+            upto, reach = preview_upto(ctx, p, finished)
         except ArtRefusal as e:
             if e.code != "no-edition":
                 raise
-            upto = None             # a fraction needs the book file: without it, the opening only
+            upto, reach = None, None    # a fraction needs the book file: without it, the opening only
         data = preview_store.get(h) or {}
         scene = data.get("scene")
-        il, moments = preview_moments(ctx, need=False, upto=upto, keep=previewsmod.keeps(None, scene))
-        hidden = isinstance(scene, dict) and not preview_shown(ctx, il, scene, upto)
+        il, moments = preview_moments(ctx, need=False, upto=upto, keep=previewsmod.keeps(None, scene), reach=reach)
+        hidden = isinstance(scene, dict) and not preview_shown(ctx, il, scene, upto, reach)
         if hidden:
             scene = None
         words = jobs.preview_styles()
@@ -3315,14 +3353,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     continue
                 ctx = {"item": it, "doc": it["doc"], "hash": text_hash}
                 try:
-                    upto = preview_upto(ctx, p, None)
+                    upto, reach = preview_upto(ctx, p, None)
                 except ArtRefusal:
-                    upto = None             # a position this index can't read: as if none was sent
+                    upto, reach = None, None    # a position this index can't read: as if none was sent
                 try:
                     il = preview_il(ctx, need=False)
                 except Exception:           # noqa: BLE001 - an index that can't be read never opens the gate
                     continue
-                if preview_shown(ctx, il, scene, upto):
+                if preview_shown(ctx, il, scene, upto, reach):
                     ok = True
                     break
         if not ok:
@@ -3347,8 +3385,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                                    "scene": scene or None, "redraw": redraw})
         except ValueError as e:
             raise ArtRefusal(422, "bad-config", str(e)) from e
-        upto = preview_upto(ctx, p, finished)
-        _, _, fresh = preview_target(ctx, cfg["scene"], upto)
+        upto, reach = preview_upto(ctx, p, finished)
+        _, _, fresh = preview_target(ctx, cfg["scene"], upto, reach)
         return preview_estimate_json(jobs.preview_plan(ctx["hash"], cfg["styles"], cfg["providers"], fresh=fresh,
                                                        redraw=cfg["redraw"]))
 
@@ -3365,10 +3403,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 cfg = previews_config({k: v for k, v in body.items() if k not in ("upto", "p", "finished")})
             except ValueError as e:
                 raise ArtRefusal(422, "bad-config", str(e)) from e
-            upto = preview_upto(ctx, body.get("p"), body.get("finished"))
+            upto, reach = preview_upto(ctx, body.get("p"), body.get("finished"))
             if not any(jobs.keys(p) for p in (cfg["providers"] or llm.IMAGE_PROVIDERS)):
                 raise ArtRefusal(409, "no-image-key", "Add a Gemini or OpenAI key in Settings to draw style previews.")
-            m, _, fresh = preview_target(ctx, cfg["scene"], upto)
+            m, _, fresh = preview_target(ctx, cfg["scene"], upto, reach)
             if fresh and jobs.text_choice("cheap") is None:
                 raise ArtRefusal(409, "no-text-model", "Style previews need a cloud model to write the scene. Add a key in Settings.")
             if jobs.previewing(ctx["hash"]):
