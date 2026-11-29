@@ -59,6 +59,9 @@ def ask(make):
         yield c
 
 
+READ = ["study-in-scarlet"]   # the reader says they finished book 1 (no earlier book counts by default, SPEC §7.1)
+
+
 def doc(name):
     return json.loads((EXAMPLES / f"{name}.json").read_text())
 
@@ -220,10 +223,10 @@ def test_ollama_busy(make):
 
 def test_provider_failure_is_502_without_a_raw_body(ask):
     ask.model.fail = llm.ProviderError("rate limited", 429)
-    r = ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?"})
+    r = ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?", "finished": READ})
     assert r.status_code == 502 and r.json() == {"detail": "rate limited", "code": "model-failed"}
     ask.model.fail = RuntimeError("secret test-key-123 in a body")
-    r = ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?"})
+    r = ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?", "finished": READ})
     assert r.status_code == 502 and "test-key-123" not in r.text
 
 
@@ -232,7 +235,7 @@ def test_a_third_question_in_flight_is_refused(ask):
     out = []
 
     def go():
-        out.append(ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?"}).status_code)
+        out.append(ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?", "finished": READ}).status_code)
     ts = [threading.Thread(target=go) for _ in range(2)]
     for t in ts:
         t.start()
@@ -240,7 +243,7 @@ def test_a_third_question_in_flight_is_refused(ask):
         if len(ask.model.calls) >= 2:
             break
         threading.Event().wait(0.05)
-    r = ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?"})
+    r = ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?", "finished": READ})
     ask.model.gate.set()
     for t in ts:
         t.join()
@@ -291,7 +294,7 @@ def test_a_client_that_goes_away_does_not_free_the_slot_early(ask):
 
     class Req:
         async def json(self):
-            return {"question": "Who is Holmes?"}
+            return {"question": "Who is Holmes?", "finished": READ}
 
     async def cancelled():
         t = asyncio.ensure_future(route.endpoint(SIGN, Req()))
@@ -309,11 +312,11 @@ def test_a_client_that_goes_away_does_not_free_the_slot_early(ask):
         loop.run_until_complete(cancelled())
         ask.model.calls.clear()
     # two cancelled asks still run in their threads: a third is refused until they end
-    r = ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?"})
+    r = ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?", "finished": READ})
     ask.model.gate.set()
     assert r.status_code == 429
     for _ in range(100):   # once the threads end, the slots come back
-        if ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?"}).status_code == 200:
+        if ask.post(f"/api/library/{SIGN}/ask", json={"question": "Who is Holmes?", "finished": READ}).status_code == 200:
             break
         threading.Event().wait(0.05)
     else:

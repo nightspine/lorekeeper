@@ -232,10 +232,10 @@ def test_series_names_follow_the_readers_finished_books(tmp_path):
         def expect(fin):
             v = gating.view(docs, gating.Position("sign-of-four", anchor), series, None, fin)
             return sum(mentions.count(book.blocks, book.chapters, mentions.visible_names(v), 600).counts["watson"])
-        assert total(fin="") == expect(set())
-        assert total() == total(fin="study-in-scarlet") == expect({"study-in-scarlet"})
-        assert total(fin="") < total()
-        assert total(order="nope") == total()                              # an unknown order is the default one
+        assert total() == total(fin="") == expect(set())                   # absent means none (SPEC §7.1)
+        assert total(fin="study-in-scarlet") == expect({"study-in-scarlet"})
+        assert total(fin="") < total(fin="study-in-scarlet")
+        assert total(order="nope", fin="study-in-scarlet") == total(fin="study-in-scarlet")  # an unknown order is the default one
 
 
 def test_a_part_heading_between_chapters_folds_into_the_chapter_before_it(client, tmp_path):
@@ -291,12 +291,13 @@ def test_series_view_takes_the_same_source_sibling_and_follows_its_changes(tmp_p
         docs = [json.loads((b / "sign-of-four.json").read_text()), json.loads(scarlet_path.read_text())]
         series = json.loads((b / "series.json").read_text())
         anchor = locators.position(docs[0]["anchors"], locators.resolve_edition(docs[0], book), 600, inclusive=True)
-        v = gating.view(docs, gating.Position("sign-of-four", anchor), series, None, None)
+        v = gating.view(docs, gating.Position("sign-of-four", anchor), series, None, {"study-in-scarlet"})
         return sum(mentions.count(book.blocks, book.chapters, mentions.visible_names(v), 600).counts["watson"])
 
     with TestClient(app, headers={"X-Lorekeeper": "1"}) as c:
         def total():
-            r = c.get("/api/library/b--sign-of-four/mentions", params={"entity": "watson", "seq": 600})
+            r = c.get("/api/library/b--sign-of-four/mentions",
+                      params={"entity": "watson", "seq": 600, "fin": "study-in-scarlet"})
             assert r.status_code == 200, r.text
             return sum(ch["count"] for ch in r.json()["chapters"])
         right = expect(b / "study-in-scarlet.json")
