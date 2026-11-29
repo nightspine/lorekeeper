@@ -1311,3 +1311,21 @@ def test_first_use_agrees_with_the_validator(tmp_path):
     index = {"entities": [{"names": [{"value": n} for n in names]}]}
     want = validate.first_uses(index, book.blocks, book.chapters)
     assert {tuple(generate.text.words(n)): g.first_use(n) for n in names} == want
+
+
+def test_titled_name_counts_by_its_core_once_the_book_has_written_it(tmp_path):
+    # "Count Varga" is written in chapter one; chapter two says only "Varga". Proposed there, the name is kept at
+    # chapter two's paragraph, since the reader has read it as written. "Mrs. Harker" with only "Harker" is not.
+    ch1 = ["Count Varga met the travellers at the gate of his house in the hills.",             # seq 1
+           "The night was cold and the wind came down hard from the high passes."]              # seq 2
+    ch2 = ["In the morning Varga showed them the road down to the river and the town.",         # seq 4
+           "The train was late and Harker walked the streets of the old town for an hour.",    # seq 5
+           "At last a letter came for Mrs. Harker, and she read it by the window twice over."] # seq 6
+    new = [{"name": "Count Varga", "type": "person", "p": 1, "desc": "", "desc_p": 1},
+           {"name": "Mrs. Harker", "type": "person", "p": 2, "desc": "", "desc_p": 2}]
+    g = _harker(tmp_path, NameScript(new=new), ch1=ch1, ch2=ch2)
+    assert g.first_use("Count Varga") == 1 and g.first_use("Mrs. Harker") == 6
+    g.process(generate.Chunk(1, 3, 5))
+    assert g.seq_of[g.entities["count-varga"]["from"]] == 4
+    assert "mrs-harker" not in g.entities and g.stats["dropped: not named in the passage"] == 1
+    _first_use_ok(g)

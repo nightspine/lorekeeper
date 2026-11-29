@@ -1338,13 +1338,22 @@ class Generator:
         end = getattr(self, "_indexed_end", len(self.book.blocks) - 1)
         return first if first <= end else None
 
+    def _core_ok(self, name: str, seq: int) -> bool:
+        """May a block holding only the name's core ("Dracula", "chapel") carry the name? For a name with a title
+        or an article, only once the book has used it as written ("Count Dracula") at or before that block: its
+        bare rest ("Harker" for "Mrs. Harker") may be someone else, and may be all the passage says. For a name
+        with neither, also when the book never uses it as written (a note: "Quincey (the American)")."""
+        first = self.first_use(name)
+        if merge._titles(name):
+            return first is not None and first <= seq
+        return first is None or first <= seq
+
     def find(self, name: str, chunk: Chunk) -> int | None:
-        """The first block of the chunk that uses this name: as written, or for a name with no title or
-        article, its core without a note. A titled name ("Mrs. Harker", "the chapel") counts only as written:
-        its bare rest ("Harker") may be someone else, and may be all the passage says."""
-        targets = [text.words(name)] + ([] if merge._titles(name) else [list(self._core(name))])
+        """The first block of the chunk that uses this name: as written, or by its core alone where
+        `_core_ok` allows it."""
+        exact, core = text.words(name), list(self._core(name))
         for seq in range(chunk.start, chunk.end + 1):
-            if any(self._has(seq, t) for t in targets if t):
+            if self._has(seq, exact) or (core and self._has(seq, core) and self._core_ok(name, seq)):
                 return seq
         return None
 
@@ -1366,20 +1375,23 @@ class Generator:
         return at
 
     def first_mention(self, name: str, chunk: Chunk, also: str | None = None) -> int | None:
-        """The first block of the chunk that uses the name as written. Failing that, a block that uses its
-        core (a name with no title) or the couple it was named in (`also`: "Mr. and Mrs. Dursley"), but only
-        when the book has used the name itself by then or never does. None when no block of the chunk may
+        """The first block of the chunk that uses the name as written. Failing that, a block that uses the
+        couple it was named in (`also`: "Mr. and Mrs. Dursley") when the book has used the name itself by then
+        or never does, or its core where `_core_ok` allows it. None when no block of the chunk may
         carry it: the model's cited paragraph is never taken on trust, since it may only say "Harker"."""
         exact = text.words(name)
         for seq in range(chunk.start, chunk.end + 1):
             if self._has(seq, exact):
                 return seq
-        looser = ([text.words(also)] if also else []) + ([] if merge._titles(name) else [list(self._core(name))])
         first = self.first_use(name)
-        for t in looser:
+        if also:
             for seq in range(chunk.start, chunk.end + 1):
-                if self._has(seq, t):
+                if self._has(seq, text.words(also)):
                     return seq if first is None or first <= seq else None
+        core = list(self._core(name))
+        for seq in range(chunk.start, chunk.end + 1):
+            if core and self._has(seq, core) and self._core_ok(name, seq):
+                return seq
         return None
 
     def new_entity_id(self, name: str) -> str:
