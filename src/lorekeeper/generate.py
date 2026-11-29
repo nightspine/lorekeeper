@@ -662,33 +662,6 @@ def slug(name: str) -> str:
     return "-".join(parts) or "entity"
 
 
-_SENTENCE_END = re.compile(r"(?<=[.!?])[\"'’”)\]]*\s+")
-_ABBREV = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Dr|St|Hon|Rev|Sr|Jr|Lt|Col|Gen|Capt|Prof|Mme|Mlle)|\b[A-Z])\.$")
-
-
-def _sentences(raw: str) -> list[str]:
-    """TEMP until core-engineer's sentence rule lands: a block cut at sentence ends, titles and initials kept."""
-    out: list[str] = []
-    for piece in _SENTENCE_END.split(raw):
-        if out and _ABBREV.search(out[-1]):
-            out[-1] += " " + piece
-        elif piece.strip():
-            out.append(piece)
-    return out
-
-
-def _is_relative_use(name: str, own_names: list[str], sentence: str) -> bool:
-    """TEMP until `validate.is_relative_use` lands: the sentence uses `name` in a kin phrase and also holds
-    another of the entity's names that is not part of `name`."""
-    core = getattr(validate, "is_relative_use", None)
-    if core:
-        return core(name, own_names, sentence)
-    nw = text.words(name)
-    others = [o for o in own_names if o.casefold() != name.casefold()
-              and not Generator._words_in(o, name) and Generator._words_in(o, sentence)]
-    return bool(others) and names_a_relative(name, [sentence]) and bool(nw)
-
-
 class Generator:
     def __init__(self, book: Book, llm: LLM, opts: Options, epub_path: str | Path,
                  log: Callable[[str], None] = print) -> None:
@@ -1342,8 +1315,8 @@ class Generator:
         Holmwood, only son of Lord Godalming"): `validate.relative_use`, the validator's and the repair's rule."""
         if not own:
             return False
-        said = [x for x in _sentences(self.book.blocks[seq].raw) if self._words_in(name, x)]
-        return bool(said) and all(_is_relative_use(name, list(own), x) for x in said)
+        said = [x for x in validate.sentences(self.book.blocks[seq].raw) if self._words_in(name, x)]
+        return bool(said) and all(validate.is_relative_use(name, list(own), x) for x in said)
 
     @staticmethod
     def _words_in(name: str, sentence: str) -> bool:
