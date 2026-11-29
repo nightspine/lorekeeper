@@ -265,6 +265,16 @@ export function unlockScroll() {
   b.style.top = "";
   window.scrollTo(0, lockedAt);
 }
+/** Tie something opened over the sheet on top now (a modal viewer that is not a sheet) to that sheet: `close` is called,
+ *  once, when the sheet closes. Returns the function that unties it (call it when the thing closes by itself). */
+export function overSheet(close) {
+  const top = openSheet && !openSheet.finished ? openSheet : null;
+  if (!top) return () => {};
+  let off = false;
+  const c = () => { if (!off) { off = true; close(); } };
+  top.above.add(c);
+  return () => { off = true; top.above.delete(c); };
+}
 export function sheet({ title = "", content = null, footer = null, onClose = null, beforeClose = null, label = null, focus = null, className = "", stack = false } = {}) {
   const under = stack ? openSheet : null;
   if (openSheet && !stack) openSheet.close(true);
@@ -279,8 +289,11 @@ export function sheet({ title = "", content = null, footer = null, onClose = nul
   const dlg = h("dialog.sheet", { "aria-label": label || title || "Panel", class: className }, panel);
   let done, finished = false, closing = false;
   const closed = new Promise((r) => { done = r; });
+  // What was opened over this sheet (a sheet stacked on it, a viewer: `overSheet`) closes with it, at once, so a sheet
+  // closed because what it shows may no longer be seen never leaves part of it on screen.
+  const above = new Set();
   const api = {
-    el: dlg, body, toasts, closed,
+    el: dlg, body, toasts, closed, above,
     get finished() { return finished; },
     set: (...nodes) => clear(body, ...nodes),
     setTitle: (t) => { titleEl.textContent = t; if (!label) dlg.setAttribute("aria-label", t || "Panel"); },
@@ -301,9 +314,13 @@ export function sheet({ title = "", content = null, footer = null, onClose = nul
       return true;
     },
   };
+  const closeMe = () => api.close(true);
   function finish() {
     if (finished) return;
     finished = true;
+    under?.above.delete(closeMe);
+    for (const c of [...above]) { try { c(); } catch { /* already gone */ } }
+    above.clear();
     if (openSheet === api) openSheet = under && !under.finished ? under : null;
     dlg.remove();
     if (returnTo?.isConnected) { try { returnTo.focus({ preventScroll: true }); } catch { /* element gone */ } }
@@ -343,6 +360,7 @@ export function sheet({ title = "", content = null, footer = null, onClose = nul
 
   document.body.append(dlg);
   showModalLocked(dlg);
+  under?.above.add(closeMe);
   openSheet = api;
   const target = typeof focus === "string" ? dlg.querySelector(focus) : focus;
   (target || titleEl).focus({ preventScroll: true });

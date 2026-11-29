@@ -11,7 +11,9 @@
 import { api } from "./api.js";
 import { artDefaults, fitQuality, imagePrice, imageProviders, modalToasts, modelFor, modelProviders, money, STYLES, writerFact } from "./art.js";
 import { confirmDialog } from "./build.js";
-import { clear, h, icon, loading, sheet, showModalLocked, closeLocked, toast } from "./dom.js";
+import { clear, h, icon, loading, overSheet, sheet, showModalLocked, closeLocked, toast } from "./dom.js";
+import { atKey, cleanPreviews, switchProviders } from "./bookstyle.js";
+export { cleanPreviews };
 import { describedLine, latestOnly, REF_ACCEPT, refProblem, sniff } from "./styleref.js";
 
 const SLUG_RE = /^[a-z0-9-]{1,64}$/;
@@ -75,58 +77,31 @@ export const gallerySentence = (slug) => { const s = known.get(slug); return s &
 
 // ---- a book's own previews ----------------------------------------------------------------------------
 
-/** A book preview's file: /api/previews/<textHash>/<provider>/<slug>?v=<created>, the only shape one is shown from. */
-const BOOK_PREVIEW = /^\/api\/previews\/[0-9a-f]{64}\/([a-z0-9]{1,32})\/([a-z0-9-]{1,64})(\?v=\d{1,20})?$/;
-const PROVIDER_RE = /^[a-z0-9]{1,32}$/;
 /** The image providers by name, for the switch and the book page ("Gemini", "OpenAI"). */
 export const PROVIDER_NAME = { gemini: "Gemini", openai: "OpenAI" };
 export const providerName = (id) => PROVIDER_NAME[id] || String(id || "");
-const str = (v, max = 400) => (typeof v === "string" ? squash(v).slice(0, max) : "");
-const storyNo = (v) => (Number.isInteger(v) && v > 0 && v < 100 ? v : null);
-
-/** The previews answer, checked: { scene, providers: { id: { slug: { url, stale } } }, moments, drawing }. Every text is
- *  index content, shown through h() only; a file whose URL is not the shape above, or names another provider or style
- *  than the key it is listed under, is left out. */
-export function cleanPreviews(r) {
-  if (!r || typeof r !== "object") return null;
-  const sc = r.scene && typeof r.scene === "object" ? r.scene : null;
-  const scene = sc && typeof sc.target === "string" && sc.target ? { kind: sc.kind === "event" ? "event" : "plate", target: sc.target,
-    chapter: str(sc.chapter, 200), storyChapter: storyNo(sc.storyChapter), chosen: sc.chosen === "person" ? "person" : "auto" } : null;
-  const providers = {};
-  if (scene && r.providers && typeof r.providers === "object") {
-    for (const [p, row] of Object.entries(r.providers)) {
-      if (!PROVIDER_RE.test(p) || !row || typeof row !== "object") continue;
-      const out = {};
-      for (const [slug, it] of Object.entries(row)) {
-        const m = SLUG_RE.test(slug) && it && typeof it.url === "string" ? BOOK_PREVIEW.exec(it.url) : null;
-        if (m && m[1] === p && m[2] === slug) out[slug] = { url: it.url, stale: it.stale === true };
-      }
-      if (Object.keys(out).length) providers[p] = out;
-    }
-  }
-  const moments = (Array.isArray(r.moments) ? r.moments : []).filter((m) => m && typeof m.target === "string" && m.target)
-    .map((m) => ({ kind: m.kind === "event" ? "event" : "plate", target: m.target, chapter: str(m.chapter, 200), storyChapter: storyNo(m.storyChapter), summary: str(m.summary, 600) }));
-  return { scene, providers, moments, drawing: r.drawing === true };
-}
 /** "Chapter 1" from a scene or moment's place among the story chapters (never its summary); its title without one. */
 export const sceneChapter = (m) => (m?.storyChapter ? `Chapter ${m.storyChapter}` : m?.chapter || "the opening chapters");
 /** "Drawn from a scene in Chapter 1." */
 export const sceneLine = (scene) => `Drawn from a scene in ${sceneChapter(scene)}.`;
 
-const bookCache = new Map();   // library key → { at, promise }
-/** A book's previews, cached a minute. Null for no book, an older server or a failed request (that one is not kept). */
-export function bookPreviews(key, { fresh = false } = {}) {
+const bookCache = new Map();   // "library key|position" → { at, promise }
+/** A book's previews, cached a minute per position (`at`: the Reader's { p, finished }, none on the book page and the
+ *  build form). Null for no book, an older server or a failed request (that one is not kept). */
+export function bookPreviews(key, { fresh = false, at = null } = {}) {
   if (!key || typeof key !== "string") return Promise.resolve(null);
-  const c = bookCache.get(key);
+  const ck = `${key}|${atKey(at)}`;
+  const c = bookCache.get(ck);
   if (!fresh && c && Date.now() - c.at < 60000) return c.promise;
-  const promise = api.previews(key).then(cleanPreviews).catch(() => null).then((r) => {
-    if (!r && bookCache.get(key)?.promise === promise) bookCache.delete(key);
+  const promise = api.previews(key, at).then((r) => cleanPreviews(r, at)).catch(() => null).then((r) => {
+    if (!r && bookCache.get(ck)?.promise === promise) bookCache.delete(ck);
     return r;
   });
-  bookCache.set(key, { at: Date.now(), promise });
+  bookCache.set(ck, { at: Date.now(), promise });
   return promise;
 }
-export const forgetBookPreviews = (key) => { bookCache.delete(key); };
+/** Forget a book's previews at every position. */
+export const forgetBookPreviews = (key) => { for (const k of [...bookCache.keys()]) if (k.startsWith(`${key}|`)) bookCache.delete(k); };
 const providerId = (p) => (typeof p === "string" ? p : p && typeof p.id === "string" ? p.id : null);
 /** The provider whose previews to show: the flow's own when the book has previews for it; with no provider named, the
  *  first that has some. Null: the shared previews. */
@@ -170,12 +145,15 @@ export function viewStyle(s) {
         s.text ? h("p.style-view-text", s.text) : null,
         s.preview && s.stale ? h("p.hint", "Preview is out of date.") : null,
         refFig, refLine)));
-  const close = () => closeLocked(dlg);
-  dlg.addEventListener("close", () => { dlg.remove(); if (returnTo?.isConnected) returnTo.focus({ preventScroll: true }); });
+  const close = () => { if (dlg.open) closeLocked(dlg); else dlg.remove(); };
+  // Opened from a sheet, it closes with that sheet (the sheet may be closed because what it shows can no longer be seen).
+  let untie = () => {};
+  dlg.addEventListener("close", () => { untie(); dlg.remove(); if (returnTo?.isConnected) returnTo.focus({ preventScroll: true }); });
   dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); });
   closeBtn.addEventListener("click", close);
   document.body.append(dlg);
   showModalLocked(dlg);
+  untie = overSheet(close);
   closeBtn.focus({ preventScroll: true });
 }
 
@@ -220,55 +198,78 @@ function previewOf(s, cls = "style-prev", { marks = false } = {}) {
  *   onChanged()    after a style was saved, edited or deleted
  *   book           the index's library key, or a promise of it: the cards show that book's own previews where it has them
  *   provider       the flow's image provider (an id or a provider object): whose previews of the book to show first
- * Returns { el, set(value), refresh() }.
+ *   at             the Reader's position ({ p, finished }) the book's previews are asked at; none outside the Reader
+ * The book's Picture style sheet (bookpreviews.js) also passes:
+ *   providers      provider ids the switch offers besides those the book has previews of (the ones with a key)
+ *   missing        mark a card the book has no up-to-date preview of for the provider shown ("Not drawn for this book")
+ *   cardExtra(style, { prov, ofBook, stale })   more controls on a card (its Draw button); `data-act` names each for focus
+ *   headExtra(prov, data)   more of the head, after the switch and the scene line
+ *   onProvider(prov)        the switch moved
+ * Returns { el, set(value), refresh(), reload(data?), provider() }: `reload` takes the book's previews again (or the
+ * data given) and repaints in place, keeping focus by card and control.
  */
-export function stylePicker({ value = null, extra = [], onPick = null, manage = false, pickNew = true, onChanged = null, book = null, provider = null } = {}) {
+export function stylePicker({ value = null, extra = [], onPick = null, manage = false, pickNew = true, onChanged = null, book = null, provider = null,
+  at = null, providers = null, missing = false, cardExtra = null, headExtra = null, onProvider = null } = {}) {
   const grid = h("div.style-grid", { role: "group", "aria-label": "Styles" });
   // With a book: a head over the grid (the provider switch when it has previews for two, and where the scene is from).
   const head = book ? h("div.style-book", { hidden: true }) : null;
+  let keyed = Array.isArray(providers) ? providers.filter((x) => typeof x === "string") : [];
   const el = book ? h("div.style-picker", head, grid) : grid;
   let list = null, chosen = value;
   let bookData = null, prov = null;
-  const want = providerId(provider);
+  let want = providerId(provider);
   const extras = () => (extra || []).filter((x) => x && typeof x.slug === "string" && !(list || []).some((s) => s.slug === x.slug))
     .map((x) => ({ slug: x.slug, name: x.name || x.slug.replace(/-/g, " "), text: squash(x.text), builtin: false, preview: null, stale: false, reference: null, useReference: false, legacy: true }));
   function card(style) {
     // The style as listed (what onPick and Edit get), and as shown: with the book's preview when it has one.
     const s = withBook(style, bookData, prov);
     const on = s.slug === chosen;
-    const pick = h("button.style-pick", { type: "button", "aria-pressed": String(on), on: { click: (e) => { e.currentTarget.focus({ preventScroll: true }); chosen = s.slug; paint(); onPick?.(style); } } },
-      previewOf(s, "style-prev", { marks: true }), h("span.style-name", s.name));
-    const expand = s.preview || s.reference ? h("button.icon-btn.style-expand", { type: "button", "aria-label": `Show ${s.name} larger`, title: "Show larger",
+    // The book sheet marks a card the book has no up-to-date preview of for the provider shown.
+    const notDrawn = missing && prov && !bookData?.hidden && !s.ofBook;
+    const pick = h("button.style-pick", { dataset: { act: "pick" }, type: "button", "aria-pressed": String(on), on: { click: (e) => { e.currentTarget.focus({ preventScroll: true }); chosen = s.slug; paint(); onPick?.(style); } } },
+      previewOf(s, "style-prev", { marks: true }), h("span.style-name", s.name),
+      notDrawn ? h("span.style-notdrawn", "Not drawn for this book") : null);
+    const expand = s.preview || s.reference ? h("button.icon-btn.style-expand", { type: "button", dataset: { act: "expand" }, "aria-label": `Show ${s.name} larger`, title: "Show larger",
       // Focused first: Safari does not focus a button on click, and the viewer gives focus back to it.
       on: { click: (e) => { e.currentTarget.focus({ preventScroll: true }); viewStyle(s); } } }, icon("expand")) : null;
     const acts = manage && !s.builtin && !s.legacy ? h("div.style-acts",
       h("button.linkish", { type: "button", "aria-label": `Edit ${s.name}`, on: { click: (e) => { e.currentTarget.focus({ preventScroll: true }); editStyle(style); } } }, "Edit"),
       h("button.linkish.danger", { type: "button", "aria-label": `Delete ${s.name}`, on: { click: () => removeStyle(style) } }, "Delete")) : null;
     return h(`div.style-card${on ? ".on" : ""}`, { dataset: { slug: s.slug } }, pick, expand,
-      s.stale ? h("p.style-stale", "Preview is out of date") : null, acts);
+      s.stale ? h("p.style-stale", missing ? "Preview is of the old wording" : "Preview is out of date") : null, acts,
+      cardExtra ? cardExtra(style, { prov, ofBook: Boolean(s.ofBook), stale: Boolean(s.stale) }) : null);
   }
   function paintHead() {
     if (!head) return;
-    const have = Object.keys(bookData?.providers || {});
-    const focusProv = head.contains(document.activeElement) ? document.activeElement.dataset.prov : null;
-    // The switch only when the book has previews for two providers; the line only when its previews are the ones shown.
-    const sw = have.length > 1 ? h("div.seg.style-prov", { role: "group", "aria-label": "Previews drawn by" },
-      have.map((p) => h("button", { type: "button", "aria-pressed": String(p === prov), dataset: { prov: p },
-        on: { click: () => { if (prov === p) return; prov = p; paint(); } } }, providerName(p)))) : null;
-    const line = prov && bookData?.scene ? h("p.hint.style-book-line", sceneLine(bookData.scene)) : null;
-    clear(head, sw, line);
-    head.hidden = !sw && !line;
+    const choices = switchProviders(keyed, bookData);
+    const fa = head.contains(document.activeElement) ? document.activeElement : null;
+    const focusProv = fa?.dataset.prov || null, focusAct = fa?.dataset.act || null;
+    // The switch when two providers have previews (or, in the book sheet, a key); the line only when the book's previews
+    // are the ones shown.
+    const sw = choices.length > 1 ? h("div.seg.style-prov", { role: "group", "aria-label": "Previews drawn by" },
+      choices.map((p) => h("button", { type: "button", "aria-pressed": String(p === prov), dataset: { prov: p },
+        on: { click: () => { if (prov === p) return; prov = p; want = p; paint(); onProvider?.(p); } } }, providerName(p)))) : null;
+    const line = headExtra ? null : prov && bookData?.scene ? h("p.hint.style-book-line", sceneLine(bookData.scene)) : null;
+    const more = headExtra ? headExtra(prov, bookData) : null;
+    clear(head, sw, line, more);
+    head.hidden = !sw && !line && !more;
     if (focusProv) head.querySelector(`button[data-prov="${CSS.escape(focusProv)}"]`)?.focus({ preventScroll: true });
+    else if (focusAct) head.querySelector(`[data-act="${CSS.escape(focusAct)}"]`)?.focus({ preventScroll: true });
   }
   function paint() {
     paintHead();
     if (!list) { clear(grid, loading("Loading styles…")); return; }
-    const focusSlug = grid.contains(document.activeElement) ? document.activeElement.closest(".style-card")?.dataset.slug : null;
-    const focusNew = grid.contains(document.activeElement) && document.activeElement.classList.contains("style-new");
+    const fa = grid.contains(document.activeElement) ? document.activeElement : null;
+    const focusSlug = fa ? fa.closest(".style-card")?.dataset.slug : null;
+    const focusAct = fa?.dataset.act || "pick";
+    const focusNew = fa?.classList.contains("style-new");
     clear(grid, [...list, ...extras()].map(card),
       h("button.style-card.style-new", { type: "button", on: { click: (e) => { e.currentTarget.focus({ preventScroll: true }); newStyle(); } } },
         h("span.style-prev.no-pic", icon("plus")), h("span.style-name", "New style")));
-    if (focusSlug) grid.querySelector(`.style-card[data-slug="${CSS.escape(focusSlug)}"] .style-pick`)?.focus({ preventScroll: true });
+    if (focusSlug) {
+      const c = grid.querySelector(`.style-card[data-slug="${CSS.escape(focusSlug)}"]`);
+      (c?.querySelector(`[data-act="${CSS.escape(focusAct)}"]`) || c?.querySelector(".style-pick"))?.focus({ preventScroll: true });
+    }
     else if (focusNew) grid.querySelector(".style-new")?.focus({ preventScroll: true });
   }
   async function refresh(fresh = true) { list = await loadStyles({ fresh }); paint(); }
@@ -288,9 +289,19 @@ export function stylePicker({ value = null, extra = [], onPick = null, manage = 
   paint();
   loadStyles().then((l) => { list = l; paint(); });
   // `book` may be a promise of the key (a build form learns it late): the cards follow once it is in.
-  if (book) Promise.resolve(book).then((k) => (typeof k === "string" && k ? bookPreviews(k) : null))
-    .then((d) => { if (!d) return; bookData = d; prov = shownProvider(d, want); paint(); }, () => {});
-  return { el, set: (v) => { chosen = v; paint(); }, refresh };
+  // The provider shown: the flow's own (or the one switched to) when the book has previews for it or it is offered.
+  const pickProv = (d) => (want && keyed.includes(want) ? want : shownProvider(d, want) || (missing ? keyed[0] || null : null));
+  let bookKey = null;
+  if (book) Promise.resolve(book).then((k) => { bookKey = typeof k === "string" && k ? k : null; return bookKey ? bookPreviews(bookKey, { at }) : null; })
+    .then((d) => { if (!d) return; bookData = d; prov = pickProv(d); paint(); }, () => {});
+  /** The book's previews again (`data` when the caller has them already), and the providers offered. */
+  async function reload(data = null, { offered = null } = {}) {
+    if (Array.isArray(offered)) keyed = offered.filter((x) => typeof x === "string");
+    const d = data || (bookKey ? await bookPreviews(bookKey, { fresh: true, at }) : null);
+    if (!d) return;
+    bookData = d; prov = pickProv(d); paint();
+  }
+  return { el, set: (v) => { chosen = v; paint(); }, refresh, reload, provider: () => prov };
 }
 
 /**
@@ -298,18 +309,22 @@ export function stylePicker({ value = null, extra = [], onPick = null, manage = 
  * sheet titled "Styles". Choosing a card closes it. `opts` as stylePicker, plus `disabled` and `id`; `book` may be the
  * key, a promise of it (a build form learns the key late: the row and a sheet already open follow once it arrives), or a
  * function giving either.
- * Returns { el, set(value) }.
+ * Returns { el, set(value), moved() } (`moved`: call it when `at` may have changed).
  */
-export function styleRow({ value = null, extra = [], onPick = null, disabled = false, id = null, book = null, provider = null } = {}) {
-  let chosen = value, bookData = null, bookAsked = null;
+export function styleRow({ value = null, extra = [], onPick = null, disabled = false, id = null, book = null, provider = null, at = null } = {}) {
+  let chosen = value, bookData = null, bookAsked = null, askedAt = null, open = null;
+  // The Reader's position, asked each time (a function), so the book's previews are the ones that position may see.
+  const atNow = () => (typeof at === "function" ? at() : at);
   // The key, or a promise of it (a function is asked each time).
   const bookKey = () => (typeof book === "function" ? book() : book);
   /** The book's previews for the thumbnail, asked once per key. */
   const askBook = () => {
     Promise.resolve(bookKey()).then((k) => {
-      if (typeof k !== "string" || !k || k === bookAsked) return;
-      bookAsked = k;
-      bookPreviews(k).then((d) => { if (d && bookAsked === k) { bookData = d; paint(); } });
+      const pos = atNow();
+      const ask = `${k}|${atKey(pos)}`;
+      if (typeof k !== "string" || !k || ask === bookAsked) return;
+      bookAsked = ask; askedAt = atKey(pos);
+      bookPreviews(k, { at: pos }).then((d) => { if (d && bookAsked === ask) { bookData = d; paint(); } });
     }, () => {});
   };
   const btn = h("button.style-row", { type: "button", id, disabled, "aria-haspopup": "dialog" });
@@ -323,15 +338,25 @@ export function styleRow({ value = null, extra = [], onPick = null, disabled = f
     btn.focus({ preventScroll: true });   // Safari does not focus a button on click; the sheet gives focus back to it
     let sh = null;
     askBook();
-    const picker = stylePicker({ value: chosen, extra, book: bookKey(), provider, onPick: (s) => { chosen = s.slug; paint(); onPick?.(s); sh?.close(true); } });
-    sh = sheet({ title: "Styles", content: picker.el, className: "style-sheet", stack: true });
+    const picker = stylePicker({ value: chosen, extra, book: bookKey(), provider, at: atNow(), onPick: (s) => { chosen = s.slug; paint(); onPick?.(s); sh?.close(true); } });
+    sh = open = sheet({ title: "Styles", content: picker.el, className: "style-sheet", stack: true });
+    sh.closed.then(() => { if (open === sh) open = null; });
     // Focus the chosen card once the list is there (the title holds it until then).
     loadStyles().then(() => { if (sh.el.open) (sh.el.querySelector(".style-card.on .style-pick") || sh.el.querySelector(".style-pick"))?.focus({ preventScroll: true }); });
   });
   paint();
   loadStyles().then(paint);
   askBook();
-  return { el: btn, set: (v) => { chosen = v; paint(); } };
+  /** The Reader's position changed: the book's previews were asked for the old one, so the thumbnail drops them at once,
+   *  the Styles sheet open from this row (painted at the old position) closes, and the previews are asked again. */
+  function moved() {
+    if (askedAt == null || atKey(atNow()) === askedAt) return;
+    bookData = null; bookAsked = null; askedAt = null;
+    open?.close(true); open = null;
+    paint();
+    askBook();
+  }
+  return { el: btn, set: (v) => { chosen = v; paint(); }, moved };
 }
 
 // ---- the custom style form ---------------------------------------------------------------------------
