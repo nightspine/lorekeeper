@@ -6,7 +6,7 @@ import { openShare, readyMade } from "./community.js";
 import { registerProvider } from "./palette.js";
 import { artDefaults, picturesForm, styleLabel } from "./art.js";
 import { loadBookStyle } from "./bookpreviews.js";
-import { chapterShown, maskTitles, placed } from "./chaptershown.js";
+import { chapterShown, maskRunText, placed } from "./chaptershown.js";
 import { titlesToggle } from "./chaptertitles.js";
 import { reachOf, titlesRevealed } from "./reading.js";
 
@@ -616,10 +616,8 @@ export function mountStudio(root) {
     // for this book, else nothing read) by its number only until they say they have read the book (chaptershown.js).
     // Until the book's chapters are known nothing of the log is shown.
     let chs = null, reach = null, built = false;
-    const hidePart = (t) => String(t).replace(/^(\[(\d+)\/\d+\]\s).*$/, (_, head, i) => `${head}Part ${i}`);
-    const mask = (t) => (revealed || t == null ? t : chs ? maskTitles(hidePartIfUnknown(t), chs, reach, tidyTitle) : null);
-    // A "[3/12] <title>" line whose title is no chapter of the book (the book was removed): the part number only.
-    const hidePartIfUnknown = (t) => (chs.length ? t : hidePart(t));
+    // Withheld entirely (null) while the chapter list is unknown or empty (chaptershown.js maskRunText).
+    const mask = (t) => (revealed || t == null ? t : maskRunText(t, chs, reach, tidyTitle));
     Promise.all([api.books().catch(() => null), api.catalogShared().catch(() => null)]).then(([books, cat]) => {
       if (disposed) return;
       const bk = (books || []).find((x) => x.id === job.book_id);
@@ -648,7 +646,7 @@ export function mountStudio(root) {
     const followBtn = h("button.btn", { type: "button", "aria-pressed": "true" }, "Follow");
     followBtn.addEventListener("click", () => { follow = !follow; followBtn.setAttribute("aria-pressed", String(follow)); if (follow) el.log.scrollTop = el.log.scrollHeight; });
     const copyBtn = h("button.btn", { type: "button", "aria-label": "Copy log", title: "Copy log" }, icon("copy"));
-    copyBtn.addEventListener("click", async () => { try { await navigator.clipboard.writeText(m.logs.map((l) => mask(l.line) ?? "").join("\n")); toast("Log copied"); } catch { toast("Copy failed", "error"); } });
+    copyBtn.addEventListener("click", async () => { try { await navigator.clipboard.writeText(m.logs.map((l) => mask(l.line)).filter((x) => x != null).join("\n")); toast("Log copied"); } catch { toast("Copy failed", "error"); } });
     filter.addEventListener("input", () => paintLog(true));
     el.log.addEventListener("scroll", () => {
       const atBottom = el.log.scrollHeight - el.log.scrollTop - el.log.clientHeight < 24;
@@ -706,6 +704,7 @@ export function mountStudio(root) {
       if (!revealed && !chs) return;
       for (const l of m.logs.slice(logPainted)) {
         const line = mask(l.line);
+        if (line == null) continue;
         if (q && !line.toLowerCase().includes(q)) continue;
         const cls = /^\[\d+\/\d+\]/.test(line) ? "chunk" : /^\s+blocks/.test(line) ? "result"
           : /stop|fail|error/i.test(line) ? "warn" : /^(queued|running|resum)/i.test(line) ? "dim" : "";

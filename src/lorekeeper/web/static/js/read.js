@@ -572,7 +572,8 @@ export function createReading(ctx) {
       left = words <= 0 ? "" : min <= 1 ? "Under a minute left in this chapter" : `${min} minutes left in this chapter`;
     } else if (seq != null && seq >= totalBlocks()) left = "Finished";
     barLeft.textContent = left;
-    const title = c ? tidyTitle(c.title) : null;
+    // The same name as the divider and the ruler: a chapter the position has not entered is only its number.
+    const title = c ? dividerName(c) : null;
     if (st.active && phone()) setAppbarTitle(title);
   }
 

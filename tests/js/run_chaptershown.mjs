@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const js = join(here, "../../src/lorekeeper/web/static/js");
-const { bookReach, chapterReached, chapterShown, maskTitles, placed, unreadName } = await import(join(js, "chaptershown.js"));
+const { bookReach, chapterReached, chapterShown, maskRunText, maskTitles, placed, unreadName } = await import(join(js, "chaptershown.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -121,6 +121,16 @@ test("maskTitles: nothing changes when finished, everything is masked with no po
   const all = "Pondicherry Lodge, Jonathan Small";
   assert.equal(maskTitles(all, book, "all"), all);
   noTitle(maskTitles(all, book, null), book.filter((c) => c.title.length >= 3));
+});
+
+test("maskRunText: an unknown or empty chapter list withholds the text, whatever the line looks like", () => {
+  for (const none of [null, undefined, []]) {
+    assert.equal(maskRunText("[3/9] Pondicherry Lodge", none, { p: 0.3 }), null);
+    assert.equal(maskRunText("pictures: a scene from Jonathan Small", none, null), null);
+  }
+  assert.equal(maskRunText("whatever", [], "all"), "whatever");
+  assert.equal(maskRunText("[4/9] Mina Harker's Journal", book, { p: 0.3 }), "[4/9] Chapter 3");
+  assert.equal(maskRunText(null, [], null), null);
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }

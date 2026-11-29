@@ -94,3 +94,14 @@ export function maskTitles(text, chapters, at, tidy = (t) => t) {
   const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${hide.map(([t]) => esc(t)).join("|")})(?![\\p{L}\\p{N}])`, "giu");
   return String(text).replace(re, (m) => by.get(m.toLowerCase()) ?? "a later chapter");
 }
+
+/**
+ * `maskTitles` for text a run produces, where an unknown chapter list is not an empty one: with no chapters (the list
+ * failed to load, or the book is gone) nothing can be told apart from a title, so the text is withheld (null).
+ */
+export function maskRunText(text, chapters, at, tidy = (t) => t) {
+  if (text == null) return text;
+  if (at === "all") return text;
+  if (!Array.isArray(chapters) || !chapters.length) return null;
+  return maskTitles(text, chapters, at, tidy);
+}
