@@ -12,7 +12,9 @@ there is reused, else one is added in the generator's id scheme, `anchors.place`
 - `coverage.through` moves to the last anchor used, when a name went past it.
 
 No id and no text changes: hand edits (`web/editor.py`) are replayed by id or original text. A name the story
-text never uses is left and reported. The repaired index must have no error the original did not have and no
+text never uses is left and reported, and so is a person's name the story uses only for a relative of theirs
+("son of Lord Godalming" beside "Arthur Holmwood", `validate.own_first_uses`); one it also uses for the entry
+later moves there like any early name. The repaired index must have no error the original did not have and no
 early name left; otherwise nothing is kept for it.
 """
 from __future__ import annotations
@@ -35,10 +37,13 @@ class Change:
     created: bool                 # a new anchor was added
     moved: dict[str, int] = field(default_factory=dict)    # items moved with it, by kind
     entity_from: str | None = None                          # the entity's new `from`, when it moved
+    relative: int | None = None                             # the name's first use, when that one was a relative's
 
     def line(self) -> str:
         what = f"{self.entity} {self.name!r}: seq {self.old_seq} -> {self.new_seq} ({self.anchor}"
         what += ", new anchor)" if self.created else ")"
+        if self.relative is not None:
+            what += f"; seq {self.relative} uses it for a relative"
         if self.entity_from:
             what += f"; the entry now appears at {self.entity_from}"
         if self.moved:
@@ -52,6 +57,7 @@ class Result:
     doc: dict                                          # the repaired index (a copy; the input is not changed)
     changes: list[Change] = field(default_factory=list)
     unused: list[tuple[str, str]] = field(default_factory=list)       # (entity, name) never used in the story
+    relative_only: list[tuple[str, str, int]] = field(default_factory=list)  # (entity, name, seq): only a relative's
     stuck: list[tuple[str, str, int]] = field(default_factory=list)   # (entity, name, first use): no anchor at or after it
     anchors_added: int = 0
     coverage: str | None = None                        # the new coverage.through, when it moved
@@ -72,6 +78,8 @@ class Result:
                f"{'s' if self.anchors_added != 1 else ''} added")
         if self.unused:
             out += f", {len(self.unused)} never used (left)"
+        if self.relative_only:
+            out += f", {len(self.relative_only)} used only for a relative (left)"
         if self.stuck:
             out += f", {len(self.stuck)} with no anchor after the first use"
         return out
@@ -101,6 +109,9 @@ def repair(index: dict, book: Book, prior: list[dict] | None = None) -> Result:
     touched: dict[str, Change] = {}         # entity id → its last change, which items moved with it are counted on
     for x in early:
         ent = doc["entities"][x["e"]]
+        if x["first"] is None and x["relative"] is not None:
+            res.relative_only.append((x["entity"], x["name"], x["relative"]))
+            continue
         if x["first"] is None:
             res.unused.append((x["entity"], x["name"]))
             continue
@@ -114,7 +125,7 @@ def repair(index: dict, book: Book, prior: list[dict] | None = None) -> Result:
             resolved[aid] = seq
             res.anchors_added += 1
         ent["names"][x["n"]]["from"] = aid
-        ch = Change(x["entity"], x["name"], x["at"], seq, aid, created)
+        ch = Change(x["entity"], x["name"], x["at"], seq, aid, created, relative=x["relative"])
         res.changes.append(ch)
         touched[x["entity"]] = ch
     res.problems += [f"{eid} {name!r}: no block at or after its first use (seq {first}) can carry an anchor"
