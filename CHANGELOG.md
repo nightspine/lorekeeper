@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.34.0](https://github.com/nightspine/lorekeeper/compare/v0.33.0...v0.34.0) (2026-11-29)
+
+
+### Features
+
+* a Picture style setting on the book, shown on a scene of that book up to where you are ([#198](https://github.com/nightspine/lorekeeper/issues/198)) ([450f273](https://github.com/nightspine/lorekeeper/commit/450f27308fae8c43f5a814bb60c8f712eb75b89f))
+* dress each scene figure for its moment, from the book text before it, with the clothes shown and fixable ([#197](https://github.com/nightspine/lorekeeper/issues/197)) ([5f8e1df](https://github.com/nightspine/lorekeeper/commit/5f8e1df809c4c1aae10be7cf86fdb47f2da78422))
+
+
+### Bug Fixes
+
+* an always-reachable way back from Read to the book's tabs, with Back, swipe and Escape keeping the position ([#196](https://github.com/nightspine/lorekeeper/issues/196)) ([8168e8e](https://github.com/nightspine/lorekeeper/commit/8168e8e243cfc4eb87f7bef924ff30783ec072e1))
+* every picture uses looks and references as of its own moment, never a later portrait ([#195](https://github.com/nightspine/lorekeeper/issues/195)) ([58ea141](https://github.com/nightspine/lorekeeper/commit/58ea141573fd512de82c7ae2ab07a9ef0d6dfcc4))
+* frame an entry's picture by what it is: a creature whole, a group as a group, a place as a view, an object as itself ([#193](https://github.com/nightspine/lorekeeper/issues/193)) ([5346892](https://github.com/nightspine/lorekeeper/commit/5346892bb577f1567b357ef3b2178186904b5f1b))
+
 ## [0.33.0](https://github.com/nightspine/lorekeeper/compare/v0.32.1...v0.33.0) (2026-11-28)
 
 
