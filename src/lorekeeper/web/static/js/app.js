@@ -220,13 +220,30 @@ export function parseHash() {
   return { route: path.split("/")[0] || "library", parts: path.split("/").slice(1), params: new URLSearchParams(query || "") };
 }
 
-export function setParams(params, { replace = true } = {}) {
+function paramsUrl(params) {
   const { route, parts } = parseHash();
   const q = new URLSearchParams(params).toString();
-  const url = `#/${[route, ...parts].join("/")}${q ? "?" + q : ""}`;
+  return `#/${[route, ...parts].join("/")}${q ? "?" + q : ""}`;
+}
+/** Rewrite the address's query for the page on screen. `state` is kept with the entry (the Reader's tab, wayback.js). */
+export function setParams(params, { replace = true, state = null } = {}) {
+  const url = paramsUrl(params);
   shownHash = url;
-  if (replace) history.replaceState(null, "", url);   // no hashchange follows, so there is nothing to skip
+  if (replace) history.replaceState(state, "", url);   // no hashchange follows, so there is nothing to skip
   else { ownHash = url; location.hash = url; }
+}
+/** Add one history entry for the page on screen, with no re-render (pushState fires no hashchange). */
+export function pushParams(params, state = null) {
+  const url = paramsUrl(params);
+  shownHash = url;
+  history.pushState(state, "", url);
+}
+// A page may take a hashchange itself (Back and Forward between two tabs of the Reader): `claim(parsed, state)`
+// returns true when it handled it, and the page stays as it is. Dropped on every render.
+let hashClaim = null;
+export function claimHash(fn) {
+  hashClaim = fn;
+  return () => { if (hashClaim === fn) hashClaim = null; };
 }
 let ownHash = null;   // the last hash a view wrote itself; anything else (links, pasted URLs) re-renders
 let shownHash = null;   // the hash of the page on screen, so a stray "#main" can put it back
@@ -253,6 +270,7 @@ function render() {
     return render();
   }
   ownHash = null;   // a hash a view wrote itself is spent once a real navigation arrives
+  hashClaim = null;
   // An error toast outlives its page only until the person moves on.
   document.querySelectorAll("#toasts .toast.error").forEach((t) => t.remove());
   // Gate the routes on the session: signed out, only the sign-in page renders; before the first password, only that page.
@@ -301,6 +319,7 @@ function render() {
 document.querySelector(".skip-link")?.addEventListener("click", (e) => { e.preventDefault(); main.focus(); });
 window.addEventListener("hashchange", () => {
   if (location.hash === ownHash) { ownHash = null; return; }   // the view's own change, already on screen
+  if (hashClaim && signedIn() && hashClaim(parseHash(), history.state)) { shownHash = location.hash; paintReading(); return; }
   render();
 });
 hydrateIcons();
