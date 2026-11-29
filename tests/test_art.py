@@ -5074,3 +5074,29 @@ def test_the_check_takes_a_picture_with_no_figures_as_clean():
     assert got.checked and got.faults == []
     # the stock-take counts only the people and creatures it sees: a picture with none gives an empty list, no fault
     assert "for every person and creature in the picture" in art.ANATOMY
+
+
+def test_a_same_prompt_redraw_of_a_group_never_sends_an_older_bust_of_it():
+    d, bk = typed_doc()
+    il, t = fresh(d, bk)
+    bust = il.draw(il.job("portrait", "armada", at="a6", looks="off"))
+    bust.pop("frame")                      # as a group picture drawn before the frame followed the type
+    grp = il.draw(il.job("portrait", "armada", at="a6", looks="off"), text=f"{art.GROUP_FRAME} {SCENE} {art.GROUP_CLOSE}")
+    assert grp["frame"] == "group"
+    job = il.job("portrait", "armada", at="a11", looks="off")
+    old = f"{art.PORTRAIT_FRAME} {SCENE} {art.PORTRAIT_CROP}"
+    # the stored references of an older record, as the web app's same-prompt redraw passes them
+    pr = art.Prompt(text=old, scene=old, anchor=job.anchor, shape="landscape", body=old,
+                    references=[(0, bust), (0, grp)])
+    rec = il.draw(job, pr, text=old)
+    assert rec["references"] == [grp["id"]] and il.image.calls[-1]["references"] == [il.books[0].b.sink.read(grp["file"])]
+    assert il.image.calls[-1]["note"] == art.SAME_GROUP and rec["frame"] == "group"
+    pr = art.Prompt(text=old, scene=old, anchor=job.anchor, shape="landscape", body=old, references=[(0, bust)])
+    rec = il.draw(job, pr, text=old)
+    assert rec["references"] == [] and il.image.calls[-1]["references"] == [] and il.image.calls[-1]["note"] == ""
+    # a creature keeps its older bust as a reference (the face carries over; SAME_CREATURE draws the rest)
+    wolf = il.draw(il.job("portrait", "wolf", at="a6", looks="off"))
+    wolf.pop("frame")
+    job = il.job("portrait", "wolf", at="a11", looks="off")
+    pr = art.Prompt(text=old, scene=old, anchor=job.anchor, shape="square", body=old, references=[(0, wolf)])
+    assert il.draw(job, pr, text=old)["references"] == [wolf["id"]]

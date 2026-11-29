@@ -4934,6 +4934,11 @@ class Illustrator:
             if job.kind == "portrait" and (frame := self.frame_of(job)) != "bust":
                 text = reframed("portrait", text, pr.style or self._style(bi), frame)
             pr.text = text
+        if job.kind == "portrait" and self.frame_of(job) == "group":
+            # a group's earlier picture drawn as a bust (one member, before the frame followed the type) would pull it back
+            # to one person: only a picture drawn as a group goes with it, whoever gathered the references (a redraw's are
+            # the stored record's)
+            pr.references = [(j, r) for j, r in pr.references if r.get("frame") == "group"]
         image, prov, name = self.image_for(job.kind)
         takes = llm.image_takes_references(prov, name)
         user_refs, fell_back = self._applies(job, pr, list(user_refs))
