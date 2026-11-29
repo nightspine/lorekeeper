@@ -130,7 +130,7 @@ def test_the_note_lines_are_numbered_on_from_the_set_pictures():
     # after labelled figures, a likeness and the chest-up line, before the style picture
     got = note("event", [a, b], ["A", "B"], user=mine, style_ref=True)
     assert got == " ".join(["Reference picture 1 is figure A.", "Reference picture 2 is figure B.", art.FIGURE_NOTE,
-                            art.LIKENESS.format(which="Reference picture 2 is", them="it"), art.CHEST_UP,
+                            art.LIKENESS_SCENE.format(which="Reference picture 2 is", them="it"), art.CHEST_UP,
                             lines[0].format(3), lines[1].format(4), art.USER_REF, art.STYLE_REF])
     # an older prompt's lone likeness is numbered when the person's pictures follow it
     lone = note("plate", [b], None, user=mine[:1])

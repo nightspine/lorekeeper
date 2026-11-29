@@ -2050,7 +2050,7 @@ def test_a_figure_with_no_picture_in_this_set_takes_its_likeness_from_another_st
     rec = il.draw(job, pr)
     call = im.calls[-1]
     assert call["references"] == [b"bytes of pdig0001"]
-    assert "likeness" in call["note"] and "never the drawing style" in call["note"] and call["note"] not in call["prompt"]
+    assert "likeness" in call["note"] and "never their clothes, drawing style" in call["note"] and call["note"] not in call["prompt"]
     assert rec["references"] == [{"set": "digital-art", "id": "pdig0001"}] and "likeness" not in rec["prompt"]
     assert digital.m["pictures"] == [pic("pdig0001", "mira", "a4")]         # the other set is only read
     # once this set has its own current picture of her, that one is the reference and no likeness words are sent
@@ -2463,8 +2463,8 @@ def test_the_note_numbers_the_labels_and_merges_the_likeness_words():
     note = art.Illustrator.reference_note("event", refs, ["A", "B", "D"])
     assert note == ("Reference picture 1 is figure A. Reference picture 2 is figure B. Reference picture 3 is figure D. "
                     + art.FIGURE_NOTE + " Reference pictures 2 and 3 are drawn in another style. Take from them only the "
-                    "likeness of the figure (face, hair, build, marks), never the drawing style, medium, line or colour "
-                    "treatment: draw everything in the style the prompt asks for.")
+                    "likeness of the figure (face, hair, build, marks), never their clothes, drawing style, medium, line or "
+                    "colour treatment: dress the figures as the prompt says and draw everything in the style it asks for.")
     assert art.Illustrator.reference_note("event", refs[:2], None) == art.Illustrator.likeness_note(refs[:2])   # older prompt
     assert art.Illustrator.reference_note("event", [], ["A"]) == "" and art.Illustrator.reference_note("portrait", []) == ""
     assert art.Illustrator.reference_note("plate", refs[:1], ["A"]) == "Reference picture 1 is figure A. " + art.FIGURE_NOTE
@@ -2481,8 +2481,8 @@ def test_a_likeness_from_another_style_is_labelled_like_any_reference():
     rec = il.draw(job, pr)
     assert im.calls[-1]["note"] == ("Reference picture 1 is figure A. " + art.FIGURE_NOTE + " Reference picture 1 is drawn in "
                                     "another style. Take from it only the likeness of the figure (face, hair, build, marks), "
-                                    "never the drawing style, medium, line or colour treatment: draw everything in the style "
-                                    "the prompt asks for. " + art.CHEST_UP)
+                                    "never their clothes, drawing style, medium, line or colour treatment: dress the figures "
+                                    "as the prompt says and draw everything in the style it asks for. " + art.CHEST_UP)
     assert rec["figures"] == [{"label": "A", "entity": "mira", "ref": {"set": "digital-art", "id": "pdig0001"}},
                               {"label": "B", "entity": "stranger", "ref": None}]
 
@@ -3138,8 +3138,8 @@ def test_a_scene_note_says_how_to_use_a_portrait_cropped_at_mid_chest():
     place = (0, {"id": "p2", "kind": "place", "target": "mill"})
     note = art.Illustrator.reference_note("event", [portrait], ["A"])
     assert note == "Reference picture 1 is figure A. " + art.FIGURE_NOTE + " " + art.CHEST_UP
-    for words in ("only the head and upper chest", "arms, hands, dress below the chest, what they carry",
-                  "natural proportions for the whole body"):
+    for words in ("only the head and upper chest", "arms, hands, what they carry) and all of their clothes",
+                  "natural proportions for the whole body", "never the clothes the portrait shows"):
         assert words in art.CHEST_UP
     # an older prompt with no labels gets it too, after any likeness words
     assert art.Illustrator.reference_note("plate", [portrait], None) == art.CHEST_UP

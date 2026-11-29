@@ -127,7 +127,7 @@ def test_the_note_ends_with_style_ref_numbered_with_the_others():
     assert note("portrait", [a], style_ref=True) == art.SAME_FIGURE + " " + art.STYLE_REF
     got = note("event", [a, b], ["A", "B"], style_ref=True)
     assert got == " ".join(["Reference picture 1 is figure A.", "Reference picture 2 is figure B.", art.FIGURE_NOTE,
-                            art.LIKENESS.format(which="Reference picture 2 is", them="it"), art.CHEST_UP, art.STYLE_REF])
+                            art.LIKENESS_SCENE.format(which="Reference picture 2 is", them="it"), art.CHEST_UP, art.STYLE_REF])
     # a lone likeness is still numbered when the style picture follows it: "the reference picture" would be ambiguous
     lone = note("plate", [b], None, style_ref=True)
     assert lone.startswith("Reference picture 1 is drawn in another style.") and lone.endswith(art.CHEST_UP + " " + art.STYLE_REF)

@@ -36,6 +36,7 @@ from . import portraits as P
 from .chapters import recap_chapter
 from .common_words import SENTENCE_FIRST
 from .generate import ABOUT_THE_TEXT as _ABOUT_THE_TEXT
+from .generate import is_scene_break
 
 VERSION = "0.1"
 
@@ -89,6 +90,11 @@ MAX_REFERENCES = 4     # pictures attached to a scene, most tied first
 # sent with the reference pictures (never in the prompt a person reads) when some are drawn in another style
 LIKENESS = ("{which} drawn in another style. Take from {them} only the likeness of the figure (face, hair, build, marks), "
             "never the drawing style, medium, line or colour treatment: draw everything in the style the prompt asks for.")
+# ...and with a scene's references (labelled or not): the likeness is all a scene takes, never the clothes (a portrait's own
+# earlier picture keeps LIKENESS, which says nothing of clothes)
+LIKENESS_SCENE = ("{which} drawn in another style. Take from {them} only the likeness of the figure (face, hair, build, marks), "
+                  "never their clothes, drawing style, medium, line or colour treatment: dress the figures as the prompt says and "
+                  "draw everything in the style it asks for.")
 # sent with a portrait's reference, its own earlier portrait, so a later portrait keeps the face (never in the prompt)
 SAME_FIGURE = ("Reference picture 1 is this same figure earlier in the story: keep their face, hair, colouring and build, except "
                "where the prompt describes a change. Take the framing from the prompt, not from the reference picture.")
@@ -115,9 +121,13 @@ LIKENESS_OF = {
 # sent with a scene's references whenever one is a portrait: portraits are cropped at mid-chest, and a scene must not shrink the
 # figure to the portrait's crop nor leave out what its text gives the hands
 CHEST_UP = ("A reference picture that is a portrait may show only the head and upper chest: take the face, hair, colouring and "
-            "marks from it, and draw the rest of the figure (body, arms, hands, dress below the chest, what they carry) as the "
-            "prompt describes, at natural proportions for the whole body.")
-FIGURE_NOTE = "Draw each labelled figure with the face, hair, colouring and build of their reference picture."
+            "marks from it, and draw the rest of the figure (body, arms, hands, what they carry) and all of their clothes as the "
+            "prompt describes, at natural proportions for the whole body, never the clothes the portrait shows.")
+# A scene's figure wears what the moment calls for (the writer dresses each labelled figure for it, SCENE_CLOTHES), never the
+# outfit of the portrait its face comes from: both the guides say to give each reference its role and to say what is kept and
+# what changes, so the note names the face as the picture's part and the clothes as the description's.
+FIGURE_NOTE = ("Take each labelled figure's face, hair, colouring and build from their reference picture, and their clothes from "
+               "the description: dress them as it says for this moment, not as their reference picture shows them.")
 # a scene's spare reference slots after its labelled figures (`Illustrator(place_refs=True)`, off by default until measured):
 # the picture of the place it happens at, then of the things it shows, each with what to take from it (never in the prompt)
 PLACE_NOTE = ("Reference picture {n} is the place where the scene happens: take from it only its architecture, materials and "
@@ -153,6 +163,10 @@ OTHER_CHARS = 600
 MAX_ENTRIES = 6
 ENTITY_WORDS = 900
 PASSAGE_WORDS = 600
+# A scene's <before_moment>: the paragraphs of the moment's chapter just before its passage, back to the chapter's start or a
+# scene break, latest kept, then for a labelled figure no sent paragraph names the latest paragraph of the chapter (at or before
+# the anchor) naming it, all within BEFORE_WORDS: what the figures wear and how they look just before the moment.
+BEFORE_WORDS = 500
 FIRST_PARAS = 3        # the first paragraphs naming an entity, put first in its passages: how the book first describes it
 # A look stated once and not repeated by later profiles must not be lost. The look sentences (`look_sentences`: one cheap call
 # per entity and book that only picks which sentences of its notes tell how it looks, cached in the set) of the entity's
@@ -186,8 +200,12 @@ Use ONLY the passage, the notes and the index content you are given. Never use o
 Describe things as a careful reader understands them at this point: no hindsight, no hints about what comes later."""
 
 SCHEMA = {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}
+# what a scene's writer says each labelled figure wears ("figure": its letter; a comic's may name the panels it holds for)
+CLOTHES_ITEM = {"type": "object", "required": ["figure", "text"],
+                "properties": {"figure": {"type": "string"}, "text": {"type": "string"}}}
 SCENE_SCHEMA = {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"},
-                                                                        "shows": {"type": "array", "items": {"type": "string"}}}}
+                                                                        "shows": {"type": "array", "items": {"type": "string"}},
+                                                                        "clothes": {"type": "array", "items": CLOTHES_ITEM}}}
 
 SCREEN = """These are the events of {where}, numbered. Which of them are a visible moment: a place, people or things that could be
 seen in one picture ("the innkeeper presses a crucifix into Harker's hand" is; "Harker concludes he is a prisoner" and
@@ -430,6 +448,25 @@ SCENE_HANDS = """- Two hands each: a figure holds or uses at most two things in 
 """
 SCENE_WRITER = SCENE_WRITER.replace(_NO_TEXT_RULE, SCENE_HANDS + _NO_TEXT_RULE)
 assert SCENE_WRITER.count("Two hands each") == 1
+# ...and every labelled figure dressed for this moment, not for the moment their portrait was drawn at: the clothes come from the
+# book's paragraphs of the scene and just before it (<before_moment>), then a lasting dress in their entry, then what the moment
+# plainly calls for, else plain clothes of the period that fit who they are. The reply names each figure's clothes (`clothes`,
+# checked by code against the text: `Illustrator._clothes_of`), so "How this was drawn" can say what each figure wears.
+_PASSAGE_LINE = next(x for x in WRITER.split("\n") if x.startswith("<passage>: "))
+_BEFORE_LINE = ("<before_moment>: paragraphs of the book from the same chapter just before the passages, and the latest earlier "
+                "paragraph of the chapter that names a figure the passages do not. Context only, not to be drawn in its own "
+                "right: it tells what the figures wear and how they look just before the moment.")
+_YES_LINE = 'With portrait="yes", do not describe their face, hair, eyes, skin or build: their reference picture gives those.'
+assert SCENE_WRITER.count(_YES_LINE) == 1
+SCENE_CLOTHES = """- Dress every labelled figure you draw for this moment, and say what they wear in the sentence that first calls them by their label or in the next one, with portrait="yes" too: a reference picture gives the face, never the clothes. Take the clothes, best first, from what <passage> and <before_moment> say they wear at this point; then a dress that is part of who they are in their <entry> (a uniform, the robes of an order, armour they always wear); then what the moment plainly calls for (where it is, the occasion, the weather, what they are doing: roused from sleep, at a ball, in battle, soaked by rain). Clothes the material gives them at another time, and the clothes in their reference picture, are not carried over unless they are that lasting dress and nothing in the moment changes it.
+- When nothing states or implies what a figure wears, give plain clothes of the story's period and place that fit who they are ("plain working clothes", "a dark coat of the period"). This is the one place you may name clothing the material does not state, and even here never a colour, pattern, insignia or particular garment the material does not support.
+"""
+SCENE_WRITER = (SCENE_WRITER.replace(_PASSAGE_LINE, _PASSAGE_LINE + "\n" + _BEFORE_LINE)
+                .replace(_YES_LINE, _YES_LINE + " Their clothes are still yours to give.")
+                .replace(_NO_TEXT_RULE, SCENE_CLOTHES + _NO_TEXT_RULE))
+assert SCENE_WRITER.count("<before_moment>: ") == 1 and SCENE_WRITER.count("Dress every labelled figure") == 1
+assert SCENE_WRITER.count("Their clothes are still yours to give.") == 1
+CLOTHES_CHARS = 160      # one figure's clothes, as the reply names them
 
 # The writer of a comic page: SCENE_WRITER with one text per panel. The page's layout is code's (COMIC_FRAME), so a style
 # change is still one sentence swapped; the captions are the Reader's, so no text is drawn.
@@ -452,10 +489,24 @@ COMIC_WRITER = SCENE_WRITER.replace(_MOMENT_LINE, (
 Return "panels": one entry for each <moment>, in order, each {"n": the moment's number, "text": that panel's prompt}.""")
 assert COMIC_WRITER.count("This prompt is for one comic page") == 1 and COMIC_WRITER.count("<moment n=...>") == 1
 assert "For each panel, 25 to 60 words" in COMIC_WRITER
+_COMIC_SAME = "- A figure keeps the same look, dress and gear from panel to panel unless the material says it changed.\n"
+assert _COMIC_SAME in COMIC_WRITER
+COMIC_WRITER = COMIC_WRITER.replace(_COMIC_SAME, _COMIC_SAME + (
+    "- Say what each labelled figure wears in the first panel they are in, and again in a later panel only where the material "
+    "changes it.\n"))
+# the reply names what each labelled figure wears (`clothes`), after the text: a scene's for the picture, a comic's for the page
+SCENE_WRITER += ("\n" + 'Return also "clothes": one entry for each labelled figure you draw, {"figure": its letter, "text": '
+                 f'what they wear in this picture, a short phrase in the words of your text, at most {CLOTHES_CHARS} characters}}.')
+COMIC_WRITER += ("\n" + 'Return also "clothes": one entry for each labelled figure you draw, {"figure": its letter, "text": '
+                 f'what they wear on this page, a short phrase in the words of your panels, at most {CLOTHES_CHARS} characters}}; '
+                 'when the material changes their clothes partway through the page, give the clothes of the panel they are '
+                 'first in, and add "panels": the numbers of the panels those clothes are worn in.')
 COMIC_SCHEMA = {"type": "object", "required": ["panels"], "properties": {
     "panels": {"type": "array", "items": {"type": "object", "required": ["n", "text"],
                                           "properties": {"n": {"type": "integer"}, "text": {"type": "string"}}}},
-    "shows": {"type": "array", "items": {"type": "string"}}}}
+    "shows": {"type": "array", "items": {"type": "string"}},
+    "clothes": {"type": "array", "items": {**CLOTHES_ITEM, "properties": {
+        **CLOTHES_ITEM["properties"], "panels": {"type": "array", "items": {"type": "integer"}}}}}}}
 COMIC_FRAME = ("A comic page of {n} panels in a grid, read left to right and top to bottom, with thin white gutters between "
                "them. Each panel shows one moment, and a figure looks the same in every panel they are in.")
 _COMIC_FRAME_RX = re.compile("^" + r"\d+".join(re.escape(x) for x in COMIC_FRAME.split("{n}")) + r"\s*")
@@ -1659,7 +1710,8 @@ class Prompt:
                                                      # writer's "shows", every figure when it gave none); never the shape
     # a scene's labelled figures, [{"label", "entity"}] in label order: the labels its checked text uses. A figure the material
     # marked portrait="no" carries "portrait": False and never gets a reference picture; the others get theirs, in label
-    # order. None: an older prompt (no labels).
+    # order. "clothes": what the writer's reply says the figure wears, checked against the text (`_clothes_of`; absent when
+    # none passed), with a comic's "panels" when those clothes hold only for some panels. None: an older prompt (no labels).
     figures: list[dict] | None = None
     # the text model that wrote it, {"provider", "model"} (None: not known, an older prompt or a model with no name)
     written_by: dict | None = None
@@ -2665,6 +2717,79 @@ class Illustrator:
             prev = s
         return "\n".join(out), used
 
+    def _names_block(self, bi: int, eid: str, seq: int, upto: int, names: list[str]) -> bool:
+        """Whether block `seq` names the entity by a name a reader at block `upto` has met: a match of the book's own name
+        patterns revealed by then (`hits`), or one of `names`, its names visible at the anchor (`_visible_names`), as
+        written."""
+        b = self.books[bi]
+        return any(s == seq and at <= upto for s, at in b.hits(eid)) or self._names_in(names, b.text.get(seq, ""))
+
+    def before_moment(self, bi: int, chapter: dict | None, sent: list[int], upto: int,
+                      figures: Sequence[tuple[str, list[str]]] = (), cited: Sequence[int] = ()) -> tuple[str, list[int]]:
+        """A scene's <before_moment> (text, blocks used, in reading order): the paragraphs of `chapter` just before the first
+        block of `sent` (the passage's blocks; none: just before `upto`'s next block), back to the chapter's start or a scene
+        break (`generate.is_scene_break`), whichever comes first, the latest kept within BEFORE_WORDS; then, for each of
+        `figures` ((entity id, its names visible at the anchor), the labelled people and creatures) that no sent or window
+        paragraph names, the latest paragraph of the chapter at or before `upto` that names it, one per figure, the latest
+        first, in what is left of the budget (the window's earliest paragraphs give way to one when they name no figure).
+        Never a block after `upto`, outside the chapter or one `sent` holds. `cited` (else `sent`): the paragraphs the moment
+        itself cites; a scene break between the chapter's start and the first of them stops the window even when the
+        passage's context already sends it (the scene before it is not what the figures wear now), so the window is empty.
+        A figure paragraph is taken only when it fits once window paragraphs naming no figure give way; when it never fits,
+        the window stays as it was."""
+        b = self.books[bi]
+        lo = max(chapter["lo"] if chapter else b.lo, b.lo)
+        hi = min(chapter["hi"] if chapter else upto, upto)
+        taken = set(sent)
+        start = min(min(sent) if sent else upto + 1, hi + 1)
+        first = min(cited) if cited else (min(sent) if sent else upto + 1)
+        broken = any(x in b.text and x < first and is_scene_break(b.text[x], _words(b.text[x])) for x in taken)
+        window: list[int] = []         # latest first while it grows
+        size = 0
+        for s in range(start - 1, lo - 1, -1):
+            if broken:
+                break
+            t = b.text.get(s)
+            if t is None or s in taken:
+                continue
+            if is_scene_break(t, _words(t)):
+                break
+            w = _words(t)
+            if size + w > BEFORE_WORDS:
+                break
+            window.append(s)
+            size += w
+        window.reverse()               # reading order: the earliest first, so it can give way from the front
+        names_of = dict(figures)
+        named = lambda s: [eid for eid in names_of if self._names_block(bi, eid, s, upto, names_of[eid])]   # noqa: E731
+        seen = {eid for s in [*taken, *window] for eid in named(s)}
+        wanted: dict[int, str] = {}
+        for eid in names_of:
+            if eid in seen:
+                continue
+            got = next((s for s in range(hi, lo - 1, -1) if s in b.text and s not in taken and s not in window
+                        and self._names_block(bi, eid, s, upto, names_of[eid])), None)
+            if got is not None:
+                wanted.setdefault(got, eid)
+        extra: list[int] = []
+        for s in sorted(wanted, reverse=True):          # the latest figure paragraph first
+            w = _words(b.text[s])
+            gone, room = 0, size          # how many of the window's first paragraphs (naming no figure) must give way
+            while room + w > BEFORE_WORDS and gone < len(window) and not named(window[gone]):
+                room -= _words(b.text[window[gone]])
+                gone += 1
+            if room + w <= BEFORE_WORDS:
+                del window[:gone]
+                size = room
+                extra.append(s)
+                size += w
+        used = sorted(set(window) | set(extra))
+        out, prev = [], None
+        for s in used:
+            out.append(("…\n" if prev is not None and s != prev + 1 else "") + b.text[s])
+            prev = s
+        return "\n".join(out), used
+
     def _mentions(self, bi: int, eid: str, upto: int, k: int = 6) -> list[int]:
         return P._sample([s for s, at in self.books[bi].hits(eid) if s <= upto and at <= upto], k)
 
@@ -3423,7 +3548,7 @@ class Illustrator:
 
     @staticmethod
     def likeness_note(refs: list[tuple[int, dict]], style_ref: bool = False) -> str:
-        """The words sent with the references when some are in another style (LIKENESS), "" when none is. `style_ref`: the
+        """The words sent with a scene's references when some are in another style (LIKENESS_SCENE), "" when none is. `style_ref`: the
         style's own picture follows them, so a lone reference is still numbered ("Reference picture 1")."""
         other = [n for n, (_, r) in enumerate(refs, 1) if r.get("set")]
         if not other:
@@ -3435,7 +3560,7 @@ class Illustrator:
         else:
             nums = ", ".join(map(str, other[:-1])) + f" and {other[-1]}"
             which, them = f"Reference pictures {nums} are", "them"
-        return LIKENESS.format(which=which, them=them)
+        return LIKENESS_SCENE.format(which=which, them=them)
 
     @staticmethod
     def reference_note(kind: str, refs: list[tuple[int, dict]], labels: list[str | None] | None = None,
@@ -3443,8 +3568,9 @@ class Illustrator:
                        user: Sequence[str | tuple[str, str]] = (), frame: str | None = None) -> str:
         """The words sent with the reference pictures, built by code and never part of the prompt a person reads: for a
         portrait, that reference picture 1 is the same figure earlier in the story (SAME_FIGURE); for a scene whose figures are
-        labelled (`labels`, one per reference, in order), which reference is which figure (FIGURE_NOTE); then, for the
-        references drawn in another style, the likeness words (LIKENESS), numbered the same. A scene without labels (an older
+        labelled (`labels`, one per reference, in order), which reference is which figure and that the face comes from it and
+        the clothes from the description (FIGURE_NOTE); then, for the references drawn in another style, the likeness words
+        (LIKENESS_SCENE for a scene, which leaves the clothes to the prompt too; LIKENESS for a portrait), numbered the same. A scene without labels (an older
         prompt) gets the likeness words alone, as `likeness_note` words them. A scene's place or thing picture in a spare slot
         (no label, the record's kind "place" or "thing") says what to take from it (PLACE_NOTE, THING_NOTE with its name from
         `names`, entity id to the name visible at the anchor) and, from another style's set, never its style. A scene with a
@@ -3491,7 +3617,7 @@ class Illustrator:
                 which, them = f"Reference picture {other[0]} is", "it"
             else:
                 which, them = "Reference pictures " + ", ".join(map(str, other[:-1])) + f" and {other[-1]} are", "them"
-            words = LIKENESS_OF.get(frame or "", LIKENESS) if kind == "portrait" else LIKENESS
+            words = LIKENESS_OF.get(frame or "", LIKENESS) if kind == "portrait" else LIKENESS_SCENE
             out.append(words.format(which=which, them=them))
         return " ".join(out + chest + tail)
 
@@ -4085,14 +4211,19 @@ class Illustrator:
                     material.append(f"<chapter_so_far>{_esc(so_far)}</chapter_so_far>")
                     plain.append(so_far)
                     sources |= {r["from"] for r in recaps}
+                panel_blocks: set[int] = set()
+                cited_blocks: list[int] = []
                 for k, e2 in enumerate(evs, 1):
                     seqs = [b.seq_of[a] for a in e2.get("evidence", []) if a in b.seq_of and b.seq_of[a] <= upto]
                     told, used_ = self.passage(bi, seqs, upto, PASSAGE_WORDS // len(evs))
+                    panel_blocks |= set(used_)
+                    cited_blocks += [x for x in seqs if x in b.text]
                     if told:
                         material.append(f'<passage n="{k}">{_esc(told)}</passage>')
                         plain.append(told)
                         sources |= {b.anchor_at(x) for x in used_}
                 passage, blocks = "", []
+                sent_blocks = sorted(panel_blocks)
                 summaries = [e2["summary"] for e2 in evs]
             else:
                 ev = job.event
@@ -4121,6 +4252,8 @@ class Illustrator:
                     sources |= {e2["from"] for e2 in before}
                 cited = ev["evidence"] if ev else [a for e2 in ch.get("events", [])[:6] for a in e2["evidence"]]
                 passage, blocks = self.passage(bi, [b.seq_of[a] for a in cited if a in b.seq_of and b.seq_of[a] <= upto], upto)
+                sent_blocks = list(blocks)
+                cited_blocks = [b.seq_of[a] for a in cited if a in b.seq_of and b.seq_of[a] <= upto]
                 summaries = [ev["summary"]] if ev else []
             ids = [x for x in self._figures(job) if x in vis]
             # a thing the moment's summary names as written, by a name it has at the anchor, is in the scene too: events
@@ -4140,6 +4273,7 @@ class Illustrator:
             material.append(f"<passage>{_esc(passage)}</passage>")
             plain.append(passage)
             sources |= {b.anchor_at(s) for s in blocks}
+        before_at = len(material)          # a scene's <before_moment> goes right after its passages
         # every person and creature of a scene gets a label (A, B...), those with a reference picture first, most tied first:
         # the writer names each figure it draws by its label, and the labels in its text decide which pictures are sent
         label_of: dict[str, str] = {}
@@ -4147,6 +4281,16 @@ class Illustrator:
         if scene:
             people = [eid for eid in others[:MAX_ENTRIES] if eid in ids and vis[eid]["type"] in PORTRAIT_TYPES]
             label_of, pictured = self._labels(people, self._pos(bi, anchor), view, fin, pictures)
+            # what the figures wear and how they look just before the moment: the chapter's paragraphs before the passage
+            # (a comic's first panel's), and the latest paragraph naming a labelled figure that no paragraph sent names
+            figs = [(eid, self._visible_names(vis[eid])) for eid in sorted(label_of, key=label_of.get)]
+            ahead, ahead_blocks = self.before_moment(bi, job.chapter or b.chapter_of(anchor), sent_blocks, upto, figs,
+                                                     cited_blocks)
+            if ahead:
+                material.insert(before_at, f"<before_moment>{_esc(ahead)}</before_moment>")
+                plain.append(ahead)
+                sources |= {b.anchor_at(x) for x in ahead_blocks}
+
         def entry(eid: str, tag: str, budget: int, look: bool, figure: str = "", portrait: bool = False) -> None:
             """An entry of the scene (or the entity's group) in `tag`, with its look told earlier (`look`) within `budget`."""
             desc, shown = self._describe(vis[eid], budget)
@@ -4217,6 +4361,8 @@ class Illustrator:
             entity_of = {lab: eid for eid, lab in label_of.items()}
             figures = [{"label": lab, "entity": entity_of[lab], **({} if entity_of[lab] in pictured else {"portrait": False})}
                        for lab in labels_in(body) if lab in entity_of]
+            figures = self._dressed(figures, self._clothes_of(out, body, list(entity_of), bi, anchor, check, fin,
+                                                              len(job.panels) if job.kind == "comic" else 0))
             labelled = [f["entity"] for f in figures]
             # the labelled figures first; a figure with a picture that the text does not label is not drawn (one with none,
             # the writer may have drawn unlabelled: `shows` decides)
@@ -4250,6 +4396,81 @@ class Illustrator:
             if (finished is None or self._bkey(j) in finished) and rx.search(json.dumps(self.books[j].doc, ensure_ascii=False)):
                 return phrase
         return hidden
+
+    @staticmethod
+    def clothes_in(clothes: str, text: str) -> bool:
+        """Whether a figure's clothes, as the reply names them, are carried by `text`: at most half of their content words
+        missing from it (endings allowed, `ask.STOP` ignored: the test `portraits.lost_looks` makes, at a half rather than a
+        third, since a short phrase of three content words would otherwise fail on one word put another way)."""
+        want = P._content(clothes)
+        return bool(want) and 2 * len(P._missing(clothes, P._words(text))) <= len(want)
+
+    def _clothes_of(self, out: dict, body: str, labels: Sequence[str], bi: int, anchor: str, source: str,
+                    finished: frozenset[str] | None, panels: int = 0) -> dict[str, dict]:
+        """What the writer's reply (`out`, the one whose text was kept) says each labelled figure wears, checked by code: label
+        -> {"clothes"} (and, for a comic page of `panels` panels, "panels": the panel numbers it names, when valid). Only a
+        label of `labels` (the figures the material labelled) that `body` uses; at most CLOTHES_CHARS, cut at a word; carried
+        by the body (`clothes_in`, else "dropped: clothes not in the description", as for a label the body does not use); no
+        person's or creature's name or word the book has not used by the anchor ("dropped: clothes name check"); no hindsight
+        or "now" wording, no talk of the passage and no tie the material does not state ("dropped: clothes wording"). One
+        entry per figure: the first that passes. No list, or none that passes: nothing (the body stands as it is)."""
+        raw = out.get("clothes") if isinstance(out, dict) else None
+        if not isinstance(raw, list):
+            return {}
+        used = set(labels_in(body)) & set(labels)
+        known = self._known(bi, anchor, finished)
+        skip = frozenset(re.findall(r"\b[A-Z][a-z]{2,}\b", body))     # the body's own words passed the body's checks
+        got: dict[str, dict] = {}
+        why: Counter = Counter()
+        for x in raw:
+            if not isinstance(x, dict) or not isinstance(x.get("text"), str):
+                continue
+            lab = str(x.get("figure") or "").strip()
+            lab = lab[-1:].upper() if re.fullmatch(r"(?i)(?:figure\s+)?[A-F]", lab) else ""
+            text = re.sub(r"^(?:in|wearing|wears)\s+", "", lower_labels(" ".join(x["text"].split())), flags=re.IGNORECASE)
+            text = _cut_words(text, CLOTHES_CHARS).rstrip(" .;,")
+            if not lab or lab in got or not text:
+                continue
+            if lab not in used or not self.clothes_in(text, body):
+                why["dropped: clothes not in the description"] += 1
+                continue
+            ok, bad = P._checked(text, known, source or None, None, limit=CLOTHES_CHARS, skip=skip)
+            # `_PROPER` passes over the word that opens the text (and the trim of "in " can bring one there): the body's own
+            # opening rule (`_opening_unknown`, no NAMES call), and every capitalised word written as the kept body writes
+            # it, an ordinary sentence word opening the text aside ("Whitby coat" with no Whitby in the body is dropped)
+            caps = [(m.start(), m.group(0)) for m in re.finditer(r"\b[A-Z][a-z]{2,}\b", text)]
+            if any(w not in skip and not (at == 0 and w.lower() in SENTENCE_FIRST) for at, w in caps) or (
+                    ok is not None and _opening_unknown(text, known, source, skip)):
+                why["dropped: clothes name check"] += 1
+                continue
+            if ok is None and bad.startswith("unknown name"):
+                why["dropped: clothes name check"] += 1
+                continue
+            if ok is None or ABOUT_THE_TEXT.search(text):
+                why["dropped: clothes wording"] += 1
+                continue
+            if self.names[bi].find(text):
+                why["dropped: clothes name check"] += 1
+                continue
+            entry: dict = {"clothes": text}
+            nums = x.get("panels")
+            if panels and isinstance(nums, list):
+                keep = sorted({n for n in nums if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= panels})
+                if keep and len(keep) < panels:
+                    entry["panels"] = keep
+            got[lab] = entry
+        if why:
+            with self.lock:
+                self.report.dropped.update(why)
+        return got
+
+    @staticmethod
+    def _dressed(figures: list[dict] | None, clothes: dict[str, dict]) -> list[dict] | None:
+        """`figures` with each label's clothes (and a comic's panels) as `_clothes_of` gives them, any older ones taken off."""
+        if figures is None:
+            return None
+        return [{**{k: v for k, v in f.items() if k not in ("clothes", "panels")}, **clothes.get(f.get("label"), {})}
+                for f in figures]
 
     @staticmethod
     def _label_want(label_of: dict[str, str], keep: set[str] | None, vis: dict) -> Callable[[str, dict], list[str]]:
@@ -4723,7 +4944,8 @@ class Illustrator:
                 if data and len(got) < images.MAX_REFERENCES:
                     got.append((hit[0], hit[1], data))
                     labels.append(f["label"])
-                figures.append({"label": f["label"], "entity": f["entity"], "ref": self.ref_id(hit[1]) if data else None})
+                figures.append({"label": f["label"], "entity": f["entity"], "ref": self.ref_id(hit[1]) if data else None,
+                                **self._worn(f, pr.text)})
             # then the place and things in the slots the figures leave free (`references` put them there with place_refs)
             taken = {f["entity"] for f in pr.figures}
             for j, r in pr.references:
@@ -4734,6 +4956,14 @@ class Illustrator:
                     labels.append(None)
             return got, labels, figures
         return [(j, r, d) for j, r in pr.references if (d := self.reference_bytes(j, r))][:images.MAX_REFERENCES], None, None
+
+    def _worn(self, f: dict, text: str) -> dict:
+        """A labelled figure's clothes (and a comic's panels) for the record: only when the text being drawn still carries
+        them (`clothes_in`), so a person's own words that dress the figure otherwise record none."""
+        c = f.get("clothes")
+        if not isinstance(c, str) or not c or not self.clothes_in(c, text):
+            return {}
+        return {"clothes": c, **({"panels": list(f["panels"])} if isinstance(f.get("panels"), list) and f["panels"] else {})}
 
     def style_ref(self, bi: int) -> StyleRef | None:
         """The reference picture of book bi's set's style (a saved style that sends its picture, `SAVED_STYLE_REFS`), else
@@ -4952,13 +5182,19 @@ class Illustrator:
                         given = {f["label"] for f in pr.figures or []}
                         keep = set(labels_in(refused)) & given
                         labels = self._label_check(given, keep) if pr.figures is not None else None
+                        fin_ = self._finished(bi, job.finished)
+                        n_panels = len(pr.panels or job.panels) if job.kind == "comic" else 0
                         if job.kind == "comic":
-                            soft, _, _ = self._write_comic(pr.writer + soften_request(refused, e.reason, SOFTEN_COMIC_CHARS),
-                                                           bi, pr.anchor, pr.check, len(pr.panels or job.panels), self._finished(bi, job.finished),
-                                                           labels, self.writer_for(job.kind))
+                            soft, _, soft_out = self._write_comic(pr.writer + soften_request(refused, e.reason, SOFTEN_COMIC_CHARS),
+                                                                  bi, pr.anchor, pr.check, n_panels, fin_,
+                                                                  labels, self.writer_for(job.kind))
                         else:
-                            soft, _ = self._write(pr.writer + soften_request(refused, e.reason), bi, pr.anchor, pr.check, words,
-                                                  self._finished(bi, job.finished), system, labels, self.writer_for(job.kind))
+                            soft, _, soft_out = self._write_full(pr.writer + soften_request(refused, e.reason), bi, pr.anchor,
+                                                                 pr.check, words, SCENE_SCHEMA if job.kind in SCENE_KINDS
+                                                                 else SCHEMA, fin_, system, labels, self.writer_for(job.kind))
+                        if soft and pr.figures is not None:   # the quieter text's own clothes, never the refused one's
+                            pr.figures = self._dressed(pr.figures, self._clothes_of(
+                                soft_out, soft, [f["label"] for f in pr.figures], bi, pr.anchor, pr.check, fin_, n_panels))
                         soft = self._framed(job.kind, soft, self.frame_of(job)) if soft else soft
                     except TextFailed:
                         soft = None
