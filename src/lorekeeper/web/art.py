@@ -239,6 +239,51 @@ class ArtStore:
         tmp.write_text(json.dumps(bg, indent=2, ensure_ascii=False) + "\n")
         tmp.replace(p)
 
+    # ---- the book's picture style: `<textHash>/style.json`, one per edition, a setting (not a set, not content)
+
+    def book_style_path(self, text_hash: str) -> Path:
+        if not HASH.fullmatch(text_hash or ""):
+            raise KeyError(text_hash)
+        return self.root / text_hash / "style.json"   # a file: never a set folder, even for a style whose slug is "style"
+
+    def _edition_lock(self, text_hash: str) -> threading.Lock:
+        with self._guard:
+            return self._locks.setdefault((text_hash, ""), threading.Lock())   # "" is never a set's slug
+
+    def book_style(self, text_hash: str) -> dict | None:
+        """The style new pictures of the edition start from, `{style: <slug>, updated: <ms>}`, or None. The slug is as saved;
+        whether it is still a style is the caller's to check."""
+        try:
+            p = self.book_style_path(text_hash)
+        except KeyError:
+            return None
+        try:
+            got = json.loads(p.read_text()) if p.is_file() else None
+        except (OSError, json.JSONDecodeError):
+            return None
+        if not isinstance(got, dict) or not isinstance(got.get("style"), str) or not SLUG.fullmatch(got["style"]):
+            return None
+        return {"style": got["style"], "updated": got.get("updated")}
+
+    def set_book_style(self, text_hash: str, slug: str | None) -> dict | None:
+        """Save (None: clear) the edition's picture style, atomically under the edition's lock. Returns what is stored."""
+        p = self.book_style_path(text_hash)
+        if slug is not None and not SLUG.fullmatch(slug):
+            raise KeyError(slug)
+        with self._edition_lock(text_hash):
+            if slug is None:
+                p.unlink(missing_ok=True)
+                parent = p.parent
+                if parent.is_dir() and not any(parent.iterdir()):
+                    parent.rmdir()
+                return None
+            rec = {"style": slug, "updated": int(time.time() * 1000)}
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_name(f"style.{uuid.uuid4().hex}.tmp")
+            tmp.write_text(json.dumps(rec, indent=2) + "\n")
+            tmp.replace(p)
+            return rec
+
     def _stored_hash(self, text_hash: str) -> str:
         for st in self.styles(text_hash):
             h = (self.manifest(text_hash, st["slug"]) or {}).get("textHash")

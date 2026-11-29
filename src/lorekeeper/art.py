@@ -2807,11 +2807,11 @@ class Illustrator:
 
     # ---- a book's own style previews
 
-    def _opening_chapters(self, bi: int, chapters: int, story: Callable[[str, int], bool] | None) -> list[dict]:
-        """The plan's chapters among the book's first `chapters` story chapters. With a table of contents the story chapters
-        are counted on it (every entry, indexed or not, its words from the EPUB), so an index that starts later in the book
-        never makes a later chapter its opening; without one, on the plan's chapters. `story(title, words)` says whether a
-        section is story (the web's `jobs.is_story`); None: every section is."""
+    def _opening_chapters(self, bi: int, chapters: int | None, story: Callable[[str, int], bool] | None) -> list[dict]:
+        """The plan's chapters among the book's first `chapters` story chapters (None: every story chapter). With a table of
+        contents the story chapters are counted on it (every entry, indexed or not, its words from the EPUB), so an index
+        that starts later in the book never makes a later chapter its opening; without one, on the plan's chapters.
+        `story(title, words)` says whether a section is story (the web's `jobs.is_story`); None: every section is."""
         b = self.books[bi]
         story = story or (lambda title, words: True)
         toc = b.epub.chapters if b.epub is not None and b.epub.chapters else []
@@ -2822,10 +2822,38 @@ class Illustrator:
                 end = toc[k + 1].start if k + 1 < len(toc) else len(blocks)
                 if story(c.title, sum(len(x.words) for x in blocks[c.start:end])):
                     ns.append(k + 1)          # the plan numbers its chapters by their place in the table of contents
-                if len(ns) >= chapters:
+                if chapters is not None and len(ns) >= chapters:
                     break
             return [c for c in b.chapters if c["n"] in ns]
-        return [c for c in b.chapters if story(c["title"], c["words"])][:chapters]
+        got = [c for c in b.chapters if story(c["title"], c["words"])]
+        return got if chapters is None else got[:chapters]
+
+    def _moments_of(self, bi: int, chs: list[dict], upto: int | None, mains: bool = False) -> list[Moment]:
+        """The scenes of chapters `chs`, plates first, then the other non-minor events in reading order. With `upto` (an
+        anchor ordinal of book bi) only what is reached there: a plate once its chapter's last anchor (its own) is at or
+        before it, an event once its own anchor is; a chapter whose plate is not reached yet offers every reached
+        non-minor event, its main moment among them. With `mains` a plate's main moment is listed as an event too, so a
+        scene chosen as that event before its chapter was finished is still one of them afterwards."""
+        b = self.books[bi]
+        reached = lambda a: upto is None or (a in b.ord_of and b.ord_of[a] <= upto)    # noqa: E731
+        plates, others = [], []
+        for ch in chs:
+            ids = self.screened(bi, ch)
+            if ids is None:
+                ids = [e["id"] for e in ch["events"] if e.get("kind") != "minor"]
+            main = None
+            if reached(ch["last"]):
+                main = self._main_moment(bi, ch, ids)
+                if main:
+                    plates.append(Moment("plate", ch["title"], ch["title"], ch["last"], b.events[main]["summary"], main,
+                                         ch["n"], bi))
+                elif ch["recaps"]:
+                    first = next((x for r in ch["recaps"] for x in self._sentences(r["text"])), "")
+                    plates.append(Moment("plate", ch["title"], ch["title"], ch["last"], first, None, ch["n"], bi))
+            others += [Moment("event", x, ch["title"], b.events[x]["from"], b.events[x]["summary"], x, ch["n"], bi)
+                       for x in ids if (mains or x != main) and reached(b.events[x]["from"])]
+        others.sort(key=lambda m: b.ord_of[m.anchor])
+        return plates + others
 
     def opening_moments(self, bi: int = -1, chapters: int = OPENING_CHAPTERS,
                         story: Callable[[str, int], bool] | None = None) -> list[Moment]:
@@ -2836,22 +2864,17 @@ class Illustrator:
         Empty when the opening has no events or recaps. The first moment with an event is the default
         (`default_moment`)."""
         bi = len(self.books) - 1 if bi < 0 else bi
-        b = self.books[bi]
-        plates, others = [], []
-        for ch in self._opening_chapters(bi, chapters, story):
-            ids = self.screened(bi, ch)
-            if ids is None:
-                ids = [e["id"] for e in ch["events"] if e.get("kind") != "minor"]
-            main = self._main_moment(bi, ch, ids)
-            if main:
-                plates.append(Moment("plate", ch["title"], ch["title"], ch["last"], b.events[main]["summary"], main, ch["n"], bi))
-            elif ch["recaps"]:
-                first = next((x for r in ch["recaps"] for x in self._sentences(r["text"])), "")
-                plates.append(Moment("plate", ch["title"], ch["title"], ch["last"], first, None, ch["n"], bi))
-            others += [Moment("event", x, ch["title"], b.events[x]["from"], b.events[x]["summary"], x, ch["n"], bi)
-                       for x in ids if x != main]
-        others.sort(key=lambda m: b.ord_of[m.anchor])
-        return plates + others
+        return self._moments_of(bi, self._opening_chapters(bi, chapters, story), None)
+
+    def scene_moments(self, bi: int = -1, upto: int | None = None,
+                      story: Callable[[str, int], bool] | None = None) -> list[Moment]:
+        """The scenes a book's style previews may show for a reader at anchor ordinal `upto` of book bi (None: the whole
+        book, for telling a scene past the position from an unknown one), with no model call: the same kinds and order as
+        `opening_moments` (plates, then the non-minor events in reading order) over every story chapter, keeping only what
+        is reached at `upto` (`_moments_of`: a plate once its chapter's last anchor is, an event once its own is). A
+        finished chapter's main moment is listed both as its plate and as an event (a caller lists one of them)."""
+        bi = len(self.books) - 1 if bi < 0 else bi
+        return self._moments_of(bi, self._opening_chapters(bi, None, story), upto, mains=True)
 
     @staticmethod
     def default_moment(moments: list[Moment]) -> Moment | None:
@@ -2860,16 +2883,21 @@ class Illustrator:
         return next((m for m in moments if m.event), moments[0] if moments else None)
 
     def preview_body(self, moment: Moment, finished: set[str] | frozenset[str] = frozenset(),
-                     story: Callable[[str, int], bool] | None = None, chapters: int = OPENING_CHAPTERS) -> Prompt:
+                     story: Callable[[str, int], bool] | None = None, chapters: int = OPENING_CHAPTERS,
+                     upto: int | None = None) -> Prompt:
         """The body of a book's style previews: `moment`'s scene prompt from the scene writer at its anchor, as
         `make_prompt` writes it, but with no reference pictures (every figure is labelled and described in words, none marked
         portrait="yes"; nothing is attached and no reference note is built). `finished` defaults to none of the earlier
         books, so nothing of an unfinished earlier series book reaches it and it suits any reader of this book. The moment
-        must be one of `opening_moments` (same `story` and `chapters`), else ValueError("not an opening moment"): never a
-        scene past the opening. Raises what `make_prompt` raises (Dropped, TextFailed)."""
+        must be one of `opening_moments` (same `story` and `chapters`) or, with `upto` (an anchor ordinal of its book), one
+        of `scene_moments` at `upto`, else ValueError("not an opening moment"): never a scene past the opening or the
+        reader's position. The material is the gated view at the moment's own anchor, so it never passes it. Raises what
+        `make_prompt` raises (Dropped, TextFailed)."""
         bi = len(self.books) - 1 if moment.bi < 0 else moment.bi
-        opening = {(m.kind, m.target, m.anchor) for m in self.opening_moments(bi, chapters, story)}
-        if (moment.kind, moment.target, moment.anchor) not in opening:
+        allowed = {(m.kind, m.target, m.anchor) for m in self.opening_moments(bi, chapters, story)}
+        if upto is not None:
+            allowed |= {(m.kind, m.target, m.anchor) for m in self.scene_moments(bi, upto, story)}
+        if (moment.kind, moment.target, moment.anchor) not in allowed:
             raise ValueError("not an opening moment")
         job = self.job(moment.kind, moment.target, bi, shape=PREVIEW_SHAPE, finished=finished)
         if job.anchor != moment.anchor:
