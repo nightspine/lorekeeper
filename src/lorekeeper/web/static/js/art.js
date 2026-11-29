@@ -1837,6 +1837,7 @@ const CAST_SUMMARY = { main: ", main characters' portraits", all: ", everyone's 
 const LEVEL_SUMMARY = { main: "one per chapter", all: "every moment", none: "no chapter pictures" };
 export const NOTHING_CHOSEN = "Choose at least one chapter, or portraits.";
 export const ALL_DRAWN = "Everything you chose is already drawn.";
+export const NO_IMAGE_KEY = "Pictures need a Gemini or OpenAI key. Add one in Settings, Cloud models.";
 
 /** Whether a chapter row can be ticked: it would get a picture at the chosen level (`pictures` > 0; a chapter whose events
  *  are all minor still gets its recap plate). An answer without `pictures` falls back on the chapter having events. */
@@ -1875,7 +1876,13 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
   // pictures and nothing else: on the build form the index is written again and the pictures follow the new one.
   let allDrawn = false;
   const choiceReason = () => (st.on && noScenes() && st.cast === "none" ? NOTHING_CHOSEN : "");
-  const reason = () => choiceReason() || (st.on && allDrawn ? ALL_DRAWN : "");
+  // With no image key a form whose only job is drawing (`always`, the book page dialog) has nothing to start; the build form
+  // still builds the index, so for it the key is only said in its Pictures group.
+  const noKey = () => Boolean(always && provs && !provs.length);
+  const reason = () => (noKey() ? NO_IMAGE_KEY : choiceReason() || (st.on && allDrawn ? ALL_DRAWN : ""));
+  // Why `config()` is null (or Start cannot work yet): the real reason, never a bare "choose a style".
+  const unready = () => (noKey() ? NO_IMAGE_KEY : !provs ? "Checking which image providers are set up…" : !provs.length ? NO_IMAGE_KEY
+    : !st.on ? "Pictures are off." : !st.provider ? "No image provider is chosen." : !slug() ? "Choose a style." : "");
   const chapterParam = () => (st.level === "none" || !chs || allPicked() ? undefined : chosenNs());
   const chList = h("div.art-chapters", { role: "group", "aria-labelledby": `${idPrefix}-ch-h` });
   const chCount = h("span.art-ch-count");
@@ -1966,8 +1973,9 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
   function paint() {
     sum.textContent = st.on ? `${styleLabel(slug())}, ${LEVEL_SUMMARY[st.level]}${CAST_SUMMARY[st.cast]}` : "Off";
     if (provs && !provs.length) {
-      clear(body, h("p.hint", "Pictures need a Gemini or OpenAI key. ", h("a", { href: "#/settings/cloud" }, "Add one in Settings")));
+      clear(body, h("p.hint", "Pictures need a Gemini or OpenAI key. Add one in ", h("a", { href: "#/settings/cloud" }, "Settings, Cloud models"), "."));
       line.textContent = "";
+      onChange?.();
       return;
     }
     const radio = (name, value, label, hint) => {
@@ -2107,6 +2115,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
       ...(artDefaults().check ? { check: true } : {}) } : null),
     refresh,
     reason,
+    unready,
     ready: () => Boolean(st.provider && slug()),
   };
 }
