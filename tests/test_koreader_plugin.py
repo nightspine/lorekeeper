@@ -222,14 +222,21 @@ package.path = ARGV_DIR .. "/?.lua;" .. package.path
 local shown, urls, settings_store = {}, {}, {}
 local answers = ANSWERS
 local function stub(name, value) package.preload[name] = function() return value end end
+-- HOLD keeps questions on screen (in BOXES) instead of answering them; DEFER keeps scheduled work
+-- (the network calls) in PENDING until the test runs it with run_next().
+HOLD, DEFER, BOXES, PENDING = false, false, {}, {}
+local function run_next() local fn = table.remove(PENDING, 1); if fn then fn() end return fn ~= nil end
 local UIManager = { show = function(_s, w) shown[#shown + 1] = w; if w.on_show then w:on_show() end end,
-    close = function() end, forceRePaint = function() end,
-    scheduleIn = function(_s, _t, fn) fn() end }
+    close = function(_s, w) if w and w.is_question then print("CLOSED " .. w.text:match("^[^\n]*")) end end,
+    forceRePaint = function() end,
+    scheduleIn = function(_s, _t, fn) if DEFER then PENDING[#PENDING + 1] = fn else fn() end end }
 stub("ui/uimanager", UIManager)
 stub("ui/widget/confirmbox", { new = function(_s, o)
+    o.is_question = true
     o.on_show = function(self)
-        local a = table.remove(answers, 1)
         print("ASKED " .. self.text:match("^[^\n]*"))
+        if HOLD then BOXES[#BOXES + 1] = self; return end
+        local a = table.remove(answers, 1)
         if a == "yes" then self.ok_callback() else self.cancel_callback() end
     end
     return o end })
@@ -375,3 +382,75 @@ p:storySoFar()                                  -- already answered: no question
     assert len([l for l in out.splitlines() if l.startswith("ASKED ")]) == 2
     (view,) = gets(out, "/v0/indexes/sign/view")
     assert view.endswith("&finished=scarlet%2Cvalley"), view
+
+
+def lines(out: str) -> list[str]:
+    return [l for l in out.splitlines() if l.startswith(("ASKED ", "GET ", "MARK ", "CLOSED "))]
+
+
+@pytest.mark.skipif(LUA is None, reason="no Lua interpreter on PATH")
+def test_a_view_asked_for_during_the_questions_waits_for_them():
+    out = run_plugin([], r'''
+HOLD = true
+p:storySoFar()                                  -- the first question stays on screen
+p:storySoFar()                                  -- asked again while it is up: must wait
+p:whoIsThis("Holmes", "/body/DocFragment[3]/body/p[2]/text().0")
+print("MARK answering")
+BOXES[1].ok_callback()                          -- yes, A Study in Scarlet
+BOXES[2].cancel_callback()                      -- no, The Valley of Fear
+''')
+    seq = lines(out)
+    mark = seq.index("MARK answering")
+    assert not [l for l in seq[:mark] if "/v0/indexes/" in l], "a view went out under the questions"
+    views, ents = gets(out, "/v0/indexes/sign/view"), gets(out, "/v0/indexes/sign/entities")
+    assert len(views) == 2 and len(ents) == 1
+    for url in views + ents:
+        assert url.endswith("&finished=scarlet"), url
+    assert len(gets(out, "/v0/series/holmes")) == 1
+
+
+@pytest.mark.skipif(LUA is None, reason="no Lua interpreter on PATH")
+def test_a_manifest_that_arrives_after_the_book_closed_is_dropped():
+    out = run_plugin([], r'''
+DEFER = true
+p:storySoFar()
+run_next()                                      -- discovery and lookup
+p:onCloseDocument()                             -- closed while the series manifest is on its way
+p.ui.document = { file = "/books/scarlet.epub", getXPointer = function() return "/body/p[1]" end }
+while run_next() do end                         -- the manifest arrives now
+for k in pairs(settings_store.finished_books) do print("STORED " .. k) end
+''')
+    assert gets(out, "/v0/series/holmes"), "the manifest was fetched"
+    assert not [l for l in out.splitlines() if l.startswith(("ASKED ", "STORED ", "VIEWER "))], out
+    assert not gets(out, "/v0/indexes/")
+
+
+@pytest.mark.skipif(LUA is None, reason="no Lua interpreter on PATH")
+def test_an_answer_after_the_book_closed_is_dropped():
+    out = run_plugin([], r'''
+HOLD = true
+p:storySoFar()                                  -- "Have you read A Study in Scarlet?" is up
+p:onCloseDocument()                             -- the question is closed with the book
+BOXES[1].ok_callback()                          -- a late tap on it changes nothing
+for _i, b in ipairs(settings_store.finished_books["holmes/sign"].books) do
+    print("MARK " .. b.key .. "=" .. tostring(b.read))
+end
+''')
+    seq = lines(out)
+    assert "CLOSED Have you read A Study in Scarlet?" in seq
+    assert [l for l in seq if l.startswith("ASKED ")] == ["ASKED Have you read A Study in Scarlet?"]
+    assert "MARK scarlet=false" in seq and "MARK valley=false" in seq
+    assert not gets(out, "/v0/indexes/")
+    assert "VIEWER" not in out
+
+
+@pytest.mark.skipif(LUA is None, reason="no Lua interpreter on PATH")
+def test_a_view_that_arrives_after_the_book_closed_is_not_shown():
+    out = run_plugin(["no", "no"], r'''
+p:storySoFar()                                  -- answered; the view is shown
+DEFER = true
+p:storySoFar()
+p:onCloseDocument()
+while run_next() do end                         -- the second view arrives after the close
+''')
+    assert out.count("VIEWER Story so far") == 1

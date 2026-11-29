@@ -81,10 +81,20 @@ function Lorekeeper:registerHighlight()
     end)
 end
 
+-- A new generation per opened (or closed) document. Anything that answers late (a lookup, a series
+-- manifest, a question) checks it and is dropped when the document is no longer the one it was for,
+-- so one book's questions or view are never shown over another book.
+function Lorekeeper:newDocument()
+    self.doc_gen = (self.doc_gen or 0) + 1
+    self.book = nil
+    local chain = self.asking_earlier
+    self.asking_earlier = nil
+    if chain and chain.box then UIManager:close(chain.box) end
+end
+
 function Lorekeeper:onReaderReady()
     self:registerHighlight()
-    self.book = nil
-    self.asking_earlier = nil
+    self:newDocument()
     if not self:readable() or self:serverAddress() == "" then return end
     -- Quietly look the book up once, only if already online (never switch Wi-Fi on unasked).
     -- A later book of a series then asks once which earlier books the reader has read.
@@ -98,8 +108,7 @@ function Lorekeeper:onReaderReady()
 end
 
 function Lorekeeper:onCloseDocument()
-    self.book = nil
-    self.asking_earlier = nil
+    self:newDocument()
     self.settings:flush()
 end
 
@@ -369,7 +378,9 @@ function Lorekeeper:findBook(quiet, done)
     end
     -- work() returns a book table, or nil plus a problem kind and detail, or false plus the file
     -- hash when the server has no index for the book.
+    local gen = self.doc_gen
     local function finish(book, kind, detail)
+        if self.doc_gen ~= gen then return end -- the document changed while this was asked: drop it
         if book == nil then
             if not quiet then self:showProblem(kind, detail) end
             return done(nil)
@@ -425,34 +436,43 @@ end
 -- the menu's "Earlier books I've read" changes the answers later. If the manifest cannot be
 -- fetched, nothing is stored (it is asked next time) and done() runs with nothing finished.
 function Lorekeeper:earlierBooks(book, quiet, done)
-    if not (book and book.series) or self:earlierAnswers(book) then return done() end
-    if self.asking_earlier then
-        -- Questions are on screen: run done() once they are answered.
-        table.insert(self.asking_earlier.waiters, done)
-        return
+    if not (book and book.series) then return done() end
+    local key = fmt.series_key(book.series.id, book.series.book)
+    local gen = self.doc_gen
+    -- While questions are on screen (their entry is already saved), a caller waits for them, so no
+    -- view goes out mid-question with only some of the answers.
+    local function waiting()
+        local chain = self.asking_earlier
+        if chain and chain.gen == gen and chain.key == key then
+            table.insert(chain.waiters, done)
+            return true
+        end
+        return false
     end
+    if waiting() then return end
+    if self:earlierAnswers(book) then return done() end
     local function work()
         local ok, manifest = pcall(function() return self:client():series(book.series.id) end)
         return ok and manifest or nil
     end
     local function got(manifest)
-        if self:earlierAnswers(book) then
-            -- Answered meanwhile (another action fetched it first).
-            if self.asking_earlier then table.insert(self.asking_earlier.waiters, done) else done() end
-            return
-        end
+        if self.doc_gen ~= gen then return end -- the document was closed: store, ask and run nothing
+        if waiting() then return end
+        if self:earlierAnswers(book) then return done() end -- answered meanwhile by another action
         if not manifest then return done() end
         local entry = { books = {} }
         for _i, b in ipairs(fmt.earlier_books(manifest, book.series.book)) do
             entry.books[#entry.books + 1] = { key = b.key, title = b.title, read = false }
         end
-        self.finished_books[fmt.series_key(book.series.id, book.series.book)] = entry
+        self.finished_books[key] = entry
         self:saveFinished()
-        local chain = { waiters = { done } }
+        local chain = { gen = gen, key = key, waiters = { done } }
         self.asking_earlier = chain
         local i = 0
         local function next_question()
-            if self.asking_earlier ~= chain then return end -- the book was closed meanwhile
+            -- The document was closed meanwhile: keep what was answered, ask and run nothing more.
+            if self.asking_earlier ~= chain or self.doc_gen ~= gen then return end
+            chain.box = nil
             i = i + 1
             local b = entry.books[i]
             if not b then
@@ -460,19 +480,21 @@ function Lorekeeper:earlierBooks(book, quiet, done)
                 for _j, w in ipairs(chain.waiters) do w() end
                 return
             end
-            UIManager:show(ConfirmBox:new{
+            chain.box = ConfirmBox:new{
                 text = T(_("Have you read %1?"), b.title) .. "\n\n" ..
                     _("Lorekeeper shows what happens in it only if you have."),
                 ok_text = _("Yes, I've read it"),
                 cancel_text = _("No"),
                 dismissable = false,
                 ok_callback = function()
+                    if self.asking_earlier ~= chain or self.doc_gen ~= gen then return end
                     b.read = true
                     self:saveFinished()
                     next_question()
                 end,
                 cancel_callback = next_question,
-            })
+            }
+            UIManager:show(chain.box)
         end
         next_question()
     end
@@ -578,7 +600,9 @@ function Lorekeeper:showWho(book, name, xp)
         return res, shown, names
     end
     -- work() gives res, shown, names; on failure nil, problem kind, detail
+    local gen = self.doc_gen
     self:ask(work, function(res, shown, names)
+        if self.doc_gen ~= gen then return end -- another document is open now
         if not res then return self:showProblem(shown, names) end
         if #(res.entities or {}) == 0 then
             UIManager:show(InfoMessage:new{ text = fmt.nothing_known(name) })
@@ -608,7 +632,9 @@ function Lorekeeper:showStory(book, xp)
     -- GET view?xpointer&fileHash&finished (finished mode); the answer is shown once and not kept.
     local finished = self:finishedParam(book)
     local function work() return self:client():view(book.index_id, xp, book.hash, nil, finished) end
+    local gen = self.doc_gen
     self:ask(work, function(view, kind, detail)
+        if self.doc_gen ~= gen then return end -- another document is open now
         if not view then return self:showProblem(kind, detail) end
         local viewer
         viewer = TextViewer:new{
