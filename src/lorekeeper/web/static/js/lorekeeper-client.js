@@ -742,6 +742,8 @@ export class LorekeeperIndex {
    * @param {object} edition   from buildEdition (or any {blocks: [{seq, fp}], docs})
    * @param {{series?: object|null, order?: string|null, finished?: string[]|null, others?: object[]}} options
    *   `others`: indexes of earlier books of the series, for views that carry knowledge across books.
+   *   `finished`: book keys the reader has finished. Absent or null means none (SPEC §7.1): a reader of a
+   *   later book may not have read the earlier ones, so ask them rather than guess.
    */
   constructor(indexDoc, edition, { series = null, order = null, finished = null, others = [] } = {}) {
     this.index = indexDoc;

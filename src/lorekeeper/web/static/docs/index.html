@@ -7,6 +7,7 @@
 <meta name="description" content="Lorekeeper is an open format and protocol for spoiler-safe book companions, with a reference server and client.">
 <link rel="stylesheet" href="../css/base.css">
 <link rel="stylesheet" href="docs.css">
+<script>try { const t = localStorage.getItem("lk-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23070A0F'/%3E%3Cpath d='M9 8h9a5 5 0 0 1 5 5v11H14a5 5 0 0 1-5-5z' fill='none' stroke='%235CE1D6' stroke-width='2.2' stroke-linejoin='round'/%3E%3Cpath d='M13 13h6M13 17h4' stroke='%235CE1D6' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -31,7 +32,7 @@
 
 <h2 id="tour">A 60-second tour</h2>
 <ol>
-<li><strong>Library.</strong> Start the server and open it in a browser. The first start prints a password for the <code>admin</code> account, and you choose your own at first sign-in (<a href="self-hosting.html#sign-in">Sign in</a>). The Library lists your books by series, from your uploads and from Book Orbit if you connect it. With no books yet it opens on a bundled example, a hand-written index of the first chapters of <em>A Study in Scarlet</em>.</li>
+<li><strong>Library.</strong> Start the server and open it in a browser. The first start prints a password for the <code>admin</code> account, and you choose your own at first sign-in (<a href="self-hosting.html#sign-in">Sign in</a>). The Library lists your books by series, from your uploads and from Book Orbit if you connect it. With no books yet it offers a bundled example, a complete index of <em>Dracula</em>, with one "Try it now" button that opens it in the Reader.</li>
 <li><strong>Build.</strong> Pick a book, choose a local model through Ollama or a cloud model on your own key (Claude, OpenAI, Gemini and others), and press Build index. The build form also names the kind of book (fiction, non-fiction or self-help). Lorekeeper guesses it from the EPUB's subjects and chapter titles and says how, and you can pick another. For now every kind builds the same story index, and the kind is recorded in the index and the series. The Runs page follows the build chapter by chapter. Each finished chunk is written to disk, so a stopped run resumes where it ended.</li>
 <li><strong>Reader.</strong> Open the book in the Reader and read it there, or tick the last chapter you finished in another app. Characters, places, relationships and recaps appear as your position passes the paragraph that introduces them, and a tapped name shows only what you know by then (<a href="reader.html">Reading a book</a>).</li>
 </ol>

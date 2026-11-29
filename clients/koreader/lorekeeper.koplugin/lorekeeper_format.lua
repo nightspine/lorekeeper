@@ -214,4 +214,46 @@ function M.cast(view)
     return table.concat(lines, "\n")
 end
 
+-- ---------------------------------------------------------------------------------------------
+-- earlier books of a series (SPEC 7.1: no earlier book counts as finished until the reader says so)
+
+-- The settings key for one book's answers: "<series id>/<book key>".
+function M.series_key(series_id, book_key)
+    return tostring(series_id) .. "/" .. tostring(book_key)
+end
+
+-- The books before `book_key` in the manifest's default reading order, as {key, title} in that
+-- order. The server gates by the default order too, since the plugin sends no `order`. An empty
+-- list when the book is first, not in the order, or the manifest is malformed.
+function M.earlier_books(manifest, book_key)
+    if type(manifest) ~= "table" or type(manifest.orders) ~= "table" then return {} end
+    local order = manifest.orders[manifest.defaultOrder]
+    if type(order) ~= "table" then return {} end
+    local titles = {}
+    for _i, b in ipairs(type(manifest.books) == "table" and manifest.books or {}) do
+        if type(b) == "table" and type(b.key) == "string" then
+            titles[b.key] = type(b.title) == "string" and b.title ~= "" and b.title or b.key
+        end
+    end
+    local out = {}
+    for _i, key in ipairs(order) do
+        if key == book_key then return out end
+        if type(key) == "string" then out[#out + 1] = { key = key, title = titles[key] or key } end
+    end
+    return {} -- the book is not in the default order: nothing before it
+end
+
+-- The `finished` query value for a book's stored answers: the keys answered "read", comma-joined
+-- in reading order, "" when none (sent as an explicit empty list, so even a server that still
+-- defaulted to every earlier book reveals none). `answers` is { books = { {key, title, read}, ... } }.
+function M.finished_param(answers)
+    local keys = {}
+    for _i, b in ipairs(type(answers) == "table" and type(answers.books) == "table" and answers.books or {}) do
+        if type(b) == "table" and b.read == true and type(b.key) == "string" and not b.key:find(",", 1, true) then
+            keys[#keys + 1] = b.key
+        end
+    end
+    return table.concat(keys, ",")
+end
+
 return M
