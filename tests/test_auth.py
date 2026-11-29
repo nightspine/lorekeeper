@@ -183,10 +183,11 @@ def test_login_throttle(tmp_path):
             assert sign_in(c, "bad password").status_code == 401
         r = sign_in(c, pw)
         assert r.status_code == 429 and r.headers["retry-after"] == "1"
-        assert r.json()["detail"] == "Too many attempts. Try again in 1 seconds."
+        assert r.json()["detail"] == "Too many attempts. Try again in 1 second."
         clock.t += 2
         assert sign_in(c, "bad password").status_code == 401   # sixth failure: 2 s lock
-        assert sign_in(c, pw).status_code == 429
+        r = sign_in(c, pw)
+        assert r.status_code == 429 and r.json()["detail"] == "Too many attempts. Try again in 2 seconds."
         clock.t += 3
         assert sign_in(c, pw).status_code == 200               # success clears the counter
         for _ in range(5):

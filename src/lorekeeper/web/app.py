@@ -454,7 +454,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     def throttled(key: tuple) -> JSONResponse | None:
         wait = accounts.throttle.wait(key)
         if wait:
-            return JSONResponse({"detail": f"Too many attempts. Try again in {wait} seconds."},
+            return JSONResponse({"detail": f"Too many attempts. Try again in {wait} {'second' if wait == 1 else 'seconds'}."},
                                 status_code=429, headers={"Retry-After": str(wait)})
         return None
 
