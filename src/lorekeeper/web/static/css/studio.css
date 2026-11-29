@@ -15,7 +15,7 @@ table.runs { table-layout: fixed; }
 .runs th:nth-child(3) { width: 100px; }
 .runs th:nth-child(4) { width: 112px; }
 /* Started is a date and a time ("Oct 28, 14:05", "Oct 28, 2:05 PM"); the full date is the tooltip. */
-.runs th:nth-child(5) { width: 128px; }
+.runs th:nth-child(5) { width: 140px; }
 .runs td:is(.c-state, .c-part) { overflow: visible; text-overflow: clip; }
 .runs td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .runs td.c-book a { color: var(--text); font-weight: 600; }
@@ -59,7 +59,7 @@ details.advanced .advanced-body { display: grid; gap: var(--space-4); padding-bo
 /* the phone's jump row (shown at 640px and below) */
 .run-jumps { display: none; }
 /* a run the address names but the server doesn't have */
-.run-missing { max-width: 52ch; padding-top: 24px; }
+.run-missing { max-width: 52ch; padding-top: 24px; border-bottom: 0; }
 .run-missing h2 { font-size: 18px; }
 .run-missing p { margin: 0; }
 .run-missing code { overflow-wrap: anywhere; }
@@ -142,7 +142,7 @@ details.advanced .advanced-body { display: grid; gap: var(--space-4); padding-bo
 
 /* Below about 1320px the table and a readable monitor don't fit side by side: the monitor goes under the table. */
 @media (max-width: 1320px) {
-  .runs-split { grid-template-columns: minmax(0, 1fr); background: none; }
+  .runs-split { grid-template-columns: minmax(0, 1fr); align-content: start; background: none; }
   .studio-side { position: static; max-height: none; border-bottom: 1px solid var(--line); }
   .studio-main { background: none; }
   /* a missing run: the not-found state comes first, the list under it */

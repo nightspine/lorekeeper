@@ -77,9 +77,12 @@ export function startedLabel(t, { now = Date.now() / 1000, locale, timeZone } = 
   if (!(typeof t === "number" && isFinite(t) && t > 0)) return "";
   const d = new Date(t * 1000);
   const year = (x) => new Intl.DateTimeFormat("en", { year: "numeric", timeZone }).format(x);
-  const opts = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone };
-  if (year(d) !== year(new Date(now * 1000))) opts.year = "numeric";
-  return new Intl.DateTimeFormat(locale, opts).format(d);
+  const day = { month: "short", day: "numeric", timeZone };
+  if (year(d) !== year(new Date(now * 1000))) day.year = "numeric";
+  // The date and the time formatted apart and joined with a comma: Safari's en-US joins them with " at ", which the
+  // column has no room for.
+  const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone }).format(d);
+  return `${new Intl.DateTimeFormat(locale, day).format(d)}, ${time}`;
 }
 
 /** The full date and time, for the cell's tooltip. */

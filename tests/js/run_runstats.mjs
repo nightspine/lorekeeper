@@ -83,6 +83,7 @@ test("startedLabel: always date and time, the year only when it is another year"
   assert.equal(startedLabel(t, { now, locale: "en-GB", timeZone: "UTC" }), "28 Oct, 14:05");
   const us = startedLabel(t, { now, locale: "en-US", timeZone: "UTC" });
   assert.match(us, /^Oct 28, 2:05\sPM$/);
+  assert.doesNotMatch(us, / at /);   // date and time joined by a comma, never Safari's " at "
   assert.match(startedLabel(t, { now: Date.UTC(2027, 0, 2) / 1000, locale: "en-GB", timeZone: "UTC" }), /2026/);
   // two runs of one book on one day read differently
   assert.notEqual(startedLabel(t, { now, locale: "en-GB", timeZone: "UTC" }), startedLabel(t + 3600, { now, locale: "en-GB", timeZone: "UTC" }));
