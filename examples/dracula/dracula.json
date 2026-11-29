@@ -3018,10 +3018,11 @@
         {
           "id": "dracula.bistritz.1",
           "kind": "profile",
-          "from": "toc04.para08",
+          "from": "toc04.para09",
           "basis": "stated",
           "evidence": [
-            "toc04.para08"
+            "toc04.para08",
+            "toc04.para09"
           ],
           "text": "An old frontier town with a stormy past of fires and sieges, where Harker stays at the Golden Krone Hotel."
         },
