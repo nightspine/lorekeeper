@@ -57,10 +57,40 @@ def test_later_book_never_leaks(scarlet, four, series):
     assert _ent(v, "mary-morstan") is None
 
 
+READ = {"study-in-scarlet"}  # the reader says they finished book 1
+
+
 def test_earlier_book_merges_when_finished(scarlet, four, series):
-    v = view([scarlet, four], Position("sign-of-four", "ch1.para01"), series)
+    v = view([scarlet, four], Position("sign-of-four", "ch1.para01"), series, finished=READ)
     assert _ent(v, "watson")["name"] == "John H. Watson"
     assert "sis.holmes.17" in _facet_ids(v, "holmes")
+
+
+def test_no_earlier_book_is_finished_by_default(scarlet, four, series):
+    # Spoiler property (SPEC §7.1): with `finished` absent a reader of book 2 has read nothing earlier, so book 1's
+    # entities, names, facets, profiles, arcs, relations, events and recaps stay hidden, and so do carried entries.
+    for idx in ([scarlet, four], [four]):
+        for anchor in ("ch1.para01", "ch1.para17", "ch2.para40"):
+            v = view(idx, Position("sign-of-four", anchor), series)
+            assert v == view(idx, Position("sign-of-four", anchor), series, finished=set())
+            assert "study-in-scarlet" not in json.dumps(v)
+            assert not any(i.startswith("sis.") for i in _ids_in(v))
+    read = view([scarlet, four], Position("sign-of-four", "ch1.para17"), series, finished=READ)
+    assert "study-in-scarlet" in json.dumps(read)  # the property is not vacuous
+
+
+def _ids_in(v):
+    """Every item id anywhere in a view."""
+    out, todo = set(), [v]
+    while todo:
+        x = todo.pop()
+        if isinstance(x, dict):
+            if isinstance(x.get("id"), str):
+                out.add(x["id"])
+            todo.extend(x.values())
+        elif isinstance(x, list):
+            todo.extend(x)
+    return out
 
 
 def test_unfinished_earlier_book_is_hidden(scarlet, four, series):
@@ -70,16 +100,16 @@ def test_unfinished_earlier_book_is_hidden(scarlet, four, series):
 
 
 def test_cross_book_replacement(scarlet, four, series):
-    v = view([scarlet, four], Position("sign-of-four", "ch1.para17"), series)
+    v = view([scarlet, four], Position("sign-of-four", "ch1.para17"), series, finished=READ)
     assert "sis.rel.watson-holmes.2" in [r["id"] for r in v["relationHistory"]]
     assert "sof.rel.watson-holmes" in [r["id"] for r in v["relations"]]
 
 
 def test_carried_used_only_without_origin_index(scarlet, four, series):
-    alone = view([four], Position("sign-of-four", "ch1.para17"), series)
+    alone = view([four], Position("sign-of-four", "ch1.para17"), series, finished=READ)
     seen = lambda v: [f["id"] for f in _ent(v, "holmes")["facets"] + _ent(v, "holmes")["history"]]  # noqa: E731
     assert "sof.carried.holmes.1" in seen(alone)    # a profile by now superseded by book 2's own
-    both = view([scarlet, four], Position("sign-of-four", "ch1.para17"), series)
+    both = view([scarlet, four], Position("sign-of-four", "ch1.para17"), series, finished=READ)
     assert "sof.carried.holmes.1" not in seen(both)
 
 
@@ -117,10 +147,10 @@ def test_profile_follows_position(scarlet, series):
 
 
 def test_profile_inherited_from_earlier_book(scarlet, four, series):
-    start = view([scarlet, four], Position("sign-of-four", "ch1.para05"), series)
+    start = view([scarlet, four], Position("sign-of-four", "ch1.para05"), series, finished=READ)
     assert _ent(start, "holmes")["profile"]["book"] == "study-in-scarlet"
     assert _profile(start, "watson") == "sis.watson.p1"
-    on = view([scarlet, four], Position("sign-of-four", "ch1.para12"), series)
+    on = view([scarlet, four], Position("sign-of-four", "ch1.para12"), series, finished=READ)
     assert _profile(on, "holmes") == "sof.holmes.p1"              # book 2 overrides
     assert _profile(on, "watson") == "sis.watson.p1"              # still inherited
     # Not finished book 1: nothing of it is inherited.
@@ -129,9 +159,9 @@ def test_profile_inherited_from_earlier_book(scarlet, four, series):
 
 
 def test_profile_inherited_from_carried_entry(four, series):
-    alone = view([four], Position("sign-of-four", "ch1.para05"), series)
+    alone = view([four], Position("sign-of-four", "ch1.para05"), series, finished=READ)
     assert _profile(alone, "holmes") == "sof.carried.holmes.1"
-    assert _profile(view([four], Position("sign-of-four", "ch1.para12"), series), "holmes") == "sof.holmes.p1"
+    assert _profile(view([four], Position("sign-of-four", "ch1.para12"), series, finished=READ), "holmes") == "sof.holmes.p1"
 
 
 def test_the_view_carries_an_event_kind_only_when_the_index_has_one(scarlet, series):
@@ -173,7 +203,7 @@ def test_the_view_carries_book_kind_only_when_the_index_has_one(scarlet, series)
 
 
 def test_the_view_takes_book_kind_from_the_current_book_only(scarlet, four, series):
-    v = view([{**scarlet, "bookKind": "non-fiction"}, four], Position("sign-of-four", "ch1.para12"), series)
+    v = view([{**scarlet, "bookKind": "non-fiction"}, four], Position("sign-of-four", "ch1.para12"), series, finished=READ)
     assert "bookKind" not in v
 
 
@@ -248,9 +278,9 @@ def test_only_the_latest_visible_arc_of_a_book_is_current(scarlet, four, series)
     assert "sis.holmes.a1" in [f["id"] for f in holmes["history"]]
     assert not any(f["id"].startswith("sis.holmes.a") for f in holmes["facets"])   # arcs never list as details
     # Across the series: one arc per book, in reading order, never inherited into the next book's slot.
-    both = view([scarlet, four], Position("sign-of-four", "ch2.para24"), series)
+    both = view([scarlet, four], Position("sign-of-four", "ch2.para24"), series, finished=READ)
     assert _arc_ids(both, "holmes") == [("sis.holmes.a2", "study-in-scarlet"), ("sof.holmes.a1", "sign-of-four")]
-    early = view([scarlet, four], Position("sign-of-four", "ch1.para05"), series)
+    early = view([scarlet, four], Position("sign-of-four", "ch1.para05"), series, finished=READ)
     assert _arc_ids(early, "holmes") == [("sis.holmes.a2", "study-in-scarlet")]
 
 

@@ -2683,10 +2683,14 @@ class Illustrator:
                     v = gating.view(docs, gating.Position(None, anchor))
                 else:
                     keys = [d["series"]["book"] for d in docs]
-                    fin = None if finished is None else set(finished)
                     if self.series:
+                        # None is a run's reader, who has read every earlier book: gating's own default is none (§7.1),
+                        # so name them all, as the old default did (every book before this one in the default order).
+                        order = self.series["orders"][self.series["defaultOrder"]]
+                        fin = set(order[:order.index(keys[-1])]) if finished is None else set(finished)
                         v = gating.view(docs, gating.Position(keys[-1], anchor), self.series, finished=fin)
                     else:
+                        fin = set(keys[:-1]) if finished is None else set(finished)
                         v = gating.view(docs, gating.Position(keys[-1], anchor),
                                         {"defaultOrder": "run", "orders": {"run": keys}}, "run", fin)
                 self._views[key] = v
