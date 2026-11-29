@@ -1365,11 +1365,13 @@ class Generator:
         - for a person or creature, its own first use (a block naming its relative by the name does not count,
           "only son of Lord Godalming" beside "Arthur Holmwood"): forward to the first own use after `seq` inside
           the indexed text. With none there, a `new` name (joining the entity now) goes, while one the entity
-          already had (from an earlier part or a resumed index) stays where it is."""
+          already had (from an earlier part or a resumed index) stays where it was asked for, never moved onto a
+          block that names its relative."""
         if self._prior_name(eid, name):
             return seq
         first = self.first_use(name)
         end = getattr(self, "_indexed_end", len(self.book.blocks) - 1)
+        asked = seq
         if first is not None and first > seq:
             if first > end:
                 return None
@@ -1381,7 +1383,9 @@ class Generator:
             return seq
         if own is not None and own <= end:
             return own
-        return None if new else seq
+        # No own use inside the indexed text: a name joining now goes. One the entity already had stays where it
+        # was, never slid onto the block that names its relative; a later part moves it to the own use.
+        return None if new else asked
 
     def _core_ok(self, name: str, seq: int, eid: str | None = None) -> bool:
         """May a block holding only the name's core ("Dracula", "chapel") carry the name? For a name with a title
@@ -2475,7 +2479,7 @@ def run(book: Book, llm: LLM, opts: Options, epub_path: str | Path, out: str | P
                 "stats": {}, "validation_errors": [], "usage": None}
 
     doc = json.loads(out.read_text())
-    errors = [str(e) for e in validate.check_index(doc) + validate.check_against_book(doc, book.blocks)
+    errors = [str(e) for e in validate.check_index(doc) + validate.check_against_book(doc, book.blocks, chapters=book.chapters)
               if e.level == "error"]
     usage = getattr(llm, "usage", None)
     report = {"model": llm.name, "chunks": len(chunks), "stopped": stopped, "bookKind": gen.kind.as_dict(),

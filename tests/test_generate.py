@@ -1406,3 +1406,32 @@ def test_a_relative_name_the_person_already_had_stays(tmp_path):
     g._indexed_end = 5
     g._guard_names()
     assert {n["value"]: n["from"] for n in g.entities["arthur"]["names"]}["Lord Godalming"] == g.anchor(4)
+
+
+def test_a_resumed_name_is_never_slid_onto_a_relative_sentence(tmp_path):
+    # Resume shape: the person has the name from an earlier part, before the book's first (relative) use of it. The
+    # part ends before his own use, so the name stays where it was, not on the father's sentence, until a later part
+    # reaches his own use.
+    ch1 = ["The coast road ran north along the cliffs for many long and windy miles.",             # seq 1
+           "Nobody in the little town had slept well for two nights and the doctor looked grey.",  # seq 2
+           "Lucy wrote that Mr. Holmwood is the Hon. Arthur Holmwood, only son of Lord Godalming, and kind.",  # seq 3
+           "The weather at the coast was fine and the two girls walked out every single day."]    # seq 4
+    ch2 = ["Many weeks later the visitors went back down to the house and asked to see Lucy.",      # seq 6
+           "Many weeks later Lord Godalming came down to the house and asked to see Lucy."]        # seq 7
+    g = _harker(tmp_path, NameScript(), ch1=ch1, ch2=ch2)
+    assert g.first_use("Lord Godalming") == 3
+    one = g.anchor(1)
+    g.entities["arthur"] = {"id": "arthur", "type": "person", "from": one, "facets": [],
+                            "names": [{"value": "Arthur Holmwood", "kind": "primary", "from": g.anchor(3)},
+                                      {"value": "Lord Godalming", "kind": "alias", "from": one}]}
+    g.entity_from["arthur"] = 1
+    assert g.first_use("Lord Godalming", "arthur") == 7
+    g._had_names = {("arthur", "arthur holmwood"), ("arthur", "lord godalming")}
+    g._indexed_end = 5
+    g._guard_names()
+    got = {n["value"]: g.seq_of[n["from"]] for n in g.entities["arthur"]["names"]}
+    assert got["Lord Godalming"] == 1                      # not 3, the relative sentence
+    g._indexed_end = 8
+    g._guard_names()
+    got = {n["value"]: g.seq_of[n["from"]] for n in g.entities["arthur"]["names"]}
+    assert got["Lord Godalming"] == g.snap_forward(7) and g.entities["arthur"]["from"] == g.anchor(3)
