@@ -1310,9 +1310,8 @@ export function mountReader(root) {
     const tab = (k, n = null) => [k, TAB_NAMES[k][0], n, TAB_NAMES[k][1]];
     const tabs = [tab("overview"), ...(canRead() ? [tab("read")] : []), tab("chapters", chapterTabCount()), tab("cast", castEntities().length),
       tab("timeline", timelineTabCount()), tab("links", castView().relations.length)];
-    // Ask needs a library key (not a community preview) and a model; opened by address it explains instead of hiding.
-    const askInfo = ask.available;
-    if (!preview && (s.tab === "ask" || (askInfo && (askInfo.available || askInfo.reason === "ollama-busy")))) tabs.push(tab("ask"));
+    // Ask needs a library key (not a community preview); with no model the tab stays and says what it needs.
+    if (!preview) tabs.push(tab("ask"));
     const keys = tabs.map((x) => x[0]);
     el.tabs.classList.toggle("five", tabs.length > 4);   // a phone has no room for the counts beside five names
     const select = (k, focus) => {

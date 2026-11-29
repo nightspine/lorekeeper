@@ -12,6 +12,7 @@ import asyncio
 import copy
 import gzip
 import hashlib
+import html
 import json
 import logging
 import os
@@ -27,8 +28,9 @@ from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .. import art as artmod
 from .. import ask as askmod
@@ -50,6 +52,31 @@ from .jobs import (SIDE_KINDS, BookStore, JobManager, MissingKey, art_config, ch
 from .secrets import Keys, SecretStore, mask
 
 STATIC = Path(__file__).parent / "static"
+
+NOT_FOUND_PAGE = """<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1">
+<title>Page not found - Lorekeeper</title>
+<script>try{var t=localStorage.getItem("lk-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}</script>
+<link rel="stylesheet" href="/css/base.css">
+<style>
+main.nf{max-width:560px;margin:0 auto;padding:96px 24px}
+main.nf h1{font-size:18px;margin:0 0 12px}
+main.nf p{color:var(--text-2);margin:0 0 20px;overflow-wrap:anywhere}
+main.nf nav{display:flex;gap:16px}
+</style>
+</head>
+<body>
+<main class="nf">
+<h1>Page not found</h1>
+<p>There is nothing at <code>{path}</code>.</p>
+<nav><a href="/">Library</a><a href="/docs/">Docs</a></nav>
+</main>
+</body>
+</html>
+"""
 # Words per second with the support check on, measured on a 16 GB M4; replaced by observed rates.
 DEFAULT_THROUGHPUT = {"gemma4:12b-it-qat": 9.9, "qwen3.5:9b-q4_K_M": 13, "granite4.2:8b": 11,
                       "claude-haiku-5-5": 300}
@@ -3759,4 +3786,17 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     proto = protocol.install(app, library, parsed, api_token_value=api_token)   # /v0 and /.well-known/lorekeeper, see protocol.py
+
+    NOT_FOUND_JSON = ("/api/", "/v0/", "/static/", "/docs/", "/css/", "/fonts/", "/vendor/", "/.well-known/")
+
+    other_errors = app.exception_handlers[StarletteHTTPException]   # the protocol's: problem+json under /v0, JSON elsewhere
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException):
+        path = request.url.path
+        if (exc.status_code == 404 and request.method == "GET" and "text/html" in request.headers.get("accept", "")
+                and not any(path.startswith(p) for p in NOT_FOUND_JSON) and path != "/openapi.json"):
+            page = NOT_FOUND_PAGE.replace("{path}", html.escape(path))
+            return HTMLResponse(page, status_code=404, headers={"Cache-Control": "no-cache"})
+        return await other_errors(request, exc)
     return app

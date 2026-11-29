@@ -1197,3 +1197,20 @@ def test_edition_is_parsed_once_and_gone_files_are_dropped(client, tmp_path, mon
     make_epub(third, title="Third", ch1=["Another first paragraph, long enough to count as text here.", "And a second paragraph for it."])
     lib.describe_edition(third)
     assert set(lib._described) == {stored, third}
+
+
+def test_unknown_page_is_html_404_for_browsers_only(tmp_path):
+    app = web_app.create_app(tmp_path / "data", [], [], ollama_url="http://127.0.0.1:9",
+                             allowed_hosts=("testserver",), auth=False)
+    with TestClient(app) as c:
+        r = c.get("/definitely-not-a-page", headers={"Accept": "text/html,application/xhtml+xml"})
+        assert r.status_code == 404 and r.headers["content-type"].startswith("text/html")
+        assert 'href="/"' in r.text and 'href="/docs/"' in r.text and "/definitely-not-a-page" in r.text
+        assert "/css/base.css" in r.text
+        r = c.get("/<script>alert(1)</script>", headers={"Accept": "text/html"})
+        assert r.status_code == 404 and "<script>alert" not in r.text and "&lt;script&gt;" in r.text
+        r = c.get("/definitely-not-a-page", headers={"Accept": "application/json"})
+        assert r.status_code == 404 and r.json() == {"detail": "Not Found"}
+        for path in ("/api/nope", "/v0/nope", "/docs/nope.html", "/static/nope.js"):
+            r = c.get(path, headers={"Accept": "text/html"})
+            assert r.status_code == 404 and not r.headers["content-type"].startswith("text/html"), path
