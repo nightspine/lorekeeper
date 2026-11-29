@@ -60,6 +60,28 @@ SCENE_KINDS = ("plate", "event", "comic")   # the kinds drawn as scenes: figure 
 ENTITY_KINDS = ("portrait", "place", "thing")
 LEVELS = ("main", "all", "none")   # chapter pictures: the main moment of each chapter, every drawable moment, none
 PORTRAIT_TYPES = ("person", "creature")
+
+
+def frame_for(kind: str, etype: str | None = None) -> str:
+    """How an entity's own picture is framed, from its kind and the entity's type: "bust" for a portrait of a person (or of
+    an unknown type: the older rule, byte for byte), "creature" for a creature drawn whole, "group" for any other type that
+    reaches a portrait (a group, an organization), "place" and "thing" for their kinds; a scene kind is "scene"."""
+    if kind == "portrait":
+        if etype in (None, "", "person"):
+            return "bust"
+        return "creature" if etype == "creature" else "group"
+    if kind in ("place", "thing"):
+        return kind
+    return "scene"
+
+
+def shape_for(kind: str, etype: str | None = None) -> str:
+    """The default shape of a picture: a person's portrait upright, a creature square, a group wide, else the kind's
+    (SHAPE_OF)."""
+    frame = frame_for(kind, etype)
+    return {"creature": "square", "group": "landscape"}.get(frame, SHAPE_OF.get(kind, "landscape"))
+
+
 TYPE_WORDS = {"person": "person", "creature": "creature", "place": "place", "object": "thing", "group": "group",
               "organization": "group", "concept": "idea", "event": "event"}
 
@@ -70,6 +92,15 @@ LIKENESS = ("{which} drawn in another style. Take from {them} only the likeness 
 # sent with a portrait's reference, its own earlier portrait, so a later portrait keeps the face (never in the prompt)
 SAME_FIGURE = ("Reference picture 1 is this same figure earlier in the story: keep their face, hair, colouring and build, except "
                "where the prompt describes a change. Take the framing from the prompt, not from the reference picture.")
+# ...a creature's, drawn whole (its earlier picture may be an older bust: the rest of the body comes from the prompt)
+SAME_CREATURE = ("Reference picture 1 is this same creature earlier in the story: keep its head, body, colouring and markings, "
+                 "except where the prompt describes a change. Take the framing from the prompt, not from the reference "
+                 "picture: where it shows only part of the creature, draw the rest as the prompt describes.")
+# ...and a group's own earlier picture: its look, never its framing
+SAME_GROUP = ("Reference picture 1 is this same group earlier in the story: keep its look (its members' dress and colours, its "
+              "emblem and banners, the things it is made of), except where the prompt describes a change. Take the framing "
+              "and the composition from the prompt, not from the reference picture.")
+SAME_OF = {"bust": SAME_FIGURE, "creature": SAME_CREATURE, "group": SAME_GROUP}
 # sent with a scene's references when its figures are labelled ("figure A" in the prompt): after one line per reference
 # sent with a scene's references whenever one is a portrait: portraits are cropped at mid-chest, and a scene must not shrink the
 # figure to the portrait's crop nor leave out what its text gives the hands
@@ -257,6 +288,86 @@ PORTRAIT_WRITER = WRITER.replace(_SCENE_FORM, (
 - Background: one short clause at most: from <surroundings> when it is given, else plain ("a plain dark background"); never a room or place the passages tell a scene in, nor its objects. Light: one short clause.
 Return "text": the prompt.""")
 assert PORTRAIT_WRITER.count("This prompt is for a portrait") == 1
+
+# The frame of an entity's own picture follows what it is (`frame_for`): a person is the bust above; a creature is drawn
+# whole; a group as a whole, never one member standing for it; a place as an establishing view; a thing as the object
+# itself. A group is still kind "portrait" on the wire and in records (its record says `frame: "group"`), so only the
+# frame, the writer, the task line and the default shape change. The words are general: what a group is made of (its
+# members, the things it has, its emblem) comes from the material alone.
+FRAMES = ("bust", "creature", "group", "place", "thing", "scene")
+# Both providers' guides say to name the framing outright ("a full body portrait", "full body visible, feet included");
+# Google's also asks for it said positively, so the frame says what is in the picture, and its closing line repeats it.
+CREATURE_FRAME = ("Full-body picture of the creature: the whole creature is in view, from its head to its feet or the tip of its "
+                  "tail, with space around it and nothing cut off by the edges of the picture. It is turned three-quarters "
+                  "toward the viewer, at rest.")
+CREATURE_CLOSE = "The whole creature is shown, head to feet or tail."
+GROUP_FRAME = ("Picture of a group as a whole, not a portrait of one member: the group is shown as the description below "
+               "gives it, together, filling the picture.")
+GROUP_CLOSE = "The group is shown as a whole, never one figure standing for it."
+FRAME_WORDS = {"bust": (PORTRAIT_FRAME, PORTRAIT_CROP), "creature": (CREATURE_FRAME, CREATURE_CLOSE),
+               "group": (GROUP_FRAME, GROUP_CLOSE)}
+# the writer asked for 40 to 100 words of a whole creature (the body, limbs, tail and gear a bust leaves out): checked with
+# the bust's margins around its ask (15 under, 20 over), since writers run a little over and a few words short still draw
+CREATURE_WORDS = (25, 125)
+
+# WRITER's lines that speak of a portrait's figure, scoped for the other entity frames (scenes and PORTRAIT_WRITER keep them)
+_SURROUNDINGS_LINE = ("<surroundings>: where the figure of a portrait has mostly been in the story so far. Context for a background "
+                      "that fits them, never something that must be drawn.\n")
+_ALIVE_LINE = ("- A portrait shows the figure as a living presence, as they look at this point: never their death, corpse or "
+               "burial, even when the material tells of it. A figure that is undead or transformed is drawn as it looks at this "
+               "point, undead or transformed.\n")
+_WORLD_PORTRAIT = "a portrait's one clause of background when it has one"
+assert _SURROUNDINGS_LINE in WRITER and _ALIVE_LINE in WRITER and _WORLD_PORTRAIT in WRITER
+_ENTITY_WRITER = WRITER.replace(_WORLD_PORTRAIT, "the one clause of background when it has one")
+
+
+def _entity_writer(surroundings: str, alive: str, form: str, rules: str) -> str:
+    """WRITER for an entity frame other than the bust: its <surroundings> and living-presence lines worded for that frame
+    ("" leaves the line out), its length and order line, and its own closing rules before what it returns."""
+    out = _ENTITY_WRITER.replace(_SURROUNDINGS_LINE, surroundings).replace(_ALIVE_LINE, alive).replace(_SCENE_FORM, form)
+    return out.replace('Return "text": the prompt.', rules + '\nReturn "text": the prompt.')
+
+
+CREATURE_WRITER = _entity_writer(
+    "<surroundings>: where the creature has mostly been in the story so far. Context for a background that fits it, never "
+    "something that must be drawn.\n",
+    "- The creature is drawn alive, as it looks at this point: never its death, carcass or remains, even when the material "
+    "tells of them. A creature that is undead or transformed is drawn as it looks at this point, undead or transformed.\n",
+    "40 to 100 words, plain sentences in the present tense: the creature first, then at most one short clause of background "
+    "and one of light.",
+    """This prompt is for a picture of a creature, the whole of it as it looks at this point, not a scene:
+- The framing and the pose are fixed and put around your text by code: the whole creature is in the picture. Never state framing, pose, where it looks or how it stands, sits or lies.
+- Describe the whole body as the material gives it: its build and size (beside something familiar when the material gives one), its head, limbs, wings or tail, its skin, fur, scales or feathers and their colouring, its marks and scars, and what it wears or carries as part of its look.
+- No action or gesture, no events, no prey and no other figures.
+- Bearing: one short phrase at most, and only as the material shows it.
+- Background: one short clause at most: from <surroundings> when it is given, else plain ("a plain dark background"); never a room or place the passages tell a scene in, nor its objects. Light: one short clause.""")
+assert CREATURE_WRITER.count("This prompt is for a picture of a creature") == 1
+
+GROUP_WRITER = _entity_writer(
+    "<surroundings>: where the group has mostly been seen in the story so far. Context for the place it gathers, never "
+    "something that must be drawn.\n",
+    "- The group is drawn as it is at this point: never its dead, its defeat or its end, even when the material tells of "
+    "them.\n",
+    _SCENE_FORM,
+    """This prompt is for a picture of a group of the book as a whole, not a portrait of one member and not a scene:
+- The framing is put around your text by code. Never state framing or a viewpoint.
+- Draw the group as the material shows it, as many, together: what it is made of or looks like. That may be its members as a body, in the dress, colours, marks and gear the material gives them; or the things the material says it has or is made of (its vessels, machines, mounts or buildings), drawn as those things; or its ranks, banners, emblem and colours. The material decides which, and its own words for them stand.
+- Never draw one figure standing for the group, and no member as the subject: where people are shown, they are many, and alike in what marks them as the group.
+- When the material says nothing of how its members or its things look, draw its emblem, its colours or the place it gathers (<surroundings>, the passages), as the material gives them, and say no more: never invent a look for its members.
+- No action or event of the story: the group as it is, in its usual order.
+- Background: the place it gathers when the material gives one, else simple. Light: one short clause.""")
+assert GROUP_WRITER.count("This prompt is for a picture of a group") == 1
+
+PLACE_WRITER = _entity_writer("", "", _SCENE_FORM, """This prompt is for an establishing view of a place, the place itself, not a scene:
+- Show the place whole, or as much of it as gives its shape and size, as one would first see it: what it is built or made of, its size and shape, what stands in it, how it is lit, its period.
+- No figure is the subject. People appear only where the material puts them there, small and in passing, never posed for the picture. No action or event of the story.""")
+assert PLACE_WRITER.count("This prompt is for an establishing view") == 1
+
+THING_WRITER = _entity_writer("", "", _SCENE_FORM, """This prompt is for a picture of a thing, the object itself, not a scene:
+- The object is the subject, whole and in clear view: its shape, its size (beside something familiar when the material gives one), what it is made of, its colours, marks and wear, as the material gives them.
+- No one holds, wears or uses it unless the material makes that its look; then only as much of them as shows how it is held or worn. No action or event of the story.
+- Background: a plain setting or the place the material puts it, in one short clause. Light: one short clause.""")
+assert THING_WRITER.count("This prompt is for a picture of a thing") == 1
 
 # Every person or creature among a scene's entries is labelled in the writer's material (`<entry ... figure="A"
 # portrait="yes">`) and named by the label in the prompt ("figure A"), those with a reference picture first. Only a label
@@ -542,32 +653,53 @@ def unframed(text: str) -> str:
     text = " ".join(str(text or "").split())
     if m := _COMIC_FRAME_RX.match(text):
         return text[m.end():]
-    for frame in (PORTRAIT_FRAME, PORTRAIT_FRAME_OLD):
+    for frame in (PORTRAIT_FRAME, PORTRAIT_FRAME_OLD, CREATURE_FRAME, GROUP_FRAME):
         if text.startswith(frame):
             text = text[len(frame):].lstrip()
             break
-    if text.endswith(PORTRAIT_CROP):
-        text = text[:-len(PORTRAIT_CROP)].rstrip()
+    for crop in (PORTRAIT_CROP, CREATURE_CLOSE, GROUP_CLOSE):
+        if text.endswith(crop):
+            text = text[:-len(crop)].rstrip()
+            break
     return text
 
 
-def reframed(kind: str, prompt: str, style: str = "") -> str:
+def reframed(kind: str, prompt: str, style: str = "", frame: str = "bust") -> str:
     """A stored portrait prompt to draw again as it is ("same prompt"): one drawn with the older half-length frame
     (PORTRAIT_FRAME_OLD) gets the mid-chest frame in its place and, when it lacks it, the crop line (PORTRAIT_CROP) at the
     end of its body: before the style sentence (`style`, the set's) and the no-text line where the prompt still ends with
     them, else before the no-text line, else at the very end. The old body is kept as written, even where it names hands
-    or gear. Anything else, the person's own words included, as given."""
+    or gear. Anything else, the person's own words included, as given.
+
+    `frame` (`frame_for` of the entity, "bust" by default): for a creature or a group, a prompt that opens with either bust
+    frame (drawn before the frame followed the type) gets that type's frame in its place and its closing line in place of
+    the crop line, or where the crop line would go; one already framed by type is as given."""
+    if frame in ("creature", "group"):
+        head, close = FRAME_WORDS[frame]
+        old = next((f for f in (PORTRAIT_FRAME, PORTRAIT_FRAME_OLD) if prompt.startswith(f)), None)
+        if kind != "portrait" or old is None:
+            return prompt
+        text = head + prompt[len(old):]
+        if PORTRAIT_CROP in text:
+            return text.replace(PORTRAIT_CROP, close, 1)
+        return _closed(text, close, style)
     if kind != "portrait" or not prompt.startswith(PORTRAIT_FRAME_OLD):
         return prompt
     text = PORTRAIT_FRAME + prompt[len(PORTRAIT_FRAME_OLD):]
     if PORTRAIT_CROP in text:
         return text
+    return _closed(text, PORTRAIT_CROP, style)
+
+
+def _closed(text: str, close: str, style: str = "") -> str:
+    """`text` with a frame's closing line at the end of its body: before the style sentence and the no-text line where it
+    still ends with them, else before the no-text line, else at the very end."""
     style = " ".join(str(style or "").split())
     for tail in ([f"{style} {NO_TEXT}"] if style else []) + [NO_TEXT]:
         k = text.rfind(tail)
         if k > 0 and text[k:].rstrip() == tail and text[k - 1].isspace():
-            return f"{text[:k].rstrip()} {PORTRAIT_CROP} {text[k:]}"
-    return f"{text.rstrip()} {PORTRAIT_CROP}"
+            return f"{text[:k].rstrip()} {close} {text[k:]}"
+    return f"{text.rstrip()} {close}"
 
 
 # Talk about the material in a picture prompt ("this passage", "the excerpt", "the passage reveals"). The generator's
@@ -604,8 +736,10 @@ def labels_in(text: str) -> list[str]:
 
 TASKS = {
     "portrait": "Write the prompt for a portrait of the entry to draw: how they look at this point. The framing and pose are given; do not state them.",
-    "place": "Write the prompt for a picture of the place to draw as it looks at this point; people only where the material puts them there.",
-    "thing": "Write the prompt for a picture of the thing to draw as it looks at this point, in a plain setting or the place the material puts it.",
+    "creature": "Write the prompt for a picture of the whole creature to draw: how it looks at this point. The framing and pose are given; do not state them.",
+    "group": "Write the prompt for a picture of the group to draw as a whole, as the material shows it at this point, never one member standing for it. The framing is given; do not state it.",
+    "place": "Write the prompt for an establishing view of the place to draw, the place itself as it looks at this point: no figure is its subject, and people appear only where the material puts them there, small and in passing.",
+    "thing": "Write the prompt for a picture of the thing to draw, the object itself as it looks at this point, whole and in clear view as the subject, in a plain setting or the place the material puts it: no one holds or wears it unless the material makes that its look.",
     "event": "Write the prompt for one picture of the moment: one scene, what is in frame, the composition and the light.",
     "plate": "Write the prompt for one picture of the main moment of this chapter: one scene, what is in frame, the composition and the light.",
     "comic": "Write the prompt for a comic page of this chapter's moments: one panel for each numbered moment, in order, each what is in frame in that panel.",
@@ -2417,19 +2551,43 @@ class Illustrator:
         return body, why, out
 
     @staticmethod
-    def _form(kind: str) -> tuple[str, tuple[int, int]]:
-        """The writer's system text and the word range its text is checked against, for a kind of picture."""
-        if kind == "portrait":
+    def _form(kind: str, frame: str | None = None) -> tuple[str, tuple[int, int]]:
+        """The writer's system text and the word range its text is checked against, for a kind of picture and its frame
+        (`frame_for`; None: the kind's own, a portrait being a bust)."""
+        frame = frame or frame_for(kind)
+        if frame == "bust":
             return PORTRAIT_WRITER, PORTRAIT_WORDS
+        if frame == "creature":
+            return CREATURE_WRITER, CREATURE_WORDS
+        if frame == "group":
+            return GROUP_WRITER, SCENE_WORDS
+        if frame == "place":
+            return PLACE_WRITER, SCENE_WORDS
+        if frame == "thing":
+            return THING_WRITER, SCENE_WORDS
         if kind == "comic":
             return COMIC_WRITER, COMIC_WORDS
         return (SCENE_WRITER if kind in ("plate", "event") else WRITER), SCENE_WORDS
 
     @staticmethod
-    def _framed(kind: str, text: str) -> str:
-        """The body of a prompt: a portrait's checked text between its fixed framing (PORTRAIT_FRAME) and the crop line
-        (PORTRAIT_CROP), anything else as written."""
-        return f"{PORTRAIT_FRAME} {text} {PORTRAIT_CROP}" if kind == "portrait" else text
+    def _framed(kind: str, text: str, frame: str | None = None) -> str:
+        """The body of a prompt: a portrait's checked text between its fixed framing and its closing line, by its frame
+        (`frame_for`; None: a bust, PORTRAIT_FRAME and PORTRAIT_CROP; a creature CREATURE_FRAME and CREATURE_CLOSE; a group
+        GROUP_FRAME and GROUP_CLOSE), anything else as written."""
+        if kind != "portrait":
+            return text
+        head, close = FRAME_WORDS[frame if frame in FRAME_WORDS else "bust"]
+        return f"{head} {text} {close}"
+
+    @staticmethod
+    def _task(kind: str, frame: str | None = None) -> str:
+        """The writer's task line, by the picture's frame (a bust's is the portrait's)."""
+        frame = frame or frame_for(kind)
+        return TASKS[frame if frame in ("creature", "group") else kind]
+
+    def frame_of(self, job: Job) -> str:
+        """The frame of a job's picture (`frame_for`), its entity's type read from the latest book of the run that lists it."""
+        return frame_for(job.kind, self._kind_of(job.target) if job.kind in ENTITY_KINDS else None)
 
     def view(self, bi: int, anchor: str, finished: frozenset[str] | None = None) -> dict:
         """The gated view of books 0..bi at an anchor of book bi: what a reader there may know (`finished`: the earlier books
@@ -2983,7 +3141,8 @@ class Illustrator:
                 continue
             else:
                 versions.append([a, why, a])
-        return [Job("portrait", eid, bi, a, change=why, shape="portrait") for a, why, _ in versions]
+        shape = shape_for("portrait", e.get("type"))
+        return [Job("portrait", eid, bi, a, change=why, shape=shape) for a, why, _ in versions]
 
     # ---- the look index: which of an entity's items describe its look, and which change it
 
@@ -3328,7 +3487,7 @@ class Illustrator:
     @staticmethod
     def reference_note(kind: str, refs: list[tuple[int, dict]], labels: list[str | None] | None = None,
                        names: dict[str, str] | None = None, style_ref: bool = False,
-                       user: Sequence[str | tuple[str, str]] = ()) -> str:
+                       user: Sequence[str | tuple[str, str]] = (), frame: str | None = None) -> str:
         """The words sent with the reference pictures, built by code and never part of the prompt a person reads: for a
         portrait, that reference picture 1 is the same figure earlier in the story (SAME_FIGURE); for a scene whose figures are
         labelled (`labels`, one per reference, in order), which reference is which figure (FIGURE_NOTE); then, for the
@@ -3343,7 +3502,9 @@ class Illustrator:
         before the style picture, each a note or (note, applies) as `draw` settled it: one line each, numbered on from `refs`
         (`user_ref_line`: USER_REF_LINE with the note as written, else USER_REF_PLAIN, for the whole picture; the figure or
         subject lines for one tied to a figure or the subject), then USER_REF once (USER_REF_SCOPED when one is tied to a
-        figure), all before STYLE_REF. "" when there are no references."""
+        figure), all before STYLE_REF. "" when there are no references. `frame` (`frame_for` of a portrait; None a bust): a
+        creature's own earlier picture gets SAME_CREATURE and a group's SAME_GROUP in place of SAME_FIGURE; CHEST_UP goes only
+        with a bust among a scene's references (a portrait record with no `frame`), never a creature drawn whole."""
         tail = [STYLE_REF] if style_ref else []
         pairs = [(x, APPLIES_SCENE) if isinstance(x, str) else (x[0], x[1] or APPLIES_SCENE) for x in user]
         mine = [user_ref_line(n, t, a) for n, (t, a) in enumerate(pairs, len(refs) + 1)]
@@ -3353,9 +3514,10 @@ class Illustrator:
             return " ".join(tail)
         out = []
         # a scene drawn from a portrait, cropped at mid-chest, draws the rest of the figure from its text (CHEST_UP, last)
-        chest = [CHEST_UP] if kind != "portrait" and any(r.get("kind") == "portrait" for _, r in refs) else []
+        chest = [CHEST_UP] if kind != "portrait" and any(
+            r.get("kind") == "portrait" and r.get("frame") in (None, "bust") for _, r in refs) else []
         if kind == "portrait":
-            out.append(SAME_FIGURE)
+            out.append(SAME_OF.get(frame or "bust", SAME_FIGURE))
         elif labels is not None:
             out += [f"Reference picture {n} is figure {lab}." for n, lab in enumerate(labels, 1) if lab]
             if any(labels):
@@ -3420,6 +3582,9 @@ class Illustrator:
         if job.kind == "portrait":
             # the same figure earlier in the story, so a later portrait keeps the face (a look change: the one before it)
             prev = self._picture(job.target, pos, ("portrait",), strict=True, finished=fin)
+            # a group's earlier picture drawn as a bust (before the frame followed the type) shows one member: never sent
+            if prev and self.frame_of(job) == "group" and prev[1].get("frame") != "group":
+                return []
             return [prev] if prev else []
         return []
 
@@ -3695,6 +3860,7 @@ class Illustrator:
             raise ValueError(f"no such kind of picture: {kind}")
         fin = self._finished(bi, finished)
         b = self.books[bi]
+        given = shape
         shape = shape or SHAPE_OF[kind]
         if kind == "event":
             if target not in b.events:
@@ -3736,7 +3902,7 @@ class Illustrator:
                     anchor = f["from"]
             if at is not None and bi == at_bi and looks != "off" and b.ord_of[first] <= b.ord_of[at]:
                 anchor = self._first_look_anchor(bi, target, at, anchor, make=looks == "make")
-            job = Job(kind, target, bi, anchor, shape=shape)
+            job = Job(kind, target, bi, anchor, shape=given or shape_for(kind, e.get("type")))
         job.finished = fin if bi == at_bi else (None if fin is None else frozenset(fin))
         if at is not None:
             job.reach = (at_bi, self.books[at_bi].ord_of[at])
@@ -4072,13 +4238,14 @@ class Illustrator:
             material.append(f"<background>{_esc(world)}</background>")
             plain.append(world)
             inherits |= set(bg[1])
-        task = TASKS[job.kind] + (" No usual surroundings are known: the background is plain." if job.kind == "portrait"
-                                  and not milieu else "")
+        frame = self.frame_of(job)
+        task = self._task(job.kind, frame) + (" No usual surroundings are known: the background is plain."
+                                               if job.kind == "portrait" and not milieu else "")
         writer = task + "\n\n" + "\n".join(material) + ("\n\n" + SHOWS if scene else "")
         check = "\n".join(plain)
         if any(a in b.ord_of and b.ord_of[a] > b.ord_of[anchor] for a in sources):
             raise Dropped("dropped: written from content after its anchor")   # by construction never; the rule's last guard
-        system, words = self._form(job.kind)
+        system, words = self._form(job.kind, frame)
         labels = self._label_check(set(label_of.values()), keep) if scene else None
         want = self._label_want(label_of, keep, vis) if scene else None
         model = self.writer_for(job.kind)
@@ -4089,7 +4256,7 @@ class Illustrator:
                                               system, labels, model, want)
         if body is None:
             raise Dropped(_reason(why), why, self._say(why, bi, anchor, fin))
-        body = self._framed(job.kind, body)
+        body = self._framed(job.kind, body, frame)
         no_text = no_text_for(COMIC_NO_TEXT if job.kind == "comic" else NO_TEXT, body)
         figures = None
         if scene:                          # an entity's own picture always shows it
@@ -4656,6 +4823,8 @@ class Illustrator:
                **({"notes": pr.version} if pr.version is not None else {})}
         if figures is not None:
             rec["figures"] = figures
+        if (frame := self.frame_of(job)) in ("creature", "group"):   # no key: a bust (every older entity picture)
+            rec["frame"] = frame
         if job.kind == "comic":            # the page's moments, one per panel: the Reader captions each from the view
             rec["panels"] = list(pr.panels if pr.panels is not None else job.panels)
             rec["grid"] = comic_grid(pic.data, len(rec["panels"]))   # the panel boxes, for a panel fix; None when not found
@@ -4760,7 +4929,16 @@ class Illustrator:
             self.log(f"    skipped {job.kind} {job.target}: {e}")
             return None
         if text:
+            # a portrait prompt of a creature or a group framed as a bust (an older record drawn again as it is, a prompt
+            # written before the frame followed the type) takes its type's frame; the words between stay as written
+            if job.kind == "portrait" and (frame := self.frame_of(job)) != "bust":
+                text = reframed("portrait", text, pr.style or self._style(bi), frame)
             pr.text = text
+        if job.kind == "portrait" and self.frame_of(job) == "group":
+            # a group's earlier picture drawn as a bust (one member, before the frame followed the type) would pull it back
+            # to one person: only a picture drawn as a group goes with it, whoever gathered the references (a redraw's are
+            # the stored record's)
+            pr.references = [(j, r) for j, r in pr.references if r.get("frame") == "group"]
         image, prov, name = self.image_for(job.kind)
         takes = llm.image_takes_references(prov, name)
         user_refs, fell_back = self._applies(job, pr, list(user_refs))
@@ -4788,7 +4966,8 @@ class Illustrator:
             refs = ([(d, r["mime"]) for _, r, d in got] + [(u.data, u.mime) for u in mine]
                     + ([(sref.data, sref.mime)] if sref else []))
             note = self.reference_note(job.kind, [(j, r) for j, r, _ in got], labels, self._ref_names(job, got),
-                                       style_ref=sref is not None, user=[(u.note, u.applies) for u in mine])
+                                       style_ref=sref is not None, user=[(u.note, u.applies) for u in mine],
+                                       frame=self.frame_of(job) if job.kind == "portrait" else None)
             sent = pr.text if takes or not user_refs else with_described(
                 pr.text, [described_line(u) for u in user_refs], pr.style or self._style(bi), pr.no_text)
             why, amount = self._reserve(price, held)
@@ -4810,7 +4989,7 @@ class Illustrator:
                 if not softened:
                     softened = True
                     try:
-                        system, words = self._form(job.kind)
+                        system, words = self._form(job.kind, self.frame_of(job))
                         refused = unframed(pr.scene)
                         given = {f["label"] for f in pr.figures or []}
                         keep = set(labels_in(refused)) & given
@@ -4822,7 +5001,7 @@ class Illustrator:
                         else:
                             soft, _ = self._write(pr.writer + soften_request(refused, e.reason), bi, pr.anchor, pr.check, words,
                                                   self._finished(bi, job.finished), system, labels, self.writer_for(job.kind))
-                        soft = self._framed(job.kind, soft) if soft else soft
+                        soft = self._framed(job.kind, soft, self.frame_of(job)) if soft else soft
                     except TextFailed:
                         soft = None
                 if not soft:
