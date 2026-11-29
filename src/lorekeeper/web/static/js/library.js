@@ -78,7 +78,7 @@ export function mountLibrary(root) {
     const msg = document.querySelector("#toasts .toast:last-child .toast-msg");
     try {
       const b = await api.upload(f, (p) => { if (msg) msg.textContent = `Uploading “${f.name}”… ${Math.round(p * 100)}%`; });
-      done(); toast(`Added “${b.title}”`); s.selected = `up:${b.id}`; load();
+      done(); toast(b.existing ? `Already in your library: “${b.title}”` : `Added “${b.title}”`); s.selected = `up:${b.id}`; load();
     } catch (e) { done(); toast(e.message, "error"); }
     finally { upload.value = ""; }
   });
@@ -86,6 +86,7 @@ export function mountLibrary(root) {
   const sourceSel = h("select.select.lib-source", { id: "lib-source" });
   sourceSel.addEventListener("change", () => { s.source = sourceSel.value; paintFilters(); paintList(); persist(); });
   const boNote = h("span.lib-bo");
+  const boWarn = h("p.lib-bo-warn", { hidden: true, role: "status" });
   // The same sorts as the column headers, for where a header isn't shown (Covers, narrow windows, the pane open, a phone).
   const sortSel = h("select.select", { id: "lib-sort", "aria-label": "Sort books" },
     Object.entries(SORTS).map(([k, label]) => h("option", { value: k, selected: s.sort === k }, `${label}${k === "recent" ? ", newest first" : ""}`)));
@@ -113,6 +114,7 @@ export function mountLibrary(root) {
       h("label.lib-from.lib-sort", h("span", "Sort"), sortSel),
       boNote,
       h("div.seg.lib-view", { role: "group", "aria-label": "View" }, viewBtns)),
+    boWarn,
     split));
   clear(list, loading("Loading your library…"));
 
@@ -228,8 +230,20 @@ export function mountLibrary(root) {
     badge.textContent = changed ? String(changed) : "";
     filterBtn.setAttribute("aria-label", changed ? `Filter and sort, ${changed} changed` : "Filter and sort");
     const bo = s.data.bookorbit || {};
+    // Disconnected with a saved catalog: say so, since its books still list and offer Build.
+    const saved = s.data.books.some((b) => b.source === "bookorbit");
     clear(boNote, bo.connected ? [`Book Orbit synced ${relTime(bo.synced)}`]
       : h("a", { href: "#/settings/bookorbit" }, icon("link"), "Connect Book Orbit"));
+    boWarn.hidden = Boolean(bo.connected) || !saved;
+    if (!boWarn.hidden) {
+      const at = typeof bo.synced === "number" ? bo.synced : 0;   // unix seconds or null
+      const text = `Book Orbit is not connected. Its books here are the catalog saved at the last sync${at ? `, ${new Date(at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}` : " (date unknown)"}. `;
+      // Rebuild only when the sentence changed, so the live region is not announced again on every reload.
+      if (boWarn.dataset.text !== text) {
+        boWarn.dataset.text = text;
+        clear(boWarn, text, h("a", { href: "#/settings/bookorbit" }, "Connect Book Orbit"));
+      }
+    }
   }
 
   /** Remember what had focus in the list, by book key and role, so a repaint can put it back. */
@@ -290,6 +304,7 @@ export function mountLibrary(root) {
     // No book has an index yet: the example still offers a way in.
     const hint = !ready && s.show === "all" && !s.q ? demoPanel(true) : null;
     clear(list, hint, s.view === "grid" ? gridView(gs) : tableView(gs));
+    spanGroups();
     paintSelection();
     focusRestore(mark);
   }
@@ -459,12 +474,22 @@ export function mountLibrary(root) {
     rove(s.selected ?? roveKey);
   }
 
+  /** A group row spans the columns that show: hidden ones (the pane is open, or it is narrow) must not leave phantom columns that take the width. */
+  function spanGroups() {
+    const table = list.querySelector("table.books");
+    if (!table) return;
+    const n = [...table.querySelectorAll("thead th")].filter((th) => getComputedStyle(th).display !== "none").length || 5;
+    for (const th of table.querySelectorAll("tr.group-row th")) th.setAttribute("colspan", String(n));
+  }
+  window.addEventListener("resize", spanGroups);
+
   function paintPane() {
     const b = s.data?.books.find((x) => x.key === s.selected);
     const open = Boolean(b);
     const asSheet = phone();
     pane.hidden = !open || asSheet;
     split.classList.toggle("with-pane", open && !asSheet);
+    spanGroups();
     if (!b) { paneSig = ""; clear(pane); if (bookSheet) bookSheet.close(true); return; }
     if (!asSheet && bookSheet) { keepSelection = true; bookSheet.close(true); }
     // The pane also shows the rest of the series (its list and the earlier-book warning), so their state is in the signature too.
@@ -512,6 +537,7 @@ export function mountLibrary(root) {
         h("ul.pane-list", b.versions.map((v) => h("li",
           h("span", h("b", v.model || "Unknown model"),
             h("small", [v.complete ? "Whole book" : v.coverage != null ? `${v.coverage}% of the book` : "Part of the book",
+              v.entities != null ? plural(v.entities, "entry", "entries") : null, v.facts != null ? plural(v.facts, "detail") : null,
               v.updated ? shortDate(Date.parse(v.updated)) : null].filter(Boolean).join(", ") + (v.isDefault ? ". Used for reading." : "."))))))) : null,
       series && series.books.length > 1 ? h("section.pane-series", { "aria-labelledby": "pane-ser" },
         h("h3#pane-ser", "In this series"),
@@ -630,7 +656,7 @@ export function mountLibrary(root) {
 
   load();
   return () => {
-    disposed = true; clearTimeout(timer); document.removeEventListener("keydown", onKey);
+    disposed = true; clearTimeout(timer); window.removeEventListener("resize", spanGroups); document.removeEventListener("keydown", onKey);
     phoneMq.removeEventListener("change", onPhoneChange);
     filterSheet?.close(true); bookSheet?.close(true);
   };
