@@ -358,6 +358,10 @@ def previews_config(raw) -> dict:
     if upto is not None and (not isinstance(upto, str) or not upto or len(upto) > 200):
         raise ValueError("upto must be an anchor id.")
     out["upto"] = upto
+    reach = raw.get("reach")     # the block the reader was in (set by the route with `upto`): moments past it are not chosen
+    if reach is not None and (isinstance(reach, bool) or not isinstance(reach, int) or reach < -1):
+        raise ValueError("reach must be a block number.")
+    out["reach"] = reach
     if not isinstance(raw.get("redraw", False), bool):
         raise ValueError("redraw must be true or false.")
     out["redraw"] = raw.get("redraw", False)
@@ -1022,7 +1026,8 @@ class JobManager:
                 seed = self.art_store.manifest(h, sets[0]["slug"]) if sets else None
             il = pv.illustrator(doc, book, prior, text_model, seed)
             cur = store.get(h)
-            moments = pv.moments(il, is_story, cfg.get("upto"), pv.keeps(cfg.get("scene"), (cur or {}).get("scene")))
+            moments = pv.moments(il, is_story, cfg.get("upto"), pv.keeps(cfg.get("scene"), (cur or {}).get("scene")),
+                              cfg.get("reach"))
             m = pv.choose(moments, cfg.get("scene"), (cur or {}).get("scene"))
             if m is None:
                 why = ("the chosen scene is not one to choose any more" if cfg.get("scene")

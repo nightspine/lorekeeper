@@ -11,6 +11,7 @@ import pytest
 pytest.importorskip("fastapi")
 
 from lorekeeper import epub  # noqa: E402
+from lorekeeper.web import app as web_app  # noqa: E402
 from lorekeeper.web import previews as pv  # noqa: E402
 
 from .test_web_art import KEY, env, short_world, wait_for  # noqa: E402,F401
@@ -91,3 +92,75 @@ def test_the_estimate_with_a_position_names_unread_chapters_by_number_only(env):
     plain = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink"}).json()
     assert [x["title"] for x in plain["chapters"]] == ["Chapter One", UNREAD]
     assert all("reached" not in x for x in plain["chapters"])
+
+
+# ---- round 2
+
+def test_read_by_seq_never_titles_the_chapter_after_the_readers_block(env):
+    """`/read?seq=` is told where the reader is: the chapter after it starts after it, so `next` keeps its `n` (the Reader
+    loads it by number) and loses its title. `?chapter=` has no position and is as before."""
+    r = env.c.get(f"/api/library/{KEY}/read", params={"seq": 3}).json()
+    assert r["chapter"]["title"] == "Chapter One" and r["next"] == {"n": 2, "title": None}
+    assert UNREAD not in str(r)
+    last = env.c.get(f"/api/library/{KEY}/read", params={"seq": 9}).json()     # the last chapter: no next
+    assert last["next"] is None and last["prev"] == {"n": 1, "title": "Chapter One"}
+    plain = env.c.get(f"/api/library/{KEY}/read", params={"chapter": 1}).json()
+    assert plain["next"] == {"n": 2, "title": UNREAD}
+
+
+def test_a_position_the_book_cant_place_reaches_nothing_when_the_epub_is_gone(env, pipeline):
+    env.key()
+    done = wait_for(env.c, env.c.post(f"/api/library/{KEY}/previews", json={"scene": "e5", "styles": ["ink"]}).json()["id"])
+    assert done["status"] == "done", done["error"]
+    url = previews(env).json()["providers"]["gemini"]["ink"]["url"]
+    for f in (env.data.parent / "epubs").glob("*.epub"):
+        f.unlink()
+    for p in ("a3", "0.2", "not-an-anchor"):
+        r = env.c.get(f"/api/library/{KEY}/previews", params={"p": p})
+        if r.status_code != 200:
+            assert p == "not-an-anchor", p          # a position that is no position at all is refused outright
+            continue
+        g = r.json()
+        assert g["hidden"] and g["scene"] is None and g["providers"] == {} and UNREAD not in r.text, p
+        assert env.c.get(f"{url}&p={p}").status_code == 404, p
+    assert env.c.get(f"{url}&p=not-an-anchor").status_code == 404
+    # no position, no book file: the opening scene as drawn, as before
+    assert previews(env).json()["scene"]["chapter"] == UNREAD and env.c.get(url).status_code == 200
+
+
+def test_a_previews_job_keeps_the_readers_block_and_chooses_among_reached_moments(env, pipeline):
+    env.key()
+    job = env.c.post(f"/api/library/{KEY}/previews", json={"p": "a3", "styles": ["ink"], "reach": 99}).json()
+    assert job["config"]["reach"] == 3 and job["config"]["upto"] == "a3"       # the route's, never the body's
+    done = wait_for(env.c, job["id"])
+    assert done["status"] == "done", done["error"]
+    log = " ".join(e.get("line", "") for e in env.c.get(f"/api/jobs/{job['id']}").json().get("log", []))
+    assert UNREAD not in log
+    assert previews(env, "a3").json()["scene"]["chapter"] == "Chapter One"
+
+
+def test_an_unresolved_anchor_is_placed_at_the_latest_resolved_one_before_it(env, monkeypatch):
+    """Never at the next resolved one, which would move the reader forward."""
+    from types import SimpleNamespace
+    from lorekeeper import anchors
+    real = anchors.resolve
+    q = {"key": KEY, "style": "ink", "level": "none", "portraits": "none", "entities": "mira"}
+
+    def rows(until, unresolved):
+        monkeypatch.setattr(web_app, "anchormod", SimpleNamespace(
+            resolve=lambda a, b: {k: (None if k in unresolved else v) for k, v in real(a, b).items()}))
+        r = env.c.get("/api/art/estimate", params={**q, "until": until})
+        assert r.status_code == 200, r.text
+        return {x["n"]: x for x in r.json()["chapters"]}
+
+    # a7 opens Chapter Two but does not resolve: a6 (Chapter One) is the latest that does, so Chapter Two is unread
+    # (the next resolved one, a8, would have put the reader inside it)
+    got = sorted(rows("a7", {"a7"}).values(), key=lambda x: x["n"])
+    assert [(x["title"], x["reached"]) for x in got] == [("Chapter One", True), (None, False)]
+    # nothing resolved at or before it: nothing reached, not even Chapter One
+    monkeypatch.setattr(web_app, "anchormod", SimpleNamespace(
+        resolve=lambda a, b: {k: (None if k == "a0" else v) for k, v in real(a, b).items()}))
+    assert targets(previews(env, "a0")) == []
+    # an anchor that resolves is the block it lands on
+    got = sorted(rows("a7", set()).values(), key=lambda x: x["n"])
+    assert [x["reached"] for x in got] == [True, True]

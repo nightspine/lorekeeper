@@ -1409,9 +1409,11 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if refusal:
             return refusal
         spans = readmod.chapter_spans(book)
+        by_seq = False
         if chapter is not None:
             c = spans[chapter - 1] if 1 <= chapter <= len(spans) else None
         elif seq is not None:
+            by_seq = True       # the reader's block: the chapter after its chapter starts after it, so it is unread
             if not 0 <= seq < len(book.blocks):
                 return JSONResponse({"detail": "seq is outside the book", "code": "bad-seq"}, status_code=422)
             c = readmod.chapter_of(spans, seq)
@@ -1419,7 +1421,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             return JSONResponse({"detail": "chapter or seq is needed", "code": "bad-request"}, status_code=422)
         if c is None:
             return JSONResponse({"detail": "no such chapter", "code": "no-chapter"}, status_code=404)
-        return readmod.chapter_body(book, spans, c)
+        return readmod.chapter_body(book, spans, c, unread_next=by_seq)
 
     # ---- pictures: art sets in the art store, never in the index (art.py, web/art.py, CLAUDE.md §8f) ----------------
 
@@ -1740,18 +1742,23 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         mode), for naming chapters: a chapter whose first block is at or before it is reached (the one being read and every
         earlier one), one that starts after it is unread and is never named by its title. A fraction gives the block
         holding word `floor(p × words)` (`frontier_seq`; the whole book at 1), an anchor id the block it resolves to (an
-        unresolved one the next resolved one's, as gating places it; -1, nothing reached, when it can't be placed). None
-        only without `p`."""
+        unresolved one the latest resolved one's at or before it, so it only under-reveals; -1, nothing reached, when
+        there is none). None only without `p`."""
         if p is None:
             return None
         book = art_epub(ctx)
         if isinstance(p, str):
             anchors_ = ctx["doc"].get("anchors") or []
             found = anchormod.resolve(anchors_, book.blocks)
-            locs = dict(zip([a["id"] for a in anchors_], anchormod.effective_locations(anchors_, found)))
-            loc = locs.get(p)
-            # an anchor that can't be placed reaches nothing: never more than the reader is known to have read
-            return -1 if loc is None or loc == anchormod.INFINITY else int(loc)
+            # an unresolved anchor is placed at the latest resolved one at or before it (never the next one's block, which
+            # would move the reader forward); none before it, or an id not in the index: nothing reached
+            at = -1
+            for a in anchors_:
+                if found.get(a["id"]) is not None:
+                    at = int(found[a["id"]])
+                if a["id"] == p:
+                    return at
+            return -1
         return frontier_seq(book, p)
 
     def art_job(il, kind: str, target, given: bool, at: str | None, shape=None, finished: list[str] | None = None,
@@ -3309,7 +3316,9 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         except ArtRefusal as e:
             if e.code != "no-edition":
                 raise
-            upto, reach = None, None    # a fraction needs the book file: without it, the opening only
+            # the book file is gone, so the position can't be placed: a request that sent one reaches nothing (a stored
+            # scene is hidden, its file 404s); with no position, the opening only
+            upto, reach = None, (None if p is None else -1)
         data = preview_store.get(h) or {}
         scene = data.get("scene")
         il, moments = preview_moments(ctx, need=False, upto=upto, keep=previewsmod.keeps(None, scene), reach=reach)
@@ -3355,7 +3364,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 try:
                     upto, reach = preview_upto(ctx, p, None)
                 except ArtRefusal:
-                    upto, reach = None, None    # a position this index can't read: as if none was sent
+                    upto, reach = None, (None if p is None else -1)    # a position this index can't place reaches nothing
                 try:
                     il = preview_il(ctx, need=False)
                 except Exception:           # noqa: BLE001 - an index that can't be read never opens the gate
@@ -3400,7 +3409,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         def work():
             ctx = art_index(key)
             try:
-                cfg = previews_config({k: v for k, v in body.items() if k not in ("upto", "p", "finished")})
+                cfg = previews_config({k: v for k, v in body.items() if k not in ("upto", "reach", "p", "finished")})
             except ValueError as e:
                 raise ArtRefusal(422, "bad-config", str(e)) from e
             upto, reach = preview_upto(ctx, body.get("p"), body.get("finished"))
@@ -3417,7 +3426,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             owner = next((e for e in catalog.entries() if any(v["key"] == key for v in e["versions"])), None)
             title = ctx["doc"].get("work", {}).get("title") or key
             try:
-                job = jobs.submit_previews(key, {**cfg, "scene": m["target"] if cfg["scene"] else None, "upto": upto},
+                job = jobs.submit_previews(key, {**cfg, "scene": m["target"] if cfg["scene"] else None, "upto": upto,
+                                                 "reach": reach},
                                            index_path=str(ctx["item"]["path"]), book_id=(owner or {}).get("localId") or "",
                                            title=title, text_hash=ctx["hash"], catalog_key=(owner or {}).get("key"))
             except ValueError as e:
