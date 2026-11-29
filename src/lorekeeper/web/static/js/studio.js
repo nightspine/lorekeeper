@@ -9,6 +9,7 @@ import { loadBookStyle } from "./bookpreviews.js";
 import { chapterShown, maskRunText, placed } from "./chaptershown.js";
 import { titlesToggle } from "./chaptertitles.js";
 import { reachOf, titlesRevealed } from "./reading.js";
+import { addEvent, newTally, runSections, runTotals, startedLabel, startedTitle } from "./runstats.js";
 
 const PHASES = [
   { key: "extract", label: "Reading", icon: "book-open" },
@@ -538,8 +539,9 @@ export function mountStudio(root) {
 
   /** "part 3 of 12" while it runs, else what it covered when it stopped. */
   const partText = (j) => partLine(j.progress, j.status);
-  // "15 min ago" within a day, then a short date: the column stays narrow.
-  const when = (t) => (Date.now() / 1000 - t < 86400 ? relTime(t) : new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" }));
+  // Always the date and the time ("Oct 28, 14:05"), so two runs of one book on one day read differently; the full
+  // date and time as the tooltip.
+  const when = (t) => h("span", { title: startedTitle(t) }, startedLabel(t));
   const rowCells = (j) => [isSideJob(j) ? h("span.subtle", sideLine(j))
     : h("span.subtle", { title: j.config.model || "default model" }, (j.config.model || "default model").split(":")[0]), statusBadge(j.status), partText(j), when(j.created)];
   let tableSig = "";
@@ -583,6 +585,16 @@ export function mountStudio(root) {
       h("a", { href: "#/library" }, "the Library"), "."));
   }
 
+  /** The address names a run that isn't there: say so in place of the run, with the id and the way back. No row is
+   *  selected (no run has that id), and on a phone the list gives way to this. */
+  function notFound(jobId) {
+    root.querySelector(".studio")?.classList.add("missing");
+    clear(mainCol, h("section.mon-sec.run-missing", { "aria-labelledby": "run-missing-title" },
+      h("h2#run-missing-title", "Run not found"),
+      h("p.muted", "There is no run ", h("code", jobId), " on this server. It may have been deleted."),
+      h("p", h("a", { href: "#/studio" }, "Back to Runs"))));
+  }
+
   // ---- monitor ---------------------------------------------------------------------------
 
   async function monitor(jobId) {
@@ -590,20 +602,22 @@ export function mountStudio(root) {
     clear(mainCol, loading("Opening the run…"));
     try { job = await api.job(jobId); } catch (e) {
       if (disposed) return;
-      if (e.status === 404) return clear(mainCol, h("div.empty", h("h3", "Run not found")));
+      if (e.status === 404) return notFound(jobId);
       return clear(mainCol, loadError("open the run", e, () => monitor(jobId)));
     }
     if (disposed) return;
 
     const m = { status: job.status, chunks: 0, wordsTotal: 0, wordsDone: 0, current: null, phase: null, stats: {},
-      chunkTimes: [], feed: [], recap: null, summary: null, logs: [], runStart: null, runWords: 0, runSeconds: 0, usage: null,
+      chunkTimes: [], feed: [], recap: null, summary: null, logs: [],
+      // Whole-run totals over every attempt (stopped and resumed, or cut off by a restart): runstats.js.
+      tally: newTally(),
       lastDelta: {}, error: job.error, firstT: null,
       // "Add a Claude key in Settings to resume this run.": a run stopped (or refused) for a key that isn't set up.
       keyNote: job.status === "stopped" ? job.report?.noKey?.detail || null : null };
 
     const el = {
       badge: h("span"), pct: h("div.progress-pct", "0", h("small", "%")), fill: h("div.fill"),
-      bar: null, where: h("div.meta-row"), phases: h("ol.phases"), stats: h("dl.stats", { "aria-label": "Totals" }), drops: h("div.drops"),
+      bar: null, where: h("div.meta-row"), phases: h("ol.phases"), stats: h("dl.stats", { "aria-label": "Totals", dataset: { jump: "totals" } }), drops: h("div.drops"),
       feed: h("ul.feed", { "aria-label": "Latest discoveries" }), recap: h("p.recap-quote"), summary: h("div"), chart: h("div.chunks-chart", { "aria-hidden": "true" }),
       log: h("pre", { tabindex: "0", "aria-label": "Generation log" }), actions: h("div.actions"), error: h("div"),
     };
@@ -677,18 +691,22 @@ export function mountStudio(root) {
                   h("span", job.config.verify === false ? "no fact-check" : "fact-checked"),
                   job.config.art ? h("span", `with pictures, ${artLine(job)}`) : null])),
           el.actions),
-        el.error,
+        el.error),
+      // On a phone the page is long: a row of jumps to its sections, pinned under the app bar (hidden above 640px).
+      h("nav.run-jumps", { "aria-label": "Sections of this run" }, runSections({ side: isSideJob(job) }).map(([k, label]) =>
+        h("button.linkish", { type: "button", on: { click: () => jumpTo(k) } }, label))),
+      h("section.mon-sec.monitor-progress", { dataset: { jump: "progress" }, "aria-label": "Progress" },
         h("div.progress-hero",
           h("div.progress-top", el.pct, el.where), el.bar, el.phases)),
       isSideJob(job) ? null : el.stats,
       // A pictures run reads nothing, so it has no discoveries, recap, quality gate or parts: only its progress and log.
       isSideJob(job) ? null : h("div.split",
-        h("section.mon-sec", el.foundHead, el.shield, el.feed),
+        h("section.mon-sec", { dataset: { jump: "found" } }, el.foundHead, el.shield, el.feed),
         h("div.monitor-right",
           el.recapCard,
           h("section.mon-sec", h("div.section-title", h("h3", "Quality gate"), h("span.eyebrow", "Dropped claims")), el.drops),
-          h("section.mon-sec", h("div.section-title", h("h3", "Parts"), h("span.eyebrow", "Seconds each")), el.chart))),
-      h("div.console",
+          h("section.mon-sec", { dataset: { jump: "parts" } }, h("div.section-title", h("h3", "Parts"), h("span.eyebrow", "Seconds each")), el.chart))),
+      h("div.console", { dataset: { jump: "log" } },
         h("div.console-bar", h("span.title", icon("terminal"), "Log"), h("div.ctrls", filter, followBtn, copyBtn)),
         el.log));
     if ((job.config.provider || "ollama") !== "ollama" && !isSideJob(job)) {
@@ -696,6 +714,15 @@ export function mountStudio(root) {
         const label = labels[job.config.provider];
         if (label && el.model.isConnected) el.model.append(` on ${label}`);
       });
+    }
+
+    function jumpTo(k) {
+      const target = mainCol.querySelector(`[data-jump="${k}"]`);
+      if (!target) return;
+      target.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      // Focus follows for keyboard and screen reader users, without a second scroll.
+      if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+      target.focus({ preventScroll: true });
     }
 
     const tFmt = (t) => {
@@ -775,9 +802,13 @@ export function mountStudio(root) {
       el.fill.style.width = `${pct}%`;
       el.bar.setAttribute("aria-valuenow", String(Math.round(pct)));
       el.bar.classList.toggle("live", m.status === "running");
-      const rate = m.runSeconds ? m.runWords / m.runSeconds : (appState.ollama?.throughput || {})[job.config.model] || 0;
-      const remaining = rate ? (m.wordsTotal - m.wordsDone) / rate : NaN;
-      const elapsed = m.runStart ? (m.status === "running" ? Date.now() / 1000 - m.runStart : m.runSeconds) : 0;
+      // Every number on this line is for the whole run: time summed over its attempts, speed over every part done,
+      // tokens and cost summed. Ollama's measured speed only guesses the time left before the first part is done.
+      const tot = runTotals(m.tally, { now: Date.now() / 1000, live: ["running", "stopping"].includes(m.status) });
+      const rate = tot.rate;
+      const guess = rate || (appState.ollama?.throughput || {})[job.config.model] || 0;
+      const remaining = guess ? (m.wordsTotal - m.wordsDone) / guess : NaN;
+      const u = tot.usage;
       const cur = m.current;
       const describing = m.status === "running" && m.phase === "portraits" && m.portraits;
       const arcing = m.status === "running" && m.phase === "arcs" && m.arcs;
@@ -790,12 +821,12 @@ export function mountStudio(root) {
         describing && h("span", "Describing the cast ", h("b.num", `${m.portraits[0]} / ${m.portraits[1]}`), " chapters"),
         arcing && h("span", "Writing book arcs ", h("b.num", `${m.arcs[0]} / ${m.arcs[1]}`), " chapters"),
         cur && m.status === "running" && !describing && !arcing && !drawing && mask(cur.chapter) && h("span", "Reading ", h("b", mask(cur.chapter))),
-        h("span", "Elapsed ", h("b.num", fmtDuration(elapsed))),
+        tot.elapsed != null ? h("span", "Elapsed ", h("b.num", fmtDuration(tot.elapsed))) : null,
         m.status === "running" && !describing && !arcing && !drawing && !isSideJob(job) && h("span", "Remaining ", h("b.num", isFinite(remaining) ? `≈ ${fmtDuration(remaining)}` : (job.config.provider || "ollama") === "ollama" ? "estimating…" : "a few minutes")),
         rate ? h("span", h("b.num", `${Math.round(rate * 60)}`), " words/min") : null,
-        m.usage && m.usage.seconds ? h("span", h("b.num", `${(m.usage.output_tokens / m.usage.seconds).toFixed(1)}`), " tokens/s") : null,
-        m.usage && m.usage.cost_usd ? h("span", h("b.num", `$${m.usage.cost_usd.toFixed(m.usage.cost_usd < 1 ? 3 : 2)}`), " spent") : null,
-        m.usage && m.usage.refusals ? h("span", h("b.num", String(m.usage.refusals)), " passages declined") : null);
+        u && u.seconds ? h("span", h("b.num", `${(u.output_tokens / u.seconds).toFixed(1)}`), " tokens/s") : null,
+        u && u.cost_usd ? h("span", h("b.num", `$${u.cost_usd.toFixed(u.cost_usd < 1 ? 3 : 2)}`), " spent") : null,
+        u && u.refusals ? h("span", h("b.num", String(u.refusals)), " passages declined") : null);
       const phases = phasesOf(job);
       const at = m.status === "running" ? phases.findIndex((x) => x.key === m.phase) : -1;
       clear(el.phases, phases.map((p, i) => {
@@ -851,9 +882,10 @@ export function mountStudio(root) {
 
     function handle(e) {
       m.firstT = m.firstT || e.t;
+      addEvent(m.tally, e);
       switch (e.type) {
         case "queued": m.status = "queued"; m.keyNote = null; m.logs.push({ t: e.t, line: e.resume ? "queued to resume" : "queued" }); break;
-        case "running": m.status = "running"; m.runStart = e.t; m.runWords = 0; m.runSeconds = 0; m.error = null; m.keyNote = null;
+        case "running": m.status = "running"; m.error = null; m.keyNote = null;
           m.logs.push({ t: e.t, line: e.resume ? "resuming from last checkpoint" : "running" }); break;
         case "start": m.chunks = e.chunks; m.wordsTotal = e.words; m.wordsDone = e.words_done;
           m.chunkTimes = m.chunkTimes.slice(0, e.done); break;
@@ -865,8 +897,8 @@ export function mountStudio(root) {
         // A style previews run: its pictures counted the same way (nothing of what they show).
         case "previews": m.phase = "previews"; m.art = [Number(e.done) || 0, Number(e.total) || 0, Number(e.cost) || 0]; break;
         case "chunk_done":
-          m.wordsDone += e.words; m.runWords += e.words; m.runSeconds += e.seconds; m.chunkTimes.push(e.seconds);
-          m.stats = e.stats; m.lastDelta = e.delta || {}; m.usage = e.usage;
+          m.wordsDone += e.words; m.chunkTimes.push(e.seconds);
+          m.stats = e.stats; m.lastDelta = e.delta || {};
           if (e.added?.length) {
             const items = e.added.slice().reverse().map(feedItem);
             if (!m.feed.length) el.feed.replaceChildren();
