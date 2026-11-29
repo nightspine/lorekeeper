@@ -61,6 +61,11 @@ export function switchProviders(keyed, data) {
   return out;
 }
 
+/** Whether a failed request to a book's picture routes only means "nothing here": the route is not there (an older server:
+ *  a 404 with no code, since these routes' own errors carry one) or the book can have no pictures (404 `no-edition`: its
+ *  book file is not here; `not-found`). Anything else (a server error, a dropped connection) is a failure a retry may mend. */
+export const isMissingRoute = (e) => Boolean(e) && e.status === 404 && (!e.code || e.code === "no-edition" || e.code === "not-found");
+
 /** A cache key for a position ({ p, finished }), "" without one. */
 export const atKey = (at) => (at && at.p != null ? `${at.p}|${(at.finished || []).join(",")}` : "");
 
