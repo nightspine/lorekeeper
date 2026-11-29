@@ -48,6 +48,7 @@ const LOOSE = "*words";
 const slugOf = (text) => String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "custom";
 export { estimateText, money } from "./artestimate.js";
 import { estimateText, money } from "./artestimate.js";
+import { clothesAsked, clothesButton, clothesFault, clothesIn, clothesOf, dressedFigures, figureText, panelsOf } from "./artclothes.js";
 import { autoFixed, beforeSrc, cleanFaults, doubtful, fixBody, fixLines, MAX_FAULTS, NOTE_CHARS, panelBody, panelTextsOf, panelWish, PANEL_TEXT_CHARS, kindOf, severityOf, verdictLine, WHAT_CHARS } from "./artfix.js";
 
 // ---- per-viewer preferences (localStorage) ----------------------------------------------------
@@ -338,18 +339,17 @@ export function labelsIn(text) {
   for (const m of String(text || "").matchAll(LABEL_RE)) seen.add(m[1]);
   return [...seen].sort();
 }
-/** The figures a server reply or record carries, checked: [{ label, entity, ref }] with ref the raw reference or null. */
+/** The figures a server reply or record carries, checked: [{ label, entity, ref }] with ref the raw reference or null, plus
+ *  `clothes` (and a comic's `panels`) when the figure has them. */
 export function cleanFigures(list) {
   if (!Array.isArray(list)) return [];
   return list.filter((f) => f && typeof f.label === "string" && /^[A-F]$/.test(f.label) && typeof f.entity === "string" && f.entity)
-    .map((f) => ({ label: f.label, entity: f.entity, ref: f.ref ?? null }))
+    .map((f) => {
+      const clothes = clothesOf(f), panels = clothes ? panelsOf(f) : [];
+      return { label: f.label, entity: f.entity, ref: f.ref ?? null, ...(clothes ? { clothes } : {}), ...(panels.length ? { panels } : {}) };
+    })
     .sort((a, b) => (a.label < b.label ? -1 : 1));
 }
-/**
- * One quiet line per figure: "Figure A is Greyhand" with a 24px round thumbnail of its reference. `name(entity)` gives the
- * name from the reader's own view (null: not visible there, so just "Figure A"), `thumb(figure)` the picture's URL or null
- * (the caller decides what may show). Only labels in `text` (when given) are listed. Null when there is nothing to list.
- */
 const panelList = (caps, cls, label, action = null) => (caps.length ? h(`ol.${cls}`, { "aria-label": label },
   caps.map((c) => h("li", { value: String(c.n) }, h("span.panel-n.num", `${c.n}`), h("span", c.text), action ? action(c) : null))) : null);
 
@@ -362,6 +362,13 @@ export function gridBoxes(rec) {
   return ok ? g : null;
 }
 
+/**
+ * One quiet line per figure: "Figure A is Greyhand" with a 24px round thumbnail of its reference, and what the figure wears
+ * when the record or reply says ("Figure A is Mina, in a grey travelling dress and a cloak."). `name(entity)` gives the
+ * name from the reader's own view (null: not visible there, so just "Figure A"), `thumb(figure)` the picture's URL or null
+ * (the caller decides what may show). Only labels in `text` (when given) are listed, and clothes only while `text` still
+ * carries them (the server records none it no longer does). Null when there is nothing to list.
+ */
 export function figureLines(figures, { text = null, name = () => null, thumb = () => null } = {}) {
   const used = text == null ? null : new Set(labelsIn(text));
   const rows = cleanFigures(figures).filter((f) => !used || used.has(f.label));
@@ -369,7 +376,8 @@ export function figureLines(figures, { text = null, name = () => null, thumb = (
   return h("ul.art-figures", { "aria-label": "Which picture is which figure" }, rows.map((f) => {
     const nm = name(f.entity), src = thumb(f);
     const img = src ? artImg(src, "", "art-fig-img", { sizes: SIZES.mini, px: 24 }) : null;
-    return h("li.art-figure", img ? h("span.art-fig-face", img) : null, h("span", nm ? `Figure ${f.label} is ${nm}` : `Figure ${f.label}`));
+    const worn = f.clothes && (text == null || clothesIn(f.clothes, text)) ? f.clothes : "";
+    return h("li.art-figure", img ? h("span.art-fig-face", img) : null, h("span", figureText(f.label, nm, worn, worn ? f.panels || [] : [])));
   }));
 }
 
@@ -548,8 +556,24 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
       for (const r of rows) if (r.input) r.what = r.input.value;
       clear(list, rows.map(row));
       add.hidden = rows.length >= MAX_FAULTS;
+      paintWear?.();
     }
     add.addEventListener("click", () => { const r = { what: "", where: "", severity: "major" }; rows.push(r); paintRows(); r.input.focus(); ready(); });
+    // "Clothes are wrong": one quiet button per figure the record dresses, adding an editable row for that figure's clothes.
+    const dressed = dressedFigures(it.rec.figures);
+    const asked = (label) => rows.some((r) => r.clothesFor === label) || clothesAsked(rows.map((r) => ({ what: r.input ? r.input.value : r.what, where: r.where })), label);
+    const wearBtns = dressed.map((f) => {
+      const name = it.figureName ? it.figureName(f.entity) || null : null;
+      return h("button.btn.quiet.lb-clothes", { type: "button", dataset: { label: f.label }, on: { click: () => {
+        if (rows.length >= MAX_FAULTS || asked(f.label)) return;
+        // the empty starting row gives way to it
+        if (rows.length === 1 && !rows[0].input?.value.trim() && !rows[0].where) rows.splice(0, 1);
+        const r = { ...clothesFault(f.label, f.clothes), clothesFor: f.label };
+        rows.push(r); paintRows(); r.input.focus(); ready();
+      } } }, clothesButton(f.label, name));
+    });
+    const wearBox = wearBtns.length ? h("div.lb-clothes-btns", wearBtns) : null;
+    const paintWear = () => { for (const b of wearBtns) b.hidden = rows.length >= MAX_FAULTS || asked(b.dataset.label); };
     note.addEventListener("input", ready);
     paintRows();
     const p = drawers?.find((x) => x.id === it.rec.provider);
@@ -581,7 +605,7 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
         fixForm(it, keep.faults, said, { note: keep.note, error: why });
       }
     });
-    clear(acts, h("div.lb-fix", h("p.hint", said), fixHint(), list, add,
+    clear(acts, h("div.lb-fix", h("p.hint", said), fixHint(), list, add, wearBox,
       h("label.label", { for: "lb-fix-note" }, "Anything else, optional"), note, err, price, h("div.btns", cancel, go_)));
     ready();
     (error ? go_ : rows[0].input).focus();
