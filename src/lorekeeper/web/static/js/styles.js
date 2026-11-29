@@ -80,8 +80,9 @@ export const gallerySentence = (slug) => { const s = known.get(slug); return s &
 /** The image providers by name, for the switch and the book page ("Gemini", "OpenAI"). */
 export const PROVIDER_NAME = { gemini: "Gemini", openai: "OpenAI" };
 export const providerName = (id) => PROVIDER_NAME[id] || String(id || "");
-/** "Chapter 1" from a scene or moment's place among the story chapters (never its summary); its title without one. */
-export const sceneChapter = (m) => (m?.storyChapter ? `Chapter ${m.storyChapter}` : m?.chapter || "the opening chapters");
+/** "Chapter 1" from a scene or moment's place among the story chapters (never its summary, never its title: the person
+ *  may not have reached that chapter, and a chapter not reached is named by its number only); "the book" without one. */
+export const sceneChapter = (m) => (Number.isInteger(m?.storyChapter) && m.storyChapter > 0 ? `Chapter ${m.storyChapter}` : "the book");
 /** "Drawn from a scene in Chapter 1." */
 export const sceneLine = (scene) => `Drawn from a scene in ${sceneChapter(scene)}.`;
 
