@@ -157,6 +157,7 @@ export function mountReader(root) {
     openEntry: (id, from) => openDrawer(id, { from }),
     canAsk: () => !preview && Boolean(ask.available?.available), ask: (text) => showAsk({ text }),
     jump: () => openJump(),
+    openTab: (k) => { selectTab(k); saveUrl(); },   // the end of the book's links to the recap and the chapters
     wayBack: () => wayBackLabel(wayBack(history.state).tab), goBack: () => goWayBack(), entryOpen: () => Boolean(s.drawer),
   });
 
@@ -586,7 +587,8 @@ export function mountReader(root) {
   /** The chapter the ruler names: a span beside the track on desktop, the Jump button's text on a phone. */
   function setChap(text) {
     el.chap.textContent = text;
-    if (el.chapText) el.chapText.textContent = text;
+    el.chap.title = text;   // a title cut short with an ellipsis stays readable by hover, long press or the Jump sheet
+    if (el.chapText) { el.chapText.textContent = text; if (el.jumpBtn) el.jumpBtn.title = text; }
   }
   let top = null;   // the one Reader sheet that is open (Jump, More, series)
   function openSheet(opts) {
@@ -977,15 +979,25 @@ export function mountReader(root) {
     const bs = ol.querySelectorAll(".step-tick");
     const focusAt = list.indexOf(next || list[list.length - 1]);
     const keep = ol.contains(document.activeElement);
+    let moved = false;
     bs.forEach((b, i) => {
       const c = list[i];
       if (!c) return;
       if (!keep) b.tabIndex = i === focusAt ? 0 : -1;
       const t = tickInfo(c, st, s.p);
       if (b.dataset.state === t.state) return;
+      moved = true;
       b.dataset.state = t.state;
       b.title = t.title;
       b.setAttribute("aria-label", t.label);
+    });
+    // On a phone the row scrolls inside itself when its 44px slots do not fit: keep the chapter being read in view.
+    if (moved || !ol.dataset.seen) requestAnimationFrame(() => {
+      const cur = bs[focusAt];
+      if (!cur || ol.scrollWidth <= ol.clientWidth) return;
+      ol.dataset.seen = "1";
+      const o = ol.getBoundingClientRect(), c = cur.getBoundingClientRect();
+      ol.scrollLeft += c.left - o.left - (o.width - c.width) / 2;
     });
   }
   /** The steps row under the ruler, painted on every position change without rebuilding the ticks. */

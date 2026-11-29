@@ -12,9 +12,10 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
 }
 .read-flow { max-width: var(--read-width); margin: 0 auto; font-family: var(--font-book); font-size: var(--read-size); line-height: var(--read-lh); color: var(--text); }
 .read-view[data-font="sans"] .read-flow { font-family: var(--font-ui); }
-.read-p { margin: 0 0 .85em; overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; font-variant-numeric: oldstyle-nums; }
+.read-p { margin: 0 0 .85em; overflow-wrap: anywhere;   /* anywhere, not break-word: a long web address must not widen the column */
+  hyphens: auto; -webkit-hyphens: auto; font-variant-numeric: oldstyle-nums; }
 .read-view[data-font="sans"] .read-p { font-variant-numeric: normal; }
-.read-h { margin: 1.6em 0 .7em; font-family: inherit; font-size: 1.12em; font-weight: 650; line-height: 1.3; letter-spacing: 0; text-wrap: balance; hyphens: manual; -webkit-hyphens: manual; color: var(--text); }
+.read-h { overflow-wrap: anywhere; margin: 1.6em 0 .7em; font-family: inherit; font-size: 1.12em; font-weight: 650; line-height: 1.3; letter-spacing: 0; text-wrap: balance; hyphens: manual; -webkit-hyphens: manual; color: var(--text); }
 .read-ch:first-child .read-h:first-of-type { margin-top: .6em; }
 
 /* Between chapters: one quiet line with the chapter's title, the app's type. */
@@ -27,7 +28,10 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
 .read-plates-at { margin: 20px 0 24px; }   /* after its anchor paragraph, in the text */
 .read-plates .art-plates { max-width: none; }
 .read-plate-note { margin: 6px 0 0; font: 500 12px/1.4 var(--font-ui); color: var(--text-3); }
-.read-end { min-height: 70vh; padding-top: 32px; font: 500 13px/1.5 var(--font-ui); color: var(--text-3); text-align: center; }
+.read-end { padding: 40px 0 24px; font: 500 13px/1.5 var(--font-ui); color: var(--text-3); text-align: center; }
+.read-end p { margin: 0 0 16px; }
+.read-end-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.read-end-links:empty { display: none; }
 .read-status:empty { display: none; }
 .read-status { max-width: var(--read-width); margin: 16px auto; }
 .read-loading { color: var(--text-3); font-size: var(--text-s); }
@@ -101,6 +105,8 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
   .reader.reading-tab .ruler, .reader.reading-tab .ruler-sub, .reader.reading-tab .pos-series { display: none; }
   .reader.reading-tab .rd-list > .view-tabs { top: var(--topbar-h); }
   .read-view { padding-top: 4px; }
+  /* The progress line sits above the tab bar: scrolling to a name or a paragraph keeps it clear of both. */
+  html:has(.reader.reading-tab) { scroll-padding-bottom: calc(var(--tabbar-h) + 72px); }
   .read-bar { bottom: var(--tabbar-h); margin-left: -16px; margin-right: -16px; padding: 0 16px; }
   .read-bar .btn { min-height: 44px; }
   .read-skip { top: calc(var(--topbar-h) + var(--tabs-h, 48px) + 16px); }
@@ -113,7 +119,7 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
   .read-seg-btn { min-height: 40px; padding: 0 12px; }
   .read-size-btn { min-width: 44px; }
   .read-divider { margin-top: 44px; }
-  .read-end { min-height: 60vh; }
+  .read-end-links .btn.small { min-height: 44px; }
 }
 /* In a sheet the sheet's title already names the entry. */
 .rd-card.in-sheet .rd-card-ent:only-child .rd-card-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

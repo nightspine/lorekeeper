@@ -191,7 +191,10 @@ export function createReading(ctx) {
   function paintEnd() {
     flow.querySelector(".read-end")?.remove();
     const last = st.chapters.at(-1);
-    if (last && !last.next) flow.append(h("div.read-end", h("p", "The end of the book.")));
+    if (last && !last.next) flow.append(h("div.read-end", h("p", "The end of the book."),
+      h("div.read-end-links",
+        ctx.openTab ? h("button.btn.small", { type: "button", on: { click: () => ctx.openTab("overview") } }, "Back to the recap") : null,
+        ctx.openTab ? h("button.btn.small.quiet", { type: "button", on: { click: () => ctx.openTab("chapters") } }, "All the chapters") : null)));
   }
   /** Open at the block holding `seq` (a fresh start: every loaded chapter goes). */
   async function openAt(seq) {
