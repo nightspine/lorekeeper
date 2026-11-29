@@ -702,6 +702,11 @@
       "seq": 431
     },
     {
+      "id": "toc11.para42",
+      "seq": 432,
+      "fp": "583714a6c8da53c4"
+    },
+    {
       "id": "toc11.para50",
       "fp": "43eb4b24c2e10a69",
       "seq": 440
@@ -2470,8 +2475,7 @@
           "from": "toc02.para05",
           "basis": "stated",
           "evidence": [
-            "front.para03",
-            "toc02.para05"
+            "front.para03"
           ],
           "text": "Bram Stoker is the named author of the book, credited on the title page as its writer and as the copyright holder. The only passage shows him as author, and nothing else about his role or nature is given.",
           "replaces": [
@@ -2481,38 +2485,14 @@
       ]
     },
     {
-      "id": "hommybeg",
-      "type": "person",
-      "from": "toc02.para05",
-      "names": [
-        {
-          "value": "Hommy-Beg",
-          "kind": "primary",
-          "from": "toc02.para05"
-        }
-      ],
-      "facets": [
-        {
-          "id": "dracula.hommybeg.1",
-          "kind": "profile",
-          "from": "toc02.para05",
-          "basis": "stated",
-          "evidence": [
-            "toc02.para05"
-          ],
-          "text": "A person to whom the book is dedicated as a dear friend; no further role is shown in this passage."
-        }
-      ]
-    },
-    {
       "id": "mina",
       "type": "person",
-      "from": "toc02.para05",
+      "from": "toc04.para03",
       "names": [
         {
           "value": "Mina",
           "kind": "primary",
-          "from": "toc02.para05"
+          "from": "toc04.para03"
         },
         {
           "value": "Mina Murray",
@@ -2619,13 +2599,13 @@
         {
           "id": "dracula.mina.portrait-1",
           "kind": "profile",
-          "from": "toc02.para28",
+          "from": "toc04.para04",
           "basis": "stated",
           "evidence": [
-            "toc02.para05",
-            "toc02.para28"
+            "toc04.para03",
+            "toc04.para04"
           ],
-          "text": "Mina Murray is a young woman who keeps a journal, and her diary entries appear across the early chapters. She is a close friend of Lucy Westenra, and her letters and writings reveal a careful, observant and literate nature. Her later marriage to Jonathan Harker is shown only as an intention, not yet as a settled fact."
+          "text": "Someone at home whom Harker has in mind on his journey: he notes a dish to get the recipe of for her, and means to talk his travels over with her when he is back."
         },
         {
           "id": "dracula.mina.portrait-2",
@@ -2633,13 +2613,12 @@
           "from": "toc05.para05",
           "basis": "stated",
           "evidence": [
-            "toc02.para28",
             "toc04.para03",
             "toc04.para04",
             "toc04.para17",
             "toc05.para03"
           ],
-          "text": "Mina Murray is a young woman who keeps a journal and writes letters, and she is a close friend of Lucy Westenra. Her writing shows her to be careful, observant and literate. Jonathan Harker imagines sharing his travel notes with her, but these passages do not describe her as directly involved in his journey.",
+          "text": "Someone at home whom Harker holds dear. He keeps notes to talk his travels over with her, writes that his journal should carry his farewell if it reaches her before he does, and thinks she would not like him called a mere clerk.",
           "replaces": [
             "dracula.mina.portrait-1"
           ]
@@ -2650,16 +2629,11 @@
           "from": "toc07.para71",
           "basis": "stated",
           "evidence": [
-            "toc04.para17",
-            "toc05.para03",
             "toc06.para17",
             "toc06.para30",
-            "toc07.para09",
-            "toc07.para37",
-            "toc07.para69",
             "toc07.para71"
           ],
-          "text": "Mina Murray is a young woman whose letters and journal are written in shorthand and cipher-like form, and who is the person Jonathan Harker most wants to share his travel notes with. Harker writes to her in shorthand so the Count cannot read it, and he keeps her in mind as someone he must protect from the horrors he has seen.",
+          "text": "The person Harker most wants to reach from the castle. He writes to her in shorthand so the Count cannot read it, fears his journal might one day cause her pain, and bids her good-bye as he sets out to escape.",
           "replaces": [
             "dracula.mina.portrait-2"
           ]
@@ -2753,12 +2727,12 @@
     {
       "id": "van-helsing",
       "type": "person",
-      "from": "toc02.para28",
+      "from": "toc12.para45",
       "names": [
         {
           "value": "Van Helsing",
           "kind": "primary",
-          "from": "toc02.para28"
+          "from": "toc12.para45"
         },
         {
           "value": "Abraham Van Helsing",
@@ -2939,7 +2913,7 @@
             "toc16.para66",
             "toc16.para78"
           ],
-          "text": "Still alive at this point, though the companion's notes tell of a telegram from Van Helsing announcing the deaths of Mrs. Westenra and Lucy, both buried that day. Abraham Van Helsing is an Amsterdam physician, trained as a lawyer and holding doctorates in philosophy and letters, once a teacher of Dr. Seward. He is stern, intense and urgent, with an iron will, and he runs Lucy's blood transfusions and watches over her himself. He withholds his conclusions, and his grief swings sharply between weeping and laughter.",
+          "text": "Abraham Van Helsing is an Amsterdam physician, trained as a lawyer and holding doctorates in philosophy and letters, once a teacher of Dr. Seward. He is stern, intense and urgent, with an iron will, and he runs Lucy's blood transfusions and watches over her himself. He withholds his conclusions, and his grief swings sharply between weeping and laughter.",
           "replaces": [
             "dracula.van-helsing.portrait-3"
           ]
@@ -3044,10 +3018,11 @@
         {
           "id": "dracula.bistritz.1",
           "kind": "profile",
-          "from": "toc04.para08",
+          "from": "toc04.para09",
           "basis": "stated",
           "evidence": [
-            "toc04.para08"
+            "toc04.para08",
+            "toc04.para09"
           ],
           "text": "An old frontier town with a stormy past of fires and sieges, where Harker stays at the Golden Krone Hotel."
         },
@@ -3257,7 +3232,7 @@
           "evidence": [
             "toc04.para09"
           ],
-          "text": "A Transylvanian nobleman who corresponds with Harker in written letters and arranges his journey. His house and servants are feared by the locals, and his carriage driver is a strangely strong and unnatural figure."
+          "text": "A count of Transylvania who corresponds with Harker in written letters and arranges his journey. His house and servants are feared by the locals, and his carriage driver is a strangely strong and unnatural figure."
         },
         {
           "id": "dracula.count-dracula.2",
@@ -3798,7 +3773,7 @@
           "evidence": [
             "toc04.para02"
           ],
-          "text": "An English traveller and diarist who keeps a shorthand journal on his trip into the Carpathians. He is methodical, curious about local customs, and a faithful Churchman who is uneasy about superstition."
+          "text": "An English traveller and diarist who keeps a shorthand journal on his trip into the Carpathians. He is methodical and curious about local customs, dishes and peoples."
         },
         {
           "id": "dracula.jonathan-harker.2",
@@ -3878,7 +3853,6 @@
           "from": "toc04.para10",
           "basis": "stated",
           "evidence": [
-            "toc02.para05",
             "toc02.para28",
             "toc04.para09"
           ],
@@ -3893,7 +3867,6 @@
           "from": "toc06.para01",
           "basis": "stated",
           "evidence": [
-            "toc02.para05",
             "toc02.para28",
             "toc04.para09",
             "toc05.para44"
@@ -3909,7 +3882,6 @@
           "from": "toc07.para39",
           "basis": "stated",
           "evidence": [
-            "toc02.para05",
             "toc02.para28",
             "toc04.para09",
             "toc05.para44"
@@ -5044,10 +5016,11 @@
         },
         {
           "id": "dracula.dr-john-seward.2",
-          "from": "toc12.para44",
+          "from": "toc12.para45",
           "basis": "stated",
           "evidence": [
-            "toc12.para44"
+            "toc12.para44",
+            "toc12.para45"
           ],
           "text": "Is a physician who has been asked by Arthur to examine Lucy and who has summoned Van Helsing for help."
         },
@@ -6093,7 +6066,7 @@
           "evidence": [
             "toc10.para07"
           ],
-          "text": "A pier in Whitby harbour, where the Demeter comes to rest on a sand heap."
+          "text": "A pier in Whitby harbour, where the derelict ship comes to rest on a sand heap."
         },
         {
           "id": "dracula.tate-hill-pier.portrait-1",
@@ -6158,7 +6131,7 @@
           "evidence": [
             "toc10.para10"
           ],
-          "text": "A doctor of 33 East Elliot Place who examined the dead steersman of the derelict Demeter and judged he had been dead about two days."
+          "text": "A doctor of 33 East Elliot Place who examined the dead steersman of the derelict ship and judged he had been dead about two days."
         }
       ]
     },
@@ -6788,7 +6761,7 @@
             "toc13.para07",
             "toc20.para05"
           ],
-          "text": "Liverpool Street is a London railway station where Van Helsing meets Dr. Seward at the start of the passages, and Van Helsing later drives there to leave. It is a place, not a person, and the passages show nothing further about its nature.",
+          "text": "Liverpool Street is a London railway station, where Van Helsing first meets Dr. Seward on arriving and where he later drives to leave London.",
           "replaces": [
             "dracula.liverpool-street.1"
           ]
@@ -6949,7 +6922,7 @@
           "evidence": [
             "toc14.para24"
           ],
-          "text": "An elderly, talkative keeper at the Zoological Gardens who speaks in thick dialect, enjoys a joke, and cares for the wolves."
+          "text": "An elderly, talkative keeper at the Zoölogical Gardens who speaks in thick dialect, enjoys a joke, and cares for the wolves."
         },
         {
           "id": "dracula.thomas-bilder.portrait-1",
@@ -6989,7 +6962,7 @@
           "evidence": [
             "toc14.para31"
           ],
-          "text": "A grey wolf kept at the Zoological Gardens, well-behaved until he escapes his cage and later returns, docile and penitent."
+          "text": "A grey wolf from Norway kept at the Zoölogical Gardens, a well-behaved animal until he escapes his cage."
         },
         {
           "id": "dracula.bersicker.portrait-1",
@@ -8413,7 +8386,7 @@
           "evidence": [
             "toc29.para24"
           ],
-          "text": "The Scottish-speaking skipper of the Czarina Catherine, superstitious and shrewd about cargo."
+          "text": "The skipper of the Czarina Catherine, who speaks in a broad dialect and is superstitious and shrewd about cargo."
         }
       ]
     },
@@ -8596,7 +8569,7 @@
           "evidence": [
             "toc29.para29"
           ],
-          "text": "A Slovak trader who carried the box up the river and was later found murdered."
+          "text": "A man on the Galatz waterfront who deals with the Slovaks trading down the river, and who was to take charge of the box."
         },
         {
           "id": "dracula.petrof-skinsky.portrait-1",
@@ -9303,7 +9276,7 @@
     {
       "id": "dracula.ev.3",
       "from": "toc04.para17",
-      "summary": "The old landlady begs Harker not to travel on St. George's Eve and gives him a crucifix, which he keeps on.",
+      "summary": "The old landlady begs Harker not to travel on the eve of St. George's Day and gives him a crucifix, which he keeps on.",
       "entities": [
         "jonathan-harker"
       ],
@@ -9423,7 +9396,7 @@
     {
       "id": "dracula.ev.13",
       "from": "toc05.para44",
-      "summary": "Harker and Dracula go through the papers for the purchase of the Carfax estate at Purfleet, which Dracula signs.",
+      "summary": "Harker and Dracula go through the papers for the purchase of an estate at Purfleet, which Dracula signs.",
       "entities": [
         "count-dracula",
         "jonathan-harker"
@@ -9544,13 +9517,14 @@
     },
     {
       "id": "dracula.ev.23",
-      "from": "toc06.para17",
+      "from": "toc06.para18",
       "summary": "Harker secretly reads the letters the Count has left on the table, addressed to Billington, Leutner, Coutts & Co. and Klopstock & Billreuth.",
       "entities": [
         "jonathan-harker"
       ],
       "evidence": [
-        "toc06.para17"
+        "toc06.para17",
+        "toc06.para18"
       ]
     },
     {
@@ -10380,14 +10354,15 @@
     },
     {
       "id": "dracula.ev.92",
-      "from": "toc11.para41",
+      "from": "toc11.para42",
       "summary": "Renfield grows haughty and excited, declaring that the Master is at hand.",
       "entities": [
         "r-m-renfield",
         "dr-john-seward"
       ],
       "evidence": [
-        "toc11.para41"
+        "toc11.para41",
+        "toc11.para42"
       ]
     },
     {
@@ -10464,7 +10439,7 @@
     },
     {
       "id": "dracula.ev.99",
-      "from": "toc12.para42",
+      "from": "toc12.para45",
       "summary": "Seward finds Lucy physically sound but troubled mentally, and sends for Van Helsing.",
       "entities": [
         "dr-john-seward",
@@ -10472,7 +10447,8 @@
         "van-helsing"
       ],
       "evidence": [
-        "toc12.para42"
+        "toc12.para42",
+        "toc12.para45"
       ]
     },
     {
@@ -10771,7 +10747,7 @@
     {
       "id": "dracula.ev.123",
       "from": "toc14.para31",
-      "summary": "The wolf Bersicker escapes from the Zoological Gardens, and the keeper and a visitor discuss how it happened.",
+      "summary": "The wolf Bersicker escapes from the Zoölogical Gardens, and the keeper and a visitor discuss how it happened.",
       "entities": [
         "bersicker",
         "thomas-bilder"
@@ -13333,13 +13309,14 @@
     },
     {
       "id": "dracula.ev.324",
-      "from": "toc29.para59",
+      "from": "toc29.para60",
       "summary": "Mina deduces the Count's box is travelling by river in an open boat, probably up the Pruth or Sereth.",
       "entities": [
         "mina"
       ],
       "evidence": [
-        "toc29.para59"
+        "toc29.para59",
+        "toc29.para60"
       ],
       "kind": "turn"
     },
@@ -13506,7 +13483,7 @@
     {
       "id": "dracula.ev.338",
       "from": "toc30.para20",
-      "summary": "At night the vampire women materialise in the snow and call Mina to join them, but she stays within the Holy circle.",
+      "summary": "At night the vampire women materialise in the snow and call Mina to join them, but she stays within the holy circle.",
       "entities": [
         "mina",
         "van-helsing"
@@ -13684,7 +13661,7 @@
     {
       "id": "dracula.chapter.3",
       "from": "toc04.para37",
-      "text": "Harker travels east through Hungary and Transylvania, keeping a shorthand journal and researching the region in London beforehand. In Bistritz the innkeepers seem frightened by his mention of Count Dracula, and the landlady begs him not to travel on St. George's Eve. Harker sets out by coach through the Carpathians, where the passengers make warding signs against the evil eye and pity him. At the Borgo Pass no carriage from the Count is waiting, and a strange, powerful driver takes Harker onward in a calèche. On the midnight journey wolves surround the carriage and blue flames flicker by the road, frightening Harker. The carriage reaches a vast ruined castle in the moonlight, where Harker's journey ends in unsettling uncertainty.",
+      "text": "Harker travels east into Transylvania, keeping a shorthand journal and researching the region in London beforehand. In Bistritz the innkeepers seem frightened by his mention of Count Dracula, and the landlady begs him not to travel on the eve of St. George's Day. Harker sets out by coach through the Carpathians, where the passengers make warding signs against the evil eye and pity him. At the Borgo Pass no carriage from the Count is waiting, and a strange, powerful driver takes Harker onward in a calèche. On the midnight journey wolves surround the carriage and blue flames flicker by the road, frightening Harker. The carriage reaches a vast ruined castle in the moonlight, where Harker's journey ends in unsettling uncertainty.",
       "evidence": [
         "toc04.para37"
       ],
