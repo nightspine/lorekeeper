@@ -5,6 +5,9 @@ verification of a fix call it unchanged or partial?
     uv run --extra claude python bench/anatomy_check.py --sets .claude/work/anatomy-check/bench/sets \
         --picker claude --strong claude:claude-sonnet-5-5 --old --cap 4 --out DIR
     uv run --extra claude python bench/anatomy_check.py --data ~/projects/lorekeeper/lorekeeper-data [--book KEY]... --out DIR
+    # Part 2 of fix-fix-never-fixes: three arms of fix wording and verifier on the pictures --strong flags (see arms_run)
+    uv run --extra claude python bench/anatomy_check.py --arms --sets .claude/work/anatomy-check/bench/sets \
+        --more .claude/work/style-reference-image/bench/sets --reps 2 --cap 5 --out DIR [--dry]
     # no pictures yet: draw some first, into DIR only (INDEX:EPUB, N scenes each)
     uv run --extra claude python bench/anatomy_check.py --draw examples/dracula/dracula.json:corpus/pg345/pg345.epub \
         --per-book 10 --image gemini --quality draft --out DIR
@@ -173,6 +176,305 @@ def tokens(model) -> tuple[int, int]:
     return model.usage.prompt_tokens, model.usage.output_tokens
 
 
+# ---- Part 2 of fix-fix-never-fixes (`--arms`): does asking for the state wanted fix more than naming what is wrong, and does
+# a verifier that is fair rather than strict keep results that really are better? Three arms on the same flagged pictures:
+#   a  today: fix_prompt with each fault's "what"; VERIFY_FIX as it is
+#   b  target state: the check also returns "fix" (what the part looks like drawn right); fix_prompt sends it; the verifier
+#      judges whether that state is reached and is given "what" as the problem the part had
+#   c  b with a verifier that does not demand a perfect result (visibly closer counts as "partly", no visible gain is "no")
+# Nothing here changes art.py: the extra prompt text, schema and verifiers live in this file until an arm is chosen.
+FIX_LINE = ('For each fault, "fix" is what that part looks like when it is drawn right: the state the image model should draw '
+            'instead, in plain positive words, at most about 150 characters, by how the figure looks or its label, never by a '
+            'name ("the falling youth\'s head sits naturally on his shoulders", "the man\'s left hand has five fingers and '
+            'grips the collar", "the picture is an ink drawing", "the wall behind the man is bare"). It says what is there, '
+            'not what is wrong or what to avoid; for writing in the picture, the bare surface it was painted over.')
+ANATOMY_FIX = art.ANATOMY.replace('Return "figures", then "faults".', FIX_LINE + '\nReturn "figures", then "faults".')
+ANATOMY_FIX_SCHEMA = json.loads(json.dumps(art.ANATOMY_SCHEMA))
+_fault_item = ANATOMY_FIX_SCHEMA["properties"]["faults"]["items"]
+_fault_item["required"] = ["what", "fix", "where", "severity", "kind"]
+_fault_item["properties"]["fix"] = {"type": "string"}
+
+VERIFY_TARGET = """You check whether an image model fixed a picture. Picture 1 is the original; picture 2 is the same picture after the image model was asked to redraw the parts listed with it into the state wanted, and to leave everything else as it was.
+
+Compare the two pictures closely. {strictness}
+- Each listed item gives, by its number "n", the state wanted and, in brackets, the problem the original had. Say whether picture 2 shows the state wanted: {scale}
+- An item worded "The change asked for: ..." is the person's own request: judge it like the others.
+- "changed": true only when picture 2 visibly differs from picture 1 where the items are. A picture that is the same, or differs only in noise, sharpness or colour, has not changed.
+- A state about writing is reached when picture 2 shows no such writing any more ("no" when it is still there). A state about the picture's style is reached when picture 2 now looks like the style named, "partly" when it is closer but still not.
+- "new": the drawing faults picture 2 has that picture 1 did not (an extra or missing limb, a melted face, an object through a hand, a broken object, bodies merged, letters or words drawn), each as a short "what" (at most about 150 characters) and "where" by how the figure looks, never by a name, and its "severity" ("major" seen at a glance, "minor" on a second look). At most 3; none is an empty list.
+Taste, composition and likeness are not faults, and style is one only where a listed item names it. Return "results", "changed" and "new"."""
+VERIFY_B = VERIFY_TARGET.format(
+    strictness="Be strict: image models often send a picture back with nothing corrected, or with the fault moved, or only half put right.",
+    scale='"yes" when the part is now drawn that way, "partly" when it is better but still visibly not that, "no" when it is as wrong as before or wrong in a new way.')
+VERIFY_C = VERIFY_TARGET.format(
+    strictness="Judge fairly, not harshly: an image model seldom redraws a part perfectly, so a part that is visibly closer to the state wanted than it was counts, and one imperfection left is no reason to say no. But look at the part itself: a picture sent back with the part as wrong as before, moved, or wrong in a new way has not been fixed.",
+    scale='"yes" when the part is now drawn that way, "partly" when it is visibly closer to that than it was though not quite there, "no" when there is no visible improvement at that part (the same, moved, or worse).')
+
+
+def verify_with(model, system: str, before, after, lines: list[str], note: str = "") -> art.Verdict:
+    """art.verify_fix with another system text and item lines already worded (one per fault, then the note)."""
+    items = len(lines) + (1 if note else 0)
+    if before[0] == after[0]:
+        return art.Verdict([{"n": i, "fixed": "no"} for i in range(1, items + 1)], False, [], True, 0.0, "identical")
+    asked = "The items it was asked to put right:\n" + "\n".join(f"{i}. {l}" for i, l in enumerate(lines, 1))
+    if note:
+        asked += f"\n{items}. The change asked for: {note}"
+    c0 = art._cost_of(model)
+    try:
+        out = art._seeing_call(model, system, art.VERIFY_FIX_PROMPT.format(asked=asked), art.VERIFY_FIX_SCHEMA, [before, after])
+    except Exception as e:     # noqa: BLE001 - a measurement only
+        return art.Verdict([], False, [], False, art._cost_of(model) - c0, f"{type(e).__name__}: {str(e)[:120]}")
+    cost = art._cost_of(model) - c0
+    if not isinstance(out, dict) or not isinstance(out.get("changed"), bool) or not isinstance(out.get("results"), list):
+        return art.Verdict([], False, [], False, cost, "no verdict in the reply")
+    said = {}
+    for r in out["results"]:
+        if isinstance(r, dict) and isinstance(r.get("n"), int) and r.get("fixed") in art.FIXED and 1 <= r["n"] <= items:
+            said.setdefault(r["n"], r["fixed"])
+    return art.Verdict([{"n": i, "fixed": said.get(i, "no")} for i in range(1, items + 1)], out["changed"],
+                       art.clean_faults(out.get("new"), limit=art.MAX_NEW_FAULTS), True, cost)
+
+
+def target_lines(faults: list[dict]) -> list[str]:
+    return [(f"{f['where']}: " if f["where"] else "") + f"{f['fix']} (the problem it had: {f['what']})" for f in faults]
+
+
+def check_fix(model, data: bytes, mime: str, prompt: str, style: str = "") -> dict:
+    """The strong check with ANATOMY_FIX: faults carrying "fix" as well as "what" (the bench's own, art.clean_faults drops it)."""
+    c0 = art._cost_of(model)
+    prompt = " ".join(str(prompt or "").split())[:art.CHECK_PROMPT_CHARS]
+    try:
+        out = art._seeing_call(model, ANATOMY_FIX, art.ANATOMY_PROMPT.format(prompt=prompt, style=""), ANATOMY_FIX_SCHEMA,
+                               [(data, mime)])
+    except Exception as e:     # noqa: BLE001
+        return {"checked": False, "why": f"{type(e).__name__}: {str(e)[:120]}", "faults": []}
+    raw = out.get("faults") if isinstance(out, dict) else None
+    if not isinstance(raw, list):
+        return {"checked": False, "why": "no list", "faults": []}
+    faults = []
+    for f in raw[:art.MAX_FAULTS]:
+        if isinstance(f, dict):
+            c = (art.clean_faults([f]) or [None])[0]
+            if c and c["kind"] != "style":
+                c["fix"] = art._cut_words(f.get("fix"), art.FAULT_CHARS)
+                if c["fix"]:
+                    faults.append(c)
+    return {"checked": True, "why": "", "faults": faults}
+
+
+ARMS = {"a": ("today: what is wrong; strict verifier", None), "b": ("target state; strict verifier", VERIFY_B),
+        "c": ("target state; fair verifier", VERIFY_C)}
+
+
+def arms_run(a) -> int:
+    out, img = a.out, a.out / "img"
+    img.mkdir(parents=True, exist_ok=True)
+    lock, lines = threading.Lock(), []
+    tot = {"images": 0.0, "text": 0.0, "held": 0.0}
+
+    def log(m):
+        lines.append(str(m))
+        print(m, flush=True)
+
+    specs = {"picker": (a.picker, "cheap"), "strong": (a.strong, "strong")}
+
+    def fresh(who):
+        return text_model(*specs[who])
+
+    def done(m) -> float:
+        with lock:
+            tot["text"] += m.usage.cost_usd
+        return m.usage.cost_usd
+
+    def room(price) -> bool:
+        with lock:
+            return tot["images"] + tot["text"] + tot["held"] + price <= a.cap
+
+    recs = []
+    for root in [a.sets] + ([a.more] if a.more else []):
+        for s in sets_under(root):
+            man = json.loads((s / "art.json").read_text())
+            for r in man.get("pictures", []):
+                if r.get("provider") == "gemini" and r.get("prompt") and r.get("kind") in ("plate", "event", "portrait", "place", "thing"):
+                    recs.append((s, r, root == a.sets))
+    recs = [x for x in recs if x[2]][:a.limit] + [x for x in recs if not x[2]]
+    prim = [x for x in recs if x[2]]
+    est_check = 0.0125
+    img_price = 0.0336
+    per_edit = img_price + 0.0099 + 0.012 + 0.0015 + 0.0066
+    flagged_guess = a.want
+    est = len(prim) * est_check + flagged_guess * (0.012 + a.reps * 3 * per_edit)
+    log(f"{len(prim)} primary pictures (+{len(recs) - len(prim)} spare); estimate for {flagged_guess} flagged x {a.reps} reps x 3 arms: ${est:.2f} (cap ${a.cap})")
+    if a.dry:
+        return 0
+
+    def check_one(sr):
+        s, r, _ = sr
+        p = copy_in(r, s, img)
+        if p is None:
+            return None
+        data, mime = p.read_bytes(), r.get("mime") or "image/png"
+        if not room(est_check):
+            return None
+        m = fresh("strong")
+        c = check_fix(m, data, mime, r["prompt"])
+        done(m)
+        log(f"  {r['id']} {r['kind']} {r['target'][:30]}: " + (f"{len(c['faults'])} faults" if c["checked"] else "not checked " + c["why"])
+            + "".join(f"\n      [{f['severity']}/{f['kind']}] {f['what']}  ->  {f['fix']}" for f in c["faults"]))
+        return {"id": r["id"], "set": str(s), "kind": r["kind"], "target": r["target"], "model": r.get("model"),
+                "quality": r.get("quality"), "shape": r.get("shape"), "prompt": r["prompt"], "file": p.name, "mime": mime,
+                "check": c, "fixes": {}}
+
+    with ThreadPoolExecutor(3) as pool:
+        rows = [x for x in pool.map(check_one, prim) if x]
+    flagged = [x for x in rows if x["check"]["faults"]]
+    spare = [x for x in recs if not x[2]]
+    if len(flagged) < a.want and spare:
+        log(f"only {len(flagged)} flagged; checking spare pictures")
+        for sr in spare:
+            if len(flagged) >= a.want:
+                break
+            x = check_one(sr)
+            if x:
+                rows.append(x)
+                if x["check"]["faults"]:
+                    flagged.append(x)
+    flagged = flagged[:a.max_flagged]
+    log(f"{len(flagged)} flagged of {len(rows)}; ${tot['text']:.3f} so far")
+
+    def baseline(x):
+        m = fresh("strong")
+        c = art.check_picture(m, (img / x["file"]).read_bytes(), x["mime"], x["prompt"])
+        done(m)
+        x["baseline"] = len(c.faults) if c.checked else None
+
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(baseline, flagged))
+    picker = fresh("picker")
+
+    jobs = [(x, arm, rep) for x in flagged for rep in range(1, a.reps + 1) for arm in ARMS]
+
+    def edit_one(job):
+        x, arm, rep = job
+        s = Path(x["set"])
+        rec = next(r for r in json.loads((s / "art.json").read_text())["pictures"] if r["id"] == x["id"])
+        prov = rec["provider"]
+        image = llm.make_image(prov, rec.get("model") if llm.image_model(prov, rec.get("model") or "") else None)
+        quality = llm.nearest_quality(prov, image.name, rec.get("quality") or "draft")
+        shape = rec.get("shape") or art.SHAPE_OF[rec["kind"]]
+        price = llm.image_price(prov, image.name, quality, shape) or img_price
+        orig = (img / x["file"]).read_bytes()
+        mime = x["mime"]
+        faults = x["check"]["faults"]
+        sent = [dict(f, what=f["fix"]) for f in faults] if arm != "a" else faults
+        prompt = art.fix_prompt(sent)
+        if not room(price + 0.04 + 0.0):
+            x["fixes"][f"{arm}{rep}"] = {"skipped": "cap"}
+            return
+        with lock:
+            tot["held"] += price
+        try:
+            pic = image.draw(prompt, shape=shape, quality=quality, references=[(orig, mime)])
+        except Exception as e:     # noqa: BLE001
+            with lock:
+                tot["held"] -= price
+                tot["images"] += price
+            x["fixes"][f"{arm}{rep}"] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
+            return
+        with lock:
+            tot["held"] -= price
+            tot["images"] += pic.cost or price
+        f = save(img, f"{x['id']}-{arm}{rep}-" + hashlib.sha256(pic.data).hexdigest()[:6], pic)
+        d = {"file": f.name, "prompt": prompt, "identical": pic.data == orig, "verify": {}}
+        after = (pic.data, pic.mime or "image/png")
+        m = fresh("strong")
+        if arm == "a":
+            v = art.verify_fix(m, (orig, mime), after, faults)
+        else:
+            v = verify_with(m, ARMS[arm][1], (orig, mime), after, target_lines(faults))
+        done(m)
+        d["verify"]["own"] = {"checked": v.checked, "why": v.why, "changed": v.changed, "results": v.results, "new": v.new,
+                              "unchanged": v.unchanged() if v.checked else None}
+        if arm != "a":      # the same result judged by today's strict verifier, so the arms share a measure
+            m = fresh("strong")
+            v2 = art.verify_fix(m, (orig, mime), after, faults)
+            done(m)
+            d["verify"]["today"] = {"checked": v2.checked, "changed": v2.changed, "results": v2.results,
+                                    "unchanged": v2.unchanged() if v2.checked else None}
+        else:
+            d["verify"]["today"] = d["verify"]["own"]
+        m = fresh("strong")
+        c = art.check_picture(m, pic.data, pic.mime, x["prompt"])
+        done(m)
+        d["recheck"] = {"checked": c.checked, "faults": c.faults}
+        k = fresh("picker")
+        d["keep"] = keep_score(k, orig, mime, pic.data, pic.mime)
+        done(k)
+        x["fixes"][f"{arm}{rep}"] = d
+        o = d["verify"]["own"]
+        log(f"  {x['id']} {arm}{rep}: " + ("identical bytes; " if d["identical"] else "")
+            + (f"own {[r['fixed'] for r in o['results']]} changed={o['changed']}" if o["checked"] else f"verify failed {o['why']}")
+            + f"; today {[r['fixed'] for r in d['verify']['today'].get('results', [])]}; recheck {len(c.faults)} (was {x.get('baseline')}), keep {d['keep']['score']}")
+
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(edit_one, jobs))
+    done(picker)
+
+    summary = {"pictures": len(rows), "flagged": len(flagged), "reps": a.reps, "strong": a.strong, "arms": {}}
+    for arm, (label, _) in ARMS.items():
+        ds = [(x, d) for x in flagged for k, d in x["fixes"].items() if k.startswith(arm) and d.get("file")]
+        own = [d["verify"]["own"] for _, d in ds if d["verify"]["own"]["checked"]]
+        today = [d["verify"]["today"] for _, d in ds if d["verify"]["today"]["checked"]]
+        res = [r["fixed"] for v in own for r in v["results"]]
+        rc = [(len(d["recheck"]["faults"]), x.get("baseline")) for x, d in ds if d["recheck"]["checked"] and x.get("baseline") is not None]
+        ks = [d["keep"]["score"] for _, d in ds if isinstance(d["keep"]["score"], int)]
+        summary["arms"][arm] = {
+            "label": label, "edits": len(ds), "identical_bytes": sum(d["identical"] for _, d in ds), "verified": len(own),
+            "kept_by_own_verifier": sum(not v["unchanged"] for v in own),
+            "kept_by_today_verifier": sum(not v["unchanged"] for v in today),
+            "items": {k: res.count(k) for k in art.FIXED}, "items_total": len(res),
+            "recheck_faults_mean": round(statistics.mean(c for c, _ in rc), 2) if rc else None,
+            "baseline_faults_mean": round(statistics.mean(b for _, b in rc), 2) if rc else None,
+            "recheck_fewer": sum(c < b for c, b in rc), "recheck_same": sum(c == b for c, b in rc), "recheck_more": sum(c > b for c, b in rc),
+            "keep_mean": round(statistics.mean(ks), 2) if ks else None}
+    summary["spent"] = {k: round(v, 4) for k, v in tot.items() if k != "held"}
+    summary["spent"]["total"] = round(tot["images"] + tot["text"], 4)
+    (out / "summary-arms.json").write_text(json.dumps({"summary": summary, "rows": flagged}, indent=1))
+    (out / "log-arms.txt").write_text("\n".join(lines))
+    (out / "index.html").write_text(arms_sheet(summary, flagged))
+    print(json.dumps(summary, indent=1))
+    return 0
+
+
+def arms_sheet(summary: dict, rows: list[dict]) -> str:
+    e = html.escape
+    body = []
+    for x in rows:
+        fl = "<ul>" + "".join(f"<li><b>{e(f['severity'])}/{e(f['kind'])}</b> {e(f['where'])}: {e(f['what'])}<br>"
+                              f"<i>fix:</i> {e(f['fix'])}</li>" for f in x["check"]["faults"]) + "</ul>"
+        cells = [f"<td class=o><img src='img/{e(x['file'])}'><p><b>original</b> {e(x['kind'])} {e(x['target'][:36])}; "
+                 f"re-check on the original: {x.get('baseline')} faults</p>{fl}</td>"]
+        for key in sorted(x["fixes"]):
+            d = x["fixes"][key]
+            if not d.get("file"):
+                cells.append(f"<td><p>{e(key)}: {e(d.get('error') or d.get('skipped') or '')}</p></td>")
+                continue
+            o, t = d["verify"]["own"], d["verify"]["today"]
+            def vs(v):
+                return (", ".join(r["fixed"] for r in v["results"]) + f"; changed {v['changed']}" + ("; <b>UNCHANGED</b>" if v["unchanged"] else "; kept")
+                        if v["checked"] else "failed")
+            cells.append(f"<td><img src='img/{e(d['file'])}'><p><b>{e(key)}</b>{' identical bytes' if d['identical'] else ''}: keeps {d['keep']['score']}/10, "
+                         f"re-check {len(d['recheck']['faults'])}</p><p>own verifier: {vs(o)}</p>"
+                         + (f"<p>today's verifier: {vs(t)}</p>" if key[0] != "a" else "")
+                         + ("<p>added: " + e("; ".join(f['what'] for f in o['new'])) + "</p>" if o.get("new") else "")
+                         + f"<details><summary>sent</summary><small>{e(d['prompt'])}</small></details></td>")
+        body.append("<tr>" + "".join(cells) + "</tr>")
+    return ("<!doctype html><meta charset=utf-8><title>fix arms</title><style>body{font:12px system-ui;background:#111;color:#ddd}"
+            "td{vertical-align:top;width:14%;padding:4px;border-top:1px solid #333}td.o{width:20%}img{width:100%}ul{margin:4px 0;padding-left:14px}"
+            "small{color:#999}pre{font-size:11px}</style><h1>Fix arms</h1><p>a today; b target state; c target state with a fair verifier. "
+            f"a1 a2 b1 b2 c1 c2 are the two edits of each arm.</p><pre>{e(json.dumps(summary, indent=1))}</pre><table>" + "".join(body) + "</table>")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--sets", type=Path, help="a folder of art sets (every art.json under it), read only")
@@ -191,8 +493,16 @@ def main() -> int:
     ap.add_argument("--clean", type=int, default=0)
     ap.add_argument("--no-fix", action="store_true", help="check only")
     ap.add_argument("--cap", type=float, default=4.0)
+    ap.add_argument("--arms", action="store_true", help="the three fix arms of fix-fix-never-fixes Part 2 (see arms_run)")
+    ap.add_argument("--more", type=Path, help="with --arms: a folder of spare art sets, used when too few pictures flag")
+    ap.add_argument("--reps", type=int, default=2, help="with --arms: edits per picture per arm")
+    ap.add_argument("--want", type=int, default=8, help="with --arms: flagged pictures wanted")
+    ap.add_argument("--max-flagged", type=int, default=10, help="with --arms: most flagged pictures fixed")
+    ap.add_argument("--dry", action="store_true", help="with --arms: price it and stop")
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
+    if a.arms:
+        return arms_run(a)
 
     out, img = a.out, a.out / "img"
     img.mkdir(parents=True, exist_ok=True)
