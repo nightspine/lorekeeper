@@ -551,6 +551,8 @@ def test_a_titled_surname_beside_another_full_name_is_not_sure():
                  _ent("dior", ["Dior"], "a1"), _ent("dior-l", ["Dior LaChance"], "a3")])
     c = {(p["keep"], p["drop"]): p for p in merge.candidates([ix])}
     assert c[("mary", "captain")]["sure"] is False and c[("mary", "captain")]["caution"]
+    assert c[("mary", "captain")]["cautionKind"] == "relative"
+    assert merge.caution_kind(["Arthur Holmwood", "Quincey Morris"], ["Art"]) == "two-people"
     assert c[("dior", "dior-l")]["sure"] is True and "caution" not in c[("dior", "dior-l")]   # shape unchanged
     # Different titles of one sex: the same question.
     ix = _index([_ent("mary", ["Mary Morstan"], "a1"), _ent("mrs", ["Mrs. Morstan"], "a2")])

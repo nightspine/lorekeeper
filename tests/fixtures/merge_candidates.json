@@ -3,6 +3,7 @@
  "sherlock": [
   {
    "caution": "a titled surname beside another entry's full name with that surname: it may be a relative",
+   "cautionKind": "relative",
    "drop": "captain-morstan",
    "dropNames": [
     "Captain Morstan"
@@ -37,6 +38,60 @@
    ],
    "reason": "fuller name",
    "sure": true
+  },
+  {
+   "caution": "a titled surname beside another entry's full name with that surname: it may be a relative",
+   "cautionKind": "relative",
+   "drop": "p-severus",
+   "dropNames": [
+    "Severus Snape"
+   ],
+   "keep": "p-snape",
+   "keepNames": [
+    "Professor Snape"
+   ],
+   "ranked": [
+    "Severus Snape",
+    "Professor Snape"
+   ],
+   "reason": "fuller name",
+   "sure": false
+  },
+  {
+   "caution": "a titled surname beside another entry's full name with that surname: it may be a relative",
+   "cautionKind": "relative",
+   "drop": "p-vernon",
+   "dropNames": [
+    "Vernon Dursley"
+   ],
+   "keep": "p-mr",
+   "keepNames": [
+    "Mr. Dursley"
+   ],
+   "ranked": [
+    "Vernon Dursley",
+    "Mr. Dursley"
+   ],
+   "reason": "fuller name",
+   "sure": false
+  },
+  {
+   "caution": "a titled surname beside another entry's full name with that surname: it may be a relative",
+   "cautionKind": "relative",
+   "drop": "p-vernon",
+   "dropNames": [
+    "Vernon Dursley"
+   ],
+   "keep": "p-mrs",
+   "keepNames": [
+    "Mrs. Dursley"
+   ],
+   "ranked": [
+    "Vernon Dursley",
+    "Mrs. Dursley"
+   ],
+   "reason": "fuller name",
+   "sure": false
   },
   {
    "drop": "p-avh",
@@ -167,57 +222,6 @@
    ],
    "reason": "same name",
    "sure": true
-  },
-  {
-   "caution": "a titled surname beside another entry's full name with that surname: it may be a relative",
-   "drop": "p-severus",
-   "dropNames": [
-    "Severus Snape"
-   ],
-   "keep": "p-snape",
-   "keepNames": [
-    "Professor Snape"
-   ],
-   "ranked": [
-    "Severus Snape",
-    "Professor Snape"
-   ],
-   "reason": "fuller name",
-   "sure": false
-  },
-  {
-   "caution": "a titled surname beside another entry's full name with that surname: it may be a relative",
-   "drop": "p-vernon",
-   "dropNames": [
-    "Vernon Dursley"
-   ],
-   "keep": "p-mr",
-   "keepNames": [
-    "Mr. Dursley"
-   ],
-   "ranked": [
-    "Vernon Dursley",
-    "Mr. Dursley"
-   ],
-   "reason": "fuller name",
-   "sure": false
-  },
-  {
-   "caution": "a titled surname beside another entry's full name with that surname: it may be a relative",
-   "drop": "p-vernon",
-   "dropNames": [
-    "Vernon Dursley"
-   ],
-   "keep": "p-mrs",
-   "keepNames": [
-    "Mrs. Dursley"
-   ],
-   "ranked": [
-    "Vernon Dursley",
-    "Mrs. Dursley"
-   ],
-   "reason": "fuller name",
-   "sure": false
   }
  ]
 }
