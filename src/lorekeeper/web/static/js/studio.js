@@ -610,7 +610,7 @@ export function mountStudio(root) {
     const m = { status: job.status, chunks: 0, wordsTotal: 0, wordsDone: 0, current: null, phase: null, stats: {},
       chunkTimes: [], feed: [], recap: null, summary: null, logs: [],
       // Whole-run totals over every attempt (stopped and resumed, or cut off by a restart): runstats.js.
-      tally: newTally(),
+      tally: newTally(), lastN: -1,
       lastDelta: {}, error: job.error, firstT: null,
       // "Add a Claude key in Settings to resume this run.": a run stopped (or refused) for a key that isn't set up.
       keyNote: job.status === "stopped" ? job.report?.noKey?.detail || null : null };
@@ -881,6 +881,9 @@ export function mountStudio(root) {
     const schedule = () => { if (!painted) { painted = true; requestAnimationFrame(() => { painted = false; paint(); paintLog(); }); } };
 
     function handle(e) {
+      // A reconnecting stream is sent the whole log again: fold each event once, by its place in the log, so parts,
+      // the feed, the log and the totals never double.
+      if (typeof e.n === "number") { if (e.n <= m.lastN) return; m.lastN = e.n; }
       m.firstT = m.firstT || e.t;
       addEvent(m.tally, e);
       switch (e.type) {

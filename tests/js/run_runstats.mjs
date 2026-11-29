@@ -63,6 +63,16 @@ test("a resume from an earlier checkpoint drops the parts it redoes", () => {
   assert.equal(r.rate, 10);
 });
 
+test("the same log sent twice (a reconnecting stream) folds once", () => {
+  const numbered = first.map((e, n) => ({ n, ...e }));
+  const once = runTotals(fold(numbered), { now: 9999, live: false });
+  const twice = runTotals(fold([...numbered, ...numbered]), { now: 9999, live: false });
+  assert.deepEqual(twice, once);
+  // and a reconnect partway, then the rest
+  const part = runTotals(fold([...numbered.slice(0, 4), ...numbered]), { now: 9999, live: false });
+  assert.deepEqual(part, once);
+});
+
 test("nothing started: no elapsed, no speed, no usage", () => {
   const r = runTotals(fold([{ type: "queued", t: 5 }]), { now: 50, live: false });
   assert.equal(r.elapsed, null);

@@ -7,7 +7,7 @@
 
 /** An empty tally. Feed it every event of the run in order with `addEvent`, read it with `runTotals`. */
 export function newTally() {
-  return { closed: 0, open: null, words: 0, seconds: 0, done: [], usage: null, prior: emptyUsage() };
+  return { closed: 0, open: null, words: 0, seconds: 0, done: [], usage: null, prior: emptyUsage(), lastN: -1 };
 }
 
 function emptyUsage() { return { output_tokens: 0, seconds: 0, cost_usd: 0, refusals: 0 }; }
@@ -30,6 +30,8 @@ function close(tally) {
 /** Fold one event into the tally (mutates and returns it). */
 export function addEvent(tally, e) {
   if (!e || typeof e !== "object") return tally;
+  // Each event once: a stream that reconnects is sent the whole log again (every event carries its place `n`).
+  if (typeof e.n === "number") { if (e.n <= tally.lastN) return tally; tally.lastN = e.n; }
   const t = typeof e.t === "number" && isFinite(e.t) ? e.t : null;
   switch (e.type) {
     case "queued": close(tally); break;   // waiting in the queue is not time spent on the run
