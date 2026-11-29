@@ -111,7 +111,8 @@ FAKE_LOOK = re.compile(r"\b(hair|haired|shawl|dress|coat|cloak|hooded|apron|boot
 FAKE_CHANGE = re.compile(r"\b(scarred|older than she was|lost an eye|eyes replaced)\b", re.IGNORECASE)
 
 
-WRITERS = (art.WRITER, art.SCENE_WRITER, art.PORTRAIT_WRITER, art.COMIC_WRITER)
+WRITERS = (art.WRITER, art.SCENE_WRITER, art.PORTRAIT_WRITER, art.COMIC_WRITER, art.CREATURE_WRITER, art.GROUP_WRITER,
+           art.PLACE_WRITER, art.THING_WRITER)
 PANEL = ("A young woman stands at the wooden gate of a grey stone mill in soft morning light, a basket on her arm, with the "
          "river bright beyond the wheel and low green hills behind.")
 
@@ -1386,7 +1387,7 @@ def test_an_on_demand_prompt_is_one_writer_call_and_nothing_else_on_a_fresh_set(
     for kind, target in (("portrait", "mira"), ("event", "e5"), ("plate", "Two"), ("place", "mill")):
         il, t = fresh()
         pr = il.make_prompt(il.job(kind, target, at="a11"))
-        system = {"portrait": art.PORTRAIT_WRITER, "place": art.WRITER}.get(kind, art.SCENE_WRITER)
+        system = {"portrait": art.PORTRAIT_WRITER, "place": art.PLACE_WRITER}.get(kind, art.SCENE_WRITER)
         # an entity with items is classified once on the way (where its picture shows from); the mill has none
         looked = kind == "portrait"
         assert len(writer_calls(t)) == 1 and t.systems[-1] == system and pr.body, kind
@@ -2152,7 +2153,7 @@ def test_a_portrait_is_a_likeness_with_the_framing_put_first_by_code():
     for kind, target in (("event", "e5"), ("plate", "Two"), ("place", "mill")):
         il, t = fresh()
         pr = il.make_prompt(il.job(kind, target, at="a11"))
-        assert t.systems == [art.WRITER if kind == "place" else art.SCENE_WRITER] and art.PORTRAIT_FRAME not in pr.text, kind
+        assert t.systems == [art.PLACE_WRITER if kind == "place" else art.SCENE_WRITER] and art.PORTRAIT_FRAME not in pr.text, kind
     # the checks take a portrait's own word range: a 150-word portrait is too long, a scene of that length is not
     long_ = " ".join(["A tall man with a grey coat stands still."] * 17)
     il, t = fresh(text_=Text(scene=long_))
@@ -4846,3 +4847,230 @@ def test_fix_sends_the_sets_style_with_a_style_fault_and_the_checker_reads_the_k
     assert "1. the whole picture: it reads as a photograph" in eye.verified[-1][0]
     names = il._nameless([{**WRONG, "what": "it is Mira's photograph"}], 0)
     assert names[0]["kind"] == "style" and names[0]["severity"] == "major"
+
+
+# ---- the frame follows what the entity is: a person from mid-chest up, a creature whole, a group as a whole, a place as an
+# establishing view, a thing as the object itself
+
+
+WOLF = "A great grey wolf with a torn left ear, a pale scar across its muzzle and a thick ruff of silver fur about its neck."
+FLEET = ("A fleet of long grey warships with black sails and bronze rams, sailing in close order under the banner of a white "
+         "tower.")
+
+
+def typed_doc():
+    """base_doc with a creature, a group whose profile says it is a fleet of ships, and a thing."""
+    bk = book(("One", CH1), ("Two", CH2))
+    d = base_doc(bk)
+    d["entities"] += [ent("wolf", "the grey wolf", "creature", facets=[portrait("wolf", "a5", WOLF)]),
+                      ent("armada", "the Armada", "group", facets=[portrait("armada", "a5", FLEET)]),
+                      ent("order", "the Order", "organization", facets=[portrait("order", "a5", "An order of monks in grey.")]),
+                      ent("coin", "the silver coin", "object", frm="a10",
+                          facets=[portrait("coin", "a10", "A worn silver coin stamped with a tower.")])]
+    return d, bk
+
+
+def test_frame_for_and_shape_for():
+    assert [art.frame_for("portrait", t) for t in ("person", None, "", "creature", "group", "organization", "concept")] == [
+        "bust", "bust", "bust", "creature", "group", "group", "group"]
+    assert [art.frame_for(k, "person") for k in ("place", "thing", "plate", "event", "comic")] == [
+        "place", "thing", "scene", "scene", "scene"]
+    # a person upright, a creature square, every type framed as a group wide, else the kind's own
+    assert [art.shape_for("portrait", t) for t in ("person", None, "creature", "group", "organization", "concept")] == [
+        "portrait", "portrait", "square", "landscape", "landscape", "landscape"]
+    assert all(art.shape_for(k, "group") == art.SHAPE_OF[k] for k in ("place", "thing", "plate", "event", "comic"))
+
+
+def test_a_persons_portrait_is_byte_for_byte_what_it_was():
+    import hashlib
+    h = lambda s: hashlib.sha256(s.encode()).hexdigest()[:16]     # noqa: E731
+    # pinned from main before the frame followed the type: the writer's system text, its task line, the frame and crop, the
+    # reference note, the writer's whole material and the assembled prompt of one portrait
+    assert h(art.PORTRAIT_WRITER) == "d5a1ef100204b5a7" and h(art.TASKS["portrait"]) == "459ca36cbfd2fbb3"
+    assert h(art.PORTRAIT_FRAME + art.PORTRAIT_CROP) == "a1b1fd9583edcd6a" and h(art.SAME_FIGURE) == "e7e8daf03b31147e"
+    il, t = fresh(style="anime")
+    job = il.job("portrait", "mira", at="a11", looks="off")
+    pr = il.make_prompt(job)
+    assert h(t.systems[-1]) == "d5a1ef100204b5a7" and h(writer_calls(t)[-1]) == "b6561d3bc34cff01"
+    assert h(pr.text) == "f29eb08aab388550" and pr.shape == job.shape == "portrait" and il.frame_of(job) == "bust"
+    assert "frame" not in il.draw(job, pr)                    # a bust's record has no frame key, as every older one
+
+
+def test_each_type_gets_its_frame_writer_task_line_shape_and_record():
+    d, bk = typed_doc()
+    cases = {"wolf": ("portrait", "creature", art.CREATURE_WRITER, art.TASKS["creature"], "square"),
+             "armada": ("portrait", "group", art.GROUP_WRITER, art.TASKS["group"], "landscape"),
+             "order": ("portrait", "group", art.GROUP_WRITER, art.TASKS["group"], "landscape"),
+             "mill": ("place", "place", art.PLACE_WRITER, art.TASKS["place"], "landscape"),
+             "coin": ("thing", "thing", art.THING_WRITER, art.TASKS["thing"], "landscape")}
+    for eid, (kind, frame, system, task, shape) in cases.items():
+        il, t = fresh(d, bk)
+        job = il.job(kind, eid, at="a11")
+        pr = il.make_prompt(job)
+        assert il.frame_of(job) == frame and job.shape == pr.shape == shape, eid
+        assert t.systems[-1] == system and writer_calls(t)[-1].startswith(task), eid
+        assert art.PORTRAIT_FRAME not in pr.text and art.PORTRAIT_CROP not in pr.text, eid
+        if frame in art.FRAME_WORDS:
+            head, close = art.FRAME_WORDS[frame]
+            assert pr.body == f"{head} {SCENE} {close}" and pr.text == f"{pr.body} {pr.style} {art.NO_TEXT}", eid
+        else:
+            assert pr.body == SCENE, eid
+        rec = il.draw(job, pr)
+        assert rec.get("frame") == (frame if frame in ("creature", "group") else None) and rec["kind"] == kind, eid
+        assert il.image.calls[-1]["shape"] == shape, eid
+    # a shape asked for wins over the type's
+    il, t = fresh(d, bk)
+    assert il.job("portrait", "wolf", at="a11", shape="portrait").shape == "portrait"
+
+
+def test_a_group_that_is_a_fleet_is_drawn_from_its_material_as_a_group_never_a_bust():
+    d, bk = typed_doc()
+    il, t = fresh(d, bk)
+    pr = il.make_prompt(il.job("portrait", "armada", at="a11"))
+    w = writer_calls(t)[-1]
+    assert FLEET in w and '<entry_to_draw name="the Armada" type="group"' in w and t.systems[-1] == art.GROUP_WRITER
+    assert pr.body.startswith(art.GROUP_FRAME) and pr.body.endswith(art.GROUP_CLOSE) and "mid-chest" not in pr.text
+    # the writer's rules: the group as many together, from the material, its emblem when nothing else is told; general words
+    for rule in ("not a portrait of one member", "Never draw one figure standing for the group",
+                 "When the material says nothing of how its members or its things look", "never invent a look"):
+        assert rule in art.GROUP_WRITER, rule
+    told = " ".join([art.GROUP_WRITER, art.GROUP_FRAME, art.GROUP_CLOSE, art.SAME_GROUP, art.TASKS["group"]]).lower()
+    assert not re.search(r"\b(fleet|ships?|armada|army|navy)\b", told)   # a fleet is ships because the material says so
+    # nothing of a portrait's figure is left in the other entity writers; the bust and scene writers are untouched
+    for w_ in (art.CREATURE_WRITER, art.GROUP_WRITER, art.PLACE_WRITER, art.THING_WRITER):
+        assert "mid-chest" not in w_ and "figure of a portrait" not in w_ and "A portrait shows" not in w_
+        assert "portrait's one clause" not in w_
+    assert "<surroundings>" not in art.PLACE_WRITER and "<surroundings>" not in art.THING_WRITER
+    assert "where the group has mostly been seen" in art.GROUP_WRITER and "where the creature has mostly been" in art.CREATURE_WRITER
+    assert "40 to 100 words" in art.CREATURE_WRITER and art.CREATURE_WORDS == (25, 125)
+    assert "establishing view" in art.PLACE_WRITER and "No figure is the subject" in art.PLACE_WRITER
+    assert "No one holds, wears or uses it unless" in art.THING_WRITER
+    for line in (art._ALIVE_LINE, art._SURROUNDINGS_LINE, art._WORLD_PORTRAIT):
+        assert line in art.WRITER and line in art.PORTRAIT_WRITER and line in art.SCENE_WRITER
+
+
+def test_unframed_and_reframed_by_type():
+    for frame in ("creature", "group"):
+        head, close = art.FRAME_WORDS[frame]
+        assert art.unframed(f"{head} A grey wolf. {close}") == "A grey wolf."
+        new = f"{head} A grey wolf. {close} Ink. {art.NO_TEXT}"
+        # an older record of a creature or group, framed as a bust (either bust frame): the type's frame and closing line
+        assert art.reframed("portrait", f"{art.PORTRAIT_FRAME} A grey wolf. {art.PORTRAIT_CROP} Ink. {art.NO_TEXT}",
+                            "Ink.", frame) == new
+        assert art.reframed("portrait", f"{art.PORTRAIT_FRAME_OLD} A grey wolf. Ink. {art.NO_TEXT}", "Ink.", frame) == new
+        assert art.reframed("portrait", new, "Ink.", frame) == new                     # already framed by type
+        assert art.reframed("portrait", "My own words.", "Ink.", frame) == "My own words."
+        assert art.reframed("place", f"{art.PORTRAIT_FRAME} A mill.", "", frame) == f"{art.PORTRAIT_FRAME} A mill."
+    # the bust keeps its rule
+    old = f"{art.PORTRAIT_FRAME_OLD} A young woman. Ink. {art.NO_TEXT}"
+    assert art.reframed("portrait", old, "Ink.", "bust") == art.reframed("portrait", old, "Ink.")
+
+
+def test_a_same_prompt_redraw_of_an_older_group_or_creature_takes_its_frame_and_stores_it():
+    d, bk = typed_doc()
+    for eid, frame in (("armada", "group"), ("wolf", "creature")):
+        il, t = fresh(d, bk)
+        job = il.job("portrait", eid, at="a11")
+        style = il.style_sentence()
+        old = f"{art.PORTRAIT_FRAME} {SCENE} {art.PORTRAIT_CROP} {style} {art.NO_TEXT}"     # as an older bust record has it
+        pr = art.Prompt(text=old, scene=old, anchor=job.anchor, shape="portrait", body=old)
+        rec = il.draw(job, pr, text=old)
+        head, close = art.FRAME_WORDS[frame]
+        assert rec["prompt"] == f"{head} {SCENE} {close} {style} {art.NO_TEXT}" == il.image.calls[-1]["prompt"]
+        assert rec["frame"] == frame and not writer_calls(t)       # no writer call: the words stay as written
+    # a person's older bust stays a bust
+    il, t = fresh(d, bk)
+    old = f"{art.PORTRAIT_FRAME} {SCENE} {art.PORTRAIT_CROP}"
+    job = il.job("portrait", "mira", at="a11", looks="off")
+    rec = il.draw(job, art.Prompt(text=old, scene=old, anchor=job.anchor, shape="portrait", body=old), text=old)
+    assert rec["prompt"] == old and "frame" not in rec
+
+
+def test_soften_of_a_creature_or_group_is_framed_again_by_type():
+    d, bk = typed_doc()
+    for eid, frame in (("armada", "group"), ("wolf", "creature")):
+        il, t = fresh(d, bk, text_=Text(scene=lambda p: QUIET if "refused" in p else SCENE))
+        job = il.job("portrait", eid, at="a11")
+        first = il.make_prompt(job)
+        pr = il.soften(job, first.text, "safety")
+        head, close = art.FRAME_WORDS[frame]
+        w = writer_calls(t)[-1]
+        assert head not in w and close not in w and f'"{SCENE}"' in w
+        assert t.systems[-1] == {"group": art.GROUP_WRITER, "creature": art.CREATURE_WRITER}[frame]
+        assert pr.body == f"{head} {QUIET} {close}" and art.PORTRAIT_FRAME not in pr.text
+        # a refused older bust of it is stripped too, and framed by type
+        old = f"{art.PORTRAIT_FRAME} {SCENE} {art.PORTRAIT_CROP}"
+        pr = il.soften(job, old, "safety")
+        assert art.PORTRAIT_FRAME not in writer_calls(t)[-1] and pr.body.startswith(head)
+
+
+def test_a_run_refusal_of_a_creature_is_softened_in_its_frame():
+    d, bk = typed_doc()
+    im = Image(refuse=[lambda p, n: n == 1])
+    il = art.Illustrator([art.Book(d, bk, Mem())], Text(scene=lambda p: QUIET if "refused" in p else SCENE), im, "ink",
+                         portraits="all", workers=1, log=lambda *_: None, pause=0)
+    rec = il.draw(il.job("portrait", "wolf", at="a11"))
+    assert rec["prompt"].startswith(f"{art.CREATURE_FRAME} {QUIET} {art.CREATURE_CLOSE}") and rec["frame"] == "creature"
+
+
+def test_chest_up_goes_only_with_a_bust_reference():
+    bust = (0, {"id": "p1", "kind": "portrait", "target": "mira"})
+    old_bust = (0, {"id": "p2", "kind": "portrait", "target": "oren", "frame": "bust"})
+    whole = (0, {"id": "p3", "kind": "portrait", "target": "wolf", "frame": "creature"})
+    note = art.Illustrator.reference_note
+    assert note("event", [bust], ["A"]).endswith(art.CHEST_UP) and note("event", [old_bust], ["A"]).endswith(art.CHEST_UP)
+    assert art.CHEST_UP not in note("event", [whole], ["A"]) and art.CHEST_UP not in note("event", [whole])
+    assert note("event", [whole, bust], ["A", "B"]).endswith(art.CHEST_UP)
+
+
+def test_a_creatures_and_a_groups_own_earlier_picture_get_their_own_line():
+    note = art.Illustrator.reference_note
+    ref = [(0, {"id": "p1", "kind": "portrait", "target": "x"})]
+    assert note("portrait", ref) == art.SAME_FIGURE == note("portrait", ref, frame="bust")
+    assert note("portrait", ref, frame="creature") == art.SAME_CREATURE
+    assert note("portrait", ref, frame="group") == art.SAME_GROUP
+    assert "framing and the composition from the prompt" in art.SAME_GROUP and "face" not in art.SAME_GROUP
+    assert "draw the rest as the prompt describes" in art.SAME_CREATURE
+    # drawn: a later picture of each sends its earlier one with its line
+    d, bk = typed_doc()
+    by = {e["id"]: e for e in d["entities"]}
+    by["armada"]["facets"].append(portrait("armada", "a10", FLEET + " Two ships are burned.", 2))
+    by["wolf"]["facets"].append(portrait("wolf", "a10", WOLF + " It limps.", 2))
+    for eid, line in (("armada", art.SAME_GROUP), ("wolf", art.SAME_CREATURE)):
+        il, t = fresh(d, bk)
+        first = il.draw(il.job("portrait", eid, at="a6", looks="off"))
+        later = il.draw(il.job("portrait", eid, at="a11", looks="off"))
+        assert later["references"] == [first["id"]] and il.image.calls[-1]["note"] == line, eid
+
+
+def test_a_groups_earlier_bust_is_never_its_reference():
+    d, bk = typed_doc()
+    next(e for e in d["entities"] if e["id"] == "armada")["facets"].append(portrait("armada", "a10", FLEET, 2))
+    il, t = fresh(d, bk)
+    first = il.draw(il.job("portrait", "armada", at="a6", looks="off"))
+    first.pop("frame")                     # as a group picture drawn before the frame followed the type
+    later = il.job("portrait", "armada", at="a11", looks="off")
+    assert il.references(later, ["armada"]) == []
+    first["frame"] = "group"
+    assert [r["id"] for _, r in il.references(later, ["armada"])] == [first["id"]]
+
+
+def test_a_fix_of_a_group_keeps_its_frame_and_says_nothing_of_a_person():
+    d, bk = typed_doc()
+    eye = Seeing()
+    il, t = fresh(d, bk, cheap_text=eye)
+    rec = il.draw(il.job("portrait", "armada", at="a11"))
+    new = il.fix(rec, [{"what": "a mast is broken in two", "where": "the ship on the left"}])
+    assert new["frame"] == "group" and new["prompt"] == rec["prompt"] and new["shape"] == "landscape"
+    assert "composition and framing" in il.image.calls[-1]["prompt"]
+
+
+def test_the_check_takes_a_picture_with_no_figures_as_clean():
+    class NoFigures(Text):
+        def complete(self, system, prompt, schema, prefix=None, images=()):
+            assert system == art.ANATOMY
+            return {"figures": [], "faults": []}
+    got = art.check_picture(NoFigures(), b"x", "image/png", f"{art.GROUP_FRAME} {FLEET} {art.GROUP_CLOSE}")
+    assert got.checked and got.faults == []
+    # the stock-take counts only the people and creatures it sees: a picture with none gives an empty list, no fault
+    assert "for every person and creature in the picture" in art.ANATOMY
