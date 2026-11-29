@@ -23,6 +23,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .. import anchors as anchors_mod
 from .. import epub, generate, merge, text, validate
 from ..generate import slug
 
@@ -178,25 +179,9 @@ class _Ctx:
         if k == len(self.eligible):
             raise EditError("no paragraph at or after that one can hold an anchor (too short, or repeated in the book)")
         seq = self.eligible[k]
-        anchors = self.doc["anchors"]
-        for a in anchors:
-            if a.get("seq") == seq:
-                return a["id"]
-        ch = -1
-        for i, c in enumerate(self.book.chapters):
-            if c.start <= seq:
-                ch = i
-            else:
-                break
-        base = f"front.para{seq:02d}" if ch < 0 else f"toc{ch + 1:02d}.para{seq - self.book.chapters[ch].start:02d}"
-        aid, n = base, 1
-        while any(a["id"] == aid for a in anchors):
-            n += 1
-            aid = f"{base}-{n}"
-        new = {"id": aid, "fp": self.book.blocks[seq].fingerprint, "seq": seq}
-        pos = next((i for i, a in enumerate(anchors) if a.get("seq", -1) > seq), len(anchors))
-        anchors.insert(pos, new)
-        self.changed.add(self.i)
+        aid, created = anchors_mod.place(self.doc["anchors"], self.book.blocks, self.book.chapters, seq)
+        if created:
+            self.changed.add(self.i)
         return aid
 
     def reveal(self, seq) -> str:
