@@ -45,7 +45,7 @@ from .catalog import Catalog, series_num, story_chapters
 from .community import KEEP, Community, CommunityError
 from .editor import EditError, Editor, WordingError
 from .identity import BadMerge, Identity
-from .jobs import (SIDE_KINDS, BookStore, JobManager, art_config, chapter_choice, describe, entity_run, is_story,
+from .jobs import (MAX_UPLOAD_BYTES, SIDE_KINDS, BookStore, JobManager, art_config, chapter_choice, describe, entity_run, is_story,
                    previews_config, run_limits, text_choice_config)
 from .secrets import Keys, SecretStore, mask
 
@@ -343,13 +343,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     def bo_status() -> dict:
         raw = secrets.get("bookorbit")
         cache = catalog.bookorbit_cache()
+        synced = catalog.bookorbit_synced()
         if not raw:
-            return {"connected": False}
+            return {"connected": False, "synced": synced}
         sess = json.loads(raw)
         on = catalog.state().get("bookorbitLibraries")
         libs = [{**lib, "enabled": on is None or lib["id"] in on} for lib in cache.get("libraries", [])]
         return {"connected": True, "url": sess["url"], "username": sess["username"], "name": sess.get("name"),
-                "sessionExpires": sess.get("refresh_expires_at"), "synced": cache.get("synced"),
+                "sessionExpires": sess.get("refresh_expires_at"), "synced": synced,
                 "libraries": libs, "librariesChosen": on is not None,
                 "books": len(catalog.bookorbit_books()),
                 "skipped": sum(lib.get("skipped", 0) for lib in libs if lib["enabled"])}
@@ -728,7 +729,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     async def upload_book(file: UploadFile = File(...)):
         data = await file.read()
         try:
-            return books.add(data, file.filename or "book.epub")
+            # Same bytes, same id: an upload of a book already here answers with that book and says so.
+            known = (books.root / f"{hashlib.sha256(data).hexdigest()[:16]}.epub").exists() \
+                if len(data) <= MAX_UPLOAD_BYTES else False
+            return {**books.add(data, file.filename or "book.epub"), "existing": known}
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
 

@@ -11,6 +11,7 @@ local file a Book Orbit book was downloaded to. The Book Orbit book list is a sy
 from __future__ import annotations
 
 import json
+import os
 import threading
 import urllib.parse
 import time
@@ -85,6 +86,17 @@ class Catalog:
             return json.loads(self.bo_path.read_text())
         except (OSError, json.JSONDecodeError):
             return {"books": [], "synced": None}
+
+    def bookorbit_synced(self) -> float | None:
+        """When the saved Book Orbit catalog was fetched, in unix seconds: the `synced` stamp written at
+        sync time, else the cache file's mtime for a cache saved before it was recorded, else None."""
+        try:
+            t = self.bookorbit_cache().get("synced")
+            if not isinstance(t, (int, float)) or isinstance(t, bool):
+                t = os.path.getmtime(self.bo_path)
+        except OSError:
+            return None
+        return float(t)
 
     def save_bookorbit(self, books: list[dict], url: str, libraries: list[dict]) -> None:
         """Cache the books that have an EPUB (comics, PDFs and audiobooks have no text to index),
