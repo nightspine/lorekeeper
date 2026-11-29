@@ -49,6 +49,8 @@ function readAt() {
  *   openEntry(id, from)                the entry pane or drawer
  *   canAsk(), ask(text)                Ask, when a model is available
  *   jump()                             the Reader's Jump sheet (chapters and a percent field)
+ *   chapterName({ n, title })          what a chapter of the read route's contents may be called at the position: its
+ *                                      title once reached, else only its number (chaptershown.js)
  *   wayBack(), goBack()                the way back to the tab Read was opened from ({full, short, label, shortLabel},
  *                                      wayback.js), and going there
  *   entryOpen()                        whether the entry pane or drawer is open (Escape closes it rather than going back)
@@ -158,7 +160,7 @@ export function createReading(ctx) {
    *  the slices are in before they are seen), so no single frame lays out a whole chapter. */
   function build(r, { drip = false } = {}) {
     const c = { n: r.chapter.n, title: r.chapter.title, firstSeq: r.chapter.firstSeq, lastSeq: r.chapter.lastSeq, prev: r.prev, next: r.next, blocks: [] };
-    const title = tidyTitle(c.title) || `Section ${c.n}`;
+    const title = dividerName(c);
     c.plates = h("div.read-plates");
     const blocks = (Array.isArray(r.blocks) ? r.blocks : []).filter((b) => Number.isInteger(b?.seq) && typeof b.text === "string");
     c.blocks = blocks.map((b) => {
@@ -166,9 +168,23 @@ export function createReading(ctx) {
       return { seq: b.seq, text: b.text, el, sig: "" };
     });
     c.rest = drip ? c.blocks.splice(SLICE) : [];
+    c.divider = h("span", title);
     c.el = h("section.read-ch", { "aria-label": title, dataset: { n: String(c.n) } },
-      h("div.read-divider", h("span", title)), c.blocks.map((b) => b.el), c.plates);
+      h("div.read-divider", c.divider), c.blocks.map((b) => b.el), c.plates);
     return c;
+  }
+  /** A chapter's divider: its title once the position reaches it, else its number only (the next chapter is loaded
+   *  before it is entered). The book's own heading paragraph inside the text is the book itself and stays as written. */
+  function dividerName(c) {
+    return (ctx.chapterName ? ctx.chapterName(c) : tidyTitle(c.title)) || `Section ${c.n}`;
+  }
+  function paintDividers() {
+    for (const c of st.chapters) {
+      const name = dividerName(c);
+      if (c.divider.textContent === name) continue;
+      c.divider.textContent = name;
+      c.el.setAttribute("aria-label", name);
+    }
   }
   const place = timed("place", placeNow);
   function placeNow(c) {
@@ -695,6 +711,7 @@ export function createReading(ctx) {
       if (!st.active) { activate(); return; }
       if (st.myP != null && Math.abs(ctx.p() - st.myP) > 1e-9 && !st.moving) follow();
       relight();
+      paintDividers();
       for (const c of st.chapters) paintPlates(c);
       refreshCard();
       paintBar();
