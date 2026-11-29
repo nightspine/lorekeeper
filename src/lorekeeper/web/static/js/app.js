@@ -1,5 +1,5 @@
 import { api, hooks, safeNext } from "./api.js";
-import { announce, clear, fmtInt, h, hydrateIcons, icon } from "./dom.js";
+import { announce, clear, fmtInt, h, hydrateIcons, icon, toast } from "./dom.js";
 import { keepReading, onReading, readingLine, readingList as recentReading } from "./reading.js";
 import { mountStudio, mountBuild } from "./studio.js";
 import { mountReader } from "./reader.js";
@@ -65,15 +65,15 @@ function paintReading() {
   }));
   // The phone tab bar offers the book open now, else the one read last.
   const book = list.find((e) => e.key === open) || list[0];
-  tabBook.hidden = !book;
-  if (book) {
-    tabBook.href = book.hash;
-    tabBook.setAttribute("aria-label", `${book.title}, ${readingLine(book)}`);
-  }
+  // Always shown, so the four icons never move; with no book read yet it opens the books that are ready to read.
+  tabBook.href = book ? book.hash : "#/library?show=ready";
+  if (book) tabBook.setAttribute("aria-label", `${book.title}, ${readingLine(book)}`);
+  else tabBook.removeAttribute("aria-label");
   paintTitle();
 }
 onReading(paintReading);
 
+tabBook.addEventListener("click", () => { if (!recentReading().length) toast("Pick a book to start reading."); });
 const appbarTitle = document.getElementById("appbar-title");
 let pageTitle = "Lorekeeper";
 let titleOverride = null;
@@ -301,6 +301,7 @@ function render() {
   main.dataset.route = route in VIEWS ? route : "library";
   const [mount, title] = VIEWS[route] || VIEWS.library;
   pageTitle = title;
+  titleOverride = null;   // a page names itself again after it mounts
   paintReading();
   unmount = mount(main) || null;
   document.title = `${title} · Lorekeeper`;
