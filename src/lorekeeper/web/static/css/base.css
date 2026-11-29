@@ -94,7 +94,7 @@
   --text-xs: 12px; --text-sm: 13px; --text-s: 14px; --text-ui: 15px; --text-base: 16px; --text-md: 17px; --text-lg: 19px; --text-xl: 22px; --text-2xl: 26px; --text-3xl: 32px;
   --rail-w: 224px;
   --main-px: 28px;    /* main's side padding; anything that bleeds to the page edge (the Library bar) pulls out by this */
-  --wide-max: 1480px; /* the widest the Library and book pages grow; wider screens centre them (QA-058, QA-059) */
+  --wide-max: 1480px; /* the widest the Library grows; wider screens centre it. Book and series pages keep 1100px (.page) and are centred too */
   --topbar-h: 0px;    /* the phone app bar's height; 0 beside the rail (features.css sets it at 640px and below) */
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px;
   --ease: cubic-bezier(.2, .7, .2, 1);

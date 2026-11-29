@@ -87,8 +87,6 @@ export function mountLibrary(root) {
   sourceSel.addEventListener("change", () => { s.source = sourceSel.value; paintFilters(); paintList(); persist(); });
   const boNote = h("span.lib-bo");
   const boWarn = h("p.lib-bo-warn", { hidden: true, role: "status" });
-  /** The saved sync time as unix seconds: the server sends seconds or an ISO string; none is 0. */
-  const syncedSeconds = (v) => (typeof v === "number" ? v : typeof v === "string" && Date.parse(v) ? Date.parse(v) / 1000 : 0);
   // The same sorts as the column headers, for where a header isn't shown (Covers, narrow windows, the pane open, a phone).
   const sortSel = h("select.select", { id: "lib-sort", "aria-label": "Sort books" },
     Object.entries(SORTS).map(([k, label]) => h("option", { value: k, selected: s.sort === k }, `${label}${k === "recent" ? ", newest first" : ""}`)));
@@ -234,13 +232,17 @@ export function mountLibrary(root) {
     const bo = s.data.bookorbit || {};
     // Disconnected with a saved catalog: say so, since its books still list and offer Build.
     const saved = s.data.books.some((b) => b.source === "bookorbit");
-    clear(boNote, bo.connected ? [`Book Orbit synced ${relTime(syncedSeconds(bo.synced))}`]
+    clear(boNote, bo.connected ? [`Book Orbit synced ${relTime(bo.synced)}`]
       : h("a", { href: "#/settings/bookorbit" }, icon("link"), "Connect Book Orbit"));
     boWarn.hidden = Boolean(bo.connected) || !saved;
     if (!boWarn.hidden) {
-      const at = syncedSeconds(bo.synced);
-      clear(boWarn, `Book Orbit is not connected. Its books here are the catalog saved at the last sync${at ? `, ${new Date(at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}` : " (date unknown)"}. `,
-        h("a", { href: "#/settings/bookorbit" }, "Connect Book Orbit"));
+      const at = typeof bo.synced === "number" ? bo.synced : 0;   // unix seconds or null
+      const text = `Book Orbit is not connected. Its books here are the catalog saved at the last sync${at ? `, ${new Date(at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}` : " (date unknown)"}. `;
+      // Rebuild only when the sentence changed, so the live region is not announced again on every reload.
+      if (boWarn.dataset.text !== text) {
+        boWarn.dataset.text = text;
+        clear(boWarn, text, h("a", { href: "#/settings/bookorbit" }, "Connect Book Orbit"));
+      }
     }
   }
 
@@ -535,7 +537,7 @@ export function mountLibrary(root) {
         h("ul.pane-list", b.versions.map((v) => h("li",
           h("span", h("b", v.model || "Unknown model"),
             h("small", [v.complete ? "Whole book" : v.coverage != null ? `${v.coverage}% of the book` : "Part of the book",
-              v.entities != null ? `${fmtInt(v.entities)} entries` : null, v.facts != null ? `${fmtInt(v.facts)} details` : null,
+              v.entities != null ? plural(v.entities, "entry", "entries") : null, v.facts != null ? plural(v.facts, "detail") : null,
               v.updated ? shortDate(Date.parse(v.updated)) : null].filter(Boolean).join(", ") + (v.isDefault ? ". Used for reading." : "."))))))) : null,
       series && series.books.length > 1 ? h("section.pane-series", { "aria-labelledby": "pane-ser" },
         h("h3#pane-ser", "In this series"),

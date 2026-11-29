@@ -49,6 +49,7 @@ table.books { table-layout: fixed; width: 100%; }
 .lib-bo-warn { margin: 0; padding: 10px 28px; border-bottom: 1px solid var(--line); background: var(--pane); color: var(--text-2); font-size: var(--text-base); line-height: 1.45; }
 .lib-bo-warn[hidden] { display: none; }
 .lib-bo-warn a { font-weight: 600; }
+@media (max-width: 640px) { .lib-bo-warn { padding-inline: 16px; } }
 .books :is(th, td):first-child { padding-left: 28px; }
 .books :is(th, td):last-child { padding-right: 28px; }
 .books th.c-series { width: 170px; }
