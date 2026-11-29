@@ -238,6 +238,14 @@ def caution_kind(names_a: list[str], names_b: list[str]) -> str | None:
             if _titles(n) and len(core(n)) == 1 and not _possessive(n) and not any(c[-1] == core(n)[0] for c in mine) \
                     and any(c[-1] == core(n)[0] for c in theirs):
                 return "relative"
+    # Two titled surnames with different titles ("Miss Morstan" / "Mrs. Morstan", "Captain" / "Major"): as
+    # likely a father and a daughter, a pair of brothers or a wife and a husband's sister as one person.
+    full = {c[-1] for n in [*names_a, *names_b] if _full_personal(n) for c in (core(n),)}
+    for x in names_a:
+        for y in names_b:
+            if _titles(x) and _titles(y) and len(core(x)) == 1 and core(x) == core(y) and core(x)[0] not in full \
+                    and not _possessive(x) and not _possessive(y) and _titles(x) != _titles(y):
+                return "relative"
     return None
 
 
