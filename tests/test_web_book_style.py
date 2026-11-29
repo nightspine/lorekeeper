@@ -242,14 +242,18 @@ def test_the_body_of_a_later_scene_stops_at_its_anchor(env, monkeypatch):
 
 
 def test_scene_moments_in_the_pipeline(tmp_path):
-    """`Illustrator.scene_moments` with no call: the same moments as `opening_moments` over the whole book, cut at `upto`;
-    `preview_body` refuses a later moment without `upto`, or past it."""
+    """`Illustrator.scene_moments` with no call: the same moments as `opening_moments` over the whole book, plus each plate's
+    main moment as an event, cut at `upto`; `preview_body` refuses a later moment without `upto`, or past it."""
     from .test_art import CH1, CH2, Mem, Text, base_doc, book
     bk = book(("One", CH1), ("Two", CH2))
     il = art.Illustrator([art.Book(base_doc(bk), bk, Mem(), "main")], Text(), None, "ink", portraits=None,
                          log=lambda m: None, pause=0)
     whole = il.scene_moments(-1, None)
-    assert [(m.kind, m.target) for m in whole] == [(m.kind, m.target) for m in il.opening_moments(-1, 2)]
+    opening = il.opening_moments(-1, 2)
+    mains = {m.event for m in opening if m.kind == "plate" and m.event}
+    assert mains
+    assert {(m.kind, m.target) for m in whole} == {(m.kind, m.target) for m in opening} | {("event", e) for e in mains}
+    assert all(m.kind == "plate" for m in whole[:2])
     b = il.books[0]
     for upto in range(len(b.anchors)):
         got = il.scene_moments(-1, upto)
@@ -260,3 +264,81 @@ def test_scene_moments_in_the_pipeline(tmp_path):
     with pytest.raises(ValueError):
         il.preview_body(e5, chapters=1, upto=b.ord_of[e5.anchor] - 1)
     assert il.preview_body(e5, chapters=1, upto=b.ord_of[e5.anchor]).body
+
+
+# ---- round 2: the file route follows the listing; a stored event stays choosable once its chapter's plate shows it
+
+def seed_scene(e, scene: dict) -> str:
+    """A stored scene with one ink picture, written as a job would; answers the file's URL with no `p`."""
+    s = pv.PreviewStore(e.data)
+    s.set_scene(e.hash, {"body": "A scene.", "summary": "", "chapter": "", "storyChapter": 1, **scene})
+    s.put(e.hash, "gemini", "ink", png(8, 8, b"s"), "image/png", {"text": art.STYLES["ink"], "reference": None})
+    return f"/api/previews/{e.hash}/gemini/ink?v=1"
+
+
+def test_an_opening_scene_outside_the_opening_now_is_not_served(env, pipeline, monkeypatch):
+    """Drawn as an opening scene while the opening was two chapters, e5 (a10, chapter two) is hidden once the opening is
+    one chapter, and so is its file: with no `p`, or one before it. A `p` that reaches it shows and serves it."""
+    env.key()
+    monkeypatch.setattr(pv, "OPENING_CHAPTERS", 2)
+    done = wait_for(env.c, env.c.post(f"/api/library/{KEY}/previews", json={"scene": "e5", "styles": ["ink"]}).json()["id"])
+    assert done["status"] == "done", done["error"]
+    url = moments_at(env)["providers"]["gemini"]["ink"]["url"]
+    assert "&p=" not in url and env.c.get(url).status_code == 200
+    monkeypatch.setattr(pv, "OPENING_CHAPTERS", 1)
+    g = moments_at(env)
+    assert g["hidden"] and g["scene"] is None
+    for p in (None, "a9"):
+        assert env.c.get(url if p is None else f"{url}&p={p}").status_code == 404, p
+    g = moments_at(env, "a10")
+    assert not g["hidden"] and g["providers"]["gemini"]["ink"]["url"].endswith("&p=a10")
+    assert env.c.get(f"{url}&p=a10").status_code == 200
+
+
+def test_the_file_route_and_the_listing_agree_on_every_stored_plate(env, pipeline, monkeypatch):
+    """A plate of the opening's last chapter stored at each anchor of the book (a plate anchored in the next chapter
+    included): its file is served with no `p` exactly when the previews GET shows it, never by an `opening` flag alone."""
+    monkeypatch.setattr(pv, "OPENING_CHAPTERS", 1)
+    shown = []
+    for n in range(14):
+        url = seed_scene(env, {"kind": "plate", "target": "Chapter One", "anchor": f"a{n}", "opening": True})
+        g = moments_at(env)
+        assert env.c.get(url).status_code == (404 if g["hidden"] else 200), n
+        if not g["hidden"]:
+            shown.append(n)
+    assert shown == list(range(8))           # a7: the next chapter's first long paragraph, as `opening` offers it
+    url = seed_scene(env, {"kind": "plate", "target": "Chapter One", "anchor": "a13", "opening": True})
+    assert env.c.get(f"{url}&p=a13").status_code == 200             # reached: shown and served alike
+    assert moments_at(env, "a13")["hidden"] is False
+
+
+def test_a_stored_event_stays_chosen_once_its_chapter_is_finished(env, pipeline, monkeypatch):
+    """e4, chosen while chapter two was unfinished, is chapter two's main moment: at a13 the plate shows it, but the stored
+    event is still listed, a no-scene draw keeps it (drawing only what is missing) and asking for it by name still works."""
+    env.key()
+    monkeypatch.setattr(pv, "OPENING_CHAPTERS", 1)
+    done = wait_for(env.c, env.c.post(f"/api/library/{KEY}/previews",
+                                      json={"scene": "e4", "p": "a10", "styles": ["ink"]}).json()["id"])
+    assert done["status"] == "done", done["error"]
+    g = moments_at(env, "a13")
+    assert [m["target"] for m in g["moments"]] == ["Chapter One", "e1", "Chapter Two", "e4", "e5", "e6"]
+    assert g["scene"]["target"] == "e4" and not g["hidden"]
+    ink = (env.data / "previews" / env.hash / "gemini-ink.png").read_bytes()
+    bodies = len(pipeline["bodies"])
+    est = env.c.get(f"/api/library/{KEY}/previews/estimate?p=a13&styles=ink,anime").json()
+    assert est["pictures"] == 1                                    # the same scene: only anime is missing
+    done = wait_for(env.c, env.c.post(f"/api/library/{KEY}/previews",
+                                      json={"p": "a13", "styles": ["ink", "anime"]}).json()["id"])
+    assert done["status"] == "done", done["error"]
+    g = moments_at(env, "a13")
+    assert g["scene"]["target"] == "e4" and set(g["providers"]["gemini"]) == {"ink", "anime"}
+    assert (env.data / "previews" / env.hash / "gemini-ink.png").read_bytes() == ink
+    assert len(pipeline["bodies"]) == bodies                       # the body was not written again
+    r = env.c.post(f"/api/library/{KEY}/previews", json={"scene": "e4", "p": "a13", "styles": ["ink"], "redraw": True})
+    assert r.status_code == 200, r.text
+    assert wait_for(env.c, r.json()["id"])["status"] == "done"
+    assert moments_at(env, "a13")["scene"]["target"] == "e4"
+    # with nothing stored, a passed main moment asked for by name is still a scene to choose, not one past the position
+    assert env.c.delete(f"/api/library/{KEY}/previews").json() == {"removed": True}
+    assert env.c.get(f"/api/library/{KEY}/previews/estimate?scene=e4&p=a13").status_code == 200
+    assert [m["target"] for m in moments_at(env, "a13")["moments"]] == ["Chapter One", "e1", "Chapter Two", "e5", "e6"]

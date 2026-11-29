@@ -3156,17 +3156,21 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         _, at = art_position(ctx, {"p": p})
         return at
 
-    def preview_moments(ctx: dict, need: bool = True, upto: str | None = None):
-        """(Illustrator, moments) of an index, no model call: the opening's, plus everything reached at anchor `upto`;
-        (None, []) without the EPUB unless `need`."""
+    def preview_il(ctx: dict, need: bool = True):
+        """An Illustrator over the index for the previews (no model, writes nothing); None without the EPUB unless `need`."""
         try:
             book = art_epub(ctx)
         except ArtRefusal:
             if need:
                 raise
-            return None, []
-        il = previewsmod.illustrator(ctx["doc"], book, art_prior(ctx), None, preview_seed(ctx["hash"]))
-        return il, previewsmod.moments(il, is_story, upto)
+            return None
+        return previewsmod.illustrator(ctx["doc"], book, art_prior(ctx), None, preview_seed(ctx["hash"]))
+
+    def preview_moments(ctx: dict, need: bool = True, upto: str | None = None, keep: frozenset[str] = frozenset()):
+        """(Illustrator, moments) of an index, no model call: the opening's, plus everything reached at anchor `upto`
+        (`keep`: `previews.keeps`); (None, []) without the EPUB unless `need`."""
+        il = preview_il(ctx, need)
+        return (None, []) if il is None else (il, previewsmod.moments(il, is_story, upto, keep))
 
     def preview_seed(h: str) -> dict | None:
         sets = arts.styles(h)
@@ -3187,12 +3191,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             return True
         if scene.get("opening", True) is False:
             return False
-        if il is None:
-            return True
-        b = il.books[-1]
-        story = [c for c in b.chapters if is_story(c["title"], c.get("words", 0))][:previewsmod.OPENING_CHAPTERS]
-        s = b.seq_of.get(scene.get("anchor"))
-        return s is not None and any(c["lo"] <= s <= c["hi"] for c in story)
+        return il is None or previewsmod.in_opening(il, scene, is_story)
 
     def preview_scene_json(scene: dict | None) -> dict | None:
         if not isinstance(scene, dict):
@@ -3210,16 +3209,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         """(the moment a previews job would draw, the stored data, whether the scene is new): 422 `no-moments` when there are
         none, `not-visible` for a moment of the book past the position (asked for, or the stored scene when none is asked
         for), `bad-scene` for a target that is no moment at all."""
-        il, moments = preview_moments(ctx, upto=upto)
-        if not moments:
-            raise ArtRefusal(422, "no-moments", "The first chapters of this book have no moments to draw.")
         cur = preview_store.get(ctx["hash"])
         stored = (cur or {}).get("scene")
+        il, moments = preview_moments(ctx, upto=upto, keep=previewsmod.keeps(raw, stored))
+        if not moments:
+            raise ArtRefusal(422, "no-moments", "The first chapters of this book have no moments to draw.")
         m = previewsmod.choose(moments, raw, stored)
         whole = il.scene_moments(-1, None, story=is_story) or []
         later = {(getattr(x, "kind", None), getattr(x, "target", None)) for x in whole}
-        # a chapter's main event is offered on its own while its chapter is not finished
-        later |= {("event", x.event) for x in whole if getattr(x, "kind", None) == "plate" and getattr(x, "event", None)}
         if m is None:
             if any(t == raw for _, t in later):
                 raise ArtRefusal(422, "not-visible", "You haven't reached that scene yet.")
@@ -3246,15 +3243,15 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             if e.code != "no-edition":
                 raise
             upto = None             # a fraction needs the book file: without it, the opening only
-        il, moments = preview_moments(ctx, need=False, upto=upto)
         data = preview_store.get(h) or {}
         scene = data.get("scene")
+        il, moments = preview_moments(ctx, need=False, upto=upto, keep=previewsmod.keeps(None, scene))
         hidden = isinstance(scene, dict) and not preview_shown(ctx, il, scene, upto)
         if hidden:
             scene = None
         words = jobs.preview_styles()
         providers = {}
-        pq = f"&p={quote(p, safe='')}" if p is not None and scene and scene.get("opening", True) is False else ""
+        pq = f"&p={quote(p, safe='')}" if p is not None and scene else ""
         if scene:
             for prov, per in (data.get("items") or {}).items():
                 if prov not in llm.IMAGE_PROVIDERS or not isinstance(per, dict):
@@ -3275,28 +3272,32 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
 
     @app.get("/api/previews/{text_hash}/{provider}/{slug}")
     def preview_file(text_hash: str, provider: str, slug: str, p: str | None = None):
-        """A preview's file, only when listed. A scene drawn from past the opening is served only with a `p` that reaches
-        it, checked against an index of that edition."""
+        """A preview's file, only when listed and only when the previews GET would show its scene (`preview_shown`): an
+        opening scene still in the opening as the book reads now, or a scene reached at `p`, checked against each index of
+        that edition (any one that shows it will do). 404 otherwise, as for a file not listed."""
         f = preview_store.path(text_hash, provider, slug)
         if f is None:
             raise HTTPException(404, "no such preview")
         scene = (preview_store.get(text_hash) or {}).get("scene")
-        if not isinstance(scene, dict) or scene.get("opening", True) is False:
-            ok = False
-            if p is not None and isinstance(scene, dict):
-                for it in library.scan().values():
-                    if it["doc"].get("kind") != "index" or artstore.text_hash(it["doc"]) != text_hash:
-                        continue
-                    ctx = {"item": it, "doc": it["doc"], "hash": text_hash}
-                    try:
-                        upto = preview_upto(ctx, p, None)
-                    except ArtRefusal:
-                        continue
-                    if doc_reached(ctx["doc"], scene.get("anchor"), upto):
-                        ok = True
-                        break
-            if not ok:
-                raise HTTPException(404, "no such preview")
+        ok = False
+        if isinstance(scene, dict):
+            for it in library.scan().values():
+                if it["doc"].get("kind") != "index" or artstore.text_hash(it["doc"]) != text_hash:
+                    continue
+                ctx = {"item": it, "doc": it["doc"], "hash": text_hash}
+                try:
+                    upto = preview_upto(ctx, p, None)
+                except ArtRefusal:
+                    upto = None             # a position this index can't read: as if none was sent
+                try:
+                    il = preview_il(ctx, need=False)
+                except Exception:           # noqa: BLE001 - an index that can't be read never opens the gate
+                    continue
+                if preview_shown(ctx, il, scene, upto):
+                    ok = True
+                    break
+        if not ok:
+            raise HTTPException(404, "no such preview")
         return FileResponse(f, media_type=previewsmod.MIME.get(f.suffix[1:], "application/octet-stream"),
                             headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 

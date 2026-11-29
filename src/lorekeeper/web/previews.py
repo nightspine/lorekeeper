@@ -226,12 +226,35 @@ def opening(il, is_story: Callable[[str, int], bool]) -> list[dict]:
     return out
 
 
-def moments(il, is_story: Callable[[str, int], bool], upto: str | None = None) -> list[dict]:
+def keeps(want: str | None, scene: dict | None) -> frozenset[str]:
+    """The event targets `moments` keeps even where a plate shows them: the one asked for and the stored scene's, when it
+    is an event (chosen before its chapter was finished, it stays choosable once the chapter's plate shows it)."""
+    out = {want} if isinstance(want, str) and want else set()
+    if isinstance(scene, dict) and scene.get("kind") == "event" and isinstance(scene.get("target"), str):
+        out.add(scene["target"])
+    return frozenset(out)
+
+
+def in_opening(il, scene: dict, is_story: Callable[[str, int], bool]) -> bool:
+    """Whether a stored scene's moment lies in the opening as the book reads now: its anchor in the first
+    `OPENING_CHAPTERS` story chapters, by the rule `opening` keeps moments by (`_story_chapter`, so a plate anchored just
+    past its chapter counts exactly when `opening` would offer it)."""
+    b = il.books[-1]
+    story = [c for c in b.chapters if is_story(c["title"], c.get("words", 0))][:OPENING_CHAPTERS]
+    kind, target, s = scene.get("kind"), scene.get("target"), b.seq_of.get(scene.get("anchor"))
+    if not story or s is None or kind not in ("plate", "event") or not isinstance(target, str):
+        return False
+    return _story_chapter(b, story, kind, target, s) is not None
+
+
+def moments(il, is_story: Callable[[str, int], bool], upto: str | None = None,
+            keep: frozenset[str] = frozenset()) -> list[dict]:
     """The moments a person may choose for the previews: the opening's (`opening`, always offered, the default among them)
     and, for a reader at anchor `upto` (an anchor id of the book, finished mode; None: the opening only), every later
     drawable moment reached there (`Illustrator.scene_moments`), each checked again here: its anchor's ordinal at or before
-    `upto`'s, whatever the pipeline returned. A later event that is an opening plate's moment is not listed twice. Same
-    dicts as `opening`, `opening` False for a later one."""
+    `upto`'s, whatever the pipeline returned. A later event that a plate listed here shows (its main moment) is not listed
+    twice, unless it is in `keep` (`keeps`: the scene asked for or stored). Same dicts as `opening`, `opening` False for a
+    later one."""
     out = opening(il, is_story)
     b = il.books[-1]
     if upto is None or upto not in b.ord_of:
@@ -241,13 +264,16 @@ def moments(il, is_story: Callable[[str, int], bool], upto: str | None = None) -
     seen = {(m["kind"], m["target"]) for m in out}
     shown = {_field(m["moment"], "event") for m in out if m["kind"] == "plate"} - {None}
     later = []
-    for m in il.scene_moments(-1, limit, story=is_story) or []:
+    got = list(il.scene_moments(-1, limit, story=is_story) or [])
+    shown |= {_field(m, "event") for m in got if _field(m, "kind") == "plate" and _field(m, "anchor") in b.ord_of
+              and b.ord_of[_field(m, "anchor")] <= limit} - {None}
+    for m in got:
         anchor, kind, target = _field(m, "anchor"), _field(m, "kind"), _field(m, "target")
         if anchor not in b.ord_of or anchor not in b.seq_of or b.ord_of[anchor] > limit:
             continue
         if kind not in ("plate", "event") or not isinstance(target, str) or not target or (kind, target) in seen:
             continue
-        if kind == "event" and target in shown:
+        if kind == "event" and target in shown and target not in keep:
             continue
         s = b.seq_of[anchor]
         if kind == "plate":

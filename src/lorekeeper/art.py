@@ -2828,11 +2828,12 @@ class Illustrator:
         got = [c for c in b.chapters if story(c["title"], c["words"])]
         return got if chapters is None else got[:chapters]
 
-    def _moments_of(self, bi: int, chs: list[dict], upto: int | None) -> list[Moment]:
+    def _moments_of(self, bi: int, chs: list[dict], upto: int | None, mains: bool = False) -> list[Moment]:
         """The scenes of chapters `chs`, plates first, then the other non-minor events in reading order. With `upto` (an
         anchor ordinal of book bi) only what is reached there: a plate once its chapter's last anchor (its own) is at or
         before it, an event once its own anchor is; a chapter whose plate is not reached yet offers every reached
-        non-minor event, its main moment among them."""
+        non-minor event, its main moment among them. With `mains` a plate's main moment is listed as an event too, so a
+        scene chosen as that event before its chapter was finished is still one of them afterwards."""
         b = self.books[bi]
         reached = lambda a: upto is None or (a in b.ord_of and b.ord_of[a] <= upto)    # noqa: E731
         plates, others = [], []
@@ -2850,7 +2851,7 @@ class Illustrator:
                     first = next((x for r in ch["recaps"] for x in self._sentences(r["text"])), "")
                     plates.append(Moment("plate", ch["title"], ch["title"], ch["last"], first, None, ch["n"], bi))
             others += [Moment("event", x, ch["title"], b.events[x]["from"], b.events[x]["summary"], x, ch["n"], bi)
-                       for x in ids if x != main and reached(b.events[x]["from"])]
+                       for x in ids if (mains or x != main) and reached(b.events[x]["from"])]
         others.sort(key=lambda m: b.ord_of[m.anchor])
         return plates + others
 
@@ -2869,10 +2870,11 @@ class Illustrator:
                       story: Callable[[str, int], bool] | None = None) -> list[Moment]:
         """The scenes a book's style previews may show for a reader at anchor ordinal `upto` of book bi (None: the whole
         book, for telling a scene past the position from an unknown one), with no model call: the same kinds and order as
-        `opening_moments` (plates, then the other non-minor events in reading order) over every story chapter, keeping only
-        what is reached at `upto` (`_moments_of`: a plate once its chapter's last anchor is, an event once its own is)."""
+        `opening_moments` (plates, then the non-minor events in reading order) over every story chapter, keeping only what
+        is reached at `upto` (`_moments_of`: a plate once its chapter's last anchor is, an event once its own is). A
+        finished chapter's main moment is listed both as its plate and as an event (a caller lists one of them)."""
         bi = len(self.books) - 1 if bi < 0 else bi
-        return self._moments_of(bi, self._opening_chapters(bi, None, story), upto)
+        return self._moments_of(bi, self._opening_chapters(bi, None, story), upto, mains=True)
 
     @staticmethod
     def default_moment(moments: list[Moment]) -> Moment | None:

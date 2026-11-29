@@ -1021,8 +1021,8 @@ class JobManager:
                 sets = self.art_store.styles(h)
                 seed = self.art_store.manifest(h, sets[0]["slug"]) if sets else None
             il = pv.illustrator(doc, book, prior, text_model, seed)
-            moments = pv.moments(il, is_story, cfg.get("upto"))
             cur = store.get(h)
+            moments = pv.moments(il, is_story, cfg.get("upto"), pv.keeps(cfg.get("scene"), (cur or {}).get("scene")))
             m = pv.choose(moments, cfg.get("scene"), (cur or {}).get("scene"))
             if m is None:
                 why = ("the chosen scene is not one to choose any more" if cfg.get("scene")
