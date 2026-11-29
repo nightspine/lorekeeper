@@ -57,14 +57,14 @@ def upload(client, tmp_path):
 def test_about_names_the_version(client, monkeypatch):
     import importlib.metadata
     import tomllib
-    assert client.get("/api/about").json() == {"version": importlib.metadata.version("lorekeeper")}
+    assert client.get("/api/about").json() == {"version": importlib.metadata.version("lorekeeper"), "resizes": True}
     def missing(name):
         raise importlib.metadata.PackageNotFoundError(name)
     monkeypatch.setattr(importlib.metadata, "version", missing)   # not installed: pyproject.toml's
     pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
     assert web_app.lorekeeper_version() == pyproject["project"]["version"]
     monkeypatch.setattr(tomllib, "load", lambda f: {})          # neither: still an answer
-    assert client.get("/api/about").json() == {"version": "unknown"}
+    assert client.get("/api/about").json() == {"version": "unknown", "resizes": True}
 
 
 def test_upload_rejects_non_epub(client):

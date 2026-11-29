@@ -39,6 +39,7 @@ from . import art as artstore
 from . import auth as authmod
 from . import bookorbit, position, protocol
 from . import previews as previewsmod
+from . import resize
 from . import read as readmod
 from . import styles as stylesmod
 from .catalog import Catalog, series_num, story_chapters
@@ -546,9 +547,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
 
     @app.get("/api/about")
     def about():
-        """The version of Lorekeeper this server runs (Settings shows it). Never fails: "unknown" when neither the installed
-        package nor pyproject.toml says."""
-        return {"version": lorekeeper_version()}
+        """The version of Lorekeeper this server runs (Settings shows it), and `resizes`: whether pictures are served at
+        smaller sizes (False when Pillow is missing, so every thumbnail is the full picture; Settings, Pictures says so).
+        Never fails: "unknown" when neither the installed package nor pyproject.toml says."""
+        return {"version": lorekeeper_version(), "resizes": resize.problem() is None}
 
     @app.get("/api/ollama")
     def ollama_status():
@@ -2339,12 +2341,34 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 "level": level, "chapters": chapters_,
                 "planned": {"pictures": got["plates"] + got["portraits"], "plates": got["plates"], "portraits": got["portraits"]}}
 
+    def served_width(w: int | None, thumb: int | None) -> int | None:
+        """The width a picture route was asked for (`resize.width_of`), a width not served being 422."""
+        try:
+            return resize.width_of(w, thumb)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+
+    def sized_file(p: Path, width: int | None, *, original: str | None = None, keep: bool = True,
+                   headers: dict | None = None) -> FileResponse:
+        """A picture file as a route answers it: an original or a copy made for `?w=` is kept for good (`keep`, for URLs
+        whose bytes never change), while an original standing in for a copy that could not be made is `no-cache`, since
+        it is not what `?w=` names (the browser asks again once the server can resize)."""
+        media = {".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}.get(p.suffix, original or "application/octet-stream")
+        fell_back = bool(width) and not resize.made(p, width, arts.cache)
+        cache = "private, max-age=31536000, immutable" if keep and not fell_back else "no-cache"
+        return FileResponse(p, media_type=media, headers={"Cache-Control": cache, "X-Content-Type-Options": "nosniff", **(headers or {})})
+
     @app.get("/api/art/{text_hash}/refs/{sha}")
-    def art_ref_file(text_hash: str, sha: str):
-        """One of the person's uploaded reference pictures, by content (so cached a day as it never changes)."""
-        p = arts.ref_path(text_hash, sha)
+    def art_ref_file(text_hash: str, sha: str, w: int | None = None, thumb: int | None = None):
+        """One of the person's uploaded reference pictures, by content (so cached a day as it never changes); `?w=` and
+        `?thumb=1` give a WebP copy as for a set's picture, kept for good, or the original with `no-cache` when no copy
+        can be made."""
+        width = served_width(w, thumb)
+        p = arts.ref_variant(text_hash, sha, width) if width else arts.ref_path(text_hash, sha)
         if p is None:
             raise HTTPException(404, "no such picture")
+        if width:
+            return sized_file(p, width, original=artstore.REF_MIME.get(p.suffix[1:]))
         return FileResponse(p, media_type=artstore.REF_MIME[p.suffix[1:]],
                             headers={"Cache-Control": "max-age=86400", "X-Content-Type-Options": "nosniff"})
 
@@ -2353,20 +2377,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         """A picture: the original, or with `?w=` (160, 320, 640 or 1280; `?thumb=1` is 320) a WebP copy no wider than
         that, made once under `art-cache/`. Any other width is 422. The id is the hash of the bytes, so a URL never
         changes what it serves."""
-        width = w if w is not None else (320 if thumb else None)
-        if width is not None and width not in artstore.WIDTHS:
-            raise HTTPException(422, f"w must be one of {', '.join(map(str, artstore.WIDTHS))}")
+        width = served_width(w, thumb)
         try:
             p = arts.variant(text_hash, style, pid, width) if width else arts.path(text_hash, style, pid)
         except KeyError:
             p = None
         if p is None:
             raise HTTPException(404, "no such picture")
-        media = {".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}.get(p.suffix, "application/octet-stream")
-        # A copy that could not be made answers with the original: that is not what `?w=` names, so it is never kept for good.
-        fell_back = bool(width) and not p.is_relative_to(arts.cache)
-        return FileResponse(p, media_type=media, headers={"Cache-Control": "no-cache" if fell_back else "private, max-age=31536000, immutable",
-                                                          "X-Content-Type-Options": "nosniff"})
+        return sized_file(p, width)
 
     @app.post("/api/library/{key}/art/run")
     async def art_run(key: str, request: Request):
@@ -3318,10 +3336,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 "bookStyle": book_style_json(h)}
 
     @app.get("/api/previews/{text_hash}/{provider}/{slug}")
-    def preview_file(text_hash: str, provider: str, slug: str, p: str | None = None):
+    def preview_file(text_hash: str, provider: str, slug: str, p: str | None = None, v: str | None = None,
+                     w: int | None = None, thumb: int | None = None):
         """A preview's file, only when listed and only when the previews GET would show its scene (`preview_shown`): an
         opening scene still in the opening as the book reads now, or a scene reached at `p`, checked against each index of
-        that edition (any one that shows it will do). 404 otherwise, as for a file not listed."""
+        that edition (any one that shows it will do). 404 otherwise, as for a file not listed. `?w=` and `?thumb=1` give
+        a WebP copy (after the same gate), kept for good only while `v` is the listed preview's `created` (the URL the
+        previews GET hands out); the original stays `no-cache`."""
+        width = served_width(w, thumb)
         f = preview_store.path(text_hash, provider, slug)
         if f is None:
             raise HTTPException(404, "no such preview")
@@ -3345,6 +3367,11 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     break
         if not ok:
             raise HTTPException(404, "no such preview")
+        if width:
+            item = (((preview_store.get(text_hash) or {}).get("items") or {}).get(provider) or {}).get(slug) or {}
+            current = v is not None and v == str(int(item.get("created") or 0))
+            out = resize.replace_copy(f, arts.cache / "previews" / text_hash, f"{provider}-{slug}", width)
+            return sized_file(out, width, keep=current)
         return FileResponse(f, media_type=previewsmod.MIME.get(f.suffix[1:], "application/octet-stream"),
                             headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
@@ -3413,6 +3440,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         ctx = art_index(key)
         if jobs.previewing(ctx["hash"]):
             raise ArtRefusal(409, "busy", "Style previews are being drawn for this book. Stop that run first.")
+        shutil.rmtree(arts.cache / "previews" / ctx["hash"], ignore_errors=True)   # their resized copies, derived data
         return {"removed": preview_store.remove(ctx["hash"])}
 
     def after_build(job) -> str | None:
@@ -3440,11 +3468,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     jobs.after_build = after_build
 
     @app.get("/api/library/{key}/art/{pid}/before")
-    def art_before(key: str, pid: str, p: str | None = None, finished: str | None = None):
+    def art_before(key: str, pid: str, p: str | None = None, finished: str | None = None, w: int | None = None,
+                   thumb: int | None = None):
         """The picture a fix (or a redraw) replaced with `pid`: the file the journal entry that filed `pid` kept for its
         undo, served only while that entry is live (not undone) and with the gate of the picture itself (`p`, the reader's
         position, and `finished`, "key,key" of the earlier books they finished; both optional, as the check route's).
-        404 `no-before` when there is none."""
+        404 `no-before` when there is none. `?w=` gives a WebP copy, as for any picture, but every answer stays
+        `no-cache`, since undo takes the file away."""
+        width = served_width(w, thumb)
         try:
             ctx = art_index(key)
             slug_, rec = art_record(ctx, pid)
@@ -3471,6 +3502,9 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         except ArtRefusal as e:
             return art_error(e.status, e.code, e.detail, e.why)
         mime = old.get("mime") if old.get("mime") in ("image/png", "image/jpeg", "image/webp") else "image/png"
+        if width:   # the replaced picture's id is the hash of its bytes, so its copy is the one that set's route would make
+            out = resize.copy(f, arts.cache / ctx["hash"] / slug_ / f"{old['id']}.w{width}.webp", width)
+            return sized_file(out, width, original=mime, keep=False)
         return FileResponse(f, media_type=mime, headers={"Cache-Control": "no-cache"})
 
     @app.put("/api/library/{key}/art/world")
