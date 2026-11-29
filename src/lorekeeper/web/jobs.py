@@ -338,7 +338,8 @@ def chapter_choice(cfg: dict, plan: list[dict]) -> None:
 def previews_config(raw) -> dict:
     """A style previews job's request, checked: {providers: [image provider ids] or None (every one with a key), styles:
     [style slugs] or None (every listed and saved style), scene: a moment's target or None (the stored scene, else the
-    default), redraw: draw again what is already drawn and fresh}. Raises ValueError."""
+    default), upto: the anchor of the reader's position the moments are offered at or None (the opening only), redraw:
+    draw again what is already drawn and fresh}. Raises ValueError."""
     raw = {} if raw is None else raw
     if not isinstance(raw, dict):
         raise ValueError("expected a JSON object")
@@ -353,6 +354,10 @@ def previews_config(raw) -> dict:
     if scene is not None and (not isinstance(scene, str) or not scene or len(scene) > 300):
         raise ValueError("scene must be a moment of the opening.")
     out["scene"] = scene
+    upto = raw.get("upto")       # the reader's anchor the scene was chosen at (set by the route from `p`, never the body's)
+    if upto is not None and (not isinstance(upto, str) or not upto or len(upto) > 200):
+        raise ValueError("upto must be an anchor id.")
+    out["upto"] = upto
     if not isinstance(raw.get("redraw", False), bool):
         raise ValueError("redraw must be true or false.")
     out["redraw"] = raw.get("redraw", False)
@@ -1016,11 +1021,12 @@ class JobManager:
                 sets = self.art_store.styles(h)
                 seed = self.art_store.manifest(h, sets[0]["slug"]) if sets else None
             il = pv.illustrator(doc, book, prior, text_model, seed)
-            moments = pv.opening(il, is_story)
+            moments = pv.moments(il, is_story, cfg.get("upto"))
             cur = store.get(h)
             m = pv.choose(moments, cfg.get("scene"), (cur or {}).get("scene"))
             if m is None:
-                why = "the chosen scene is not in the opening any more" if cfg.get("scene") else "the opening has no moments to draw"
+                why = ("the chosen scene is not one to choose any more" if cfg.get("scene")
+                       else "the opening has no moments to draw")
                 log(f"skipped ({why})")
                 report = {"skipped": why}
             else:
@@ -1034,7 +1040,10 @@ class JobManager:
                     else:
                         text_model.cancel = flag.is_set
                         before = artmod._cost_of(text_model)
-                        pr = il.preview_body(m["moment"], finished=frozenset(), story=is_story, chapters=pv.OPENING_CHAPTERS)
+                        b = il.books[-1]
+                        upto = b.ord_of.get(cfg.get("upto")) if not m.get("opening", True) else None
+                        pr = il.preview_body(m["moment"], finished=frozenset(), story=is_story, chapters=pv.OPENING_CHAPTERS,
+                                             **({"upto": upto} if upto is not None else {}))
                         spent = report["text_cost_usd"] = round(artmod._cost_of(text_model) - before, 6)
                         scene = pv.scene_record(m, pr, artmod.model_ref(text_model),
                                                 "person" if cfg.get("scene") else "auto")
