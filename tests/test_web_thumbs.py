@@ -193,6 +193,11 @@ def test_a_saved_styles_preview_and_reference_serve_copies(env, no_saved_styles)
     url = r.json()["reference"]
     assert env.c.get(url).headers["cache-control"] == "no-cache"
     check_copy(env.c, url, ref, width=160)
+    cache = env.data / "art-cache" / "styles"
+    assert list(cache.glob("moody-noir.ref.*.webp"))
+    assert env.c.delete("/api/styles/moody-noir/reference").status_code == 200
+    assert not list(cache.glob("moody-noir.ref.*.webp"))           # removing the picture takes its copies
+    assert list(cache.glob("moody-noir.*.webp"))                    # and keeps the preview's
     assert env.c.delete("/api/styles/moody-noir").status_code == 200
     assert not list((env.data / "art-cache" / "styles").glob("moody-noir.*"))
 

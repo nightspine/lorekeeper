@@ -384,6 +384,8 @@ class StyleStore:
             self._write(store)
             for e in MIME:
                 self.ref_file(slug, e).unlink(missing_ok=True)
+            for f in self.cache.glob(f"{slug}.ref.*.webp") if self.cache.is_dir() else ():
+                f.unlink(missing_ok=True)       # its resized copies go with it
         return self.public(row)
 
     def set_preview(self, slug: str, data: bytes, mime: str, text: str, meta: dict) -> dict:
