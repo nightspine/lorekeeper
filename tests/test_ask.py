@@ -64,7 +64,7 @@ def sherlock():
 def sview(sherlock, book, n):
     ix, series = sherlock
     i = 0 if book == "study-in-scarlet" else 1
-    return view(ix, Position(book, ix[i]["anchors"][n]["id"]), series)
+    return view(ix, Position(book, ix[i]["anchors"][n]["id"]), series, finished={"study-in-scarlet"})
 
 
 def small():

@@ -848,7 +848,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--order")
     s.add_argument("--book")
     s.add_argument("--anchor")
-    s.add_argument("--finished", help="comma-separated book keys (default: earlier books in order)")
+    s.add_argument("--finished", help="comma-separated book keys (default: none; earlier books count only when named)")
     s.set_defaults(fn=cmd_view)
 
     s = sub.add_parser("locate", help="map a reader's locator (block, CFI, XPointer, spine+word/progress) to a block and the current anchor")
