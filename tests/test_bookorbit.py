@@ -204,7 +204,7 @@ def test_preflight_and_series_build_on_earlier_book(client, bo_server, tmp_path)
 def test_disconnect_forgets_everything(client, bo_server):
     client.post("/api/sources/bookorbit", json={"url": bo_server, "username": "reader", "password": "hunter2"})
     st = client.delete("/api/sources/bookorbit").json()
-    assert st == {"connected": False}
+    assert st == {"connected": False, "synced": None}
     assert "bookorbit" not in json.loads((client.data / "secrets.json").read_text())
     assert client.get("/api/catalog").json()["books"] == []
     assert any(e[:2] == ("POST", "/api/v1/auth/logout") for e in FakeBookOrbit.log)
@@ -600,3 +600,38 @@ def test_finished_with_a_date_skips_the_progress_call(client, bo_server, tmp_pat
     FakeBookOrbit.log.clear()
     client.get(f"/api/library/{key}/position")
     assert any("progress" in e[1] for e in FakeBookOrbit.log)
+
+
+def test_catalog_says_when_saved_books_are_not_connected(client):
+    """QA-024: saved catalog without a token reports not connected plus the sync time; with one, connected."""
+    cat = client.get("/api/catalog").json()["bookorbit"]
+    assert cat == {"connected": False, "synced": None}
+    bo = client.data / "bookorbit"
+    bo.mkdir(parents=True, exist_ok=True)
+    (bo / "books.json").write_text(json.dumps({"books": [], "libraries": [], "synced": 1700000000.0}))
+    cat = client.get("/api/catalog").json()["bookorbit"]
+    assert cat["connected"] is False and cat["synced"] == "2023-11-14T22:13:20Z"
+    (bo / "books.json").write_text(json.dumps({"books": [], "libraries": []}))  # no stamp: the file's time
+    assert client.get("/api/catalog").json()["bookorbit"]["synced"].endswith("Z")
+    client.app.state  # noqa: B018
+    (bo / "books.json").write_text(json.dumps({"books": [], "libraries": [], "synced": 1700000000.0}))
+    from lorekeeper.web import bookorbit as bo_mod
+    sess = bo_mod.Session("http://127.0.0.1:9", "r", None, "u", None)
+    secrets_file = client.data / "secrets.json"
+    data = json.loads(secrets_file.read_text()) if secrets_file.exists() else {}
+    data["bookorbit"] = json.dumps(sess.__dict__)
+    secrets_file.write_text(json.dumps(data))
+    cat = client.get("/api/catalog").json()["bookorbit"]
+    assert cat["connected"] is True and cat["synced"] == "2023-11-14T22:13:20Z"
+
+
+def test_upload_says_when_the_book_was_already_here(client, tmp_path):
+    """QA-057: a repeat upload answers the same book with existing true."""
+    data = make_epub(tmp_path / "a.epub").read_bytes()
+    first = client.post("/api/books", files={"file": ("a.epub", data)})
+    again = client.post("/api/books", files={"file": ("copy.epub", data)})
+    assert first.status_code == again.status_code == 200
+    assert first.json()["existing"] is False and again.json()["existing"] is True
+    assert again.json()["id"] == first.json()["id"]
+    other = client.post("/api/books", files={"file": ("b.epub", make_epub(tmp_path / "b.epub", "Another Book").read_bytes())})
+    assert other.json()["existing"] is False
