@@ -194,6 +194,34 @@ class Job:
                                     # previews: the book's style previews (web/previews.py; `output` is the index, never written)
 
 
+class MissingKey(Exception):
+    """A run cannot start or go on without a key that is not set up here. `provider` names it (a registry id; None when
+    any of several would do), `what` says it in words ("a Claude key", "a Gemini or OpenAI key"). Never a failure: the run
+    is refused up front, or stopped (resumable) at run time."""
+
+    def __init__(self, provider: str | None, what: str) -> None:
+        super().__init__(what)
+        self.provider, self.what = provider, what
+
+    def detail(self, action: str = "start") -> str:
+        """The sentence a person sees: "Add a Claude key in Settings to resume this run." """
+        return f"Add {self.what} in Settings to {action} this run."
+
+    def json(self, action: str = "start") -> dict:
+        return {"code": "no-key", "provider": self.provider, "detail": self.detail(action)}
+
+
+def _a_key(provider: str) -> str:
+    """"a Claude key", "an OpenAI key", "a custom server address"."""
+    if provider == "custom":
+        return "a custom server address"
+    label = llm.PROVIDERS.get(provider, {}).get("label", provider)
+    return f"an {label} key" if label[:1].upper() in "AEIOX" else f"a {label} key"
+
+
+NO_KEY_ERROR = re.compile(r"ValueError: No API key for (.+?)\. Add one in Settings\.$")   # how older servers failed such a run
+
+
 def art_config(raw) -> dict:
     """The pictures part of a job config, checked: {style, level, chapters, portraits, quality, provider, model, cap,
     check}. check (missing: false) has every picture looked at for drawing faults and fixed once (`Illustrator(check=)`).
@@ -408,6 +436,11 @@ class JobManager:
             except (OSError, json.JSONDecodeError, TypeError):
                 continue
             was = job.status
+            m = NO_KEY_ERROR.match(job.error or "") if was == "failed" else None
+            if m:       # an older server failed a run for a missing key; it was never a failure, so it is stopped (resumable)
+                pid = next((p for p, spec in llm.PROVIDERS.items() if spec["label"] == m.group(1)), None)
+                job.status, job.error = "stopped", None
+                job.report = {**(job.report or {}), "noKey": MissingKey(pid, _a_key(pid) if pid else "a key").json("resume")}
             if was not in TERMINAL:
                 job.status = "interrupted"
             self.jobs[job.id] = job
@@ -434,7 +467,60 @@ class JobManager:
 
     # ---- API -------------------------------------------------------------------------------
 
+    def missing_key(self, config: dict, kind: str = "index", *, progress: dict | None = None,
+                    resume: bool = False) -> MissingKey | None:
+        """The key a run of this config cannot start without, or None. A build needs its own cloud provider's key (Ollama
+        needs none); a build resumed into its pictures stage (`resumeFrom: "art"`, all that is left) also needs what a
+        pictures run needs. A pictures run needs an image key (its chosen image provider's, else any) and a cloud text model
+        for the prompts (the chosen scene writer's provider, else any configured one). A previews run needs an image key
+        among its providers, and a cloud text model when the book has no scene written yet. A fresh build with pictures is
+        not refused for them: the index is the run, and the pictures stage skips with a log line, as it always has."""
+        config = config or {}
+        if kind == "art":
+            return self._art_key(config.get("art") or {}, config.get("provider"))
+        if kind == "previews":
+            provs = [p for p in (config.get("providers") or list(llm.IMAGE_PROVIDERS)) if p in llm.IMAGE_PROVIDERS]
+            if not any(self.keys(p) for p in provs):
+                return MissingKey(provs[0], _a_key(provs[0])) if len(provs) == 1 else MissingKey(None, "a Gemini or OpenAI key")
+            scene = ((self.previews.get(config.get("text_hash") or "") if self.previews is not None else None) or {}).get("scene")
+            if not scene and self.cheap_model(config.get("provider")) is None:
+                return MissingKey(None, "a cloud model key")
+            return None
+        provider = config.get("provider") or "ollama"
+        if provider in llm.PROVIDERS and provider not in self.configured():
+            return MissingKey(provider, _a_key(provider))
+        if resume and (progress or {}).get("resumeFrom") == "art" and config.get("art"):
+            return self._art_key(config["art"], config.get("provider"))
+        return None
+
+    def _art_key(self, cfg: dict, job_provider: str | None) -> MissingKey | None:
+        """What `_art` would skip the pictures for: no image key (the chosen provider's, else any), or no cloud text model
+        for the scene prompts (the chosen writer's provider, else any configured one)."""
+        ip = cfg.get("provider")
+        if ip:
+            if not self.keys(ip):
+                return MissingKey(ip, _a_key(ip))
+        elif not any(self.keys(p) for p in llm.IMAGE_PROVIDERS):
+            return MissingKey(None, "a Gemini or OpenAI key")
+        w = cfg.get("writer")
+        if self.writer_model(w, "cheap", job_provider) is None:    # the very test `_art` skips on
+            return MissingKey(w["provider"], _a_key(w["provider"])) if w else MissingKey(None, "a cloud model key")
+        return None
+
+    def _stop_for_key(self, job: Job, miss: MissingKey) -> None:
+        """A run that reached the worker without a key it needs (removed while queued, or a resume at start-up): stopped,
+        resumable, with one plain log line naming the key. Never failed, and no exception name reaches the person."""
+        job.status, job.error, job.finished, job.resume = "stopped", None, _now(), False
+        job.report = {**(job.report or {}), "noKey": miss.json("resume")}
+        self._save(job)
+        self._emit(job, {"type": "log", "line": f"stopped: {miss.what} is not set up. {miss.detail('resume')}"})
+        self._emit(job, {"type": "stopped", "reason": "no-key", "provider": miss.provider, "detail": miss.detail("resume")})
+
     def submit(self, book_id: str, config: dict) -> Job:
+        """Queue a build. Raises MissingKey, queueing nothing, when its cloud provider has no key."""
+        miss = self.missing_key(config, "index")
+        if miss:
+            raise miss
         meta = self.books.get(book_id)
         job_id = uuid.uuid4().hex[:12]
         stem = generate.slug(meta["title"]) or "book"
@@ -454,6 +540,9 @@ class JobManager:
         Refused (RuntimeError) while a run writes that index or pictures are already being drawn for one of those editions."""
         cfg = art_config(config)
         self.check_art_models(cfg)
+        miss = self._art_key(cfg, self.text_provider())
+        if miss:
+            raise miss
         if self.writing(index_path):
             raise RuntimeError("A build is writing this index. Add pictures once it has finished.")
         if any(self.drawing(h) for h in (text_hash, *also)):
@@ -562,10 +651,17 @@ class JobManager:
         return job
 
     def resume(self, job_id: str) -> Job:
+        """Queue a stopped, interrupted or failed run again. Raises ValueError for any other state and MissingKey (with the
+        job untouched: no status, error or event changes) when a key it cannot run without is not set up."""
         job = self.jobs[job_id]
         if job.status not in ("stopped", "interrupted", "failed"):
             raise ValueError(f"cannot resume a job that is {job.status}")
+        miss = self.missing_key(job.config, job.kind, progress=job.progress, resume=True)
+        if miss:
+            raise miss
         job.status, job.resume, job.error, job.finished = "queued", True, None, None
+        if job.report and "noKey" in job.report:
+            job.report = {k: v for k, v in job.report.items() if k != "noKey"} or None
         self._save(job)
         self._emit(job, {"type": "queued", "resume": True})
         self.queue.put(job_id)
@@ -608,6 +704,10 @@ class JobManager:
             job_id = self.queue.get()
             job = self.jobs.get(job_id)
             if job is None or job.status != "queued":
+                continue
+            miss = self.missing_key(job.config, job.kind, progress=job.progress, resume=job.resume)
+            if miss:
+                self._stop_for_key(job, miss)
                 continue
             if job.kind == "art":
                 self._run_art(job)
@@ -974,6 +1074,9 @@ class JobManager:
                 raise RuntimeError("pictures are not available on this server")
             doc, book, prior = self.art_inputs(job)
             got = self._art(job, doc, book, prior, flag)
+            if got.get("skipped") in ("no image key", "no cloud key"):    # its key went after the worker's check
+                raise self._art_key(art_config(job.config.get("art")), job.config.get("provider")) or MissingKey(
+                    None, "a Gemini or OpenAI key" if got["skipped"] == "no image key" else "a cloud model key")
             report = {"art": got}
             if flag.is_set() or self._art_stopped(got):
                 report["stopped"] = True
@@ -984,6 +1087,9 @@ class JobManager:
             job.report = report
             self._emit(job, {"type": job.status, "report": report} if job.status != "failed" else
                          {"type": "failed", "error": job.error})
+        except MissingKey as e:     # a key went between the worker's check and here: stopped, never failed
+            self._stop_for_key(job, e)
+            return
         except Exception as e:  # surface every failure to the UI rather than killing the worker
             job.status, job.error = "failed", f"{type(e).__name__}: {e}"
             self._emit(job, {"type": "failed", "error": job.error, "trace": traceback.format_exc(limit=5)})
@@ -1053,6 +1159,8 @@ class JobManager:
                         log(f"scene from {m['chapter']}")
                 if m is not None:
                     report.update(self._draw_previews(job, store, h, spent, flag, log))
+            if report.get("skipped") in ("no image key", "no cloud key"):    # its key went after the worker's check
+                raise MissingKey(None, "a Gemini or OpenAI key" if report["skipped"] == "no image key" else "a cloud model key")
             if flag.is_set() or report.get("stopped"):
                 report["stopped"] = report.get("stopped") or "stopped by request"
                 job.status = "stopped"
@@ -1063,6 +1171,9 @@ class JobManager:
         except llm.Cancelled:
             job.status, job.report = "stopped", {**report, "stopped": True}
             self._emit(job, {"type": "stopped", "report": job.report})
+        except MissingKey as e:     # a key went between the worker's check and here: stopped, never failed
+            self._stop_for_key(job, e)
+            return
         except Exception as e:  # surface every failure to the UI rather than killing the worker
             job.status, job.error = "failed", f"{type(e).__name__}: {e}"
             self._emit(job, {"type": "failed", "error": job.error, "trace": traceback.format_exc(limit=5)})
@@ -1176,8 +1287,8 @@ class JobManager:
                 self._emit(job, {"type": "log", "line": f"building on {len(opts.prior)} earlier book(s) in the series"})
             provider = c.get("provider") or "ollama"
             if provider in llm.PROVIDERS:
-                if provider not in self.configured():
-                    raise ValueError(f"No API key for {llm.PROVIDERS[provider]['label']}. Add one in Settings.")
+                if provider not in self.configured():   # removed between the worker's check and here
+                    raise MissingKey(provider, _a_key(provider))
                 model = self.cloud_model(provider, c.get("model"))
                 if c.get("check_model") and c["check_model"] != c.get("model"):
                     # A stronger model for the fact-check: it decides what's kept, so it matters most.
@@ -1218,6 +1329,9 @@ class JobManager:
             job.status = "stopped" if report.get("stopped") else "done"
             self._built(job)
             self._emit(job, {"type": job.status, "report": report})
+        except MissingKey as e:     # a key went between the worker's check and here: stopped, never failed
+            self._stop_for_key(job, e)
+            return
         except Exception as e:  # surface every failure to the UI rather than killing the worker
             job.status, job.error = "failed", f"{type(e).__name__}: {e}"
             self._emit(job, {"type": "failed", "error": job.error, "trace": traceback.format_exc(limit=5)})

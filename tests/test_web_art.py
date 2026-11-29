@@ -163,10 +163,10 @@ def test_a_second_run_resumes_and_draws_nothing_new(env):
 
 
 def test_without_an_image_key_the_run_says_so(env):
-    done = run_set(env)
-    assert done["status"] == "done" and done["report"]["art"] == {"skipped": "no image key"}
-    assert any("pictures: skipped" in json.loads(x).get("line", "")
-               for x in (env.data / "jobs" / f"{done['id']}.events.jsonl").read_text().splitlines())
+    r = env.c.post(f"/api/library/{KEY}/art/run", json={"art": {"style": "ink", "level": "main", "cap": 10}})
+    assert r.status_code == 409 and r.json() == {"code": "no-key", "provider": None,
+                                                 "detail": "Add a Gemini or OpenAI key in Settings to start this run."}
+    assert env.c.get("/api/jobs").json() == []
 
 
 def test_a_failure_keeps_the_pictures_drawn_so_far(env, monkeypatch):
