@@ -533,7 +533,7 @@ def test_soften_rewrites_a_refused_prompt_in_the_prompt_routes_shape(env, monkey
     assert set(got) == set(out) and out["body"].startswith("A figure carries a covered shape")
     assert out["style"] == got["style"] and out["kind"] == "event" and out["target"] == "e6" and env.image.calls == []
     assert seen[0]["text"] == " ".join(got["prompt"].split()) and seen[0]["reason"] == "IMAGE_SAFETY"
-    assert seen[0]["finished"] is None and seen[0]["job"].target == "e6"
+    assert seen[0]["finished"] == set() and seen[0]["job"].target == "e6"     # absent: none (a standalone book has none)
     # never cached as the job's prompt: the prompt route's own stays what a draw reuses
     n = len(env.text.prompts)
     d = env.c.post(f"/api/library/{KEY}/art/draw", json={"kind": "event", "target": "e6", "style": "ink",
@@ -1024,7 +1024,7 @@ def test_a_prompt_cached_for_every_book_finished_is_not_drawn_for_a_reader_with_
     c, _ = series_env
     monkeypatch.setenv("GEMINI_API_KEY", "g-test")
     ask = {"kind": "event", "target": "e6", "style": "ink"}
-    assert c.post(f"/api/library/{KEY}/art/prompt", json=ask).status_code == 200       # no `finished`: every book read
+    assert c.post(f"/api/library/{KEY}/art/prompt", json={**ask, "finished": ["one"]}).status_code == 200  # every book read
     n = len(c.text.prompts)
     r = c.post(f"/api/library/{KEY}/art/draw", json={**ask, "finished": [], "prompt": "A gate."})
     assert r.status_code == 200, r.text
@@ -1041,8 +1041,9 @@ def test_a_scene_drawn_in_another_style_never_takes_an_unfinished_books_picture(
     pid = earlier_portrait(c)
     ask = {"kind": "event", "target": "e6"}
     # every earlier book read: book one's portrait is a reference in ink (the setup holds)
-    got = c.post(f"/api/library/{KEY}/art/prompt", json={**ask, "style": "watercolour"}).json()
-    rec = c.post(f"/api/library/{KEY}/art/draw", json={**ask, "style": "ink", "prompt": got["prompt"]}).json()
+    got = c.post(f"/api/library/{KEY}/art/prompt", json={**ask, "style": "watercolour", "finished": ["one"]}).json()
+    rec = c.post(f"/api/library/{KEY}/art/draw",
+                 json={**ask, "style": "ink", "finished": ["one"], "prompt": got["prompt"]}).json()
     assert pid in rec["references"] and "one" in rec["inherits"]
     # book one not finished: the prompt written in watercolour, drawn in ink, never takes it
     got = c.post(f"/api/library/{KEY}/art/prompt", json={**ask, "style": "watercolour", "finished": []}).json()
@@ -1066,10 +1067,41 @@ def test_a_draw_on_a_miss_of_other_text_is_hidden_until_every_earlier_book_is_fi
     assert rec["inherits"] == got["inherits"] == []
 
 
+def test_no_reader_route_reads_an_earlier_book_without_finished(series_env, monkeypatch):
+    """QA-R-005: a request from the second book that does not say the first is finished is answered for a reader who has
+    finished none (SPEC §7.1): the prompt, soften and draw routes write and draw from book two alone, book one's portrait is
+    never a reference, the entry estimate and an entry's run plan this book only. A book-page run keeps every book."""
+    c, seen = series_env
+    monkeypatch.setenv("GEMINI_API_KEY", "g-test")
+    pid = earlier_portrait(c)
+    ask = {"kind": "event", "target": "e6", "style": "ink"}
+    got = c.post(f"/api/library/{KEY}/art/prompt", json=ask).json()
+    assert seen[-1]["finished"] == frozenset() and got["inherits"] == [] and got["partial"] is True
+    assert got["finished"] == [] and not [f for f in got["figures"] if f["ref"]]
+    soft = []
+    fake_soften(monkeypatch, soft)
+    r = c.post(f"/api/library/{KEY}/art/soften", json={**ask, "text": got["prompt"], "reason": "IMAGE_SAFETY"})
+    assert r.status_code == 200, r.text
+    assert soft[-1]["finished"] == set() and r.json()["inherits"] == [] and r.json()["partial"] is True
+    rec = c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": got["prompt"]}).json()
+    assert pid not in rec["references"] and rec["inherits"] == [] and rec["partial"] is True
+    q = {"key": KEY, "style": "ink", "level": "none", "portraits": "none", "entities": "mira", "until": "1"}
+    assert c.get("/api/art/estimate", params=q).json()["finished"] == []
+    assert c.get("/api/art/estimate", params={**q, "finished": "one"}).json()["finished"] == ["one"]
+    run = {"style": "ink", "cap": 10, "level": "none", "portraits": False, "entities": ["mira"], "until": {"p": 1.0}}
+    for fin, also in ((None, False), (["one"], True)):
+        r = c.post(f"/api/library/{KEY}/art/run", json={"art": {**run, **({"finished": fin} if fin else {})}})
+        assert r.status_code == 200, r.text
+        job = c.app.state.jobs.jobs[r.json()["id"]]
+        assert job.config["art"]["finished"] == (fin or [])
+        assert (c.hash_one in job.config.get("text_hashes", [])) is also     # book one drawn into only when finished
+        wait_for(c, job.id)
+
+
 def test_the_prompt_route_reads_only_the_books_the_reader_finished(series_env):
     c, seen = series_env
     ask = {"kind": "event", "target": "e5", "style": "ink", "provider": "openai", "quality": "draft"}
-    for fin, read in (([], False), (["one"], True), (None, True)):
+    for fin, read in (([], False), (["one"], True), (None, False)):     # absent: none finished (SPEC §7.1)
         r = c.post(f"/api/library/{KEY}/art/prompt", json={**ask, **({"finished": fin} if fin is not None else {})})
         assert r.status_code == 200, r.text
         got, s = r.json(), seen[-1]
@@ -1704,7 +1736,7 @@ def test_a_reference_from_an_earlier_book_is_served_from_that_books_edition(seri
     c, _ = series_env
     monkeypatch.setenv("GEMINI_API_KEY", "g-test")
     pid = earlier_portrait(c)
-    ask = {"kind": "event", "target": "e6", "style": "ink"}
+    ask = {"kind": "event", "target": "e6", "style": "ink", "finished": ["one"]}
     got = c.post(f"/api/library/{KEY}/art/prompt", json=ask).json()
     fig = [f for f in got["figures"] if f["entity"] == "mira"]
     assert fig and fig[0]["ref"] == f"/api/art/{c.hash_one}/ink/{pid}" and c.get(fig[0]["ref"]).status_code == 200
