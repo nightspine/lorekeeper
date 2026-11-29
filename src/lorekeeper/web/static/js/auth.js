@@ -1,21 +1,22 @@
 // Sign-in and password pages. Everything is built with h() and textContent; server text never reaches innerHTML.
 import { api, safeNext } from "./api.js";
-import { parseHash, refreshSession, state } from "./app.js";
+import { parseHash, refreshSession, signOut, state } from "./app.js";
 import { h, icon, toast } from "./dom.js";
 
 const MIN = 12, MAX = 128;
 
 /** A password input with the same eye toggle as the key fields in Settings. */
-function passwordField({ id, label, autocomplete, hint }) {
+function passwordField({ id, label, autocomplete, hint, name = "password" }) {
   let showing = false;
+  const word = (hide) => `${hide ? "Hide" : "Show"} ${name}`;
   const input = h("input.input", { id, type: "password", autocomplete, spellcheck: "false", autocapitalize: "off", required: true });
-  const reveal = h("button.icon-btn", { type: "button", "aria-label": "Show password", title: "Show password", "aria-pressed": "false", "aria-controls": id,
+  const reveal = h("button.icon-btn", { type: "button", "aria-label": word(false), title: word(false), "aria-pressed": "false", "aria-controls": id,
     on: { click: () => {
       showing = !showing;
       input.type = showing ? "text" : "password";
       reveal.setAttribute("aria-pressed", String(showing));
-      reveal.setAttribute("aria-label", showing ? "Hide password" : "Show password");
-      reveal.title = showing ? "Hide password" : "Show password";
+      reveal.setAttribute("aria-label", word(showing));
+      reveal.title = word(showing);
     } } }, icon("eye"));
   const field = h("div.field", h("label", { for: id }, label), h("div.key-row", input, reveal), hint ? h("p.hint", hint) : null);
   return { input, field };
@@ -35,12 +36,13 @@ function busy(button, text) {
  * onSaved runs after the server accepted the new password. requireCurrent=false hides the current-password field.
  */
 export const PASSWORD_RULE = `${MIN} to ${MAX} characters, with no other rules`;
+/** The one-line rule shown under New password on both forms. */
+export const PASSWORD_HINT = `${MIN} to ${MAX} characters.`;
 
-export function passwordForm({ onSaved, requireCurrent = true, username = state.session.user?.name || "admin", ruleHint = true } = {}) {
-  const current = passwordField({ id: "pw-current", label: "Current password", autocomplete: "current-password" });
-  // Settings states the rule once, under "How this works"; the forced page keeps it under the field.
-  const next = passwordField({ id: "pw-new", label: "New password", autocomplete: "new-password", hint: ruleHint ? `${MIN} to ${MAX} characters.` : null });
-  const confirm = passwordField({ id: "pw-confirm", label: "Confirm new password", autocomplete: "new-password" });
+export function passwordForm({ onSaved, requireCurrent = true, username = state.session.user?.name || "admin" } = {}) {
+  const current = passwordField({ id: "pw-current", label: "Current password", autocomplete: "current-password", name: "current password" });
+  const next = passwordField({ id: "pw-new", label: "New password", autocomplete: "new-password", hint: PASSWORD_HINT, name: "new password" });
+  const confirm = passwordField({ id: "pw-confirm", label: "Confirm new password", autocomplete: "new-password", name: "confirm new password" });
   const err = h("p.hint.field-error", { role: "alert", id: "pw-error" });
   const save = h("button.btn.primary", { type: "submit" }, "Save password");
   // Password managers file a new password under the account name; the field is there for them, not for people.
@@ -155,6 +157,8 @@ export function mountPassword(root) {
         h("div.stack-12",
           h("div", h("h1#pw-title", "Choose a new password"),
             h("p.muted", "At least 12 characters. A sentence you will remember beats a short scramble.")),
-          form)))));
+          form,
+          h("div.toolbar", h("button.btn", { type: "button", on: { click: () => signOut() } }, "Sign out")))),
+      h("p.hint.auth-foot", "Forgot the password? Run ", h("span.mono", "lorekeeper reset-password"), " on the server."))));
   form.querySelector("#pw-current")?.focus();
 }
