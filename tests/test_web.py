@@ -573,10 +573,11 @@ def test_job_with_provider_gemini_builds_an_openai_compatible_model(cloud, tmp_p
         return cloud.fake
     monkeypatch.setattr(llm, "make", spy)
     book = upload(cloud, tmp_path)
-    # no key yet: the run fails with a clear message instead of calling the API
-    job = cloud.post("/api/jobs", json={"book_id": book["id"], "config": {"provider": "gemini", "chunk_words": 5000}}).json()
-    failed = wait_for(cloud, job["id"], {"done", "failed"})
-    assert failed["status"] == "failed" and "Add one in Settings" in failed["error"]
+    # no key yet: the run is refused up front with a plain sentence, nothing queued and no API call
+    r = cloud.post("/api/jobs", json={"book_id": book["id"], "config": {"provider": "gemini", "chunk_words": 5000}})
+    assert r.status_code == 409 and r.json() == {"code": "no-key", "provider": "gemini",
+                                                 "detail": "Add a Gemini key in Settings to start this run."}
+    assert cloud.get("/api/jobs").json() == [] and not seen
     assert cloud.post("/api/jobs", json={"book_id": book["id"], "config": {"provider": "nope"}}).status_code == 400
 
     cloud.put("/api/providers/gemini", json={"key": "good-key-123"})

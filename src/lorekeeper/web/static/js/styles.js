@@ -12,7 +12,7 @@ import { api } from "./api.js";
 import { artDefaults, fitQuality, imagePrice, imageProviders, modalToasts, modelFor, modelProviders, money, STYLES, writerFact } from "./art.js";
 import { confirmDialog } from "./build.js";
 import { clear, h, icon, loading, overSheet, sheet, showModalLocked, closeLocked, toast } from "./dom.js";
-import { atKey, cleanPreviews, switchProviders } from "./bookstyle.js";
+import { atKey, cleanPreviews, isMissingRoute, switchProviders } from "./bookstyle.js";
 export { cleanPreviews };
 import { describedLine, latestOnly, REF_ACCEPT, refProblem, sniff } from "./styleref.js";
 
@@ -88,13 +88,20 @@ export const sceneLine = (scene) => `Drawn from a scene in ${sceneChapter(scene)
 const bookCache = new Map();   // "library key|position" → { at, promise }
 /** A book's previews, cached a minute per position (`at`: the Reader's { p, finished }, none on the book page and the
  *  build form). Null for no book, an older server or a failed request (that one is not kept). */
-export function bookPreviews(key, { fresh = false, at = null } = {}) {
-  if (!key || typeof key !== "string") return Promise.resolve(null);
+export function bookPreviews(key, opts = {}) {
+  return bookPreviewsState(key, opts).then((s) => s.data);
+}
+/** The same as { data, failed }: `failed` is true when the request failed in a way a retry may mend (a server error, a
+ *  dropped connection, an answer that is not previews); an older server or a book that can have no pictures is
+ *  { data: null, failed: false }. Neither is kept in the cache. */
+export function bookPreviewsState(key, { fresh = false, at = null } = {}) {
+  if (!key || typeof key !== "string") return Promise.resolve({ data: null, failed: false });
   const ck = `${key}|${atKey(at)}`;
   const c = bookCache.get(ck);
   if (!fresh && c && Date.now() - c.at < 60000) return c.promise;
-  const promise = api.previews(key, at).then((r) => cleanPreviews(r, at)).catch(() => null).then((r) => {
-    if (!r && bookCache.get(ck)?.promise === promise) bookCache.delete(ck);
+  const promise = api.previews(key, at).then((r) => { const data = cleanPreviews(r, at); return { data, failed: !data }; },
+    (e) => ({ data: null, failed: !isMissingRoute(e) })).then((r) => {
+    if (!r.data && bookCache.get(ck)?.promise === promise) bookCache.delete(ck);
     return r;
   });
   bookCache.set(ck, { at: Date.now(), promise });
@@ -205,18 +212,19 @@ function previewOf(s, cls = "style-prev", { marks = false } = {}) {
  *   cardExtra(style, { prov, ofBook, stale })   more controls on a card (its Draw button); `data-act` names each for focus
  *   headExtra(prov, data)   more of the head, after the switch and the scene line
  *   onProvider(prov)        the switch moved
+ * `preloaded`: the caller loads the previews itself and calls `reload`, so the picker asks for none on its own.
  * Returns { el, set(value), refresh(), reload(data?), provider() }: `reload` takes the book's previews again (or the
  * data given) and repaints in place, keeping focus by card and control.
  */
 export function stylePicker({ value = null, extra = [], onPick = null, manage = false, pickNew = true, onChanged = null, book = null, provider = null,
-  at = null, providers = null, missing = false, cardExtra = null, headExtra = null, onProvider = null } = {}) {
+  at = null, providers = null, missing = false, cardExtra = null, headExtra = null, onProvider = null, preloaded = false } = {}) {
   const grid = h("div.style-grid", { role: "group", "aria-label": "Styles" });
   // With a book: a head over the grid (the provider switch when it has previews for two, and where the scene is from).
   const head = book ? h("div.style-book", { hidden: true }) : null;
   let keyed = Array.isArray(providers) ? providers.filter((x) => typeof x === "string") : [];
   const el = book ? h("div.style-picker", head, grid) : grid;
   let list = null, chosen = value;
-  let bookData = null, prov = null;
+  let bookData = null, prov = null, failed = false;
   let want = providerId(provider);
   const extras = () => (extra || []).filter((x) => x && typeof x.slug === "string" && !(list || []).some((s) => s.slug === x.slug))
     .map((x) => ({ slug: x.slug, name: x.name || x.slug.replace(/-/g, " "), text: squash(x.text), builtin: false, preview: null, stale: false, reference: null, useReference: false, legacy: true }));
@@ -225,7 +233,7 @@ export function stylePicker({ value = null, extra = [], onPick = null, manage = 
     const s = withBook(style, bookData, prov);
     const on = s.slug === chosen;
     // The book sheet marks a card the book has no up-to-date preview of for the provider shown.
-    const notDrawn = missing && prov && !bookData?.hidden && !s.ofBook;
+    const notDrawn = missing && (prov || failed) && !bookData?.hidden && !s.ofBook;
     const pick = h("button.style-pick", { dataset: { act: "pick" }, type: "button", "aria-pressed": String(on), on: { click: (e) => { e.currentTarget.focus({ preventScroll: true }); chosen = s.slug; paint(); onPick?.(style); } } },
       previewOf(s, "style-prev", { marks: true }), h("span.style-name", s.name),
       notDrawn ? h("span.style-notdrawn", "Not drawn for this book") : null);
@@ -292,11 +300,14 @@ export function stylePicker({ value = null, extra = [], onPick = null, manage = 
   // The provider shown: the flow's own (or the one switched to) when the book has previews for it or it is offered.
   const pickProv = (d) => (want && keyed.includes(want) ? want : shownProvider(d, want) || (missing ? keyed[0] || null : null));
   let bookKey = null;
-  if (book) Promise.resolve(book).then((k) => { bookKey = typeof k === "string" && k ? k : null; return bookKey ? bookPreviews(bookKey, { at }) : null; })
+  if (book) Promise.resolve(book).then((k) => { bookKey = typeof k === "string" && k ? k : null; return bookKey && !preloaded ? bookPreviews(bookKey, { at }) : null; })
     .then((d) => { if (!d) return; bookData = d; prov = pickProv(d); paint(); }, () => {});
   /** The book's previews again (`data` when the caller has them already), and the providers offered. */
-  async function reload(data = null, { offered = null } = {}) {
+  async function reload(data = null, { offered = null, failed: bad = false } = {}) {
     if (Array.isArray(offered)) keyed = offered.filter((x) => typeof x === "string");
+    // The caller's own load failed: show the shared samples as not drawn for this book, and ask nothing more here.
+    failed = !data && bad;
+    if (failed) { bookData = null; prov = pickProv(null); paint(); return; }
     const d = data || (bookKey ? await bookPreviews(bookKey, { fresh: true, at }) : null);
     if (!d) return;
     bookData = d; prov = pickProv(d); paint();

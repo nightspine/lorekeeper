@@ -279,7 +279,11 @@ function render() {
     location.replace("#/login" + (next ? "?next=" + encodeURIComponent(next) : ""));
     return;
   }
-  if (signedIn() && state.session.auth && mustChange() && route !== "password") { location.replace("#/password"); return; }
+  if (signedIn() && state.session.auth && mustChange() && route !== "password") {
+    const next = safeNext(location.hash);   // keep where the person was going; the page validates it again
+    location.replace("#/password" + (next ? "?next=" + encodeURIComponent(next) : ""));
+    return;
+  }
   if (signedIn() && route === "login") { location.replace("#/library"); return; }
   if (route === "password" && !state.session.user) { location.replace(state.session.auth ? "#/login" : "#/library"); return; }
   // Old links to the configure screen now open the build page.
