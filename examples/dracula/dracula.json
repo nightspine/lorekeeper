@@ -12182,7 +12182,7 @@
     },
     {
       "id": "dracula.ev.188",
-      "from": "toc19.para23",
+      "from": "toc19.para17",
       "summary": "Lucy appears in the churchyard with a child in her arms, her face hardened and her mouth bloody.",
       "entities": [
         "lucy-westenra",
@@ -12192,8 +12192,7 @@
         "dr-john-seward"
       ],
       "evidence": [
-        "toc19.para17",
-        "toc19.para23"
+        "toc19.para17"
       ],
       "kind": "turn"
     },
