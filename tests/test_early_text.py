@@ -134,6 +134,34 @@ def test_events_recaps_and_tie_labels_are_held_to_the_same_word_rule():
     assert _found(ix, b) == []
 
 
+def test_an_early_name_that_opens_a_sentence_is_caught_when_the_index_lists_it():
+    b = _blocks()
+    ix = _index(b, [])
+    ix["entities"].append({"id": "bertram", "type": "person", "from": "a9", "facets": [],
+                           "names": [{"value": "Bertram", "from": "a9"}]})
+    ix["events"] = [{"id": "e1", "from": "a6", "summary": "Bertram arrives at the mill.",
+                     "entities": ["miller"], "evidence": ["a6"]},
+                    {"id": "e2", "from": "a6", "summary": "Nobody arrives at the mill.",
+                     "entities": ["miller"], "evidence": ["a6"]}]
+    assert _found(ix, b) == [("warning", "e1", "spoiler: text uses Bertram before the book does (first used at seq 8)")]
+    ix["events"][0]["from"] = "a9"
+    assert _found(ix, b) == []
+    ix["events"][0]["from"] = "a6"
+    # Names the earlier books already list for someone are known to this book's reader.
+    prior = [{"entities": [{"id": "bertram", "names": [{"value": "Bertram"}]}]}]
+    assert [m for _, _, m in validate.early_text(ix, b, CHAPTERS, prior)] == []
+
+
+def test_a_multi_word_name_opening_a_sentence_is_shown_whole():
+    b = _blocks()
+    ix = _index(b, [])
+    ix["entities"].append({"id": "bs", "type": "person", "from": "a9", "facets": [],
+                           "names": [{"value": "Bertram Comes", "from": "a9"}]})
+    ix["recaps"] = [{"id": "r1", "from": "a6", "scope": "chapter", "text": "Bertram Comes back. Then it rains.",
+                     "evidence": ["a6"]}]
+    assert [m for _, _, m in _found(ix, b)] == ["spoiler: text uses Bertram Comes before the book does (first used at seq 8)"]
+
+
 def test_evidence_only_in_the_contents_is_flagged():
     b = _blocks()
     ix = _index(b, [_facet("f1", "a6", "A miller.", evidence=["c3"])], anchors_at=(3, 6, 7, 9))

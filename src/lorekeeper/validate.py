@@ -409,6 +409,7 @@ def refusing(issues: list[Issue]) -> list[Issue]:
 # "his future wife", "their eventual fate"). Proposed for generate.HINDSIGHT; kept here until then.
 LOOKS_AHEAD = re.compile(r"\b(his|her|their|its|whose) (later|future|eventual)\b", re.IGNORECASE)
 _CAPS = re.compile(r"[A-Z][a-z]{2,}")
+_SENTENCE_START = re.compile(r"(?:^|(?<=[.!?:;\"“(])\s+)(?=[A-Z])")
 _UPPER = re.compile(r"\b[A-Z]{3,}\b")
 
 
@@ -467,6 +468,29 @@ def early_text(index: dict, blocks: list[Block], chapters=None, prior: list[dict
         seqs = [first[x] for x in (w, w + "s", w.removesuffix("s")) if x in first]
         return min(seqs) if seqs else None
 
+    # A word that opens a sentence is not name-like by itself (`_PROPER` skips it: "The", "He"), but it is one
+    # when it begins a run that is a name the index itself lists for an entity ("Van Helsing arrives").
+    named: dict[str, list[tuple[str, ...]]] = {}
+    for ent in index.get("entities", []):
+        for nm in ent.get("names", []):
+            nw = tuple(text.words(nm.get("value", "")))
+            if nw and nw not in named.get(nw[0], []) \
+                    and not all(first_use(w) == -1 for w in _capitalised(nm.get("value", ""))):  # an earlier book's
+                named.setdefault(nw[0], []).append(nw)
+    for v in named.values():
+        v.sort(key=len, reverse=True)
+    name_first = first_use_of([nw for v in named.values() for nw in v], blocks, used)
+
+    def opening_names(body: str):
+        """(name as written, its words) for each listed name a sentence of `body` opens with."""
+        for m in _SENTENCE_START.finditer(body):
+            rest = body[m.end():m.end() + 160]
+            ws = text.words(rest)
+            for nw in named.get(ws[0], []) if ws else ():
+                if tuple(ws[:len(nw)]) == nw:
+                    yield " ".join(rest.split()[:len(nw)]).rstrip(".,;:!?\"”’"), nw
+                    break
+
     fields = {"facet": "text", "event": "summary", "recap": "text", "relation": "label"}
     for kind, _, item in _items(index):
         field = fields.get(kind)
@@ -484,6 +508,14 @@ def early_text(index: dict, blocks: list[Block], chapters=None, prior: list[dict
         if at is None:
             continue
         seen: set[str] = set()
+        for shown, nw in opening_names(body):
+            q = name_first.get(nw)
+            if shown in seen or (q is not None and q <= at):
+                continue
+            seen.add(shown)
+            seen.update(shown.split())
+            when = f"first used at seq {q}" if q is not None else "never used in the story text"
+            issues.append(Issue("warning", where, f"spoiler: text uses {shown} before the book does ({when})"))
         for m in _PROPER.finditer(body):
             w = m.group(0)
             q = first_use(w)
