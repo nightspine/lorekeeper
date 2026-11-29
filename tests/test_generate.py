@@ -1122,3 +1122,157 @@ def test_words_mode_has_no_bridge(book_path, tmp_path):
 def test_a_family_tie_with_an_unresolved_end_has_no_role():
     assert generate.Generator._family_role("family", "sister of", "alice", None) is None
     assert generate.Generator._family_role("family", "sister of", None, None) is None
+
+
+# ---- a name is never anchored before the book first uses it --------------------------------------------------
+
+class NameScript:
+    """One extraction with the given `new` entities, `names` claims and `updates`; nothing else is asked."""
+    name = "script"
+
+    def __init__(self, new=(), names=(), updates=()):
+        self.new, self.names, self.updates = list(new), list(names), list(updates)
+
+    def complete(self, system, prompt, schema, prefix=None):
+        if "new" in schema.get("properties", {}):
+            return {"new": self.new, "updates": self.updates, "profiles": [], "names": self.names,
+                    "relations": [], "events": [], "summary": [], "recap": ""}
+        raise AssertionError("unexpected call")
+
+
+HARKER_CH1 = [
+    "Jonathan Harker left Munich at eight in the evening on the first of May.",          # seq 1
+    "The train was late and Harker walked the streets of the old town for an hour.",     # seq 2
+    "He dined at the hotel and wrote a long letter home before he went to his bed.",     # seq 3
+]
+HARKER_CH2 = [
+    "Many weeks went by before any word came from the castle in the mountains.",          # seq 5
+    "At last a letter came for Mrs. Harker, and she read it by the window twice over.",   # seq 6
+]
+
+
+def _harker(tmp_path, llm, ch1=None, ch2=None, **opts):
+    path = make_epub(tmp_path / "harker.epub", ch1=ch1 or HARKER_CH1, ch2=ch2 or HARKER_CH2)
+    return generate.Generator(epub.read(path), llm, generate.Options(**{"verify": False, **opts}), path, lambda m: None)
+
+
+def _first_use_ok(g):
+    """Every name of the run is anchored at or after the first block whose words hold the name's words."""
+    for e in g.entities.values():
+        for n in e["names"]:
+            nw = generate.text.words(n["value"])
+            first = next((b.seq for b in g.book.blocks
+                          if any(b.words[i:i + len(nw)] == nw for i in range(len(b.words) - len(nw) + 1))), None)
+            assert first is None or g.seq_of[n["from"]] >= first, (e["id"], n, first)
+
+
+def test_titled_name_not_in_the_passage_is_dropped(tmp_path):
+    # The model calls the man of chapter one "Mrs. Harker" from memory and cites "Jonathan Harker": the passage
+    # only says "Harker", and the book writes "Mrs. Harker" chapters later, so nothing may show it here.
+    g = _harker(tmp_path, NameScript(new=[{"name": "Mrs. Harker", "type": "person", "p": 2, "desc": "", "desc_p": 2}]))
+    g.process(generate.Chunk(0, 0, 3))
+    assert "mrs-harker" not in g.entities
+    assert g.stats["dropped: not named in the passage"] == 1
+
+
+def test_titled_name_is_anchored_where_the_passage_uses_it(tmp_path):
+    ch1 = [*HARKER_CH1, "In the morning a short note was handed to Mrs. Harker at the inn door."]   # seq 4
+    g = _harker(tmp_path, NameScript(new=[{"name": "Mrs. Harker", "type": "person", "p": 2, "desc": "", "desc_p": 2}]),
+                ch1=ch1)
+    g.process(generate.Chunk(0, 0, 4))
+    e = g.entities["mrs-harker"]
+    assert e["from"] == e["names"][0]["from"] == g.anchor(4)
+    _first_use_ok(g)
+
+
+def test_article_name_needs_the_article_in_the_passage(tmp_path):
+    ch1 = ["They came at dusk upon a ruined chapel deep in the pine woods.",              # seq 1
+           "The roof had fallen in long ago and moss grew thick upon the stones there."]  # seq 2
+    ch2 = ["Next day they went back and stood a long while inside the chapel in silence.",  # seq 4
+           "Nobody spoke a word until the light began to fade over the hills."]
+    g = _harker(tmp_path, NameScript(new=[{"name": "the chapel", "type": "place", "p": 2, "desc": "", "desc_p": 2}]),
+                ch1=ch1, ch2=ch2)
+    g.process(generate.Chunk(0, 0, 2))
+    assert not g.entities and g.stats["dropped: not named in the passage"] == 1
+
+
+def test_name_claim_citing_an_earlier_paragraph(tmp_path):
+    claim = {"id": "jonathan-harker", "name": "Mr. Harker", "p": 1}
+    # Not in the passage as written ("Harker" alone): dropped, never put at the cited paragraph.
+    g = _harker(tmp_path, NameScript(new=[{"name": "Jonathan Harker", "type": "person", "p": 2, "desc": "", "desc_p": 2}],
+                                     names=[claim]))
+    g.process(generate.Chunk(0, 0, 3))
+    assert [n["value"] for n in g.entities["jonathan-harker"]["names"]] == ["Jonathan Harker"]
+    assert g.stats["dropped: not named in the passage"] == 1
+    # Used later in the passage: anchored where it is used, not at the cited paragraph.
+    ch1 = [*HARKER_CH1, "The porter bowed and said that Mr. Harker would find the coach was waiting."]   # seq 4
+    g = _harker(tmp_path, NameScript(new=[{"name": "Jonathan Harker", "type": "person", "p": 2, "desc": "", "desc_p": 2}],
+                                     names=[claim]), ch1=ch1)
+    g.process(generate.Chunk(0, 0, 4))
+    names = {n["value"]: n["from"] for n in g.entities["jonathan-harker"]["names"]}
+    assert names["Mr. Harker"] == g.anchor(4)
+    _first_use_ok(g)
+
+
+def test_last_line_moves_a_name_to_its_first_use_or_drops_it(tmp_path):
+    g = _harker(tmp_path, NameScript(new=[{"name": "Jonathan Harker", "type": "person", "p": 2, "desc": "", "desc_p": 2}]))
+    g.process(generate.Chunk(0, 0, 6))
+    # Whatever path asks for it, a name is never placed before the book uses it: forward to the first use
+    # inside the text indexed so far, else not at all.
+    g._add_name("jonathan-harker", "Mrs. Harker", "alias", 1)
+    assert {n["value"]: n["from"] for n in g.entities["jonathan-harker"]["names"]}["Mrs. Harker"] == g.anchor(6)
+    g._indexed_end = 3
+    g._add_name("jonathan-harker", "Mrs. Harker Senior", "alias", 1)   # never used: not early
+    assert "Mrs. Harker Senior" in [n["value"] for n in g.entities["jonathan-harker"]["names"]]
+
+
+def test_guard_moves_an_early_name_and_what_hangs_on_it(tmp_path):
+    # An early name written by any path (an older run being resumed, a merge) is moved by the pass after each
+    # part, with the entity's own items, which may never come before it.
+    g = _harker(tmp_path, NameScript())
+    a1 = g.anchor(1)
+    g.entities["mrs-harker"] = {"id": "mrs-harker", "type": "person", "from": a1,
+                                "names": [{"value": "Mrs. Harker", "kind": "primary", "from": a1}],
+                                "facets": [{"id": "x.1", "from": a1, "text": "A traveller.", "basis": "stated",
+                                            "evidence": [a1]}]}
+    g.entities["jonathan"] = {"id": "jonathan", "type": "person", "from": a1,
+                              "names": [{"value": "Jonathan Harker", "kind": "primary", "from": a1}], "facets": []}
+    g.entity_from.update({"mrs-harker": 1, "jonathan": 1})
+    g.relations.append({"id": "r.1", "src": "jonathan", "dst": "mrs-harker", "label": "knows", "from": a1,
+                        "basis": "stated", "evidence": [a1]})
+    g.events.append({"id": "ev.1", "from": a1, "summary": "They meet at the station.", "entities": ["mrs-harker"],
+                     "evidence": [a1]})
+    g.item_seq.update({"x.1": 1, "r.1": 1})
+    g._indexed_end = 6
+    g._guard_names()
+    six = g.anchor(6)
+    e = g.entities["mrs-harker"]
+    assert e["from"] == e["names"][0]["from"] == e["facets"][0]["from"] == six and g.entity_from["mrs-harker"] == 6
+    assert g.relations[0]["from"] == six and g.events[0]["from"] == six
+    assert g.entities["jonathan"]["from"] == a1
+    assert g.stats["moved: name to its first use"] == 1
+    # Past the text indexed so far, the name cannot stand yet: it goes, and an entity left with no name with it.
+    g2 = _harker(tmp_path, NameScript())
+    g2.entities["mrs-harker"] = {"id": "mrs-harker", "type": "person", "from": g2.anchor(1),
+                                 "names": [{"value": "Mrs. Harker", "kind": "primary", "from": g2.anchor(1)}], "facets": []}
+    g2.entity_from["mrs-harker"] = 1
+    g2.events.append({"id": "ev.1", "from": g2.anchor(2), "summary": "They meet.", "entities": ["mrs-harker"],
+                      "evidence": [g2.anchor(2)]})
+    g2._indexed_end = 3
+    g2._guard_names()
+    assert "mrs-harker" not in g2.entities and g2.events[0]["entities"] == []
+    assert g2.stats["dropped: name used only later in the book"] == 1
+
+
+def test_carried_name_of_an_earlier_book_is_exempt(tmp_path):
+    # Book two of a series: Mrs. Harker is an earlier book's entity under that name. This book says "Harker"
+    # before it writes "Mrs. Harker", and the reader has met her already, so the carried name stays.
+    prior = {"lorekeeper": "0.1", "anchors": [], "relations": [], "events": [], "recaps": [],
+             "entities": [{"id": "mina", "type": "person", "from": "a",
+                           "names": [{"value": "Mrs. Harker", "kind": "primary", "from": "a"}], "facets": []}]}
+    g = _harker(tmp_path, NameScript(updates=[{"id": "mina", "p": 3, "desc": "She waits at home for news."}]),
+                prior=[prior])
+    g.process(generate.Chunk(0, 0, 3))
+    e = g.entities["mina"]
+    assert [n["value"] for n in e["names"]] == ["Mrs. Harker"] and g.seq_of[e["from"]] == 2
+    assert e["facets"]
