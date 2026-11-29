@@ -46,7 +46,7 @@ def test_the_closing_line_is_scoped_once_a_picture_is_tied_to_a_figure():
     got = note("event", [a, b], ["A", "B"], user=[("her dress", "B"), ("", "A")], style_ref=True)
     assert got == " ".join([
         "Reference picture 1 is figure A.", "Reference picture 2 is figure B.", art.FIGURE_NOTE,
-        art.LIKENESS.format(which="Reference picture 2 is", them="it"), art.CHEST_UP,
+        art.LIKENESS_SCENE.format(which="Reference picture 2 is", them="it"), art.CHEST_UP,
         art.USER_REF_FIGURE_LINE.format(n=3, label="B", note="her dress"),
         art.USER_REF_FIGURE_PLAIN.format(n=4, label="A"), art.USER_REF_SCOPED, art.STYLE_REF])
     assert art.USER_REF not in got
