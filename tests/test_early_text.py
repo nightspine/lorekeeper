@@ -118,6 +118,22 @@ def test_hindsight_is_checked_in_events_and_recaps_too():
     assert _found(ix, b) == [("warning", "e1", 'spoiler: hindsight wording "will soon"')]
 
 
+def test_events_recaps_and_tie_labels_are_held_to_the_same_word_rule():
+    b = _blocks()
+    ix = _index(b, [], events=[{"id": "e1", "from": "a6", "summary": "The miller expects Bertram.",
+                                "entities": ["miller"], "evidence": ["a6"]}],
+                recaps=[{"id": "r1", "from": "a6", "scope": "chapter", "text": "The miller expects Bertram.", "evidence": ["a6"]}],
+                relations=[{"id": "t1", "from": "a6", "src": "miller", "dst": "miller", "label": "father of Bertram",
+                            "evidence": ["a6"]}])
+    want = "spoiler: text uses Bertram before the book does (first used at seq 8)"
+    assert sorted(_found(ix, b)) == [("warning", i, want) for i in ("e1", "r1", "t1")]
+    for k in ("events", "recaps", "relations"):
+        for it in ix[k]:
+            it["from"] = "a9"
+            it["evidence"] = ["a9"]
+    assert _found(ix, b) == []
+
+
 def test_evidence_only_in_the_contents_is_flagged():
     b = _blocks()
     ix = _index(b, [_facet("f1", "a6", "A miller.", evidence=["c3"])], anchors_at=(3, 6, 7, 9))

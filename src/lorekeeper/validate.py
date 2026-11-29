@@ -428,7 +428,7 @@ def early_text(index: dict, blocks: list[Block], chapters=None, prior: list[dict
                earlier: list[list[Block]] = (), uses: set[int] | None = None) -> list[Issue]:
     """What an item says before the book does (SPEC §6.1, §6.2), as warnings starting "spoiler:".
 
-    - A facet (profile, detail, arc) whose text uses a capitalised, name-like word, the generator's
+    - A facet (profile, detail, arc), event summary, recap sentence or tie label whose text uses a capitalised, name-like word, the generator's
       own unknown-name rule (`portraits._PROPER`), that no block the reader has reached by the
       facet's `from` uses: the book has not said it yet. The table of contents and cast lists never
       count as a use (`counts_as_use`), the title page and dedication do.
@@ -481,7 +481,7 @@ def early_text(index: dict, blocks: list[Block], chapters=None, prior: list[dict
         ev = [loc.get(e) for e in item.get("evidence", [])]
         if ev and all(e is not None and e not in used for e in ev):
             issues.append(Issue("warning", where, "spoiler: evidence only in the table of contents"))
-        if kind != "facet" or at is None:
+        if at is None:
             continue
         seen: set[str] = set()
         for m in _PROPER.finditer(body):
