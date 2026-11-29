@@ -148,6 +148,7 @@ def test_spoiler_gate_counts_early_names():
     gate = registry.spoiler_gate(index, blocks)
     assert (gate["names"], gate["found"], gate["early"]) == (4, 3, 1)
     assert gate["examples"] == [{"entity": "holmes", "name": "Mr Holmes"}]
+    assert gate["earlyNames"] == [{"entity": "holmes", "name": "Mr Holmes", "from": "a0", "shownAt": 0, "firstUse": 1}]
 
 
 def test_spoiler_gate_is_cheap_for_many_names_sharing_a_common_word():

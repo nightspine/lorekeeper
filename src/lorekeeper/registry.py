@@ -216,6 +216,7 @@ def spoiler_gate(index: dict, blocks: list[Block]) -> dict:
 
     names = found = early = 0
     examples: list[dict] = []
+    early_names: list[dict] = []
     for ent in index["entities"]:
         for nm in ent.get("names", []):
             names += 1
@@ -228,9 +229,12 @@ def spoiler_gate(index: dict, blocks: list[Block]) -> dict:
             found += 1
             if loc.get(nm.get("from"), float("inf")) < seq:
                 early += 1
+                early_names.append({"entity": ent["id"], "name": nm["value"], "from": nm.get("from"),
+                                    "shownAt": loc[nm["from"]], "firstUse": seq})
                 if len(examples) < EXAMPLES_SHOWN:
                     examples.append({"entity": ent["id"], "name": nm["value"]})
-    return {"names": names, "found": found, "early": early, "examples": examples}
+    return {"names": names, "found": found, "early": early, "examples": examples,
+            "earlyNames": early_names}
 
 
 # ---- share ----------------------------------------------------------------------------------
