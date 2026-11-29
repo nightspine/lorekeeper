@@ -281,3 +281,18 @@ def test_a_name_used_only_for_a_relative_is_reported_and_left():
     res = repair.repair(doc, book, [])
     assert res.ok and not res.changed                              # kept; the identity repair removes such names
     assert res.relative_only == [("arthur", "Lord Godalming", 1)]
+
+
+def test_place_trusts_where_an_anchor_resolves_over_its_seq_hint():
+    from lorekeeper import anchors as anchors_mod
+    book = make_book()
+    wrong = {"id": "liar", "fp": book.blocks[9].fingerprint, "seq": 8}      # hint says 8, it resolves at 9
+    anchors = [anchor(book, 5), wrong]
+    resolved = anchors_mod.resolve(anchors, book.blocks)
+    assert resolved["liar"] == 9
+    aid, created = anchors_mod.place(anchors, book.blocks, book.chapters, 8, resolved)
+    assert created and aid != "liar"                                       # not reused for block 8
+    assert [a["id"] for a in anchors] == ["a5", aid, "liar"]               # ordered by where they resolve
+    assert anchors_mod.place(anchors, book.blocks, book.chapters, 9, resolved | {aid: 8}) == ("liar", False)
+    # without `resolved` (the editor) the hint is all there is
+    assert anchors_mod.place([dict(wrong)], book.blocks, book.chapters, 8) == ("liar", False)

@@ -1424,3 +1424,38 @@ def test_install_checks_the_cached_document_again(env):
     assert r.status_code == 422 and r.json()["code"] == "invalid"
     assert not com._cache_file(d).exists() and not list(com.indexes.glob("*")) if com.indexes.exists() else True
     assert env.app.state.community.catalog.state().get("community", {}).get("installed", {}) == {}
+
+
+def test_the_share_check_reads_the_books_toc_to_skip_a_contents_list(env, mine, tmp_path):
+    """The shape rule alone misses this contents list (one line, no chapter lines); only the toc names it."""
+    from lorekeeper import text, validate
+    from lorekeeper.epub import Block, Book, Chapter
+    texts = ["Contents", "Alpha Beta", "Chapter I",
+             "The coach rattled on through the dark pass toward the castle.",
+             "Then Alpha Beta came down the stair and spoke to them all."]
+    blocks = [Block(i, 0, text.words(t), t) for i, t in enumerate(texts)]
+    book = Book(blocks=blocks, chapters=[Chapter("Contents", 0), Chapter("Chapter I", 2)])
+    assert validate.counts_as_use(blocks) >= {1}                       # without the toc the contents line counts
+    assert 1 not in validate.counts_as_use(blocks, book.chapters)
+
+    path = next((tmp_path / "data" / "indexes").glob("*.lore.json"))
+    doc = json.loads(path.read_text())
+    doc["editions"][0]["textHash"] = text.text_hash(b.words for b in blocks)
+    doc["editions"][0].pop("fileHash", None)
+    doc["editions"][0]["builtFrom"] = True
+    doc["anchors"] = [{"id": "a3", "fp": blocks[3].fingerprint, "seq": 3},
+                      {"id": "a4", "fp": blocks[4].fingerprint, "seq": 4}]
+    doc["coverage"] = {"complete": True, "through": "a4"}
+    doc["entities"] = [{"id": "alpha", "type": "person", "from": "a3", "facets": [],
+                        "names": [{"value": "Alpha Beta", "kind": "primary", "from": "a3"}]}]
+    doc["relations"], doc["events"], doc["recaps"] = [], [], []
+    path.write_text(json.dumps(doc))
+    assert registry.spoiler_gate(doc, blocks)["early"] == 0            # blind to the toc: the contents line is a use
+    assert registry.spoiler_gate(doc, blocks, book.chapters)["early"] == 1
+
+    com = env.app.state.community
+    com.reader = lambda p: book
+    com._edition_of = lambda d: (d["editions"][0], tmp_path / "x.epub")
+    got = check(env, mine)
+    assert states(got)["spoiler-gate"] == "warn"
+    assert next(i for i in got["items"] if i["id"] == "spoiler-gate")["text"] == "1 name is shown before the book uses it."
