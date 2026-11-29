@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { atKey, cleanBookStyle, previewsLine, startStyle, styleSentence, switchProviders } =
+const { atKey, cleanBookStyle, cleanPreviews, previewsLine, startStyle, styleSentence, switchProviders } =
   await import(join(here, "../../src/lorekeeper/web/static/js/bookstyle.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
@@ -57,5 +57,44 @@ test("atKey: the position in a cache key", () => {
   assert.equal(atKey({ p: "ch3.para2", finished: ["a", "b"] }), "ch3.para2|a,b");
   assert.equal(atKey({ p: 0.5 }), "0.5|");
 });
+const H = "a".repeat(64);
+const answer = (extra = {}) => ({
+  scene: { kind: "event", target: "e14", chapter: "Chapter XIV Dr. Seward's Diary", storyChapter: 14, chosen: "person" },
+  providers: { gemini: { ink: { url: `/api/previews/${H}/gemini/ink?v=12`, stale: false } } },
+  moments: [{ kind: "event", target: "e1", chapter: "Chapter I", storyChapter: 1, summary: "Harker arrives." }],
+  drawing: false, bookStyle: { style: "ink", name: "Ink" }, ...extra,
+});
+test("cleanPreviews: a hidden answer keeps no scene, no providers and no file URL", () => {
+  const r = cleanPreviews(answer({ hidden: true }), { p: "toc5.para3", finished: [] });
+  assert.equal(r.hidden, true);
+  assert.equal(r.scene, null);
+  assert.deepEqual(r.providers, {});
+  assert.ok(!JSON.stringify(r).includes("/api/previews/"));
+  assert.ok(!JSON.stringify(r).includes("Seward"));
+  assert.equal(r.moments.length, 1);   // the moments the position may see still list
+  assert.equal(r.bookStyle.style, "ink");
+});
+test("cleanPreviews: a shown answer keeps the scene and adds the position to file URLs", () => {
+  const r = cleanPreviews(answer(), { p: "toc20.para1", finished: ["b1"] });
+  assert.equal(r.hidden, false);
+  assert.equal(r.scene.storyChapter, 14);
+  assert.equal(r.providers.gemini.ink.url, `/api/previews/${H}/gemini/ink?v=12&p=toc20.para1&finished=b1`);
+  // no position (the book page): the URL as served
+  assert.equal(cleanPreviews(answer()).providers.gemini.ink.url, `/api/previews/${H}/gemini/ink?v=12`);
+  // a URL already carrying a position is left alone
+  const pre = cleanPreviews(answer({ providers: { gemini: { ink: { url: `/api/previews/${H}/gemini/ink?v=12&p=x1`, stale: true } } } }), { p: "y2" });
+  assert.equal(pre.providers.gemini.ink.url, `/api/previews/${H}/gemini/ink?v=12&p=x1`);
+  assert.equal(pre.providers.gemini.ink.stale, true);
+});
+test("cleanPreviews: files of another shape, provider or style are left out", () => {
+  const r = cleanPreviews(answer({ providers: {
+    gemini: { ink: { url: `/api/previews/${H}/openai/ink?v=1` }, watercolour: { url: "https://evil.example/x.png" } },
+    "Bad!": { ink: { url: `/api/previews/${H}/Bad!/ink?v=1` } },
+  } }));
+  assert.deepEqual(r.providers, {});
+  assert.equal(cleanPreviews(null), null);
+  assert.equal(cleanPreviews(answer({ hidden: "yes" })).hidden, false);   // only true hides
+});
+
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log("all passed");

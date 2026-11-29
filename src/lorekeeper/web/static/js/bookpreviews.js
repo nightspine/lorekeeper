@@ -26,6 +26,12 @@ async function previewsJob(key) {
 const progressOf = (job) => (Array.isArray(job?.progress?.previews) ? job.progress.previews : null);
 /** The book's style, checked; null for an older server (no route) or a failed request. */
 export const loadBookStyle = (key) => api.bookStyle(key).then(cleanBookStyle).catch(() => null);
+/** The same for the book page's row, telling "no picture style here" from a failure: { style } checked; { missing: true }
+ *  when the route is not there (an older server: a 404 with no code, since this route's own errors carry one) or the book
+ *  can have no pictures (404 `no-edition`: its book file is not here; `not-found`); { failed: true } for anything else
+ *  (a dropped connection, a server error, an answer that is not one), which a retry may mend. */
+const askBookStyle = (key) => api.bookStyle(key).then((r) => { const style = cleanBookStyle(r); return style ? { style } : { failed: true }; },
+  (e) => (e?.status === 404 && (!e.code || e.code === "no-edition" || e.code === "not-found") ? { missing: true } : { failed: true }));
 
 /** Queue a previews run; true when it was queued. The toast goes to `host` (the sheet's own stack) when given. */
 async function drawPreviews(key, body, at, host = null) {
@@ -46,13 +52,17 @@ export function pictureStyleRow(key, row) {
   const value = h("div.pv-state", h("span.subtle", "Looking…"));
   const actions = h("div.pv-acts");
   const el = row("Picture style", value, actions);
-  let timer = null, gone = false, sig = "";
+  let timer = null, gone = false, sig = "", lastStyle = null;
 
   async function load(fresh = false) {
     clearTimeout(timer);
-    const [style, data] = await Promise.all([loadBookStyle(key), bookPreviews(key, { fresh })]);
+    const [got, data] = await Promise.all([askBookStyle(key), bookPreviews(key, { fresh })]);
     if (gone) return;
-    if (!style) { el.remove(); return; }   // an older server: the page says nothing
+    if (got.missing) { el.remove(); return; }   // an older server: the page says nothing
+    // A failed request keeps the row: with the style known from before it stays as it was, else it says so with a retry.
+    const style = got.style || lastStyle;
+    if (!style) { sig = ""; paintFailed(); return; }
+    lastStyle = style;
     const job = data?.drawing ? await previewsJob(key) : null;
     if (gone) return;
     const next = JSON.stringify([style, data, job?.id, progressOf(job)]);
@@ -72,6 +82,15 @@ export function pictureStyleRow(key, row) {
       btn("change", "Change", "btn", () => openBookStyle(key, { onChange: () => { sig = ""; load(true); } })),
       !data?.drawing && have ? btn("remove", "Remove previews", "linkish.danger", remove) : null);
     if (focus) (actions.querySelector(`[data-act="${focus}"]`) || actions.querySelector("button"))?.focus({ preventScroll: true });
+  }
+
+  function paintFailed() {
+    const focus = el.contains(document.activeElement);
+    clear(value, h("span.subtle", "The picture style could not be loaded."));
+    clear(actions, h("button.btn", { type: "button", dataset: { act: "retry" }, on: { click: () => {
+      clear(value, h("span.subtle", "Looking…")); load(true);
+    } } }, "Try again"));
+    if (focus) actions.querySelector("button")?.focus({ preventScroll: true });
   }
 
   async function remove() {

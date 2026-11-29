@@ -1231,7 +1231,11 @@ export async function openPictureSheet(opts) {
     write();
   };
   /** The position moved (either way): "Through the book so far" counts again up to where the reader is now. */
-  sh.moved = () => { if (st.mode === "through" && !st.closed) paintFoot(); };
+  sh.moved = () => {
+    if (st.mode === "through" && !st.closed) paintFoot();
+    // The style row's book preview (and a Styles sheet open from it) was asked at the old position.
+    if (!st.closed) styleRowNow?.moved();
+  };
 
   const textarea = h("textarea.input.art-prompt", { rows: "7", "aria-label": "Prompt", spellcheck: "true" });
   textarea.addEventListener("input", () => { st.prompt = textarea.value; paintFoot(); paintFigures(); });
@@ -1392,18 +1396,19 @@ export async function openPictureSheet(opts) {
   }
 
   const chip = (label, pressed, on) => h("button.filter-chip", { type: "button", "aria-pressed": String(pressed), on: { click: on } }, label);
-  let momentsOpen = false;
+  let momentsOpen = false, styleRowNow = null;
   function paint() {
     textarea.value = st.prompt;
     // The chosen style as one row (its preview and name) that opens the gallery as a sheet over this one.
     const extra = setStyles();
-    const styleChoice = styleRow({ id: "art-style-row", extra, book: opts.key, provider: st.provider, at: () => { const x = here(); return x.p != null ? x : null; }, value: st.style === LOOSE ? (st.slug || slugOf(st.custom)) : st.style,
+    styleRowNow = styleRow({ id: "art-style-row", extra, book: opts.key, provider: st.provider, at: () => { const x = here(); return x.p != null ? x : null; }, value: st.style === LOOSE ? (st.slug || slugOf(st.custom)) : st.style,
       onPick: (s) => {
         const legacy = extra.find((x) => x.slug === s.slug);
         if (legacy) { if (st.style === LOOSE && st.custom === legacy.text) return; st.style = LOOSE; st.custom = legacy.text; st.slug = legacy.slug; }
         else { if (st.style === s.slug) return; st.style = s.slug; st.custom = ""; st.slug = null; }
         applyStyle(); paint(); body.querySelector("#art-style-row")?.focus({ preventScroll: true });
-      } }).el;
+      } });
+    const styleChoice = styleRowNow.el;
     const seg = (label, list, value, set) => h("div.seg", { role: "group", "aria-label": label },
       list.map(([k, l]) => h("button", { type: "button", "aria-pressed": String(value === k), on: { click: () => { set(k); paint(); } } }, l)));
     // Every level is shown; the ones the chosen model does not offer are disabled (Nano Banana 2 Lite has no Best).

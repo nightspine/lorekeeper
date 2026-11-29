@@ -11,8 +11,9 @@
 import { api } from "./api.js";
 import { artDefaults, fitQuality, imagePrice, imageProviders, modalToasts, modelFor, modelProviders, money, STYLES, writerFact } from "./art.js";
 import { confirmDialog } from "./build.js";
-import { clear, h, icon, loading, sheet, showModalLocked, closeLocked, toast } from "./dom.js";
-import { atKey, cleanBookStyle, switchProviders } from "./bookstyle.js";
+import { clear, h, icon, loading, overSheet, sheet, showModalLocked, closeLocked, toast } from "./dom.js";
+import { atKey, cleanPreviews, switchProviders } from "./bookstyle.js";
+export { cleanPreviews };
 import { describedLine, latestOnly, REF_ACCEPT, refProblem, sniff } from "./styleref.js";
 
 const SLUG_RE = /^[a-z0-9-]{1,64}$/;
@@ -76,50 +77,9 @@ export const gallerySentence = (slug) => { const s = known.get(slug); return s &
 
 // ---- a book's own previews ----------------------------------------------------------------------------
 
-/** A book preview's file: /api/previews/<textHash>/<provider>/<slug>?v=<created>, the only shape one is shown from. */
-// The query may carry the Reader's position (`p`, `finished`): a scene drawn further on is served only to a position past it.
-const BOOK_PREVIEW = /^\/api\/previews\/[0-9a-f]{64}\/([a-z0-9]{1,32})\/([a-z0-9-]{1,64})(\?v=\d{1,20}(&p=[A-Za-z0-9._%-]{1,80})?(&finished=[A-Za-z0-9._,%-]{0,2000})?)?$/;
-const PROVIDER_RE = /^[a-z0-9]{1,32}$/;
 /** The image providers by name, for the switch and the book page ("Gemini", "OpenAI"). */
 export const PROVIDER_NAME = { gemini: "Gemini", openai: "OpenAI" };
 export const providerName = (id) => PROVIDER_NAME[id] || String(id || "");
-const str = (v, max = 400) => (typeof v === "string" ? squash(v).slice(0, max) : "");
-const storyNo = (v) => (Number.isInteger(v) && v > 0 && v < 100 ? v : null);
-
-/** The previews answer, checked: { scene, providers: { id: { slug: { url, stale } } }, moments, drawing, hidden, bookStyle }.
- *  Every text is index content, shown through h() only; a file whose URL is not the shape above, or names another
- *  provider or style than the key it is listed under, is left out. `at`, the position it was asked at, goes on every
- *  file URL that does not carry one (the file route serves a later scene only to a position that reaches it). */
-export function cleanPreviews(r, at = null) {
-  if (!r || typeof r !== "object") return null;
-  const sc = r.scene && typeof r.scene === "object" ? r.scene : null;
-  const scene = sc && typeof sc.target === "string" && sc.target ? { kind: sc.kind === "event" ? "event" : "plate", target: sc.target,
-    chapter: str(sc.chapter, 200), storyChapter: storyNo(sc.storyChapter), chosen: sc.chosen === "person" ? "person" : "auto" } : null;
-  const providers = {};
-  if (scene && r.providers && typeof r.providers === "object") {
-    for (const [p, row] of Object.entries(r.providers)) {
-      if (!PROVIDER_RE.test(p) || !row || typeof row !== "object") continue;
-      const out = {};
-      for (const [slug, it] of Object.entries(row)) {
-        const m = SLUG_RE.test(slug) && it && typeof it.url === "string" ? BOOK_PREVIEW.exec(it.url) : null;
-        if (m && m[1] === p && m[2] === slug) out[slug] = { url: withAt(it.url, at), stale: it.stale === true };
-      }
-      if (Object.keys(out).length) providers[p] = out;
-    }
-  }
-  const moments = (Array.isArray(r.moments) ? r.moments : []).filter((m) => m && typeof m.target === "string" && m.target)
-    .map((m) => ({ kind: m.kind === "event" ? "event" : "plate", target: m.target, chapter: str(m.chapter, 200), storyChapter: storyNo(m.storyChapter), summary: str(m.summary, 600) }));
-  // A hidden scene shows nothing of itself: no scene, no files (the server says so; this holds it to that).
-  const hidden = r.hidden === true;
-  return { scene: hidden ? null : scene, providers: hidden ? {} : providers, moments, drawing: r.drawing === true, hidden,
-    bookStyle: "bookStyle" in r ? cleanBookStyle(r.bookStyle) : undefined };
-}
-/** A file URL with the position added when it has none. */
-function withAt(url, at) {
-  if (!at || at.p == null || /[?&]p=/.test(url)) return url;
-  const q = new URLSearchParams([["p", String(at.p)], ...(at.finished?.length ? [["finished", at.finished.join(",")]] : [])]).toString();
-  return `${url}${url.includes("?") ? "&" : "?"}${q}`;
-}
 /** "Chapter 1" from a scene or moment's place among the story chapters (never its summary); its title without one. */
 export const sceneChapter = (m) => (m?.storyChapter ? `Chapter ${m.storyChapter}` : m?.chapter || "the opening chapters");
 /** "Drawn from a scene in Chapter 1." */
@@ -185,12 +145,15 @@ export function viewStyle(s) {
         s.text ? h("p.style-view-text", s.text) : null,
         s.preview && s.stale ? h("p.hint", "Preview is out of date.") : null,
         refFig, refLine)));
-  const close = () => closeLocked(dlg);
-  dlg.addEventListener("close", () => { dlg.remove(); if (returnTo?.isConnected) returnTo.focus({ preventScroll: true }); });
+  const close = () => { if (dlg.open) closeLocked(dlg); else dlg.remove(); };
+  // Opened from a sheet, it closes with that sheet (the sheet may be closed because what it shows can no longer be seen).
+  let untie = () => {};
+  dlg.addEventListener("close", () => { untie(); dlg.remove(); if (returnTo?.isConnected) returnTo.focus({ preventScroll: true }); });
   dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); });
   closeBtn.addEventListener("click", close);
   document.body.append(dlg);
   showModalLocked(dlg);
+  untie = overSheet(close);
   closeBtn.focus({ preventScroll: true });
 }
 
@@ -346,10 +309,10 @@ export function stylePicker({ value = null, extra = [], onPick = null, manage = 
  * sheet titled "Styles". Choosing a card closes it. `opts` as stylePicker, plus `disabled` and `id`; `book` may be the
  * key, a promise of it (a build form learns the key late: the row and a sheet already open follow once it arrives), or a
  * function giving either.
- * Returns { el, set(value) }.
+ * Returns { el, set(value), moved() } (`moved`: call it when `at` may have changed).
  */
 export function styleRow({ value = null, extra = [], onPick = null, disabled = false, id = null, book = null, provider = null, at = null } = {}) {
-  let chosen = value, bookData = null, bookAsked = null;
+  let chosen = value, bookData = null, bookAsked = null, askedAt = null, open = null;
   // The Reader's position, asked each time (a function), so the book's previews are the ones that position may see.
   const atNow = () => (typeof at === "function" ? at() : at);
   // The key, or a promise of it (a function is asked each time).
@@ -360,7 +323,7 @@ export function styleRow({ value = null, extra = [], onPick = null, disabled = f
       const pos = atNow();
       const ask = `${k}|${atKey(pos)}`;
       if (typeof k !== "string" || !k || ask === bookAsked) return;
-      bookAsked = ask;
+      bookAsked = ask; askedAt = atKey(pos);
       bookPreviews(k, { at: pos }).then((d) => { if (d && bookAsked === ask) { bookData = d; paint(); } });
     }, () => {});
   };
@@ -376,14 +339,24 @@ export function styleRow({ value = null, extra = [], onPick = null, disabled = f
     let sh = null;
     askBook();
     const picker = stylePicker({ value: chosen, extra, book: bookKey(), provider, at: atNow(), onPick: (s) => { chosen = s.slug; paint(); onPick?.(s); sh?.close(true); } });
-    sh = sheet({ title: "Styles", content: picker.el, className: "style-sheet", stack: true });
+    sh = open = sheet({ title: "Styles", content: picker.el, className: "style-sheet", stack: true });
+    sh.closed.then(() => { if (open === sh) open = null; });
     // Focus the chosen card once the list is there (the title holds it until then).
     loadStyles().then(() => { if (sh.el.open) (sh.el.querySelector(".style-card.on .style-pick") || sh.el.querySelector(".style-pick"))?.focus({ preventScroll: true }); });
   });
   paint();
   loadStyles().then(paint);
   askBook();
-  return { el: btn, set: (v) => { chosen = v; paint(); } };
+  /** The Reader's position changed: the book's previews were asked for the old one, so the thumbnail drops them at once,
+   *  the Styles sheet open from this row (painted at the old position) closes, and the previews are asked again. */
+  function moved() {
+    if (askedAt == null || atKey(atNow()) === askedAt) return;
+    bookData = null; bookAsked = null; askedAt = null;
+    open?.close(true); open = null;
+    paint();
+    askBook();
+  }
+  return { el: btn, set: (v) => { chosen = v; paint(); }, moved };
 }
 
 // ---- the custom style form ---------------------------------------------------------------------------
