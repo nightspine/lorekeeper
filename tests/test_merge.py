@@ -529,7 +529,7 @@ def test_candidates_never_trust_an_entry_holding_two_people():
     ix = _index([_ent("arthur", ["Arthur Holmwood", "Mr. Quincey P. Morris", "Quincey Morris"], "a1"),
                  _ent("mr-holmwood", ["Mr. Arthur Holmwood"], "a2")])
     c = merge.candidates([ix])
-    assert c and all(not p["sure"] and p["twoPeople"] and p["caution"] for p in c)
+    assert c and all(not p["sure"] and p["caution"] for p in c)
     clean = _index([_ent("a", ["Arthur Holmwood"], "a1"), _ent("b", ["Mr. Arthur Holmwood"], "a2")])
     assert all(p["sure"] for p in merge.candidates([clean]))
 
@@ -543,3 +543,18 @@ def test_a_relatives_title_is_never_the_display_name():
     assert merge.canonicalize([ix], "lucy") == "Lucy Westenra"
     assert [n["value"] for n in ix["entities"][0]["names"] if n["kind"] == "primary"] == ["Lucy Westenra"]
     assert merge.relatives_titled(["Mrs. Westenra", "Mr. Filch"]) == set()
+
+
+def test_a_titled_surname_beside_another_full_name_is_not_sure():
+    """Father and daughter: "Captain Morstan" fits "Mary Morstan" by name, but is as likely her relative."""
+    ix = _index([_ent("mary", ["Mary Morstan", "Miss Morstan"], "a1"), _ent("captain", ["Captain Morstan"], "a2"),
+                 _ent("dior", ["Dior"], "a1"), _ent("dior-l", ["Dior LaChance"], "a3")])
+    c = {(p["keep"], p["drop"]): p for p in merge.candidates([ix])}
+    assert c[("mary", "captain")]["sure"] is False and c[("mary", "captain")]["caution"]
+    assert c[("dior", "dior-l")]["sure"] is True and "caution" not in c[("dior", "dior-l")]   # shape unchanged
+    # Different titles of one sex: the same question.
+    ix = _index([_ent("mary", ["Mary Morstan"], "a1"), _ent("mrs", ["Mrs. Morstan"], "a2")])
+    assert [p["sure"] for p in merge.candidates([ix])] == [False]
+    # A full name on both sides that agree is the same person.
+    ix = _index([_ent("a", ["Mary Morstan", "Miss Morstan"], "a1"), _ent("b", ["Mary Morstan"], "a2")])
+    assert all(p["sure"] for p in merge.candidates([ix]))

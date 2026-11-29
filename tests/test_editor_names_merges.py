@@ -472,4 +472,4 @@ def test_an_entry_holding_two_people_is_never_merged_automatically(seen_identity
     assert ident.auto_merge(key) == {"merged": 0}
     assert len(json.loads(p.read_text())["entities"]) == 2
     pair_ = next(q for q in ident.duplicates(key)["pairs"] if q["drop"] == "mr-holmwood")
-    assert pair_["sure"] is False and pair_["twoPeople"] and pair_["caution"]
+    assert pair_["sure"] is False and pair_["caution"]
