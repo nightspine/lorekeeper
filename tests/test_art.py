@@ -5100,3 +5100,49 @@ def test_a_same_prompt_redraw_of_a_group_never_sends_an_older_bust_of_it():
     job = il.job("portrait", "wolf", at="a11", looks="off")
     pr = art.Prompt(text=old, scene=old, anchor=job.anchor, shape="square", body=old, references=[(0, wolf)])
     assert il.draw(job, pr, text=old)["references"] == [wolf["id"]]
+
+
+def test_a_same_prompt_redraw_with_a_note_first_is_reframed_in_place_with_the_types_shape():
+    d, bk = typed_doc()
+    for eid, frame, shape in (("armada", "group", "landscape"), ("wolf", "creature", "square")):
+        il, t = fresh(d, bk)
+        job = il.job("portrait", eid, at="a11", shape="portrait")       # the redraw passes the stored bust shape
+        style = il.style_sentence()
+        for bust in (f"{art.PORTRAIT_FRAME} {SCENE} {art.PORTRAIT_CROP} {style} {art.NO_TEXT}",
+                     f"{art.PORTRAIT_FRAME_OLD} {SCENE} {style} {art.NO_TEXT}"):
+            old = "Make it night. " + bust                               # the web redraw puts the note first
+            pr = art.Prompt(text=old, scene=old, anchor=job.anchor, shape="portrait", body=old)
+            rec = il.draw(job, pr, text=old)
+            head, close = art.FRAME_WORDS[frame]
+            sent = il.image.calls[-1]
+            assert sent["prompt"] == rec["prompt"] == f"Make it night. {head} {SCENE} {close} {style} {art.NO_TEXT}", eid
+            assert "mid-chest" not in rec["prompt"] and art.PORTRAIT_CROP not in rec["prompt"]
+            assert rec["frame"] == frame and rec["shape"] == sent["shape"] == shape, eid
+
+
+def test_a_persons_own_words_for_a_group_store_no_frame():
+    d, bk = typed_doc()
+    il, t = fresh(d, bk)
+    job = il.job("portrait", "armada", at="a11")
+    mine = "My own words: a long line of grey warships under black sails at dawn, seen from a cliff."
+    rec = il.draw(job, art.Prompt(text=mine, scene=mine, anchor=job.anchor, shape="landscape", body=mine), text=mine)
+    assert rec["prompt"] == mine and "frame" not in rec and rec["shape"] == "landscape"   # read as a bust from now on
+
+
+def test_the_entity_writers_carry_no_person_only_rules():
+    for w in (art.CREATURE_WRITER, art.GROUP_WRITER, art.PLACE_WRITER, art.THING_WRITER):
+        assert art._PEOPLE_LINE not in w and art._AGE_LINE not in w
+        assert '"a man" or "a woman"' not in w and "Never age a figure" not in w and "describe each figure on their own" not in w
+        assert art._ENTITY_PEOPLE in w and art._ENTITY_AGE in w and "Do not ask for the likeness of a real person" in w
+    for w in (art.WRITER, art.PORTRAIT_WRITER, art.SCENE_WRITER, art.COMIC_WRITER):
+        assert art._PEOPLE_LINE in w and art._AGE_LINE in w
+
+
+def test_a_creatures_or_groups_earlier_picture_in_another_style_gets_its_own_likeness_words():
+    note = art.Illustrator.reference_note
+    other = [(0, {"id": "p1", "kind": "portrait", "target": "x", "set": "ink"})]
+    assert note("portrait", other) == f"{art.SAME_FIGURE} " + art.LIKENESS.format(which="Reference picture 1 is", them="it")
+    for frame in ("creature", "group"):
+        got = note("portrait", other, frame=frame)
+        assert got == f"{art.SAME_OF[frame]} " + art.LIKENESS_OF[frame].format(which="Reference picture 1 is", them="it")
+        assert "face, hair" not in got and "never the drawing style" in got
