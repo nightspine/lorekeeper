@@ -49,6 +49,20 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
 .read-bar-row { display: flex; align-items: center; gap: 8px; max-width: var(--read-width); margin: 0 auto; padding: 4px 0; }
 .read-progress { display: flex; flex-wrap: wrap; gap: 2px 16px; flex: 1 1 auto; min-width: 0; margin: 0; font-size: var(--text-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .read-left:empty { display: none; }
+/* The way back to the tab Read was opened from: first in the progress line, a chevron and that tab's name. */
+.read-back { flex: none; gap: 4px; padding-left: 6px; padding-right: 10px; }
+.read-back .svg-icon { width: 16px; height: 16px; }
+.read-back-short { display: none; }
+.read-back[hidden] { display: none; }
+/* A skip link at the top of the text, seen only when focused: it reaches the progress line without the names. */
+/* Fixed, so focusing it never scrolls the text (a scroll in Read moves the position). */
+.read-skip { position: fixed; left: 50%; top: calc(var(--topbar-h) + var(--ruler-h) + 64px); z-index: 36; transform: translateX(-50%); padding: 8px 14px; border-radius: var(--radius); background: var(--pane); border: 1px solid var(--line-2); box-shadow: var(--shadow); color: var(--beacon); font: 600 var(--text-sm)/1.2 var(--font-ui); text-decoration: none; white-space: nowrap; }
+.read-skip:not(:focus) { width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); border: 0; box-shadow: none; }
+/* Reading, the tab row stays pinned under the ruler (the phone pins it under the app bar below), so every other tab is
+   one tap away at any depth of the text. */
+@media (min-width: 641px) {
+  .reader.reading-tab .rd-list > .view-tabs { position: sticky; top: calc(var(--topbar-h) + var(--ruler-h)); z-index: 25; margin: 0 -28px; padding: 10px 28px 8px; background: var(--bg); }
+}
 .read-aa-glyph { font: 700 14px/1 var(--font-ui); letter-spacing: -.01em; }
 
 /* The card for a name, and the Aa menu: a popover beside the text above 640px, a bottom sheet on a phone. */
@@ -89,6 +103,12 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
   .read-view { padding-top: 4px; }
   .read-bar { bottom: var(--tabbar-h); margin-left: -16px; margin-right: -16px; padding: 0 16px; }
   .read-bar .btn { min-height: 44px; }
+  .read-skip { top: calc(var(--topbar-h) + var(--tabs-h, 48px) + 16px); }
+  .read-back { min-width: 44px; padding-left: 2px; padding-right: 8px; }
+  .read-back-full { display: none; }
+  .read-back-short { display: inline; }
+  /* With the way back in the row, each progress line keeps to one line (two at most), cut short rather than wrapped. */
+  .read-progress > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rd-name { padding: .45em 0; }
   .read-seg-btn { min-height: 40px; padding: 0 12px; }
   .read-size-btn { min-width: 44px; }

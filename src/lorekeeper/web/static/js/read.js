@@ -15,6 +15,7 @@ import { api } from "./api.js";
 import { setAppbarTitle } from "./app.js";
 import { clear, describe, h, icon, sheet, tidyTitle, typeTag } from "./dom.js";
 import { ALWAYS, WITH_TOGGLE, litForms, litSpans, matcher } from "./readnames.js";
+import { escapeGoesBack } from "./wayback.js";
 
 const PREFS_KEY = "lk-read-prefs";
 const AT_KEY = "lk-read-at";
@@ -48,6 +49,9 @@ function readAt() {
  *   openEntry(id, from)                the entry pane or drawer
  *   canAsk(), ask(text)                Ask, when a model is available
  *   jump()                             the Reader's Jump sheet (chapters and a percent field)
+ *   wayBack(), goBack()                the way back to the tab Read was opened from ({full, short, label, shortLabel},
+ *                                      wayback.js), and going there
+ *   entryOpen()                        whether the entry pane or drawer is open (Escape closes it rather than going back)
  */
 export function createReading(ctx) {
   // For tests only: with window.__lkTest set before the page loads, the time each piece of work takes is kept.
@@ -62,8 +66,23 @@ export function createReading(ctx) {
   const barLeft = h("span.read-left");
   const aaBtn = h("button.btn.quiet.read-aa", { type: "button", "aria-haspopup": "dialog", "aria-label": "Text settings", title: "Text settings" }, h("span.read-aa-glyph", { "aria-hidden": "true" }, "Aa"));
   const jumpBtn = h("button.btn.quiet.read-jump", { type: "button", "aria-haspopup": "dialog", title: "Jump to a chapter" }, "Jump");
-  const bar = h("div.read-bar", barTrack, h("div.read-bar-row", h("p.read-progress", { "aria-live": "off" }, barPct, barLeft), jumpBtn, aaBtn));
-  root.append(status, flow, bar);
+  // The way back to the tab Read was opened from, named by that tab ("Overview", "Cast & World"; the short name on a
+  // phone). First in the bar; a skip link at the top of the view reaches it without walking through every name.
+  const backFull = h("span.read-back-full"), backShort = h("span.read-back-short");
+  const backBtn = h("button.btn.quiet.read-back", { type: "button", tabindex: "0", on: { click: () => ctx.goBack?.() } },
+    icon("chevron-left"), h("span.sr-only", "Back to "), backFull, backShort);
+  // A button with an explicit tabindex: Safari leaves links and plain buttons out of the Tab order by default.
+  const skip = h("button.read-skip", { type: "button", tabindex: "0", on: { click: () => backBtn.focus({ preventScroll: true }) } }, "Skip the text to the reading controls");
+  const bar = h("div.read-bar", barTrack, h("div.read-bar-row", backBtn, h("p.read-progress", { "aria-live": "off" }, barPct, barLeft), jumpBtn, aaBtn));
+  root.append(skip, status, flow, bar);
+  function paintBack() {
+    const w = ctx.wayBack?.();
+    backBtn.hidden = !w;
+    if (!w) return;
+    if (backFull.textContent !== w.full) backFull.textContent = w.full;
+    if (backShort.textContent !== w.short) backShort.textContent = w.short;
+    backBtn.title = w.label;
+  }
 
   const st = {
     active: false, chapters: [], loading: new Set(), topSeq: null, myP: null, moving: null, wantP: null,
@@ -259,7 +278,7 @@ export function createReading(ctx) {
   const check = timed("check", checkNow);
   function checkNow() {
     st.last = performance.now();
-    if (!st.active || !st.chapters.length || document.querySelector("dialog[open]")) return;
+    if (st.traversing || !st.active || !st.chapters.length || document.querySelector("dialog[open]")) return;
     if (st.pending != null) { maybeLoadMore(); return; }
     const line = topLine();
     const el = topBlock(line);
@@ -273,11 +292,26 @@ export function createReading(ctx) {
     paintBar();
   }
   const onScroll = () => {
-    if (st.timer) return;
+    if (st.timer || st.traversing) return;
     const wait = Math.max(0, THROTTLE - (performance.now() - st.last));
     st.timer = setTimeout(() => { st.timer = 0; check(); }, wait);
   };
-  const onScrollEnd = () => { clearTimeout(st.timer); st.timer = 0; check(); };
+  const onScrollEnd = () => { if (st.traversing) return; clearTimeout(st.timer); st.timer = 0; check(); };
+  // Back and Forward: the browser puts back the scroll of the entry it goes to, and in Chrome the hashchange that
+  // switches the tab comes a task later. A scroll in between says nothing about reading, so the text listens to none
+  // from popstate until the hashchange is handled; if Read is still showing then, it goes back to its own paragraph.
+  function onPop() {
+    st.traversing = true;
+    clearTimeout(st.timer); st.timer = 0;
+    clearTimeout(st.travTimer);
+    st.travTimer = setTimeout(endTraverse, 400);   // a traversal with no hashchange (two entries with one address)
+  }
+  function endTraverse() {
+    clearTimeout(st.travTimer); st.travTimer = 0;
+    if (!st.traversing) return;
+    st.traversing = false;
+    if (st.active && st.topSeq != null) requestAnimationFrame(() => { if (st.active && !st.traversing) scrollToSeq(st.topSeq); });
+  }
   /** Hand the position to the Reader, one move at a time; a refused move (typed text kept, Book Orbit's line) brings the
    *  text back to where the Reader's position is. */
   async function commit(p) {
@@ -579,6 +613,13 @@ export function createReading(ctx) {
     if (ev.key === "Escape") {
       if (st.prefsPop) { ev.preventDefault(); closePrefs(true); return; }
       if (st.card?.pop) { ev.preventDefault(); closeCard(true); return; }
+      // Nothing else to close: Escape goes back to the tab Read was opened from.
+      const t = ev.target;
+      if (ctx.goBack && escapeGoesBack({ key: ev.key, active: st.active, defaultPrevented: ev.defaultPrevented, shiftKey: ev.shiftKey,
+        cardOpen: Boolean(st.card), menuOpen: Boolean(st.prefsPop), dialogOpen: Boolean(document.querySelector("dialog[open]")),
+        entryOpen: Boolean(ctx.entryOpen?.()), inField: Boolean(t?.closest?.("input, textarea, select, [contenteditable]")) })) {
+        ev.preventDefault(); ctx.goBack();
+      }
       return;
     }
     const t = ev.target;
@@ -605,6 +646,8 @@ export function createReading(ctx) {
     document.documentElement.classList.add("lk-reading");
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("scrollend", onScrollEnd);
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("hashchange", endTraverse);
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onDocDown, true);
     document.addEventListener("pointerdown", onPrefsDown, true);
@@ -623,6 +666,7 @@ export function createReading(ctx) {
     if (loaded) { requestAnimationFrame(() => { if (st.active) { scrollToSeq(seq); maybeLoadMore(); } }); }
     else openAt(seq);
     paintBar();
+    paintBack();
   }
   function leave() {
     if (!st.active) return;
@@ -632,6 +676,9 @@ export function createReading(ctx) {
     document.documentElement.classList.remove("lk-reading");
     window.removeEventListener("scroll", onScroll);
     window.removeEventListener("scrollend", onScrollEnd);
+    window.removeEventListener("popstate", onPop);
+    window.removeEventListener("hashchange", endTraverse);
+    st.traversing = false; clearTimeout(st.travTimer); st.travTimer = 0;
     document.removeEventListener("keydown", onKey);
     document.removeEventListener("pointerdown", onDocDown, true);
     document.removeEventListener("pointerdown", onPrefsDown, true);
@@ -651,6 +698,7 @@ export function createReading(ctx) {
       for (const c of st.chapters) paintPlates(c);
       refreshCard();
       paintBar();
+      paintBack();
     }),
     /** Another tab was chosen. */
     leave,
