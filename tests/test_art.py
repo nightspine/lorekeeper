@@ -2079,9 +2079,9 @@ def test_a_likeness_is_never_past_the_anchor_older_partial_or_another_edition():
     pr = il.make_prompt(il.job("event", "e6", at="a11"))    # e6 shows from a9: the a10 portrait is after it
     assert [r["id"] for _, r in pr.references] == ["pok00001"]
     il = comic(d, bk, {"digital-art": likeness_set(d, *later)})
-    assert il.make_prompt(il.job("event", "e6", at="a9")).references == []        # the reader is at the event: a10 not reached
-    # read past it, the a10 portrait is the figure's earliest available one (the older, unversioned and partial ones never)
-    assert [r["id"] for _, r in il.make_prompt(il.job("event", "e6", at="a11")).references] == ["plate001"]
+    assert il.make_prompt(il.job("event", "e6", at="a9")).references == []        # the reader is at the event
+    # read past it, the a10 likeness is still after the scene: never sent (the older, unversioned and partial ones never)
+    assert il.make_prompt(il.job("event", "e6", at="a11")).references == []
 
 
 def test_the_latest_likeness_wins_then_the_most_recently_drawn():
@@ -2380,9 +2380,10 @@ def test_every_figure_gets_a_label_those_with_a_picture_first_most_tied_first():
     il.make_prompt(il.job("event", "e2", at="a2"))       # e2 shows from a1, the reader at a2: neither portrait reached
     w = writer_calls(t)[-1]
     assert 'portrait="yes"' not in w and 'name="Oren" type="person" figure="A" portrait="no"' in w
-    pr = il.make_prompt(il.job("event", "e2", at="a11"))  # read past both: each takes its earliest portrait, after the scene
-    # (no tie is visible at a1, so the event's own order: Oren, then Mira)
-    assert 'figure="A"' in writer_calls(t)[-1] and [r["id"] for _, r in pr.references] == ["poren001", "pmira001"]
+    pr = il.make_prompt(il.job("event", "e2", at="a11"))  # read past both: both portraits are still after the scene
+    w = writer_calls(t)[-1]
+    assert 'portrait="yes"' not in w and 'figure="A" portrait="no"' in w and pr.references == []
+    assert all(f.get("portrait") is False for f in pr.figures)
     for rule in ('is called by that label the first time', '"figure A, a tidewarden in a dark travelling coat"',
                  'With portrait="yes", do not describe their face, hair, eyes, skin or build',
                  'With portrait="no", say after the label how they look', "Never write the label of a figure you do not draw",
@@ -3263,64 +3264,84 @@ def test_builtin_previews_ship_for_every_style():
     assert total < 1.5 * 1024 * 1024
 
 
-# ---- a scene figure with no picture at or before the scene takes its earliest available one
+# ---- a scene never borrows a figure's later picture: the figure is drawn from its description at the moment
 
-def test_a_runs_early_scene_takes_the_figures_earliest_portrait_drawn_after_it():
+def test_a_runs_early_scene_never_takes_the_figures_portrait_drawn_after_it():
     il, rep, sink, t, im = run(level="all")
     mira = next(p for p in pics(sink, "portrait") if p["target"] == "mira")
     assert ordinal(il.books[0].doc)[mira["from"]] > ordinal(il.books[0].doc)["a0"]
     e1 = next(p for p in pics(sink, "event") if p["target"] == "e1")     # at a0, before her only portrait (a4)
-    assert mira["id"] in e1["references"] and {"label": "A", "entity": "mira", "ref": mira["id"]} in e1["figures"]
-    assert il.latest_picture("mira", (0, 0)) is None                    # the at-or-before rule itself is unchanged
+    assert mira["id"] not in e1["references"] and {"label": "A", "entity": "mira", "ref": None} in e1["figures"]
 
 
-def test_a_look_change_recorded_between_the_scene_and_the_later_portrait_keeps_it_out():
-    bk = book(("One", CH1), ("Two", CH2))
-    d = base_doc(bk)
-    d["entities"][0]["facets"].insert(0, {"id": "bk.mira.f0", "from": "a2", "basis": "stated", "evidence": ["a2"],
-                                          "text": "Walks with a limp since the fall."})
-    limp = lambda t: "limp" if "limp" in t else ""     # noqa: E731
-    il, rep, sink, t, im = run(d, bk, level="all", text_=Text(change=limp))
-    assert sink.m["looks"]["mira"]["items"]["bk.mira.f0"]["change"]
-    e1 = next(p for p in pics(sink, "event") if p["target"] == "e1")     # a0; the limp at a2; her first portrait at a4
-    assert not any(r["entity"] == "mira" and r["ref"] for r in e1["figures"] or []) and not e1["references"]
-    # with no look index cached the later portrait is allowed
-    sink.m["looks"] = {}
-    il2 = art.Illustrator([art.Book(d, bk, sink)], Text(), Image(), "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
-    pr = il2.make_prompt(il2.job("event", "e1", at="a11"))
-    assert [r["target"] for _, r in pr.references] == ["mira"]
-
-
-def test_the_later_portrait_must_be_within_the_runs_until():
-    bk = book(("One", CH1), ("Two", CH2))
-    d = base_doc(bk)
-    sink = Mem()
-    sink.m = {**art.blank(d["editions"][0]["textHash"], "ink"), "pictures": [pic("pmira001", "mira", "a4")]}
-    sink.files["pmira001.png"] = b"mira"
-    il = art.Illustrator([art.Book(d, bk, sink)], Text(), Image(), "ink", portraits="all", workers=1, log=lambda *_: None,
-                         pause=0, until=(0, "a3"))
-    job = art.Job("event", "e1", 0, "a0", event=il.books[0].events["e1"], chapter=il.books[0].chapter_of("a0"))
-    assert il.references(job, ["mira"]) == []                             # a4 is past the run's until
-    il = art.Illustrator([art.Book(d, bk, sink)], Text(), Image(), "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
-    assert [r["id"] for _, r in il.references(job, ["mira"])] == ["pmira001"]
-
-
-def test_a_stored_later_reference_is_sent_again_only_within_the_readers_frontier():
+def later_only():
+    """Mira's only portrait at a4, Oren's at a0: e1 (a0) and e2 (a1) come before hers and at or after his."""
     bk = book(("One", CH1), ("Two", CH2))
     d = base_doc(bk)
     sink = Mem()
     sink.m = {**art.blank(d["editions"][0]["textHash"], "ink"),
               "pictures": [pic("pmira001", "mira", "a4"), pic("poren001", "oren", "a0")]}
-    il = art.Illustrator([art.Book(d, bk, sink)], Text(), Image(), "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
+    sink.files.update({"pmira001.png": b"mira", "poren001.png": b"oren"})
+    t, im = Text(), Image()
+    il = art.Illustrator([art.Book(d, bk, sink)], t, im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
+    return il, t, im, sink
+
+
+@pytest.mark.parametrize("looks", [False, True])
+def test_a_figure_whose_only_picture_is_later_gets_no_reference_and_is_described(looks):
+    il, t, im, sink = later_only()
+    if looks:       # a cached look index with no change between the scene and the portrait: still never the later one
+        il.man[0]["looks"] = {"mira": {"key": il._items_key(il.items(0, "mira")), "items": {}}}
+    job = il.job("event", "e1", at="a11")                  # read to the end, the scene at a0
+    pr = il.make_prompt(job)
+    w = writer_calls(t)[-1]
+    assert 'name="Mira" type="person" figure="A" portrait="no"' in w and 'portrait="yes"' not in w
+    assert pr.figures == [{"label": "A", "entity": "mira", "portrait": False}] and pr.references == []
+    assert il.references(job, ["mira"]) == [] and il.references(job, ["mira"], figures=[{"label": "A", "entity": "mira"}]) == []
+    rec = il.draw(job, pr)
+    assert im.calls[-1]["references"] == [] and rec["references"] == []
+    assert rec["figures"] == [{"label": "A", "entity": "mira", "ref": None}]
+
+
+def test_a_figure_with_a_picture_at_or_before_the_scene_still_gets_it():
+    il, t, im, sink = later_only()
+    job = il.job("event", "e2", at="a11")                  # Oren (a0, at or before a1) and Mira (a4, after it)
+    pr = il.make_prompt(job)
+    w = writer_calls(t)[-1]
+    assert 'name="Oren" type="person" figure="A" portrait="yes"' in w and 'name="Mira" type="person" figure="B" portrait="no"' in w
+    assert [r["id"] for _, r in pr.references] == ["poren001"]
+    later = il.job("event", "e6", at="a11")                # a9: her a4 portrait is before it
+    assert [r["id"] for _, r in il.make_prompt(later).references] == ["pmira001"]
+
+
+@pytest.mark.parametrize("looks", [False, True])
+def test_a_comic_never_takes_a_figures_later_picture(looks):
+    il, t, im, sink = later_only()
+    if looks:
+        il.man[0]["looks"] = {"mira": {"key": il._items_key(il.items(0, "mira")), "items": {}}}
+    job = il.job("comic", "One", at="a11")                 # e1, e2: the page shows from a1, Mira's portrait is at a4
+    assert job.anchor == "a1"
+    pr = il.make_prompt(job)
+    w = writer_calls(t)[-1]
+    assert 'name="Mira" type="person"' in w and 'name="Mira" type="person" figure="B" portrait="no"' in w
+    assert {"label": "B", "entity": "mira", "portrait": False} in pr.figures
+    assert [r["id"] for _, r in pr.references] == ["poren001"]
+
+
+def test_a_stored_later_reference_is_never_sent_again_whatever_the_reader_reached():
+    il, t, im, sink = later_only()
     mira, oren = sink.m["pictures"]
     at = lambda p: il.job("event", "e2", at=p)       # noqa: E731  (e2 shows from a1)
-    assert il.reference_reached(at("a11"), 0, mira) and il.reference_reached(at("a4"), 0, mira)
-    assert not il.reference_reached(at("a3"), 0, mira)                  # her portrait (a4) not reached yet
-    assert il.reference_reached(at("a1"), 0, oren)                      # at or before the scene: always
-    assert il.reference_reached(il.job("portrait", "mira", at="a11"), 0, mira)
-    first = next(it["id"] for it in il.items(0, "mira") if it["from"] == "a4")   # her profile, flagged as a look change
-    il.man[0]["looks"] = {"mira": {"key": il._items_key(il.items(0, "mira")), "items": {first: {"look": True, "change": True}}}}
-    assert not il.reference_reached(at("a11"), 0, mira)                 # a recorded look change between: never
+    for p in ("a1", "a4", "a11"):
+        assert not il.reference_reached(at(p), 0, mira)                 # her portrait (a4) is after the scene
+        assert il.reference_reached(at(p), 0, oren)                     # at or before the scene: always
+    plain = art.Job("event", "e2", 0, "a1")                             # a job with no position (a redraw without `p`)
+    assert not il.reference_reached(plain, 0, mira) and il.reference_reached(plain, 0, oren)
+    assert not il.reference_reached(art.Job("comic", "One", 0, "a1"), 0, mira)
+    assert il.reference_reached(il.job("portrait", "mira", at="a11"), 0, mira)      # a portrait at a4: hers is not after it
+    for kind, target in (("portrait", "mira"), ("place", "mill"), ("thing", "mill"), ("plate", "One")):
+        early = art.Job(kind, target, 0, "a1")                          # every kind: never a reference after its own moment
+        assert not il.reference_reached(early, 0, mira) and il.reference_reached(early, 0, oren)
 
 
 # ---- an on-demand entity picture shows from the first point its look is known
@@ -4846,3 +4867,69 @@ def test_fix_sends_the_sets_style_with_a_style_fault_and_the_checker_reads_the_k
     assert "1. the whole picture: it reads as a photograph" in eye.verified[-1][0]
     names = il._nameless([{**WRONG, "what": "it is Mira's photograph"}], 0)
     assert names[0]["kind"] == "style" and names[0]["severity"] == "major"
+
+
+# ---- every kind is drawn with looks and references as of its own moment, never from after it
+
+LATE = {"mira": "Wears a crimson silk sash since the wedding.", "mill": "Rebuilt with a crimson slate roof after the fire.",
+        "coin": "Blackened by the fire, its face worn smooth."}
+
+
+def later_everything():
+    """Mira, the mill and a coin (a thing), each with a look detail and a current picture at a10, after every job below; Oren
+    with a portrait at a0. e1 happens at the mill (a linked setting)."""
+    bk = book(("One", CH1), ("Two", CH2))
+    d = base_doc(bk)
+    d["entities"].append(ent("coin", "the silver coin", "object", frm="a2",
+                             facets=[{"id": "bk.coin.f1", "from": "a2", "basis": "stated", "evidence": ["a2"],
+                                      "text": "A small silver coin with a hole through it."}]))
+    for e in d["entities"]:
+        if e["id"] in LATE:
+            e["facets"].append({"id": f"bk.{e['id']}.late", "from": "a10", "basis": "stated", "evidence": ["a10"],
+                                "text": LATE[e["id"]]})
+    d["events"][0]["setting"] = {"text": "at the mill gate", "place": "mill"}
+    d["events"][0]["entities"] = ["mira", "mill", "coin"]
+    d["events"][0]["summary"] = "Mira walks to the mill with a basket and the silver coin and waits at the gate."
+    sink = Mem()
+    sink.m = {**art.blank(d["editions"][0]["textHash"], "ink"),
+              "pictures": [pic("pmira010", "mira", "a10"), pic("poren001", "oren", "a0"),
+                           pic("pmill010", "mill", "a10", kind="place"), pic("pcoin010", "coin", "a10", kind="thing")]}
+    for r in sink.m["pictures"]:
+        sink.files[r["file"]] = r["id"].encode()
+    t, im = Text(), Image()
+    il = art.Illustrator([art.Book(d, bk, sink)], t, im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0,
+                         place_refs=True)
+    return il, t, im
+
+
+@pytest.mark.parametrize("kind,target,at", [
+    # the reader read to the end (the pictures at a10 were drawn then) and went back to a5
+    ("plate", "One", "a5"), ("event", "e1", "a5"), ("comic", "One", "a5"), ("portrait", "mira", "a5"),
+    ("place", "mill", "a5"), ("thing", "coin", "a5"),
+    # a scene's moment is its own anchor: read to the end, nothing after the moment either (an entity asked for at the
+    # end shows from its latest look, a10, so its later look is its own moment's)
+    ("plate", "One", "a11"), ("event", "e1", "a11"), ("comic", "One", "a11")])
+def test_every_kind_holds_no_later_look_and_sends_no_later_picture(kind, target, at):
+    il, t, im = later_everything()
+    job = il.job(kind, target, at=at)
+    o = ordinal(il.books[0].doc)
+    assert o[job.anchor] <= o["a5"]
+    pr = il.make_prompt(job)
+    w = writer_calls(t)[-1]
+    assert not any(late in w or late in pr.check for late in LATE.values())
+    assert not any(r["from"] == "a10" for _, r in pr.references)
+    rec = il.draw(job, pr)
+    assert not any(str(x).endswith("010") for x in rec["references"])
+    assert not any(c in (b"pmira010", b"pmill010", b"pcoin010") for c in im.calls[-1]["references"])
+    for r in il.man[0]["pictures"][:4]:                     # a same-prompt redraw of this kind keeps only the earlier ones
+        assert il.reference_reached(job, 0, r) == (r["from"] != "a10")
+
+
+def test_the_later_look_and_picture_do_reach_a_picture_whose_moment_is_after_them():
+    il, t, im = later_everything()
+    job = il.job("portrait", "mira", at="a11", looks="off")   # her latest detail is a10: the picture shows from there
+    assert job.anchor == "a10"
+    pr = il.make_prompt(job)
+    assert LATE["mira"] in writer_calls(t)[-1] and pr.references == []    # her own a10 portrait is not strictly before
+    pr = il.make_prompt(il.job("event", "e6", at="a11"))      # a9: still before the a10 picture
+    assert not any(r["from"] == "a10" for _, r in pr.references)
