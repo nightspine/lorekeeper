@@ -610,10 +610,9 @@ def test_catalog_says_when_saved_books_are_not_connected(client):
     bo.mkdir(parents=True, exist_ok=True)
     (bo / "books.json").write_text(json.dumps({"books": [], "libraries": [], "synced": 1700000000.0}))
     cat = client.get("/api/catalog").json()["bookorbit"]
-    assert cat["connected"] is False and cat["synced"] == "2023-11-14T22:13:20Z"
+    assert cat["connected"] is False and cat["synced"] == 1700000000.0
     (bo / "books.json").write_text(json.dumps({"books": [], "libraries": []}))  # no stamp: the file's time
-    assert client.get("/api/catalog").json()["bookorbit"]["synced"].endswith("Z")
-    client.app.state  # noqa: B018
+    assert client.get("/api/catalog").json()["bookorbit"]["synced"] == (bo / "books.json").stat().st_mtime
     (bo / "books.json").write_text(json.dumps({"books": [], "libraries": [], "synced": 1700000000.0}))
     from lorekeeper.web import bookorbit as bo_mod
     sess = bo_mod.Session("http://127.0.0.1:9", "r", None, "u", None)
@@ -622,7 +621,7 @@ def test_catalog_says_when_saved_books_are_not_connected(client):
     data["bookorbit"] = json.dumps(sess.__dict__)
     secrets_file.write_text(json.dumps(data))
     cat = client.get("/api/catalog").json()["bookorbit"]
-    assert cat["connected"] is True and cat["synced"] == "2023-11-14T22:13:20Z"
+    assert cat["connected"] is True and cat["synced"] == 1700000000.0
 
 
 def test_upload_says_when_the_book_was_already_here(client, tmp_path):
