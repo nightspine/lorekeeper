@@ -98,10 +98,14 @@ def cmd_validate(args) -> int:
             issues += [validate.Issue(i.level, f"{p}: {i.where}", i.message)
                        for i in validate.check_index(ix)]
     if args.epub:
-        if len(indexes) != 1:
-            print("--epub needs exactly one index", file=sys.stderr)
+        if len(indexes) != 1 and not args.series:
+            print("--epub needs exactly one index (or --series, where it is the last index's book)", file=sys.stderr)
             return 2
-        issues += validate.check_against_book(indexes[0], epub.blocks(args.epub))
+        book = epub.read(args.epub)
+        prior = validate.series_prior(_load(args.series), indexes, len(indexes) - 1) if args.series else None
+        where = f"{args.index[-1]}: " if len(indexes) > 1 else ""
+        issues += [validate.Issue(i.level, f"{where}{i.where}", i.message)
+                   for i in validate.check_against_book(indexes[-1], book.blocks, book.chapters, prior)]
     for i in issues:
         print(i)
     errors = sum(1 for i in issues if i.level == "error")
@@ -129,12 +133,14 @@ def cmd_share(args) -> int:
     try:
         index = _load(args.index)
         series = _load(args.series) if args.series else None
-        blocks = epub.blocks(args.epub) if args.epub else None
+        book = epub.read(args.epub) if args.epub else None
     except (OSError, ValueError) as e:
         return _report(args, False, [validate.Issue("error", "input", str(e))])
+    blocks = book.blocks if book else None
     if args.now is not None and not registry.valid_timestamp(args.now):
         return _report(args, False, [validate.Issue("error", "now", f"{args.now!r} is not a UTC timestamp like 2026-11-13T20:00:00Z")])
-    bundle, rep = registry.make_bundle(index, series=series, derived_from=args.derived_from, blocks=blocks, now=args.now)
+    bundle, rep = registry.make_bundle(index, series=series, derived_from=args.derived_from, blocks=blocks, now=args.now,
+                                       chapters=book.chapters if book else None)
     issues = rep["issues"]
     extra: dict = {}
     gate = rep.get("spoilerGate")
@@ -802,7 +808,8 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("validate", help="validate index files")
     s.add_argument("index", nargs="+")
     s.add_argument("--series")
-    s.add_argument("--epub", help="also check anchors and quotes against this book")
+    s.add_argument("--epub", help="also check anchors, quotes and names against this book (with --series: the last "
+                   "index's book, the indexes before it exempting the names they already list)")
     s.set_defaults(fn=cmd_validate)
 
     s = sub.add_parser("share", help="turn an index into one share bundle for a registry (scrubbed, with book checks)")
