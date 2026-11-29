@@ -7,6 +7,7 @@
 <meta name="description" content="Read a book in the Reader with the names you have met lit, or tell it which chapter you finished in another app.">
 <link rel="stylesheet" href="../css/base.css">
 <link rel="stylesheet" href="docs.css">
+<script>try { const t = localStorage.getItem("lk-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}</script>
 <script src="docs-menu.js" defer></script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23070A0F'/%3E%3Cpath d='M9 8h9a5 5 0 0 1 5 5v11H14a5 5 0 0 1-5-5z' fill='none' stroke='%235CE1D6' stroke-width='2.2' stroke-linejoin='round'/%3E%3Cpath d='M13 13h6M13 17h4' stroke='%235CE1D6' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
@@ -55,6 +56,12 @@
 <p>Press <strong>I finished Chapter VI</strong>, or tap a tick, and the position moves to the end of that chapter. Use the arrow keys to move between ticks, and Enter to choose one. <strong>Part way</strong> opens Jump, where you can give a percentage or pick any chapter. On the Chapters tab, the chapter you just finished says who you met in it: "You met Lucy, Arthur and Quincey.", each name opening their entry.</p>
 <p>The slider is still there for a finer position. On a computer it sits in the ruler above the ticks. On a phone it is folded away: press <strong>Fine position</strong> to show it.</p>
 <p>Every move asks first in the same cases as before: when an edit form holds text you typed, and when a Book Orbit book would move past Book Orbit's position.</p>
+
+<h2 id="earlier-books">Earlier books of a series</h2>
+<p>No earlier book counts as read until you say so. The first time you open a later book of a series, the Reader asks "Have you read A Study in Scarlet?" with <strong>No</strong> and <strong>Yes, I've read it</strong>. With several earlier books it asks which of them you have read, with a box for each and <strong>None of them</strong>. Only earlier books that have an index on this server are asked about.</p>
+<p>Say no, or press Close or Escape or tap outside the question (each counts as no), and nothing from that book shows: no entries, no recaps, no pictures, no answers in Ask. Say yes and what you learned in that book carries into this one. The answer is remembered for each book in this browser, so the question comes once. If you leave the book or open another before answering, it asks again next time. You can change it any time with the <strong>Finished</strong> boxes in the series bar, or in the books sheet on a phone.</p>
+<p>Before this change, every earlier book counted as read unless you had unticked it. If you had already ticked or unticked boxes, the Reader keeps those choices from your Reading list and from addresses that carry them, such as a bookmark. A book where you never did gets the question, because showing the first book's ending to someone who has not read it is the mistake to avoid.</p>
+<p>The answer is kept only in your browser and the address of the page. The server does not store which books you have read.</p>
 
 <h2 id="entry">An entry</h2>
 <p>When you can see a picture of an entry, the entry opens on it. The portrait fills the top, with the type, the name and "Also called" with up to three other names over its foot. If you can see more than one portrait, they follow as small pictures under a heading such as "3 looks so far". Tap one to see it full size.</p>

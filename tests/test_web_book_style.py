@@ -342,3 +342,58 @@ def test_a_stored_event_stays_chosen_once_its_chapter_is_finished(env, pipeline,
     assert env.c.delete(f"/api/library/{KEY}/previews").json() == {"removed": True}
     assert env.c.get(f"/api/library/{KEY}/previews/estimate?scene=e4&p=a13").status_code == 200
     assert [m["target"] for m in moments_at(env, "a13")["moments"]] == ["Chapter One", "e1", "Chapter Two", "e5", "e6"]
+
+
+# ---- a book that already has picture sets of other styles (QA-034: the previews answered 500)
+
+def seed_sets(e, *styles, screened=None):
+    """Plain art sets of `styles` in the store, as `ArtStore` would have left them."""
+    files = {}
+    for style in styles:
+        d = e.data / "art" / e.hash / art.style_slug(style)
+        d.mkdir(parents=True)
+        m = art.blank(e.hash, style)
+        m["screened"] = screened or {}
+        (d / "art.json").write_text(json.dumps(m))
+        files[d / "art.json"] = (d / "art.json").read_bytes()
+    return files
+
+
+@pytest.mark.parametrize("styles", [("ink",), ("my-noir",), ("ink", "my-noir")])
+def test_the_previews_work_on_a_book_with_sets_of_other_styles(env, pipeline, styles):
+    env.key()
+    files = seed_sets(env, *styles)
+    before = {p: p.stat().st_mtime_ns for p in (env.data / "art").rglob("*")}
+    g = env.c.get(f"/api/library/{KEY}/previews")
+    assert g.status_code == 200, g.text
+    assert env.c.get(f"/api/library/{KEY}/previews/estimate").status_code == 200
+    assert env.c.get(f"/api/library/{KEY}/previews/estimate?p=a13").status_code == 200
+    r = env.c.post(f"/api/library/{KEY}/previews", json={})
+    assert r.status_code == 200, r.text
+    assert wait_for(env.c, r.json()["id"])["status"] == "done"
+    assert set(env.c.get(f"/api/library/{KEY}/previews").json()["providers"]["gemini"]) == set(art.STYLES)
+    assert all(p.read_bytes() == b for p, b in files.items())                  # the real manifests are untouched
+    assert {p: p.stat().st_mtime_ns for p in (env.data / "art").rglob("*")} == before   # and nothing is written under art/
+    assert {p.name for p in (env.data / "art" / env.hash).iterdir()} == {art.style_slug(s) for s in styles}
+
+
+def test_a_seeded_scratch_set_takes_the_body_style_and_keeps_its_screening():
+    seed = art.blank("h", "ink")
+    seed["screened"] = {"One": {"key": "k", "events": [1]}}
+    sink = pv.ScratchSink(seed)
+    assert seed["style"] == "ink"                                    # the caller's manifest is not changed
+    assert sink.manifest()["style"] == pv.BODY_STYLE and sink.manifest()["screened"] == seed["screened"]
+    assert pv.ScratchSink().manifest() is None
+
+
+def test_the_seeds_screening_still_reaches_the_scratch_illustrator(env):
+    """A fresh `screened` in a set of another style is what the scratch Illustrator's `screened` reads: no choosing call."""
+    from lorekeeper import epub
+    book = epub.read(next((env.data.parent / "epubs").glob("*.epub")))
+    chapter = {"title": "Chapter One", "events": [{"id": "e1", "from": "a1", "summary": "x"}]}
+    seed = art.blank(env.hash, "ink")
+    seed["screened"] = {"Chapter One": {"key": art.Illustrator._screen_key(chapter["events"]), "events": ["e1"]}}
+    il = pv.illustrator(env.doc, book, [], env.text, seed)
+    il.books[-1].events["e1"] = {}
+    assert il.screened(len(il.books) - 1, chapter) == ["e1"]
+    assert il.man[-1]["style"] == pv.BODY_STYLE and seed["style"] == "ink"
