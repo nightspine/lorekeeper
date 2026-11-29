@@ -289,6 +289,8 @@ function render() {
     return;
   }
   // The Reader is opened from the Library with a book; without one, show the books that can be read.
+  if (!(route in VIEWS)) {   // an unknown address: the Library, without a history entry for the bad one
+    location.replace("#/library"); return; }
   if (route === "reader" && !params.get("i")) { location.replace("#/library?show=ready"); return; }
   const section = { book: "library", series: "library", reader: "library", build: "library", preview: "library", login: "", password: "" }[route] ?? route;
   // Dialogs and drawers belong to the page that opened them.
