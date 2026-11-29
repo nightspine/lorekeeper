@@ -16,11 +16,17 @@ test("shape by type: person portrait, creature square, group landscape", () => {
   assert.equal(shapeFor("portrait", "group"), "landscape");
 });
 test("an unknown or missing type keeps the kind's shape", () => {
-  for (const t of [null, undefined, "", "concept"]) assert.equal(shapeFor("portrait", t), "portrait", String(t));
+  for (const t of [null, undefined, ""]) assert.equal(shapeFor("portrait", t), "portrait", String(t));
+});
+test("any other type framed as a group is landscape, as on the server", () => {
+  for (const t of ["concept", "term", "organization"]) {
+    assert.equal(frameFor("portrait", t), "group", t);
+    assert.equal(shapeFor("portrait", t), "landscape", t);
+  }
 });
 test("other kinds keep SHAPE_OF whatever the type", () => {
   for (const [k, v] of Object.entries(SHAPE_OF)) for (const t of [null, "person", "creature", "group"]) {
-    if (k === "portrait" && (t === "creature" || t === "group")) continue;
+    if (k === "portrait" && t) continue;
     assert.equal(shapeFor(k, t), v, `${k}/${t}`);
   }
   assert.equal(shapeFor("place", "place"), "landscape");

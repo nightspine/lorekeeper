@@ -20,10 +20,12 @@ export function frameFor(kind, type) {
   return type === "creature" ? "creature" : "group";
 }
 
-/** The sheet's default shape: portrait for a person, square for a creature, landscape for a group, else the kind's own. */
+/** The sheet's default shape: portrait for a person (or an unknown type), square for a creature, landscape for a group
+ *  and any other type framed as one, else the kind's own. */
 export function shapeFor(kind, type) {
-  if (kind === "portrait" && type === "creature") return "square";
-  if (kind === "portrait" && type === "group") return "landscape";
+  const frame = frameFor(kind, type);
+  if (frame === "creature") return "square";
+  if (frame === "group") return "landscape";
   return SHAPE_OF[kind] || "landscape";
 }
 
