@@ -162,6 +162,94 @@ def test_a_multi_word_name_opening_a_sentence_is_shown_whole():
     assert [m for _, _, m in _found(ix, b)] == ["spoiler: text uses Bertram Comes before the book does (first used at seq 8)"]
 
 
+HON = ["The Lantern Book by Ada Quill", "Contents",
+       "Chapter One The Mill", "Chapter Two Mr Hawkins Calls", "Chapter Three Dr Seward Keeps The Asylum",
+       "Chapter One The Mill",
+       "The miller walked down to the river every morning before dawn.",          # 6
+       "Mr. Hawkins came home from the office with the papers and the keys.",     # 7
+       "Dr. Seward keeps the asylum on the hill above the village and the mill.", # 8
+       "Mrs. Harker wrote the long letter about the will to the old miller.",     # 9
+       "Zoological gardens lie behind the mill and the old river wall."]          # 10
+
+
+def _hon(body, listed, at="a6", spine=None):
+    b = _blocks(HON)
+    anchors = [{"id": f"a{s}", "fp": b[s].fingerprint, "seq": s} for s in (6, 7, 8, 9)]
+    ents = [{"id": f"p{i}", "type": "person", "from": "a6", "facets": [], "names": [{"value": v, "from": "a6"}]}
+            for i, v in enumerate(listed)]
+    ents[0]["facets"] = [_facet("f1", at, body)]
+    ix = {"anchors": anchors, "editions": [], "entities": ents, "relations": [], "events": [], "recaps": []}
+    return [m for _, _, m in _found(ix, b, chapters=CHAPTERS[:2] + [epub.Chapter("Chapter One", 5)])]
+
+
+@pytest.mark.parametrize("body, listed, word, seq", [
+    ("She writes to Mr. Hawkins before anyone arrives.", ["Mr. Hawkins", "Peter Hawkins"], "Hawkins", 7),
+    ("Dr. Seward keeps the asylum, she says.", ["Dr. John Seward"], "Seward", 8),
+    ("She writes to Mrs. Harker about the will.", ["Mrs. Harker", "Mina Harker"], "Harker", 9),
+])
+def test_a_name_after_an_honorific_is_still_checked(body, listed, word, seq):
+    got = _hon(body, listed)
+    assert f"spoiler: text uses {word} before the book does (first used at seq {seq})" in got
+
+
+def test_an_honorific_does_not_end_a_sentence_but_a_real_full_stop_does():
+    # "Mr. Hawkins arrives" opening an event is found as the listed name; a later sentence after a full stop
+    # still starts afresh ("Then" is ordinary).
+    got = _hon("Mr. Hawkins arrives. Then it rains.", ["Mr. Hawkins"])
+    assert got == ["spoiler: text uses Mr Hawkins before the book does (first used at seq 7)"]
+
+
+def test_accents_are_folded_on_both_sides_for_sentence_openers():
+    b = _blocks()      # the book spells it ZOÖLOGICAL (block 9, anchor a9)
+    ix = _index(b, [_facet("f1", "a9", "Zoological gardens lie behind the mill.")])
+    ix["entities"][0]["names"].append({"value": "Zoological", "from": "a9"})
+    assert _found(ix, b) == []                         # unaccented text and name, accented book
+    # The other way round: the text is accented, the book has the word later without the accent: it is the
+    # same word, so it is early (first used at seq 9), not "never used".
+    b2 = _blocks([t.replace("ZOÖLOGICAL", "zoological") for t in BOOK])
+    ix = _index(b2, [_facet("f1", "a6", "Zoölogical gardens lie behind the mill.")])
+    ix["entities"][0]["names"].append({"value": "Zoölogical", "from": "a6"})
+    assert _found(ix, b2) == [("warning", "f1", "spoiler: text uses Zoological before the book does "
+                                                "(first used at seq 9)")]
+    # And a book that never uses it: never used.
+    b3 = _blocks([t.replace("ZOÖLOGICAL", "botanical") for t in BOOK])
+    ix = _index(b3, [_facet("f1", "a6", "Zoölogical gardens lie behind the mill.")])
+    ix["entities"][0]["names"].append({"value": "Zoölogical", "from": "a6"})
+    assert _found(ix, b3)[0][2] == "spoiler: text uses Zoological before the book does (never used in the story text)"
+
+
+def test_an_events_setting_is_read_too():
+    b = _blocks()
+    ix = _index(b, [], events=[{"id": "e1", "from": "a6", "summary": "The miller walks to the river.",
+                                "entities": ["miller"], "evidence": ["a6"], "setting": {"text": "the grounds of Bertram"}}])
+    assert _found(ix, b) == [("warning", "e1", "spoiler: text uses Bertram before the book does (first used at seq 8)")]
+
+
+def test_an_evidence_anchor_that_does_not_resolve_is_its_own_warning():
+    b = _blocks()
+    ix = _index(b, [_facet("f1", "a6", "A miller.", evidence=["a7"])])
+    ix["anchors"][1]["fp"] = "0" * 16
+    got = _found(ix, b)
+    assert ("warning", "f1", "evidence anchor 'a7' is not found in this edition") in got
+    assert not [g for g in got if "table of contents" in g[2]]
+
+
+@pytest.mark.parametrize("body, phrase", [
+    ("The passages never show the mill.", "The passages"),
+    ("Described in the companion's notes.", "the companion"),
+    ("This passage is about the mill.", "This passage"),
+])
+def test_text_about_the_text_is_flagged(body, phrase):
+    b = _blocks()
+    got = _found(_index(b, [_facet("f1", "a6", body)]), b)
+    assert ("warning", "f1", f'spoiler: talks about the text, not the story "{phrase}"') in got
+
+
+def test_a_companion_way_on_a_ship_is_not_about_the_text():
+    b = _blocks()
+    assert _found(_index(b, [_facet("f1", "a6", "A stranger came up the companion-way.")]), b) == []
+
+
 def test_evidence_only_in_the_contents_is_flagged():
     b = _blocks()
     ix = _index(b, [_facet("f1", "a6", "A miller.", evidence=["c3"])], anchors_at=(3, 6, 7, 9))
@@ -174,7 +262,7 @@ def test_evidence_only_in_the_contents_is_flagged():
 
 def test_an_unresolved_anchor_takes_the_next_resolved_block():
     b = _blocks()
-    ix = _index(b, [_facet("f1", "a7", "A miller whose son Bertram is back.")])
+    ix = _index(b, [_facet("f1", "a7", "A miller whose son Bertram is back.", evidence=["a6"])])
     ix["anchors"][1]["fp"] = "0" * 16          # a7 no longer resolves: it reads at a9's block
     assert _found(ix, b) == []
 
@@ -196,7 +284,17 @@ def _example(rel):
 def test_the_examples_say_nothing_before_the_book_does(rel, book, earlier):
     bk = epub.read(corpus_epub(book))
     prior = [epub.blocks(corpus_epub(p)) for p in earlier]
-    found = [str(i) for i in validate.early_text(_example(rel), bk.blocks, bk.chapters, earlier=prior)]
+    found = [str(i) for i in validate.early_text(_example(rel), bk.blocks, bk.chapters, earlier=prior)
+             if "talks about the text" not in i.message]
+    assert found == []
+
+
+@pytest.mark.parametrize("rel, book, earlier", EXAMPLES, ids=[e[0] for e in EXAMPLES])
+@pytest.mark.xfail(reason="the Dracula example's pictures-era profiles still say \"the passages\" "
+                          "(spec-keeper to rewrite); drop this mark and the filter above when it does", strict=False)
+def test_the_examples_never_talk_about_the_text(rel, book, earlier):
+    bk = epub.read(corpus_epub(book))
+    found = [str(i) for i in validate.early_text(_example(rel), bk.blocks, bk.chapters) if "talks about the text" in i.message]
     assert found == []
 
 
@@ -221,3 +319,27 @@ def test_the_fetched_corpus_is_the_examples_edition():
     for rel, book, _ in EXAMPLES:
         built = {e["textHash"] for e in _example(rel)["editions"] if e.get("builtFrom")}
         assert pins[book] in built, rel
+
+
+def test_validate_matches_each_epub_to_its_index_whatever_the_flag_order(tmp_path, capsys):
+    """`--epub` files are paired with indexes by the edition each was built from, and the earlier book is
+    the one before in the series, not the one given first."""
+    import shutil
+
+    from lorekeeper import cli
+    scarlet = ROOT / "examples" / "sherlock-holmes" / "study-in-scarlet.json"
+    four = ROOT / "examples" / "sherlock-holmes" / "sign-of-four.json"
+    series = ROOT / "examples" / "sherlock-holmes" / "series.json"
+    p244, p2097, p345 = (corpus_epub(x) for x in ("pg244/pg244.epub", "pg2097/pg2097.epub", "pg345/pg345.epub"))
+    base = [str(scarlet), str(four), "--series", str(series)]
+    assert cli.main(["validate", *base, "--epub", str(p244), "--epub", str(p2097)]) == 0
+    straight = capsys.readouterr().out
+    assert cli.main(["validate", *base, "--epub", str(p2097), "--epub", str(p244)]) == 0
+    assert capsys.readouterr().out == straight
+    # Reversed index order too: Scarlet is still read before Sign of Four.
+    assert cli.main(["validate", str(four), str(scarlet), "--series", str(series),
+                     "--epub", str(p2097), "--epub", str(p244)]) == 0
+    capsys.readouterr()
+    # A book that is no index's edition is refused.
+    assert cli.main(["validate", *base, "--epub", str(p244), "--epub", str(p345)]) == 2
+    assert "not the edition" in capsys.readouterr().err

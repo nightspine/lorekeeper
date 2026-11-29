@@ -98,26 +98,36 @@ def cmd_validate(args) -> int:
             issues += [validate.Issue(i.level, f"{p}: {i.where}", i.message)
                        for i in validate.check_index(ix)]
     if args.epub:
-        # One book: the only index's, or with --series the last index's. One book per index: each index against
-        # its own, the books before it (in the order given) read as earlier series books.
-        if len(args.epub) == len(indexes):
-            checked = list(range(len(indexes)))
-        elif len(args.epub) == 1 and (len(indexes) == 1 or args.series):
-            checked = [len(indexes) - 1]
-        else:
-            print("--epub needs one book per index, or one book for the only index (or, with --series, "
-                  "for the last index)", file=sys.stderr)
-            return 2
         series = _load(args.series) if args.series else None
-        earlier: list = []
-        for n, path in enumerate(args.epub):
-            k = checked[n]
-            book = epub.read(path)
+        if len(args.epub) == 1:
+            # One book: the only index's, or with --series the last index's (the book being read).
+            if len(indexes) != 1 and not series:
+                print("--epub needs one book per index, or one book for the only index (or, with --series, "
+                      "for the last index)", file=sys.stderr)
+                return 2
+            books = {len(indexes) - 1: epub.read(args.epub[0])}
+        else:
+            # One book per index, given in any order: each is matched to its index by the edition the index was
+            # built from (`builtFrom` textHash), so the order of the flags never decides what is "earlier".
+            books = {}
+            for path in args.epub:
+                book = epub.read(path)
+                th = text.text_hash(b.words for b in book.blocks)
+                k = next((n for n, ix in enumerate(indexes) if n not in books and any(
+                    e.get("builtFrom") and e.get("textHash") == th for e in ix.get("editions", []))), None)
+                if k is None:
+                    print(f"{path}: this book is not the edition any of the given indexes was built from "
+                          f"(or two --epub files are the same book)", file=sys.stderr)
+                    return 2
+                books[k] = book
+        for k, book in sorted(books.items()):
+            # The books before this one in the series' own order, those given: read before this one begins.
             prior = validate.series_prior(series, indexes, k) if series else None
+            before = [books[n].blocks for n in range(len(indexes))
+                      if n in books and n != k and prior and any(indexes[n] is q for q in prior)]
             where = f"{args.index[k]}: " if len(indexes) > 1 else ""
             issues += [validate.Issue(i.level, f"{where}{i.where}", i.message)
-                       for i in validate.check_against_book(indexes[k], book.blocks, book.chapters, prior, earlier)]
-            earlier = [*earlier, book.blocks]
+                       for i in validate.check_against_book(indexes[k], book.blocks, book.chapters, prior, before)]
     for i in issues:
         print(i)
     errors = sum(1 for i in issues if i.level == "error")
