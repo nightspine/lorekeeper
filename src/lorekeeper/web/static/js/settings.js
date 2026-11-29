@@ -447,7 +447,8 @@ export function mountSettings(root) {
     // One quiet line when this server cannot make small copies of pictures (`resizes: false` from /api/about; an older
     // server says nothing, and nothing is shown).
     const resizeNote = h("p.set-note.pic-resize", { hidden: true },
-      "Pictures are shown full size, so pages with many of them load slowly: this server is missing Pillow. Run uv sync --extra web, or pip install 'lorekeeper[web]', and start it again.");
+      "Pictures are shown full size, so pages with many of them load slowly: this server is missing Pillow. Run ",
+      h("code", "uv sync --extra web"), ", or ", h("code", "pip install 'lorekeeper[web]'"), ", and start it again.");
     api.about().then((a) => { if (a && a.resizes === false && !disposed) resizeNote.hidden = false; });
     clear(panes.pictures,
       head("pictures", "Pictures", provs.length ? "What new pictures start from, and the pictures kept on this server." : null),
