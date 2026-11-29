@@ -68,6 +68,7 @@ td code.wrap { white-space: normal; }
 .paths span { font-size: var(--text-sm); line-height: 1.45; }
 .paths .primary { border-color: transparent; background: var(--beacon); color: var(--beacon-ink); box-shadow: none; }
 .paths .primary strong, .paths .primary span { color: var(--beacon-ink); }
+.paths .primary:hover { background: var(--beacon); border-color: transparent; }
 
 .pager { display: flex; justify-content: space-between; gap: var(--space-4); margin-top: var(--space-7); padding-top: var(--space-5); border-top: 1px solid var(--edge); font-weight: 600; }
 
