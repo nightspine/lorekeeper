@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { claimHash, parseHash, pushParams, setParams } from "./app.js";
-import { entryTab, readEntry, TAB_NAMES, tabOnlyChange, wayBack, wayBackLabel } from "./wayback.js";
+import { entryTab, readEntry, TAB_NAMES, tabSwitchEntry, wayBack, wayBackLabel } from "./wayback.js";
 import { readingList, rememberReading } from "./reading.js";
 import { announce, clear, describe, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
 import { view as gate } from "./gating.js";
@@ -511,14 +511,16 @@ export function mountReader(root) {
   }
   /** Back or Forward between two entries of this index that differ only in tab and position: switch tab, keep the
    *  position on screen (the entry's `p` is older; it is written over at once), never re-render the Reader. */
-  // Back and Forward between the Reader's tabs must not have the browser put back an older scroll: the text keeps its own
-  // place (lk-read-at), and a restored scroll in Read would count as reading. Put back as it was when the Reader goes.
-  const scrollWas = history.scrollRestoration;
+  // Scroll restoration. The browser keeps a mode per history entry and copies it into each new one. Every entry the
+  // Reader shows is "manual": with "auto", Forward into Read gets the entry's old scroll put back once the text has
+  // loaded (Chrome and WebKit wait until the page is tall enough), a pixel offset from another layout, which Read would
+  // take as reading. Unmounting runs once the next page's entry is current and sets that one back to "auto".
   try { history.scrollRestoration = "manual"; } catch {}
   const releaseHash = claimHash((next, state) => {
     if (disposed || preview || !s.doc || !s.view || !el.tabs) return false;
-    if (!state || typeof state.lkTab !== "string") return false;   // a link or a typed address, not an entry this page wrote
-    if (!tabOnlyChange(next, { route: "reader", parts: [], params: addressParams() })) return false;
+    // An entry this page wrote for this index: a tab switch, whatever else it recorded (an older p, edit mode, the series
+    // book, Finished, the order). The page keeps all of what it shows now, an open entry form included.
+    if (!tabSwitchEntry(next, state, s.key)) return false;
     const tab = entryTab(state, next.params);
     if (tab !== s.tab) {
       tabFromHistory = true;
@@ -3200,7 +3202,7 @@ export function mountReader(root) {
   import("./palette.js").then((m) => { if (!disposed) unregister = m.registerProvider("reader", paletteItems); }).catch((e) => { console.warn("palette provider", e); });
 
   return () => {
-    disposed = true; s.art.lightbox?.close(); s.art.sheet?.opened.then((sh) => sh?.close(true)); if (s.mergeToast && s.mergeToast.host?.contains(s.mergeToast.node) !== false && s.mergeToast.node?.isConnected) toastedMerges.delete(s.mergeToast.auto.id); s.dropMergeToast?.(); ask.dispose(); s.askPassage?.close(true); reading.dispose(); dropPending(); unregister?.(); clearTimeout(s.autoTimer); clearTimeout(s.dupesTimer); closeDrawer({ focus: false }); clearTimeout(urlTimer); clearInterval(pollTimer); releaseHash(); try { history.scrollRestoration = scrollWas; } catch {}
+    disposed = true; s.art.lightbox?.close(); s.art.sheet?.opened.then((sh) => sh?.close(true)); if (s.mergeToast && s.mergeToast.host?.contains(s.mergeToast.node) !== false && s.mergeToast.node?.isConnected) toastedMerges.delete(s.mergeToast.auto.id); s.dropMergeToast?.(); ask.dispose(); s.askPassage?.close(true); reading.dispose(); dropPending(); unregister?.(); clearTimeout(s.autoTimer); clearTimeout(s.dupesTimer); closeDrawer({ focus: false }); clearTimeout(urlTimer); clearInterval(pollTimer); releaseHash(); try { history.scrollRestoration = "auto"; } catch {}
     window.removeEventListener("resize", onResize);
     document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("focus", onVisible);
   };

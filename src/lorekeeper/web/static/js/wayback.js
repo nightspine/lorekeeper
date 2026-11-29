@@ -3,8 +3,8 @@
 //
 // History: opening Read from another tab pushes one entry, `{lkTab: "read", lkPushed: true, lkFrom: <tab>}`, after
 // writing `{lkTab: <tab>}` into the entry it leaves. Every other tab switch rewrites the current entry's `lkTab` only.
-// Back and Forward between two entries of the same index arrive as a hashchange that changes only `tab` and `p`: the
-// Reader handles it as a tab switch, keeping the position it has now (the `p` in the entry is older).
+// Back and Forward between two entries of the same index that this page wrote arrive as a hashchange the Reader
+// handles as a tab switch, keeping everything it shows now (the entry's `p` and other choices are older).
 
 /** The Reader's tabs, with the name the tab row shows and the short name it shows on a phone. */
 export const TAB_NAMES = {
@@ -21,16 +21,16 @@ function plain(params) {
   return { ...params };
 }
 
-/** Whether going from address `a` to address `b` (each `{route, parts, params}`) changes only the tab and the position:
- *  the same Reader route and every other parameter equal. Such a change is a tab switch, not a new page. */
-export function tabOnlyChange(a, b) {
-  if (!a || !b || a.route !== "reader" || b.route !== "reader") return false;
-  if ((a.parts || []).join("/") !== (b.parts || []).join("/")) return false;
-  const pa = plain(a.params), pb = plain(b.params);
-  for (const k of ["tab", "p"]) { delete pa[k]; delete pb[k]; }
-  const keys = new Set([...Object.keys(pa), ...Object.keys(pb)]);
-  for (const k of keys) if (pa[k] !== pb[k]) return false;
-  return Boolean(pa.i);
+/** Whether a Back or Forward that lands on address `next`, with history state `state`, is a tab switch inside the Reader
+ *  showing index `key`: the Reader route, the same index, and an entry this page wrote (it carries `lkTab`). Whatever
+ *  else differs in the entry (its older `p`, edit mode, the series book, Finished, the reading order) is the past: the
+ *  page keeps what it shows now and writes it over the entry. A link or a typed address (no `lkTab`), another index or
+ *  another route is a new page. */
+export function tabSwitchEntry(next, state, key) {
+  if (!next || next.route !== "reader" || (next.parts || []).length) return false;
+  if (!state || typeof state.lkTab !== "string") return false;
+  const i = plain(next.params).i;
+  return Boolean(key) && i === key;
 }
 
 /** The tab a history entry shows: the tab recorded in its state, else the address's (only Read and Ask are written
@@ -46,9 +46,10 @@ export function readEntry(from) {
   return { lkTab: "read", lkPushed: true, lkFrom: isTab(from) && from !== "read" ? from : "overview" };
 }
 
-/** Where the way back from Read goes, given the current entry's state: `back` when Read was opened from another tab in
- *  this page (go with history.back(), so entries don't pile up), else a plain switch to Overview (Read opened by
- *  address, from the rail's Reading list, or after a reload). */
+/** Where the way back from Read goes, given the current entry's state: `back` when the entry was pushed for Read opened
+ *  from another tab (go with history.back(), so entries don't pile up; a reload keeps the entry's state, so this holds
+ *  after a reload too, as browser Back does), else a plain switch to Overview (Read opened by address or from the
+ *  rail's Reading list). */
 export function wayBack(state) {
   if (state?.lkPushed === true && state.lkTab === "read" && isTab(state.lkFrom) && state.lkFrom !== "read") return { tab: state.lkFrom, back: true };
   return { tab: "overview", back: false };

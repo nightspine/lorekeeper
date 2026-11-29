@@ -278,7 +278,7 @@ export function createReading(ctx) {
   const check = timed("check", checkNow);
   function checkNow() {
     st.last = performance.now();
-    if (!st.active || !st.chapters.length || document.querySelector("dialog[open]")) return;
+    if (st.traversing || !st.active || !st.chapters.length || document.querySelector("dialog[open]")) return;
     if (st.pending != null) { maybeLoadMore(); return; }
     const line = topLine();
     const el = topBlock(line);
@@ -292,11 +292,26 @@ export function createReading(ctx) {
     paintBar();
   }
   const onScroll = () => {
-    if (st.timer) return;
+    if (st.timer || st.traversing) return;
     const wait = Math.max(0, THROTTLE - (performance.now() - st.last));
     st.timer = setTimeout(() => { st.timer = 0; check(); }, wait);
   };
-  const onScrollEnd = () => { clearTimeout(st.timer); st.timer = 0; check(); };
+  const onScrollEnd = () => { if (st.traversing) return; clearTimeout(st.timer); st.timer = 0; check(); };
+  // Back and Forward: the browser puts back the scroll of the entry it goes to, and in Chrome the hashchange that
+  // switches the tab comes a task later. A scroll in between says nothing about reading, so the text listens to none
+  // from popstate until the hashchange is handled; if Read is still showing then, it goes back to its own paragraph.
+  function onPop() {
+    st.traversing = true;
+    clearTimeout(st.timer); st.timer = 0;
+    clearTimeout(st.travTimer);
+    st.travTimer = setTimeout(endTraverse, 400);   // a traversal with no hashchange (two entries with one address)
+  }
+  function endTraverse() {
+    clearTimeout(st.travTimer); st.travTimer = 0;
+    if (!st.traversing) return;
+    st.traversing = false;
+    if (st.active && st.topSeq != null) requestAnimationFrame(() => { if (st.active && !st.traversing) scrollToSeq(st.topSeq); });
+  }
   /** Hand the position to the Reader, one move at a time; a refused move (typed text kept, Book Orbit's line) brings the
    *  text back to where the Reader's position is. */
   async function commit(p) {
@@ -631,6 +646,8 @@ export function createReading(ctx) {
     document.documentElement.classList.add("lk-reading");
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("scrollend", onScrollEnd);
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("hashchange", endTraverse);
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onDocDown, true);
     document.addEventListener("pointerdown", onPrefsDown, true);
@@ -659,6 +676,9 @@ export function createReading(ctx) {
     document.documentElement.classList.remove("lk-reading");
     window.removeEventListener("scroll", onScroll);
     window.removeEventListener("scrollend", onScrollEnd);
+    window.removeEventListener("popstate", onPop);
+    window.removeEventListener("hashchange", endTraverse);
+    st.traversing = false; clearTimeout(st.travTimer); st.travTimer = 0;
     document.removeEventListener("keydown", onKey);
     document.removeEventListener("pointerdown", onDocDown, true);
     document.removeEventListener("pointerdown", onPrefsDown, true);

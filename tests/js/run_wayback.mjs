@@ -5,26 +5,30 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { entryTab, escapeGoesBack, readEntry, tabOnlyChange, wayBack, wayBackLabel } = await import(join(here, "../../src/lorekeeper/web/static/js/wayback.js"));
+const { entryTab, escapeGoesBack, readEntry, tabSwitchEntry, wayBack, wayBackLabel } = await import(join(here, "../../src/lorekeeper/web/static/js/wayback.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 const at = (q, route = "reader", parts = []) => ({ route, parts, params: new URLSearchParams(q) });
 
-test("only the tab and the position changing is a tab switch", () => {
-  assert.equal(tabOnlyChange(at("i=a&p=500&tab=read"), at("i=a&p=480")), true);
-  assert.equal(tabOnlyChange(at("i=a&p=500"), at("i=a&p=500&tab=ask")), true);
-  assert.equal(tabOnlyChange(at("i=a&p=500&tab=read"), { route: "reader", parts: [], params: { i: "a", p: "1" } }), true);
+const mine = { lkTab: "cast" };
+test("Back or Forward to an entry this page wrote for the same index is a tab switch", () => {
+  assert.equal(tabSwitchEntry(at("i=a&p=480"), mine, "a"), true);
+  assert.equal(tabSwitchEntry(at("i=a&p=500&tab=read"), { lkTab: "read", lkPushed: true, lkFrom: "cast" }, "a"), true);
 });
-test("another index, book, order, finished set or edit mode is a new page", () => {
-  for (const q of ["i=b&p=500", "i=a&p=500&book=x", "i=a&p=500&edit=1", "i=a&p=500&fin=x", "i=a&p=500&order=pub"]) {
-    assert.equal(tabOnlyChange(at("i=a&p=500&tab=read"), at(q)), false, q);
+test("an entry that recorded other choices is still a tab switch: the page keeps what it shows now", () => {
+  for (const q of ["i=a&p=800&edit=1", "i=a&p=800", "i=a&p=800&book=x", "i=a&p=800&fin=x", "i=a&p=800&order=pub", "i=a&p=100&book=y&order=chron&fin=&edit=1"]) {
+    assert.equal(tabSwitchEntry(at(q), mine, "a"), true, q);
   }
 });
-test("another route is never a tab switch", () => {
-  assert.equal(tabOnlyChange(at("i=a&tab=read"), at("show=ready", "library")), false);
-  assert.equal(tabOnlyChange(at("catalog=c", "preview", ["x"]), at("catalog=c&p=1", "preview", ["x"])), false);
-  assert.equal(tabOnlyChange(at("p=1"), at("p=2")), false, "no index at all");
-  assert.equal(tabOnlyChange(null, at("i=a")), false);
+test("another index, a link or typed address, or another route is a new page", () => {
+  assert.equal(tabSwitchEntry(at("i=b&p=500"), mine, "a"), false, "another index");
+  assert.equal(tabSwitchEntry(at("i=a&p=500"), null, "a"), false, "no state: a link or a typed address");
+  assert.equal(tabSwitchEntry(at("i=a&p=500"), { other: 1 }, "a"), false, "state without lkTab");
+  assert.equal(tabSwitchEntry(at("show=ready", "library"), mine, "a"), false);
+  assert.equal(tabSwitchEntry(at("catalog=c&p=1", "preview", ["x"]), mine, "a"), false);
+  assert.equal(tabSwitchEntry(at("p=1"), mine, "a"), false, "no index in the address");
+  assert.equal(tabSwitchEntry(at("i=a"), mine, null), false, "no index on screen");
+  assert.equal(tabSwitchEntry(null, mine, "a"), false);
 });
 test("an entry's tab: its state first, else Read or Ask from the address, else Overview", () => {
   assert.equal(entryTab({ lkTab: "cast" }, "i=a"), "cast");
@@ -40,7 +44,7 @@ test("Read opened from a tab goes back to that tab with history.back()", () => {
   assert.deepEqual(wayBack(readEntry("links")), { tab: "links", back: true });
   assert.deepEqual(wayBack(readEntry("overview")), { tab: "overview", back: true });
 });
-test("Read opened by address, the Reading list or a reload switches to Overview without history", () => {
+test("Read opened by address or from the Reading list (no pushed entry) switches to Overview without history; a reload keeps a pushed entry's state, so it still goes back", () => {
   assert.deepEqual(wayBack(null), { tab: "overview", back: false });
   assert.deepEqual(wayBack({ lkTab: "read" }), { tab: "overview", back: false });
   assert.deepEqual(wayBack({ lkTab: "read", lkPushed: "yes", lkFrom: "cast" }), { tab: "overview", back: false });
