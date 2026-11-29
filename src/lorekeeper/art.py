@@ -1471,7 +1471,7 @@ class Job:
     shape: str = ""
     finished: frozenset[str] | None = None   # earlier book keys the reader finished (None: all, as a run)
     # the reader's frontier (book index, anchor ordinal) when the job was asked for at a position (`Illustrator.job` with `at`);
-    # None: no reader (a run, whose limit is its `until`), or no position given
+    # None: no reader (a run), or no position given. No picture or material depends on it: the web app's prompt cache keys on it
     reach: tuple[int, int] | None = None
     panels: list[str] = field(default_factory=list)   # a comic page's event ids, one per panel, in reading order
 
@@ -3220,87 +3220,12 @@ class Illustrator:
         return (self.latest_picture(eid, pos, kinds, strict, finished, current=True)
                 or self.likeness_picture(eid, pos, kinds, strict, finished))
 
-    def _reach(self, job: Job) -> int | None:
-        """The last anchor ordinal of the job's book a scene's figure picture may show from: the reader's frontier when the
-        job was asked for at a position (a later book's reader has reached the whole of it), else the run's `until` (None: no
-        limit, -1: nothing)."""
-        if job.reach is not None:
-            rbi, at = job.reach
-            return at if rbi == job.bi else (None if rbi > job.bi else -1)
-        return self._limit(job.bi)
-
-    def _changes_after(self, bi: int, eid: str, lo: int, hi: int) -> bool:
-        """Whether a cached look index of the entity (this set's, else a fresh one in another style's set of the edition;
-        never classified here) flags a look change of one of its items with `from` after ordinal `lo` and at or before `hi`.
-        No look index cached: False."""
-        b = self.books[bi]
-        items = self.items(bi, eid)
-        if not items:
-            return False
-        key = self._items_key(items)
-        got = self.man[bi]["looks"].get(eid)
-        if not (isinstance(got, dict) and got.get("key") == key):
-            got = next((lm["looks"][eid] for _, _, lm in self.like[bi] if isinstance((lm.get("looks") or {}).get(eid), dict)
-                        and lm["looks"][eid].get("key") == key), None)
-        if not got:
-            return False
-        flags = got.get("items") or {}
-        return any((flags.get(it["id"]) or {}).get("change") and lo < b.ord_of[it["from"]] <= hi for it in items)
-
-    def earliest_later_picture(self, eid: str, pos: tuple[int, int], upto: int | None, kinds=ENTITY_KINDS,
-                               finished: frozenset[str] | None = None) -> tuple[int, dict] | None:
-        """(book, record) of the entity's earliest current picture after `pos` in the same book and at or before ordinal
-        `upto` (None: the end of the book): this set's (NOTE_VERSION, `_usable` under `finished`), else a likeness from
-        another style's set (never partial), the earliest anchor first (a likeness: then the most recently drawn). None when
-        the cached look index records a look change of the entity between `pos` and that picture: it shows a look the
-        scene's moment does not have yet."""
-        bi, at = pos
-        b = self.books[bi]
-        hi = len(b.anchors) - 1 if upto is None else upto
-        if hi <= at:
-            return None
-        best = None
-        for r in self.man[bi]["pictures"]:
-            o = b.ord_of.get(r["from"], -1)
-            if r["kind"] in kinds and r["target"] == eid and at < o <= hi and r.get("notes") == NOTE_VERSION \
-                    and self._usable(bi, bi, finished, r) and (best is None or o < best[0]):
-                best = (o, (bi, r), "")
-        if best is None:
-            for slug, _, lm in self.like[bi]:
-                for r in lm.get("pictures", []):
-                    o = b.ord_of.get(r.get("from"), -1)
-                    if r.get("kind") in kinds and r.get("target") == eid and at < o <= hi and r.get("notes") == NOTE_VERSION \
-                            and not r.get("partial") and r.get("file") and self._usable(bi, bi, finished, r):
-                        made = str(r.get("created") or "")
-                        if best is None or o < best[0] or (o == best[0] and made > best[2]):
-                            best = (o, (bi, {**r, "set": slug}), made)
-        if best is None:
-            return None
-        return None if self._changes_after(bi, eid, at, best[0]) else best[1]
-
-    def _figure_picture(self, eid: str, pos: tuple[int, int], upto: int | None,
-                        finished: frozenset[str] | None = None) -> tuple[int, dict] | None:
-        """A scene figure's reference: its picture at or before the scene (`_picture`), else its earliest one after it that
-        the reader has reached (`earliest_later_picture`, up to `upto`), so a figure drawn later still has a face from the
-        moment it appears."""
-        return self._picture(eid, pos, finished=finished) or (
-            None if upto == -1 else self.earliest_later_picture(eid, pos, upto, finished=finished))
-
     def reference_reached(self, job: Job, j: int, rec: dict) -> bool:
-        """Whether a scene's stored reference (book j, its record) may be sent again for the job's reader (a same-prompt
-        redraw): one at or before the scene, as always; one after it only within the reader's frontier (`_reach`: `job.reach`,
-        else the run's limit) and with no look change of its entity recorded between the scene and it (`_changes_after`), as
-        `earliest_later_picture` chose it. Anything but a scene (plate, event, comic) keeps its references."""
-        if job.kind not in SCENE_KINDS:
-            return True
-        pos = self._pos(job.bi, job.anchor)
-        k = (j, self.books[j].ord_of.get(rec.get("from"), -1))
-        if k <= pos:
-            return True
-        upto = self._reach(job)
-        if j != job.bi or upto == -1 or (upto is not None and k[1] > upto):
-            return False
-        return not self._changes_after(j, str(rec.get("target")), pos[1], k[1])
+        """Whether a stored reference (book j, its record) may be sent again with the job's picture (a same-prompt redraw),
+        for every kind: only one drawn at or before the picture's own moment, the job's anchor (an earlier book's counts as
+        before it), so a reference stored when a scene could still borrow a later picture is left out. A picture is drawn
+        with looks as of its moment, never with one it has only later."""
+        return (j, self.books[j].ord_of.get(rec.get("from"), -1)) <= self._pos(job.bi, job.anchor)
 
     def reference_bytes(self, j: int, rec: dict) -> bytes | None:
         """A reference picture's file, from the set it belongs to (this book's, or the other style's set it came from)."""
@@ -3396,8 +3321,9 @@ class Illustrator:
     def references(self, job: Job, shows: list[str], finished: set[str] | frozenset[str] | None = None,
                    figures: list[dict] | None = None) -> list[tuple[int, dict]]:
         """The pictures attached to a picture as (book index, record), as `make_prompt` attaches them: for a plate or an event,
-        the current pictures of the entities it shows (`shows`, entity ids, e.g. `Prompt.shows`) and no others, most tied in
-        the view first, at most MAX_REFERENCES; for a portrait, the entity's latest usable portrait before its anchor (on
+        the current pictures of the entities it shows (`shows`, entity ids, e.g. `Prompt.shows`) and no others, drawn at or
+        before its moment (never a later one, whatever the reader has reached), most tied in the view first, at most
+        MAX_REFERENCES; for a portrait, the entity's latest usable portrait before its anchor (on
         demand and in runs, a look-change version or not); else none (a first portrait, a place or a thing). Read from this Illustrator's sets, so another style's set gives that style's
         pictures; a figure with none there takes its likeness from the edition's other style sets (`likeness_picture`, the
         record carrying `set`). `finished` (else the job's): the earlier book keys the reader finished; a picture of one outside it, or
@@ -3411,12 +3337,11 @@ class Illustrator:
         pos = self._pos(bi, job.anchor)
         if job.kind in SCENE_KINDS:
             if figures is not None:
-                upto = self._reach(job)
                 # only a figure the material told the writer has a picture (no "portrait": False) gets one sent
                 hits = [hit for f in figures if f.get("portrait") is not False
-                        and (hit := self._figure_picture(f["entity"], pos, upto, fin))][:MAX_REFERENCES]
+                        and (hit := self._picture(f["entity"], pos, finished=fin))][:MAX_REFERENCES]
                 return hits + (self._setting_refs(job, shows, fin, MAX_REFERENCES - len(hits)) if self.place_refs else [])
-            return self._references(list(shows), pos, self.view(bi, job.anchor, fin), fin, self._reach(job))
+            return self._references(list(shows), pos, self.view(bi, job.anchor, fin), fin)
         if job.kind == "portrait":
             # the same figure earlier in the story, so a later portrait keeps the face (a look change: the one before it)
             prev = self._picture(job.target, pos, ("portrait",), strict=True, finished=fin)
@@ -3435,20 +3360,20 @@ class Illustrator:
         return [hit for eid, kind in want if (hit := self._picture(eid, pos, (kind,), finished=finished))][:room]
 
     def _references(self, ids: list[str], pos: tuple[int, int], view: dict,
-                    finished: frozenset[str] | None = None, upto: int | None = -1) -> list[tuple[int, dict]]:
+                    finished: frozenset[str] | None = None) -> list[tuple[int, dict]]:
         """The current pictures of the entities a scene names and no others, most tied first, at most MAX_REFERENCES; a picture
         drawn from a note of an older version is no reference."""
-        return [h for _, h in self._pictured(ids, pos, view, finished, upto)]
+        return [h for _, h in self._pictured(ids, pos, view, finished)]
 
     def _pictured(self, ids: list[str], pos: tuple[int, int], view: dict,
-                  finished: frozenset[str] | None = None, upto: int | None = -1,
+                  finished: frozenset[str] | None = None,
                   limit: int | None = MAX_REFERENCES) -> list[tuple[str, tuple[int, dict]]]:
         """(entity, its reference picture) for the entities among `ids` that have one, most tied in the view first, at most
-        `limit` (MAX_REFERENCES; None: all of them): the first figures of a scene's labels, in label order. A figure with no
-        picture at or before `pos` takes its earliest one after it up to ordinal `upto` (`_figure_picture`; -1: none after
-        it, None: the end of the book)."""
+        `limit` (MAX_REFERENCES; None: all of them): the first figures of a scene's labels, in label order. Only a picture at
+        or before the scene's moment `pos` counts (`_picture`): a figure whose pictures are all later has none, so the writer
+        describes it from the material at the moment, never with a look it has only later."""
         deg = self._ties(view)
-        found = [(eid, hit) for eid in dict.fromkeys(ids) if (hit := self._figure_picture(eid, pos, upto, finished))]
+        found = [(eid, hit) for eid in dict.fromkeys(ids) if (hit := self._picture(eid, pos, finished=finished))]
         order = {eid: n for n, (eid, _) in enumerate(found)}
         found.sort(key=lambda t: (-deg[t[0]], order[t[0]]))
         return found if limit is None else found[:limit]
@@ -3463,12 +3388,12 @@ class Illustrator:
         return deg
 
     def _labels(self, figures: list[str], pos: tuple[int, int], view: dict, finished: frozenset[str] | None,
-                upto: int | None, pictures: bool = True) -> tuple[dict[str, str], set[str]]:
+                pictures: bool = True) -> tuple[dict[str, str], set[str]]:
         """The figure label of each of a scene's people and creatures (`figures`, in entry order), and the entities among them
         whose reference picture is sent: those with a picture first, in `_pictured`'s order (most tied first), then the
         rest, most tied first, then in entry order. Only the first MAX_REFERENCES with a picture have it sent. `pictures`
         False: no picture is looked for (a style preview), so none is sent."""
-        found = [eid for eid, _ in self._pictured(figures, pos, view, finished, upto, limit=None)] if pictures else []
+        found = [eid for eid, _ in self._pictured(figures, pos, view, finished, limit=None)] if pictures else []
         deg = self._ties(view)
         order = {eid: n for n, eid in enumerate(dict.fromkeys(figures))}
         rest = sorted((eid for eid in order if eid not in found), key=lambda e: (-deg[e], order[e]))
@@ -4026,7 +3951,7 @@ class Illustrator:
         pictured: set[str] = set()
         if scene:
             people = [eid for eid in others[:MAX_ENTRIES] if eid in ids and vis[eid]["type"] in PORTRAIT_TYPES]
-            label_of, pictured = self._labels(people, self._pos(bi, anchor), view, fin, self._reach(job), pictures)
+            label_of, pictured = self._labels(people, self._pos(bi, anchor), view, fin, pictures)
         def entry(eid: str, tag: str, budget: int, look: bool, figure: str = "", portrait: bool = False) -> None:
             """An entry of the scene (or the entity's group) in `tag`, with its look told earlier (`look`) within `budget`."""
             desc, shown = self._describe(vis[eid], budget)
