@@ -1949,27 +1949,23 @@ def test_a_chosen_model_that_lost_its_key_is_replaced_with_a_log_line(env, monke
     assert any("OpenAI gpt-image-2 for the portraits" in x for x in lines)
 
 
-def test_an_early_scene_takes_a_later_portrait_only_once_the_reader_has_reached_it(env):
+def test_an_early_scene_never_takes_a_later_portrait_whatever_the_reader_has_reached(env):
     env.key()
     mira = {"kind": "portrait", "target": "mira", "style": "ink"}       # her portrait shows from her profile, after e1
     got = env.c.post(f"/api/library/{KEY}/art/prompt", json=mira).json()
     assert env.c.post(f"/api/library/{KEY}/art/draw", json={**mira, "prompt": got["prompt"]}).status_code == 200
     e1 = next(e for e in env.doc["events"] if e["id"] == "e1")
     ask = {"kind": "event", "target": "e1", "style": "ink"}
-    far = env.c.post(f"/api/library/{KEY}/art/prompt", json={**ask, "p": 1.0}).json()
-    assert [f["entity"] for f in far["figures"]] == ["mira"] and far["figures"][0]["ref"]
-    near = env.c.post(f"/api/library/{KEY}/art/prompt", json={**ask, "p": e1["from"]}).json()
-    # labelled all the same, with no picture behind the label
-    assert [(f["entity"], f["ref"]) for f in near["figures"]] == [("mira", None)] and near["references"] == []
-    # a draw at the early position never reuses the prompt written further on (the frontier is part of the cache key)
-    drawn = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "p": e1["from"], "prompt": far["prompt"]}).json()
-    assert drawn["references"] == []
-    drawn = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "p": 1.0, "prompt": far["prompt"]}).json()
-    assert drawn["references"] == [x["id"] for x in far["references"]] and len(drawn["references"]) == 1
-    assert drawn["figures"][0]["entity"] == "mira" and drawn["figures"][0]["ref"]
+    for p in (1.0, e1["from"]):
+        got = env.c.post(f"/api/library/{KEY}/art/prompt", json={**ask, "p": p}).json()
+        # labelled all the same, with no picture behind the label: she is described as she is at the moment
+        assert [(f["entity"], f["ref"]) for f in got["figures"]] == [("mira", None)] and got["references"] == []
+        drawn = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "p": p, "prompt": got["prompt"]}).json()
+        assert drawn["references"] == [] and drawn["figures"][0]["ref"] is None
+        assert env.image.calls[-1]["references"] == []
 
 
-def test_a_same_prompt_redraw_sends_a_later_reference_only_when_the_reader_has_reached_it(env):
+def test_a_same_prompt_redraw_never_sends_a_stored_reference_from_after_the_pictures_moment(env):
     env.key()
     mira = {"kind": "portrait", "target": "mira", "style": "ink"}
     got = env.c.post(f"/api/library/{KEY}/art/prompt", json=mira).json()
@@ -1978,17 +1974,56 @@ def test_a_same_prompt_redraw_sends_a_later_reference_only_when_the_reader_has_r
     ask = {"kind": "event", "target": "e1", "style": "ink", "p": 1.0}
     far = env.c.post(f"/api/library/{KEY}/art/prompt", json=ask).json()
     rec = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": far["prompt"]}).json()
-    assert rec["references"] == [port["id"]]
-    early = env.c.post(f"/api/library/{KEY}/art/{rec['id']}/redraw", json={"note": "", "p": e1["from"]})
-    assert early.status_code == 200, early.text
-    assert early.json()["references"] == [] and early.json()["figures"][0]["ref"] is None
-    assert env.image.calls[-1]["references"] == []
-    late = env.c.post(f"/api/library/{KEY}/art/{early.json()['id']}/redraw", json={"note": "", "p": 1.0}).json()
-    assert late["references"] == []           # the redraw before had none: a same prompt sends what the record holds
-    again = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": far["prompt"]}).json()
-    plain = env.c.post(f"/api/library/{KEY}/art/{again['id']}/redraw", json={"note": ""}).json()   # no p: as before
-    assert plain["references"] == [port["id"]] and plain["figures"][0]["ref"]
-    assert env.c.post(f"/api/library/{KEY}/art/{plain['id']}/redraw", json={"p": "nowhere"}).json()["code"] == "bad-position"
+    # a record drawn when a scene could still borrow a later picture: her portrait (after e1) is stored as its reference
+    path = env.data / "art" / env.hash / "ink" / "art.json"
+    man = json.loads(path.read_text())
+    for r in man["pictures"]:
+        if r["id"] == rec["id"]:
+            r["references"] = [port["id"]]
+            r["figures"] = [{"label": "A", "entity": "mira", "ref": port["id"]}]
+    path.write_text(json.dumps(man))
+    pid = rec["id"]
+    for body in ({"note": "", "p": e1["from"]}, {"note": "", "p": 1.0}, {"note": ""}):     # with and without `p`
+        out = env.c.post(f"/api/library/{KEY}/art/{pid}/redraw", json=body)
+        assert out.status_code == 200, out.text
+        assert out.json()["references"] == [] and out.json()["figures"][0]["ref"] is None
+        assert env.image.calls[-1]["references"] == []
+        man = json.loads(path.read_text())          # put the later reference back on the new record for the next round
+        pid = out.json()["id"]
+        for r in man["pictures"]:
+            if r["id"] == pid:
+                r["references"] = [port["id"]]
+                r["figures"] = [{"label": "A", "entity": "mira", "ref": port["id"]}]
+        path.write_text(json.dumps(man))
+    assert env.c.post(f"/api/library/{KEY}/art/{pid}/redraw", json={"p": "nowhere"}).json()["code"] == "bad-position"
+
+
+def test_a_same_prompt_redraw_of_a_portrait_keeps_an_earlier_reference_and_drops_a_later_one(env):
+    env.key()
+    mira = {"kind": "portrait", "target": "mira", "style": "ink"}
+    got = env.c.post(f"/api/library/{KEY}/art/prompt", json=mira).json()
+    first = env.c.post(f"/api/library/{KEY}/art/draw", json={**mira, "prompt": got["prompt"]}).json()
+    second = env.c.post(f"/api/library/{KEY}/art/draw", json={**mira, "prompt": got["prompt"]}).json()
+    path = env.data / "art" / env.hash / "ink" / "art.json"
+    man = json.loads(path.read_text())
+    ords = {a["id"]: n for n, a in enumerate(env.doc["anchors"])}
+    late = max(ords, key=ords.get)
+    for r in man["pictures"]:
+        if r["id"] == first["id"]:
+            r["from"] = late                     # the first one now shows from the last anchor, after the second's
+        if r["id"] == second["id"]:
+            r["references"] = [first["id"]]
+    path.write_text(json.dumps(man))
+    out = env.c.post(f"/api/library/{KEY}/art/{second['id']}/redraw", json={"note": ""}).json()
+    assert out["references"] == []
+    for r in man["pictures"]:
+        if r["id"] == first["id"]:
+            r["from"] = second["from"]           # at the same moment: kept
+    man["pictures"] = [r for r in man["pictures"] if r["id"] != second["id"]] + [
+        {**next(r for r in json.loads(path.read_text())["pictures"] if r["id"] == out["id"]), "references": [first["id"]]}]
+    path.write_text(json.dumps(man))
+    again = env.c.post(f"/api/library/{KEY}/art/{out['id']}/redraw", json={"note": ""}).json()
+    assert again["references"] == [first["id"]]
 
 
 # ---- an on-demand portrait shows from the first point its look is known

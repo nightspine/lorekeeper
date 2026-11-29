@@ -39,7 +39,8 @@ def test_the_style_picture_goes_last_with_every_drawing_of_a_run_and_the_record_
     first = next(c for c in im.calls if c["shape"] == "portrait")
     assert first["references"] == [STYLE_PNG] and first["note"] == art.STYLE_REF
     # a scene with labelled figures: their pictures first, in label order, then the style picture
-    scene = next(c for c, r in zip(im.calls, sink.m["pictures"]) if r.get("figures"))
+    # (one with a figure pictured at or before it: an early scene's figures have no picture yet, and are sent none)
+    scene = next(c for c, r in zip(im.calls, sink.m["pictures"]) if any(f.get("ref") for f in r.get("figures") or []))
     assert len(scene["references"]) >= 2 and scene["note"].startswith("Reference picture 1 is figure A.")
 
 
@@ -126,7 +127,7 @@ def test_the_note_ends_with_style_ref_numbered_with_the_others():
     assert note("portrait", [a], style_ref=True) == art.SAME_FIGURE + " " + art.STYLE_REF
     got = note("event", [a, b], ["A", "B"], style_ref=True)
     assert got == " ".join(["Reference picture 1 is figure A.", "Reference picture 2 is figure B.", art.FIGURE_NOTE,
-                            art.LIKENESS.format(which="Reference picture 2 is", them="it"), art.CHEST_UP, art.STYLE_REF])
+                            art.LIKENESS_SCENE.format(which="Reference picture 2 is", them="it"), art.CHEST_UP, art.STYLE_REF])
     # a lone likeness is still numbered when the style picture follows it: "the reference picture" would be ambiguous
     lone = note("plate", [b], None, style_ref=True)
     assert lone.startswith("Reference picture 1 is drawn in another style.") and lone.endswith(art.CHEST_UP + " " + art.STYLE_REF)

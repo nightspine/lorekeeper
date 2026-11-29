@@ -36,6 +36,7 @@ from . import portraits as P
 from .chapters import recap_chapter
 from .common_words import SENTENCE_FIRST
 from .generate import ABOUT_THE_TEXT as _ABOUT_THE_TEXT
+from .generate import is_scene_break
 
 VERSION = "0.1"
 
@@ -60,6 +61,28 @@ SCENE_KINDS = ("plate", "event", "comic")   # the kinds drawn as scenes: figure 
 ENTITY_KINDS = ("portrait", "place", "thing")
 LEVELS = ("main", "all", "none")   # chapter pictures: the main moment of each chapter, every drawable moment, none
 PORTRAIT_TYPES = ("person", "creature")
+
+
+def frame_for(kind: str, etype: str | None = None) -> str:
+    """How an entity's own picture is framed, from its kind and the entity's type: "bust" for a portrait of a person (or of
+    an unknown type: the older rule, byte for byte), "creature" for a creature drawn whole, "group" for any other type that
+    reaches a portrait (a group, an organization), "place" and "thing" for their kinds; a scene kind is "scene"."""
+    if kind == "portrait":
+        if etype in (None, "", "person"):
+            return "bust"
+        return "creature" if etype == "creature" else "group"
+    if kind in ("place", "thing"):
+        return kind
+    return "scene"
+
+
+def shape_for(kind: str, etype: str | None = None) -> str:
+    """The default shape of a picture: a person's portrait upright, a creature square, a group wide, else the kind's
+    (SHAPE_OF)."""
+    frame = frame_for(kind, etype)
+    return {"creature": "square", "group": "landscape"}.get(frame, SHAPE_OF.get(kind, "landscape"))
+
+
 TYPE_WORDS = {"person": "person", "creature": "creature", "place": "place", "object": "thing", "group": "group",
               "organization": "group", "concept": "idea", "event": "event"}
 
@@ -67,16 +90,44 @@ MAX_REFERENCES = 4     # pictures attached to a scene, most tied first
 # sent with the reference pictures (never in the prompt a person reads) when some are drawn in another style
 LIKENESS = ("{which} drawn in another style. Take from {them} only the likeness of the figure (face, hair, build, marks), "
             "never the drawing style, medium, line or colour treatment: draw everything in the style the prompt asks for.")
+# ...and with a scene's references (labelled or not): the likeness is all a scene takes, never the clothes (a portrait's own
+# earlier picture keeps LIKENESS, which says nothing of clothes)
+LIKENESS_SCENE = ("{which} drawn in another style. Take from {them} only the likeness of the figure (face, hair, build, marks), "
+                  "never their clothes, drawing style, medium, line or colour treatment: dress the figures as the prompt says and "
+                  "draw everything in the style it asks for.")
 # sent with a portrait's reference, its own earlier portrait, so a later portrait keeps the face (never in the prompt)
 SAME_FIGURE = ("Reference picture 1 is this same figure earlier in the story: keep their face, hair, colouring and build, except "
                "where the prompt describes a change. Take the framing from the prompt, not from the reference picture.")
+# ...a creature's, drawn whole (its earlier picture may be an older bust: the rest of the body comes from the prompt)
+SAME_CREATURE = ("Reference picture 1 is this same creature earlier in the story: keep its head, body, colouring and markings, "
+                 "except where the prompt describes a change. Take the framing from the prompt, not from the reference "
+                 "picture: where it shows only part of the creature, draw the rest as the prompt describes.")
+# ...and a group's own earlier picture: its look, never its framing
+SAME_GROUP = ("Reference picture 1 is this same group earlier in the story: keep its look (its members' dress and colours, its "
+              "emblem and banners, the things it is made of), except where the prompt describes a change. Take the framing "
+              "and the composition from the prompt, not from the reference picture.")
+SAME_OF = {"bust": SAME_FIGURE, "creature": SAME_CREATURE, "group": SAME_GROUP}
+# ...and, for a creature's or a group's earlier picture from another style's set, what to take from it in place of LIKENESS's
+# face and hair
+LIKENESS_OF = {
+    "creature": ("{which} drawn in another style. Take from {them} only the creature's look (its head, body, colouring and "
+                 "markings), never the drawing style, medium, line or colour treatment: draw everything in the style the "
+                 "prompt asks for."),
+    "group": ("{which} drawn in another style. Take from {them} only the group's look (its members' dress and colours, its "
+              "emblem and banners, the things it is made of), never the drawing style, medium, line or colour treatment: draw "
+              "everything in the style the prompt asks for."),
+}
 # sent with a scene's references when its figures are labelled ("figure A" in the prompt): after one line per reference
 # sent with a scene's references whenever one is a portrait: portraits are cropped at mid-chest, and a scene must not shrink the
 # figure to the portrait's crop nor leave out what its text gives the hands
 CHEST_UP = ("A reference picture that is a portrait may show only the head and upper chest: take the face, hair, colouring and "
-            "marks from it, and draw the rest of the figure (body, arms, hands, dress below the chest, what they carry) as the "
-            "prompt describes, at natural proportions for the whole body.")
-FIGURE_NOTE = "Draw each labelled figure with the face, hair, colouring and build of their reference picture."
+            "marks from it, and draw the rest of the figure (body, arms, hands, what they carry) and all of their clothes as the "
+            "prompt describes, at natural proportions for the whole body, never the clothes the portrait shows.")
+# A scene's figure wears what the moment calls for (the writer dresses each labelled figure for it, SCENE_CLOTHES), never the
+# outfit of the portrait its face comes from: both the guides say to give each reference its role and to say what is kept and
+# what changes, so the note names the face as the picture's part and the clothes as the description's.
+FIGURE_NOTE = ("Take each labelled figure's face, hair, colouring and build from their reference picture, and their clothes from "
+               "the description: dress them as it says for this moment, not as their reference picture shows them.")
 # a scene's spare reference slots after its labelled figures (`Illustrator(place_refs=True)`, off by default until measured):
 # the picture of the place it happens at, then of the things it shows, each with what to take from it (never in the prompt)
 PLACE_NOTE = ("Reference picture {n} is the place where the scene happens: take from it only its architecture, materials and "
@@ -112,6 +163,10 @@ OTHER_CHARS = 600
 MAX_ENTRIES = 6
 ENTITY_WORDS = 900
 PASSAGE_WORDS = 600
+# A scene's <before_moment>: the paragraphs of the moment's chapter just before its passage, back to the chapter's start or a
+# scene break, latest kept, then for a labelled figure no sent paragraph names the latest paragraph of the chapter (at or before
+# the anchor) naming it, all within BEFORE_WORDS: what the figures wear and how they look just before the moment.
+BEFORE_WORDS = 500
 FIRST_PARAS = 3        # the first paragraphs naming an entity, put first in its passages: how the book first describes it
 # A look stated once and not repeated by later profiles must not be lost. The look sentences (`look_sentences`: one cheap call
 # per entity and book that only picks which sentences of its notes tell how it looks, cached in the set) of the entity's
@@ -145,8 +200,12 @@ Use ONLY the passage, the notes and the index content you are given. Never use o
 Describe things as a careful reader understands them at this point: no hindsight, no hints about what comes later."""
 
 SCHEMA = {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}
+# what a scene's writer says each labelled figure wears ("figure": its letter; a comic's may name the panels it holds for)
+CLOTHES_ITEM = {"type": "object", "required": ["figure", "text"],
+                "properties": {"figure": {"type": "string"}, "text": {"type": "string"}}}
 SCENE_SCHEMA = {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"},
-                                                                        "shows": {"type": "array", "items": {"type": "string"}}}}
+                                                                        "shows": {"type": "array", "items": {"type": "string"}},
+                                                                        "clothes": {"type": "array", "items": CLOTHES_ITEM}}}
 
 SCREEN = """These are the events of {where}, numbered. Which of them are a visible moment: a place, people or things that could be
 seen in one picture ("the innkeeper presses a crucifix into Harker's hand" is; "Harker concludes he is a prisoner" and
@@ -258,6 +317,100 @@ PORTRAIT_WRITER = WRITER.replace(_SCENE_FORM, (
 Return "text": the prompt.""")
 assert PORTRAIT_WRITER.count("This prompt is for a portrait") == 1
 
+# The frame of an entity's own picture follows what it is (`frame_for`): a person is the bust above; a creature is drawn
+# whole; a group as a whole, never one member standing for it; a place as an establishing view; a thing as the object
+# itself. A group is still kind "portrait" on the wire and in records (its record says `frame: "group"`), so only the
+# frame, the writer, the task line and the default shape change. The words are general: what a group is made of (its
+# members, the things it has, its emblem) comes from the material alone.
+FRAMES = ("bust", "creature", "group", "place", "thing", "scene")
+# Both providers' guides say to name the framing outright ("a full body portrait", "full body visible, feet included");
+# Google's also asks for it said positively, so the frame says what is in the picture, and its closing line repeats it.
+CREATURE_FRAME = ("Full-body picture of the creature: the whole creature is in view, from its head to its feet or the tip of its "
+                  "tail, with space around it and nothing cut off by the edges of the picture. It is turned three-quarters "
+                  "toward the viewer, at rest.")
+CREATURE_CLOSE = "The whole creature is shown, head to feet or tail."
+GROUP_FRAME = ("Picture of a group as a whole, not a portrait of one member: the group is shown as the description below "
+               "gives it, together, filling the picture.")
+GROUP_CLOSE = "The group is shown as a whole, never one figure standing for it."
+FRAME_WORDS = {"bust": (PORTRAIT_FRAME, PORTRAIT_CROP), "creature": (CREATURE_FRAME, CREATURE_CLOSE),
+               "group": (GROUP_FRAME, GROUP_CLOSE)}
+# the writer asked for 40 to 100 words of a whole creature (the body, limbs, tail and gear a bust leaves out): checked with
+# the bust's margins around its ask (15 under, 20 over), since writers run a little over and a few words short still draw
+CREATURE_WORDS = (25, 125)
+
+# WRITER's lines that speak of a portrait's figure, scoped for the other entity frames (scenes and PORTRAIT_WRITER keep them)
+_SURROUNDINGS_LINE = ("<surroundings>: where the figure of a portrait has mostly been in the story so far. Context for a background "
+                      "that fits them, never something that must be drawn.\n")
+_ALIVE_LINE = ("- A portrait shows the figure as a living presence, as they look at this point: never their death, corpse or "
+               "burial, even when the material tells of it. A figure that is undead or transformed is drawn as it looks at this "
+               "point, undead or transformed.\n")
+_WORLD_PORTRAIT = "a portrait's one clause of background when it has one"
+assert _SURROUNDINGS_LINE in WRITER and _ALIVE_LINE in WRITER and _WORLD_PORTRAIT in WRITER
+# the people and age rules are a person's: the entity writers get one general line each (a creature, a group, a place or a
+# thing is never "a man" or "a woman"), still saying who the people are wherever they appear (a group's members, a place's
+# passers-by)
+_PEOPLE_LINE = next(x for x in WRITER.split("\n") if x.startswith("- Describe people by how they look")) + "\n"
+_AGE_LINE = next(x for x in WRITER.split("\n") if x.startswith("- Age: state it as the material gives it")) + "\n"
+_ENTITY_PEOPLE = ("- Never use a name except the names of peoples, nations, castes, houses, orders, places and things that the "
+                  "material itself uses; never the name or title of a person or creature: a name means nothing to the image "
+                  "model. Wherever people appear, describe them by how they look and who they are as the material gives it "
+                  "(their people, rank or role, and what that looks like), never by name. Do not ask for the likeness of a "
+                  "real person.\n")
+_ENTITY_AGE = ("- Age: give one only as the material states it, and never make anyone or anything look older with words the "
+               "material does not use; hard living or long use is described as marks, not as age.\n")
+_ENTITY_WRITER = (WRITER.replace(_WORLD_PORTRAIT, "the one clause of background when it has one")
+                  .replace(_PEOPLE_LINE, _ENTITY_PEOPLE).replace(_AGE_LINE, _ENTITY_AGE))
+assert _ENTITY_PEOPLE in _ENTITY_WRITER and _ENTITY_AGE in _ENTITY_WRITER
+
+
+def _entity_writer(surroundings: str, alive: str, form: str, rules: str) -> str:
+    """WRITER for an entity frame other than the bust: its <surroundings> and living-presence lines worded for that frame
+    ("" leaves the line out), its length and order line, and its own closing rules before what it returns."""
+    out = _ENTITY_WRITER.replace(_SURROUNDINGS_LINE, surroundings).replace(_ALIVE_LINE, alive).replace(_SCENE_FORM, form)
+    return out.replace('Return "text": the prompt.', rules + '\nReturn "text": the prompt.')
+
+
+CREATURE_WRITER = _entity_writer(
+    "<surroundings>: where the creature has mostly been in the story so far. Context for a background that fits it, never "
+    "something that must be drawn.\n",
+    "- The creature is drawn alive, as it looks at this point: never its death, carcass or remains, even when the material "
+    "tells of them. A creature that is undead or transformed is drawn as it looks at this point, undead or transformed.\n",
+    "40 to 100 words, plain sentences in the present tense: the creature first, then at most one short clause of background "
+    "and one of light.",
+    """This prompt is for a picture of a creature, the whole of it as it looks at this point, not a scene:
+- The framing and the pose are fixed and put around your text by code: the whole creature is in the picture. Never state framing, pose, where it looks or how it stands, sits or lies.
+- Describe the whole body as the material gives it: its build and size (beside something familiar when the material gives one), its head, limbs, wings or tail, its skin, fur, scales or feathers and their colouring, its marks and scars, and what it wears or carries as part of its look.
+- No action or gesture, no events, no prey and no other figures.
+- Bearing: one short phrase at most, and only as the material shows it.
+- Background: one short clause at most: from <surroundings> when it is given, else plain ("a plain dark background"); never a room or place the passages tell a scene in, nor its objects. Light: one short clause.""")
+assert CREATURE_WRITER.count("This prompt is for a picture of a creature") == 1
+
+GROUP_WRITER = _entity_writer(
+    "<surroundings>: where the group has mostly been seen in the story so far. Context for the place it gathers, never "
+    "something that must be drawn.\n",
+    "- The group is drawn as it is at this point: never its dead, its defeat or its end, even when the material tells of "
+    "them.\n",
+    _SCENE_FORM,
+    """This prompt is for a picture of a group of the book as a whole, not a portrait of one member and not a scene:
+- The framing is put around your text by code. Never state framing or a viewpoint.
+- Draw the group as the material shows it, as many, together: what it is made of or looks like. That may be its members as a body, in the dress, colours, marks and gear the material gives them; or the things the material says it has or is made of (its vessels, machines, mounts or buildings), drawn as those things; or its ranks, banners, emblem and colours. The material decides which, and its own words for them stand.
+- Never draw one figure standing for the group, and no member as the subject: where people are shown, they are many, and alike in what marks them as the group.
+- When the material says nothing of how its members or its things look, draw its emblem, its colours or the place it gathers (<surroundings>, the passages), as the material gives them, and say no more: never invent a look for its members.
+- No action or event of the story: the group as it is, in its usual order.
+- Background: the place it gathers when the material gives one, else simple. Light: one short clause.""")
+assert GROUP_WRITER.count("This prompt is for a picture of a group") == 1
+
+PLACE_WRITER = _entity_writer("", "", _SCENE_FORM, """This prompt is for an establishing view of a place, the place itself, not a scene:
+- Show the place whole, or as much of it as gives its shape and size, as one would first see it: what it is built or made of, its size and shape, what stands in it, how it is lit, its period.
+- No figure is the subject. People appear only where the material puts them there, small and in passing, never posed for the picture. No action or event of the story.""")
+assert PLACE_WRITER.count("This prompt is for an establishing view") == 1
+
+THING_WRITER = _entity_writer("", "", _SCENE_FORM, """This prompt is for a picture of a thing, the object itself, not a scene:
+- The object is the subject, whole and in clear view: its shape, its size (beside something familiar when the material gives one), what it is made of, its colours, marks and wear, as the material gives them.
+- No one holds, wears or uses it unless the material makes that its look; then only as much of them as shows how it is held or worn. No action or event of the story.
+- Background: a plain setting or the place the material puts it, in one short clause. Light: one short clause.""")
+assert THING_WRITER.count("This prompt is for a picture of a thing") == 1
+
 # Every person or creature among a scene's entries is labelled in the writer's material (`<entry ... figure="A"
 # portrait="yes">`) and named by the label in the prompt ("figure A"), those with a reference picture first. Only a label
 # with a picture (at most MAX_REFERENCES of them) gets one sent, and the note sent with the pictures says which picture is
@@ -295,6 +448,25 @@ SCENE_HANDS = """- Two hands each: a figure holds or uses at most two things in 
 """
 SCENE_WRITER = SCENE_WRITER.replace(_NO_TEXT_RULE, SCENE_HANDS + _NO_TEXT_RULE)
 assert SCENE_WRITER.count("Two hands each") == 1
+# ...and every labelled figure dressed for this moment, not for the moment their portrait was drawn at: the clothes come from the
+# book's paragraphs of the scene and just before it (<before_moment>), then a lasting dress in their entry, then what the moment
+# plainly calls for, else plain clothes of the period that fit who they are. The reply names each figure's clothes (`clothes`,
+# checked by code against the text: `Illustrator._clothes_of`), so "How this was drawn" can say what each figure wears.
+_PASSAGE_LINE = next(x for x in WRITER.split("\n") if x.startswith("<passage>: "))
+_BEFORE_LINE = ("<before_moment>: paragraphs of the book from the same chapter just before the passages, and the latest earlier "
+                "paragraph of the chapter that names a figure the passages do not. Context only, not to be drawn in its own "
+                "right: it tells what the figures wear and how they look just before the moment.")
+_YES_LINE = 'With portrait="yes", do not describe their face, hair, eyes, skin or build: their reference picture gives those.'
+assert SCENE_WRITER.count(_YES_LINE) == 1
+SCENE_CLOTHES = """- Dress every labelled figure you draw for this moment, and say what they wear in the sentence that first calls them by their label or in the next one, with portrait="yes" too: a reference picture gives the face, never the clothes. Take the clothes, best first, from what <passage> and <before_moment> say they wear at this point; then a dress that is part of who they are in their <entry> (a uniform, the robes of an order, armour they always wear); then what the moment plainly calls for (where it is, the occasion, the weather, what they are doing: roused from sleep, at a ball, in battle, soaked by rain). Clothes the material gives them at another time, and the clothes in their reference picture, are not carried over unless they are that lasting dress and nothing in the moment changes it.
+- When nothing states or implies what a figure wears, give plain clothes of the story's period and place that fit who they are ("plain working clothes", "a dark coat of the period"). This is the one place you may name clothing the material does not state, and even here never a colour, pattern, insignia or particular garment the material does not support.
+"""
+SCENE_WRITER = (SCENE_WRITER.replace(_PASSAGE_LINE, _PASSAGE_LINE + "\n" + _BEFORE_LINE)
+                .replace(_YES_LINE, _YES_LINE + " Their clothes are still yours to give.")
+                .replace(_NO_TEXT_RULE, SCENE_CLOTHES + _NO_TEXT_RULE))
+assert SCENE_WRITER.count("<before_moment>: ") == 1 and SCENE_WRITER.count("Dress every labelled figure") == 1
+assert SCENE_WRITER.count("Their clothes are still yours to give.") == 1
+CLOTHES_CHARS = 160      # one figure's clothes, as the reply names them
 
 # The writer of a comic page: SCENE_WRITER with one text per panel. The page's layout is code's (COMIC_FRAME), so a style
 # change is still one sentence swapped; the captions are the Reader's, so no text is drawn.
@@ -317,10 +489,24 @@ COMIC_WRITER = SCENE_WRITER.replace(_MOMENT_LINE, (
 Return "panels": one entry for each <moment>, in order, each {"n": the moment's number, "text": that panel's prompt}.""")
 assert COMIC_WRITER.count("This prompt is for one comic page") == 1 and COMIC_WRITER.count("<moment n=...>") == 1
 assert "For each panel, 25 to 60 words" in COMIC_WRITER
+_COMIC_SAME = "- A figure keeps the same look, dress and gear from panel to panel unless the material says it changed.\n"
+assert _COMIC_SAME in COMIC_WRITER
+COMIC_WRITER = COMIC_WRITER.replace(_COMIC_SAME, _COMIC_SAME + (
+    "- Say what each labelled figure wears in the first panel they are in, and again in a later panel only where the material "
+    "changes it.\n"))
+# the reply names what each labelled figure wears (`clothes`), after the text: a scene's for the picture, a comic's for the page
+SCENE_WRITER += ("\n" + 'Return also "clothes": one entry for each labelled figure you draw, {"figure": its letter, "text": '
+                 f'what they wear in this picture, a short phrase in the words of your text, at most {CLOTHES_CHARS} characters}}.')
+COMIC_WRITER += ("\n" + 'Return also "clothes": one entry for each labelled figure you draw, {"figure": its letter, "text": '
+                 f'what they wear on this page, a short phrase in the words of your panels, at most {CLOTHES_CHARS} characters}}; '
+                 'when the material changes their clothes partway through the page, give the clothes of the panel they are '
+                 'first in, and add "panels": the numbers of the panels those clothes are worn in.')
 COMIC_SCHEMA = {"type": "object", "required": ["panels"], "properties": {
     "panels": {"type": "array", "items": {"type": "object", "required": ["n", "text"],
                                           "properties": {"n": {"type": "integer"}, "text": {"type": "string"}}}},
-    "shows": {"type": "array", "items": {"type": "string"}}}}
+    "shows": {"type": "array", "items": {"type": "string"}},
+    "clothes": {"type": "array", "items": {**CLOTHES_ITEM, "properties": {
+        **CLOTHES_ITEM["properties"], "panels": {"type": "array", "items": {"type": "integer"}}}}}}}
 COMIC_FRAME = ("A comic page of {n} panels in a grid, read left to right and top to bottom, with thin white gutters between "
                "them. Each panel shows one moment, and a figure looks the same in every panel they are in.")
 _COMIC_FRAME_RX = re.compile("^" + r"\d+".join(re.escape(x) for x in COMIC_FRAME.split("{n}")) + r"\s*")
@@ -542,32 +728,55 @@ def unframed(text: str) -> str:
     text = " ".join(str(text or "").split())
     if m := _COMIC_FRAME_RX.match(text):
         return text[m.end():]
-    for frame in (PORTRAIT_FRAME, PORTRAIT_FRAME_OLD):
+    for frame in (PORTRAIT_FRAME, PORTRAIT_FRAME_OLD, CREATURE_FRAME, GROUP_FRAME):
         if text.startswith(frame):
             text = text[len(frame):].lstrip()
             break
-    if text.endswith(PORTRAIT_CROP):
-        text = text[:-len(PORTRAIT_CROP)].rstrip()
+    for crop in (PORTRAIT_CROP, CREATURE_CLOSE, GROUP_CLOSE):
+        if text.endswith(crop):
+            text = text[:-len(crop)].rstrip()
+            break
     return text
 
 
-def reframed(kind: str, prompt: str, style: str = "") -> str:
+def reframed(kind: str, prompt: str, style: str = "", frame: str = "bust") -> str:
     """A stored portrait prompt to draw again as it is ("same prompt"): one drawn with the older half-length frame
     (PORTRAIT_FRAME_OLD) gets the mid-chest frame in its place and, when it lacks it, the crop line (PORTRAIT_CROP) at the
     end of its body: before the style sentence (`style`, the set's) and the no-text line where the prompt still ends with
     them, else before the no-text line, else at the very end. The old body is kept as written, even where it names hands
-    or gear. Anything else, the person's own words included, as given."""
+    or gear. Anything else, the person's own words included, as given.
+
+    `frame` (`frame_for` of the entity, "bust" by default): for a creature or a group, a prompt that carries either bust
+    frame anywhere (drawn before the frame followed the type; a redraw's note may come before it) gets that type's frame in
+    its place and its closing line in place of the crop line, or where the crop line would go; one with no bust frame (one
+    already framed by type, a person's own words) is as given."""
+    if frame in ("creature", "group"):
+        head, close = FRAME_WORDS[frame]
+        # where it is: a redraw's note may come first ("Make it night. Close portrait cropped at mid-chest: ...")
+        old = next((f for f in (PORTRAIT_FRAME, PORTRAIT_FRAME_OLD) if f in prompt), None)
+        if kind != "portrait" or old is None:
+            return prompt
+        text = prompt.replace(old, head, 1)
+        if PORTRAIT_CROP in text:
+            return text.replace(PORTRAIT_CROP, close, 1)
+        return _closed(text, close, style)
     if kind != "portrait" or not prompt.startswith(PORTRAIT_FRAME_OLD):
         return prompt
     text = PORTRAIT_FRAME + prompt[len(PORTRAIT_FRAME_OLD):]
     if PORTRAIT_CROP in text:
         return text
+    return _closed(text, PORTRAIT_CROP, style)
+
+
+def _closed(text: str, close: str, style: str = "") -> str:
+    """`text` with a frame's closing line at the end of its body: before the style sentence and the no-text line where it
+    still ends with them, else before the no-text line, else at the very end."""
     style = " ".join(str(style or "").split())
     for tail in ([f"{style} {NO_TEXT}"] if style else []) + [NO_TEXT]:
         k = text.rfind(tail)
         if k > 0 and text[k:].rstrip() == tail and text[k - 1].isspace():
-            return f"{text[:k].rstrip()} {PORTRAIT_CROP} {text[k:]}"
-    return f"{text.rstrip()} {PORTRAIT_CROP}"
+            return f"{text[:k].rstrip()} {close} {text[k:]}"
+    return f"{text.rstrip()} {close}"
 
 
 # Talk about the material in a picture prompt ("this passage", "the excerpt", "the passage reveals"). The generator's
@@ -604,8 +813,10 @@ def labels_in(text: str) -> list[str]:
 
 TASKS = {
     "portrait": "Write the prompt for a portrait of the entry to draw: how they look at this point. The framing and pose are given; do not state them.",
-    "place": "Write the prompt for a picture of the place to draw as it looks at this point; people only where the material puts them there.",
-    "thing": "Write the prompt for a picture of the thing to draw as it looks at this point, in a plain setting or the place the material puts it.",
+    "creature": "Write the prompt for a picture of the whole creature to draw: how it looks at this point. The framing and pose are given; do not state them.",
+    "group": "Write the prompt for a picture of the group to draw as a whole, as the material shows it at this point, never one member standing for it. The framing is given; do not state it.",
+    "place": "Write the prompt for an establishing view of the place to draw, the place itself as it looks at this point: no figure is its subject, and people appear only where the material puts them there, small and in passing.",
+    "thing": "Write the prompt for a picture of the thing to draw, the object itself as it looks at this point, whole and in clear view as the subject, in a plain setting or the place the material puts it: no one holds or wears it unless the material makes that its look.",
     "event": "Write the prompt for one picture of the moment: one scene, what is in frame, the composition and the light.",
     "plate": "Write the prompt for one picture of the main moment of this chapter: one scene, what is in frame, the composition and the light.",
     "comic": "Write the prompt for a comic page of this chapter's moments: one panel for each numbered moment, in order, each what is in frame in that panel.",
@@ -1471,7 +1682,7 @@ class Job:
     shape: str = ""
     finished: frozenset[str] | None = None   # earlier book keys the reader finished (None: all, as a run)
     # the reader's frontier (book index, anchor ordinal) when the job was asked for at a position (`Illustrator.job` with `at`);
-    # None: no reader (a run, whose limit is its `until`), or no position given
+    # None: no reader (a run), or no position given. No picture or material depends on it: the web app's prompt cache keys on it
     reach: tuple[int, int] | None = None
     panels: list[str] = field(default_factory=list)   # a comic page's event ids, one per panel, in reading order
 
@@ -1499,7 +1710,8 @@ class Prompt:
                                                      # writer's "shows", every figure when it gave none); never the shape
     # a scene's labelled figures, [{"label", "entity"}] in label order: the labels its checked text uses. A figure the material
     # marked portrait="no" carries "portrait": False and never gets a reference picture; the others get theirs, in label
-    # order. None: an older prompt (no labels).
+    # order. "clothes": what the writer's reply says the figure wears, checked against the text (`_clothes_of`; absent when
+    # none passed), with a comic's "panels" when those clothes hold only for some panels. None: an older prompt (no labels).
     figures: list[dict] | None = None
     # the text model that wrote it, {"provider", "model"} (None: not known, an older prompt or a model with no name)
     written_by: dict | None = None
@@ -2417,19 +2629,43 @@ class Illustrator:
         return body, why, out
 
     @staticmethod
-    def _form(kind: str) -> tuple[str, tuple[int, int]]:
-        """The writer's system text and the word range its text is checked against, for a kind of picture."""
-        if kind == "portrait":
+    def _form(kind: str, frame: str | None = None) -> tuple[str, tuple[int, int]]:
+        """The writer's system text and the word range its text is checked against, for a kind of picture and its frame
+        (`frame_for`; None: the kind's own, a portrait being a bust)."""
+        frame = frame or frame_for(kind)
+        if frame == "bust":
             return PORTRAIT_WRITER, PORTRAIT_WORDS
+        if frame == "creature":
+            return CREATURE_WRITER, CREATURE_WORDS
+        if frame == "group":
+            return GROUP_WRITER, SCENE_WORDS
+        if frame == "place":
+            return PLACE_WRITER, SCENE_WORDS
+        if frame == "thing":
+            return THING_WRITER, SCENE_WORDS
         if kind == "comic":
             return COMIC_WRITER, COMIC_WORDS
         return (SCENE_WRITER if kind in ("plate", "event") else WRITER), SCENE_WORDS
 
     @staticmethod
-    def _framed(kind: str, text: str) -> str:
-        """The body of a prompt: a portrait's checked text between its fixed framing (PORTRAIT_FRAME) and the crop line
-        (PORTRAIT_CROP), anything else as written."""
-        return f"{PORTRAIT_FRAME} {text} {PORTRAIT_CROP}" if kind == "portrait" else text
+    def _framed(kind: str, text: str, frame: str | None = None) -> str:
+        """The body of a prompt: a portrait's checked text between its fixed framing and its closing line, by its frame
+        (`frame_for`; None: a bust, PORTRAIT_FRAME and PORTRAIT_CROP; a creature CREATURE_FRAME and CREATURE_CLOSE; a group
+        GROUP_FRAME and GROUP_CLOSE), anything else as written."""
+        if kind != "portrait":
+            return text
+        head, close = FRAME_WORDS[frame if frame in FRAME_WORDS else "bust"]
+        return f"{head} {text} {close}"
+
+    @staticmethod
+    def _task(kind: str, frame: str | None = None) -> str:
+        """The writer's task line, by the picture's frame (a bust's is the portrait's)."""
+        frame = frame or frame_for(kind)
+        return TASKS[frame if frame in ("creature", "group") else kind]
+
+    def frame_of(self, job: Job) -> str:
+        """The frame of a job's picture (`frame_for`), its entity's type read from the latest book of the run that lists it."""
+        return frame_for(job.kind, self._kind_of(job.target) if job.kind in ENTITY_KINDS else None)
 
     def view(self, bi: int, anchor: str, finished: frozenset[str] | None = None) -> dict:
         """The gated view of books 0..bi at an anchor of book bi: what a reader there may know (`finished`: the earlier books
@@ -2475,6 +2711,79 @@ class Illustrator:
                 break
         while len(used) > 1 and sum(_words(b.text[s]) for s in used) > words:
             used.pop(0)
+        out, prev = [], None
+        for s in used:
+            out.append(("…\n" if prev is not None and s != prev + 1 else "") + b.text[s])
+            prev = s
+        return "\n".join(out), used
+
+    def _names_block(self, bi: int, eid: str, seq: int, upto: int, names: list[str]) -> bool:
+        """Whether block `seq` names the entity by a name a reader at block `upto` has met: a match of the book's own name
+        patterns revealed by then (`hits`), or one of `names`, its names visible at the anchor (`_visible_names`), as
+        written."""
+        b = self.books[bi]
+        return any(s == seq and at <= upto for s, at in b.hits(eid)) or self._names_in(names, b.text.get(seq, ""))
+
+    def before_moment(self, bi: int, chapter: dict | None, sent: list[int], upto: int,
+                      figures: Sequence[tuple[str, list[str]]] = (), cited: Sequence[int] = ()) -> tuple[str, list[int]]:
+        """A scene's <before_moment> (text, blocks used, in reading order): the paragraphs of `chapter` just before the first
+        block of `sent` (the passage's blocks; none: just before `upto`'s next block), back to the chapter's start or a scene
+        break (`generate.is_scene_break`), whichever comes first, the latest kept within BEFORE_WORDS; then, for each of
+        `figures` ((entity id, its names visible at the anchor), the labelled people and creatures) that no sent or window
+        paragraph names, the latest paragraph of the chapter at or before `upto` that names it, one per figure, the latest
+        first, in what is left of the budget (the window's earliest paragraphs give way to one when they name no figure).
+        Never a block after `upto`, outside the chapter or one `sent` holds. `cited` (else `sent`): the paragraphs the moment
+        itself cites; a scene break between the chapter's start and the first of them stops the window even when the
+        passage's context already sends it (the scene before it is not what the figures wear now), so the window is empty.
+        A figure paragraph is taken only when it fits once window paragraphs naming no figure give way; when it never fits,
+        the window stays as it was."""
+        b = self.books[bi]
+        lo = max(chapter["lo"] if chapter else b.lo, b.lo)
+        hi = min(chapter["hi"] if chapter else upto, upto)
+        taken = set(sent)
+        start = min(min(sent) if sent else upto + 1, hi + 1)
+        first = min(cited) if cited else (min(sent) if sent else upto + 1)
+        broken = any(x in b.text and x < first and is_scene_break(b.text[x], _words(b.text[x])) for x in taken)
+        window: list[int] = []         # latest first while it grows
+        size = 0
+        for s in range(start - 1, lo - 1, -1):
+            if broken:
+                break
+            t = b.text.get(s)
+            if t is None or s in taken:
+                continue
+            if is_scene_break(t, _words(t)):
+                break
+            w = _words(t)
+            if size + w > BEFORE_WORDS:
+                break
+            window.append(s)
+            size += w
+        window.reverse()               # reading order: the earliest first, so it can give way from the front
+        names_of = dict(figures)
+        named = lambda s: [eid for eid in names_of if self._names_block(bi, eid, s, upto, names_of[eid])]   # noqa: E731
+        seen = {eid for s in [*taken, *window] for eid in named(s)}
+        wanted: dict[int, str] = {}
+        for eid in names_of:
+            if eid in seen:
+                continue
+            got = next((s for s in range(hi, lo - 1, -1) if s in b.text and s not in taken and s not in window
+                        and self._names_block(bi, eid, s, upto, names_of[eid])), None)
+            if got is not None:
+                wanted.setdefault(got, eid)
+        extra: list[int] = []
+        for s in sorted(wanted, reverse=True):          # the latest figure paragraph first
+            w = _words(b.text[s])
+            gone, room = 0, size          # how many of the window's first paragraphs (naming no figure) must give way
+            while room + w > BEFORE_WORDS and gone < len(window) and not named(window[gone]):
+                room -= _words(b.text[window[gone]])
+                gone += 1
+            if room + w <= BEFORE_WORDS:
+                del window[:gone]
+                size = room
+                extra.append(s)
+                size += w
+        used = sorted(set(window) | set(extra))
         out, prev = [], None
         for s in used:
             out.append(("…\n" if prev is not None and s != prev + 1 else "") + b.text[s])
@@ -3011,7 +3320,8 @@ class Illustrator:
                 continue
             else:
                 versions.append([a, why, a])
-        return [Job("portrait", eid, bi, a, change=why, shape="portrait") for a, why, _ in versions]
+        shape = shape_for("portrait", e.get("type"))
+        return [Job("portrait", eid, bi, a, change=why, shape=shape) for a, why, _ in versions]
 
     # ---- the look index: which of an entity's items describe its look, and which change it
 
@@ -3248,87 +3558,14 @@ class Illustrator:
         return (self.latest_picture(eid, pos, kinds, strict, finished, current=True)
                 or self.likeness_picture(eid, pos, kinds, strict, finished))
 
-    def _reach(self, job: Job) -> int | None:
-        """The last anchor ordinal of the job's book a scene's figure picture may show from: the reader's frontier when the
-        job was asked for at a position (a later book's reader has reached the whole of it), else the run's `until` (None: no
-        limit, -1: nothing)."""
-        if job.reach is not None:
-            rbi, at = job.reach
-            return at if rbi == job.bi else (None if rbi > job.bi else -1)
-        return self._limit(job.bi)
-
-    def _changes_after(self, bi: int, eid: str, lo: int, hi: int) -> bool:
-        """Whether a cached look index of the entity (this set's, else a fresh one in another style's set of the edition;
-        never classified here) flags a look change of one of its items with `from` after ordinal `lo` and at or before `hi`.
-        No look index cached: False."""
-        b = self.books[bi]
-        items = self.items(bi, eid)
-        if not items:
-            return False
-        key = self._items_key(items)
-        got = self.man[bi]["looks"].get(eid)
-        if not (isinstance(got, dict) and got.get("key") == key):
-            got = next((lm["looks"][eid] for _, _, lm in self.like[bi] if isinstance((lm.get("looks") or {}).get(eid), dict)
-                        and lm["looks"][eid].get("key") == key), None)
-        if not got:
-            return False
-        flags = got.get("items") or {}
-        return any((flags.get(it["id"]) or {}).get("change") and lo < b.ord_of[it["from"]] <= hi for it in items)
-
-    def earliest_later_picture(self, eid: str, pos: tuple[int, int], upto: int | None, kinds=ENTITY_KINDS,
-                               finished: frozenset[str] | None = None) -> tuple[int, dict] | None:
-        """(book, record) of the entity's earliest current picture after `pos` in the same book and at or before ordinal
-        `upto` (None: the end of the book): this set's (NOTE_VERSION, `_usable` under `finished`), else a likeness from
-        another style's set (never partial), the earliest anchor first (a likeness: then the most recently drawn). None when
-        the cached look index records a look change of the entity between `pos` and that picture: it shows a look the
-        scene's moment does not have yet."""
-        bi, at = pos
-        b = self.books[bi]
-        hi = len(b.anchors) - 1 if upto is None else upto
-        if hi <= at:
-            return None
-        best = None
-        for r in self.man[bi]["pictures"]:
-            o = b.ord_of.get(r["from"], -1)
-            if r["kind"] in kinds and r["target"] == eid and at < o <= hi and r.get("notes") == NOTE_VERSION \
-                    and self._usable(bi, bi, finished, r) and (best is None or o < best[0]):
-                best = (o, (bi, r), "")
-        if best is None:
-            for slug, _, lm in self.like[bi]:
-                for r in lm.get("pictures", []):
-                    o = b.ord_of.get(r.get("from"), -1)
-                    if r.get("kind") in kinds and r.get("target") == eid and at < o <= hi and r.get("notes") == NOTE_VERSION \
-                            and not r.get("partial") and r.get("file") and self._usable(bi, bi, finished, r):
-                        made = str(r.get("created") or "")
-                        if best is None or o < best[0] or (o == best[0] and made > best[2]):
-                            best = (o, (bi, {**r, "set": slug}), made)
-        if best is None:
-            return None
-        return None if self._changes_after(bi, eid, at, best[0]) else best[1]
-
-    def _figure_picture(self, eid: str, pos: tuple[int, int], upto: int | None,
-                        finished: frozenset[str] | None = None) -> tuple[int, dict] | None:
-        """A scene figure's reference: its picture at or before the scene (`_picture`), else its earliest one after it that
-        the reader has reached (`earliest_later_picture`, up to `upto`), so a figure drawn later still has a face from the
-        moment it appears."""
-        return self._picture(eid, pos, finished=finished) or (
-            None if upto == -1 else self.earliest_later_picture(eid, pos, upto, finished=finished))
-
     def reference_reached(self, job: Job, j: int, rec: dict) -> bool:
-        """Whether a scene's stored reference (book j, its record) may be sent again for the job's reader (a same-prompt
-        redraw): one at or before the scene, as always; one after it only within the reader's frontier (`_reach`: `job.reach`,
-        else the run's limit) and with no look change of its entity recorded between the scene and it (`_changes_after`), as
-        `earliest_later_picture` chose it. Anything but a scene (plate, event, comic) keeps its references."""
-        if job.kind not in SCENE_KINDS:
-            return True
-        pos = self._pos(job.bi, job.anchor)
-        k = (j, self.books[j].ord_of.get(rec.get("from"), -1))
-        if k <= pos:
-            return True
-        upto = self._reach(job)
-        if j != job.bi or upto == -1 or (upto is not None and k[1] > upto):
-            return False
-        return not self._changes_after(j, str(rec.get("target")), pos[1], k[1])
+        """Whether a stored reference (book j, its record) may be sent again with the job's picture (a same-prompt redraw),
+        for every kind: only one drawn at or before the picture's own moment, the job's anchor (an earlier book's counts as
+        before it), so a reference stored when a scene could still borrow a later picture is left out. A picture is drawn
+        with looks as of its moment, never with one it has only later. A reference whose `from` is no anchor of its book is
+        not known to be before the moment, so it is left out too."""
+        at = self.books[j].ord_of.get(rec.get("from"))
+        return at is not None and (j, at) <= self._pos(job.bi, job.anchor)
 
     def reference_bytes(self, j: int, rec: dict) -> bytes | None:
         """A reference picture's file, from the set it belongs to (this book's, or the other style's set it came from)."""
@@ -3339,7 +3576,7 @@ class Illustrator:
 
     @staticmethod
     def likeness_note(refs: list[tuple[int, dict]], style_ref: bool = False) -> str:
-        """The words sent with the references when some are in another style (LIKENESS), "" when none is. `style_ref`: the
+        """The words sent with a scene's references when some are in another style (LIKENESS_SCENE), "" when none is. `style_ref`: the
         style's own picture follows them, so a lone reference is still numbered ("Reference picture 1")."""
         other = [n for n, (_, r) in enumerate(refs, 1) if r.get("set")]
         if not other:
@@ -3351,27 +3588,30 @@ class Illustrator:
         else:
             nums = ", ".join(map(str, other[:-1])) + f" and {other[-1]}"
             which, them = f"Reference pictures {nums} are", "them"
-        return LIKENESS.format(which=which, them=them)
+        return LIKENESS_SCENE.format(which=which, them=them)
 
     @staticmethod
     def reference_note(kind: str, refs: list[tuple[int, dict]], labels: list[str | None] | None = None,
                        names: dict[str, str] | None = None, style_ref: bool = False,
-                       user: Sequence[str | tuple[str, str]] = ()) -> str:
+                       user: Sequence[str | tuple[str, str]] = (), frame: str | None = None) -> str:
         """The words sent with the reference pictures, built by code and never part of the prompt a person reads: for a
         portrait, that reference picture 1 is the same figure earlier in the story (SAME_FIGURE); for a scene whose figures are
-        labelled (`labels`, one per reference, in order), which reference is which figure (FIGURE_NOTE); then, for the
-        references drawn in another style, the likeness words (LIKENESS), numbered the same. A scene without labels (an older
+        labelled (`labels`, one per reference, in order), which reference is which figure and that the face comes from it and
+        the clothes from the description (FIGURE_NOTE); then, for the references drawn in another style, the likeness words
+        (LIKENESS_SCENE for a scene, which leaves the clothes to the prompt too; LIKENESS for a portrait), numbered the same. A scene without labels (an older
         prompt) gets the likeness words alone, as `likeness_note` words them. A scene's place or thing picture in a spare slot
         (no label, the record's kind "place" or "thing") says what to take from it (PLACE_NOTE, THING_NOTE with its name from
         `names`, entity id to the name visible at the anchor) and, from another style's set, never its style. A scene with a
-        portrait among its references (a record of kind "portrait", labelled or not) ends with CHEST_UP: the portrait is
-        cropped at mid-chest and the rest of the figure comes from the prompt. `style_ref`: the style's own picture is sent
+        bust among its references (a record of kind "portrait" whose `frame` is missing or "bust", labelled or not) ends
+        with CHEST_UP: the bust is cropped at mid-chest and the rest of the figure comes from the prompt. `style_ref`: the style's own picture is sent
         after `refs` as the last reference (numbered len(refs) + 1), and STYLE_REF ends the note, the only words when it is
         the one reference. `user`: the notes of the person's own pictures ("" for one without), sent after `refs` and
         before the style picture, each a note or (note, applies) as `draw` settled it: one line each, numbered on from `refs`
         (`user_ref_line`: USER_REF_LINE with the note as written, else USER_REF_PLAIN, for the whole picture; the figure or
         subject lines for one tied to a figure or the subject), then USER_REF once (USER_REF_SCOPED when one is tied to a
-        figure), all before STYLE_REF. "" when there are no references."""
+        figure), all before STYLE_REF. "" when there are no references. `frame` (`frame_for` of a portrait; None a bust): a
+        creature's own earlier picture gets SAME_CREATURE and a group's SAME_GROUP in place of SAME_FIGURE, and from another
+        style's set LIKENESS_OF's words for its frame in place of LIKENESS's face and hair."""
         tail = [STYLE_REF] if style_ref else []
         pairs = [(x, APPLIES_SCENE) if isinstance(x, str) else (x[0], x[1] or APPLIES_SCENE) for x in user]
         mine = [user_ref_line(n, t, a) for n, (t, a) in enumerate(pairs, len(refs) + 1)]
@@ -3381,9 +3621,10 @@ class Illustrator:
             return " ".join(tail)
         out = []
         # a scene drawn from a portrait, cropped at mid-chest, draws the rest of the figure from its text (CHEST_UP, last)
-        chest = [CHEST_UP] if kind != "portrait" and any(r.get("kind") == "portrait" for _, r in refs) else []
+        chest = [CHEST_UP] if kind != "portrait" and any(
+            r.get("kind") == "portrait" and r.get("frame") in (None, "bust") for _, r in refs) else []
         if kind == "portrait":
-            out.append(SAME_FIGURE)
+            out.append(SAME_OF.get(frame or "bust", SAME_FIGURE))
         elif labels is not None:
             out += [f"Reference picture {n} is figure {lab}." for n, lab in enumerate(labels, 1) if lab]
             if any(labels):
@@ -3404,7 +3645,8 @@ class Illustrator:
                 which, them = f"Reference picture {other[0]} is", "it"
             else:
                 which, them = "Reference pictures " + ", ".join(map(str, other[:-1])) + f" and {other[-1]} are", "them"
-            out.append(LIKENESS.format(which=which, them=them))
+            words = LIKENESS_OF.get(frame or "", LIKENESS) if kind == "portrait" else LIKENESS_SCENE
+            out.append(words.format(which=which, them=them))
         return " ".join(out + chest + tail)
 
     def _passage_first(self, bi: int, seqs: list[int], upto: int, words: int) -> tuple[str, list[int]]:
@@ -3424,8 +3666,9 @@ class Illustrator:
     def references(self, job: Job, shows: list[str], finished: set[str] | frozenset[str] | None = None,
                    figures: list[dict] | None = None) -> list[tuple[int, dict]]:
         """The pictures attached to a picture as (book index, record), as `make_prompt` attaches them: for a plate or an event,
-        the current pictures of the entities it shows (`shows`, entity ids, e.g. `Prompt.shows`) and no others, most tied in
-        the view first, at most MAX_REFERENCES; for a portrait, the entity's latest usable portrait before its anchor (on
+        the current pictures of the entities it shows (`shows`, entity ids, e.g. `Prompt.shows`) and no others, drawn at or
+        before its moment (never a later one, whatever the reader has reached), most tied in the view first, at most
+        MAX_REFERENCES; for a portrait, the entity's latest usable portrait before its anchor (on
         demand and in runs, a look-change version or not); else none (a first portrait, a place or a thing). Read from this Illustrator's sets, so another style's set gives that style's
         pictures; a figure with none there takes its likeness from the edition's other style sets (`likeness_picture`, the
         record carrying `set`). `finished` (else the job's): the earlier book keys the reader finished; a picture of one outside it, or
@@ -3439,15 +3682,17 @@ class Illustrator:
         pos = self._pos(bi, job.anchor)
         if job.kind in SCENE_KINDS:
             if figures is not None:
-                upto = self._reach(job)
                 # only a figure the material told the writer has a picture (no "portrait": False) gets one sent
                 hits = [hit for f in figures if f.get("portrait") is not False
-                        and (hit := self._figure_picture(f["entity"], pos, upto, fin))][:MAX_REFERENCES]
+                        and (hit := self._picture(f["entity"], pos, finished=fin))][:MAX_REFERENCES]
                 return hits + (self._setting_refs(job, shows, fin, MAX_REFERENCES - len(hits)) if self.place_refs else [])
-            return self._references(list(shows), pos, self.view(bi, job.anchor, fin), fin, self._reach(job))
+            return self._references(list(shows), pos, self.view(bi, job.anchor, fin), fin)
         if job.kind == "portrait":
             # the same figure earlier in the story, so a later portrait keeps the face (a look change: the one before it)
             prev = self._picture(job.target, pos, ("portrait",), strict=True, finished=fin)
+            # a group's earlier picture drawn as a bust (before the frame followed the type) shows one member: never sent
+            if prev and self.frame_of(job) == "group" and prev[1].get("frame") != "group":
+                return []
             return [prev] if prev else []
         return []
 
@@ -3463,20 +3708,20 @@ class Illustrator:
         return [hit for eid, kind in want if (hit := self._picture(eid, pos, (kind,), finished=finished))][:room]
 
     def _references(self, ids: list[str], pos: tuple[int, int], view: dict,
-                    finished: frozenset[str] | None = None, upto: int | None = -1) -> list[tuple[int, dict]]:
+                    finished: frozenset[str] | None = None) -> list[tuple[int, dict]]:
         """The current pictures of the entities a scene names and no others, most tied first, at most MAX_REFERENCES; a picture
         drawn from a note of an older version is no reference."""
-        return [h for _, h in self._pictured(ids, pos, view, finished, upto)]
+        return [h for _, h in self._pictured(ids, pos, view, finished)]
 
     def _pictured(self, ids: list[str], pos: tuple[int, int], view: dict,
-                  finished: frozenset[str] | None = None, upto: int | None = -1,
+                  finished: frozenset[str] | None = None,
                   limit: int | None = MAX_REFERENCES) -> list[tuple[str, tuple[int, dict]]]:
         """(entity, its reference picture) for the entities among `ids` that have one, most tied in the view first, at most
-        `limit` (MAX_REFERENCES; None: all of them): the first figures of a scene's labels, in label order. A figure with no
-        picture at or before `pos` takes its earliest one after it up to ordinal `upto` (`_figure_picture`; -1: none after
-        it, None: the end of the book)."""
+        `limit` (MAX_REFERENCES; None: all of them): the first figures of a scene's labels, in label order. Only a picture at
+        or before the scene's moment `pos` counts (`_picture`): a figure whose pictures are all later has none, so the writer
+        describes it from the material at the moment, never with a look it has only later."""
         deg = self._ties(view)
-        found = [(eid, hit) for eid in dict.fromkeys(ids) if (hit := self._figure_picture(eid, pos, upto, finished))]
+        found = [(eid, hit) for eid in dict.fromkeys(ids) if (hit := self._picture(eid, pos, finished=finished))]
         order = {eid: n for n, (eid, _) in enumerate(found)}
         found.sort(key=lambda t: (-deg[t[0]], order[t[0]]))
         return found if limit is None else found[:limit]
@@ -3491,12 +3736,12 @@ class Illustrator:
         return deg
 
     def _labels(self, figures: list[str], pos: tuple[int, int], view: dict, finished: frozenset[str] | None,
-                upto: int | None, pictures: bool = True) -> tuple[dict[str, str], set[str]]:
+                pictures: bool = True) -> tuple[dict[str, str], set[str]]:
         """The figure label of each of a scene's people and creatures (`figures`, in entry order), and the entities among them
         whose reference picture is sent: those with a picture first, in `_pictured`'s order (most tied first), then the
         rest, most tied first, then in entry order. Only the first MAX_REFERENCES with a picture have it sent. `pictures`
         False: no picture is looked for (a style preview), so none is sent."""
-        found = [eid for eid, _ in self._pictured(figures, pos, view, finished, upto, limit=None)] if pictures else []
+        found = [eid for eid, _ in self._pictured(figures, pos, view, finished, limit=None)] if pictures else []
         deg = self._ties(view)
         order = {eid: n for n, eid in enumerate(dict.fromkeys(figures))}
         rest = sorted((eid for eid in order if eid not in found), key=lambda e: (-deg[e], order[e]))
@@ -3723,6 +3968,7 @@ class Illustrator:
             raise ValueError(f"no such kind of picture: {kind}")
         fin = self._finished(bi, finished)
         b = self.books[bi]
+        given = shape
         shape = shape or SHAPE_OF[kind]
         if kind == "event":
             if target not in b.events:
@@ -3764,7 +4010,7 @@ class Illustrator:
                     anchor = f["from"]
             if at is not None and bi == at_bi and looks != "off" and b.ord_of[first] <= b.ord_of[at]:
                 anchor = self._first_look_anchor(bi, target, at, anchor, make=looks == "make")
-            job = Job(kind, target, bi, anchor, shape=shape)
+            job = Job(kind, target, bi, anchor, shape=given or shape_for(kind, e.get("type")))
         job.finished = fin if bi == at_bi else (None if fin is None else frozenset(fin))
         if at is not None:
             job.reach = (at_bi, self.books[at_bi].ord_of[at])
@@ -3993,14 +4239,19 @@ class Illustrator:
                     material.append(f"<chapter_so_far>{_esc(so_far)}</chapter_so_far>")
                     plain.append(so_far)
                     sources |= {r["from"] for r in recaps}
+                panel_blocks: set[int] = set()
+                cited_blocks: list[int] = []
                 for k, e2 in enumerate(evs, 1):
                     seqs = [b.seq_of[a] for a in e2.get("evidence", []) if a in b.seq_of and b.seq_of[a] <= upto]
                     told, used_ = self.passage(bi, seqs, upto, PASSAGE_WORDS // len(evs))
+                    panel_blocks |= set(used_)
+                    cited_blocks += [x for x in seqs if x in b.text]
                     if told:
                         material.append(f'<passage n="{k}">{_esc(told)}</passage>')
                         plain.append(told)
                         sources |= {b.anchor_at(x) for x in used_}
                 passage, blocks = "", []
+                sent_blocks = sorted(panel_blocks)
                 summaries = [e2["summary"] for e2 in evs]
             else:
                 ev = job.event
@@ -4029,6 +4280,8 @@ class Illustrator:
                     sources |= {e2["from"] for e2 in before}
                 cited = ev["evidence"] if ev else [a for e2 in ch.get("events", [])[:6] for a in e2["evidence"]]
                 passage, blocks = self.passage(bi, [b.seq_of[a] for a in cited if a in b.seq_of and b.seq_of[a] <= upto], upto)
+                sent_blocks = list(blocks)
+                cited_blocks = [b.seq_of[a] for a in cited if a in b.seq_of and b.seq_of[a] <= upto]
                 summaries = [ev["summary"]] if ev else []
             ids = [x for x in self._figures(job) if x in vis]
             # a thing the moment's summary names as written, by a name it has at the anchor, is in the scene too: events
@@ -4048,13 +4301,24 @@ class Illustrator:
             material.append(f"<passage>{_esc(passage)}</passage>")
             plain.append(passage)
             sources |= {b.anchor_at(s) for s in blocks}
+        before_at = len(material)          # a scene's <before_moment> goes right after its passages
         # every person and creature of a scene gets a label (A, B...), those with a reference picture first, most tied first:
         # the writer names each figure it draws by its label, and the labels in its text decide which pictures are sent
         label_of: dict[str, str] = {}
         pictured: set[str] = set()
         if scene:
             people = [eid for eid in others[:MAX_ENTRIES] if eid in ids and vis[eid]["type"] in PORTRAIT_TYPES]
-            label_of, pictured = self._labels(people, self._pos(bi, anchor), view, fin, self._reach(job), pictures)
+            label_of, pictured = self._labels(people, self._pos(bi, anchor), view, fin, pictures)
+            # what the figures wear and how they look just before the moment: the chapter's paragraphs before the passage
+            # (a comic's first panel's), and the latest paragraph naming a labelled figure that no paragraph sent names
+            figs = [(eid, self._visible_names(vis[eid])) for eid in sorted(label_of, key=label_of.get)]
+            ahead, ahead_blocks = self.before_moment(bi, job.chapter or b.chapter_of(anchor), sent_blocks, upto, figs,
+                                                     cited_blocks)
+            if ahead:
+                material.insert(before_at, f"<before_moment>{_esc(ahead)}</before_moment>")
+                plain.append(ahead)
+                sources |= {b.anchor_at(x) for x in ahead_blocks}
+
         def entry(eid: str, tag: str, budget: int, look: bool, figure: str = "", portrait: bool = False) -> None:
             """An entry of the scene (or the entity's group) in `tag`, with its look told earlier (`look`) within `budget`."""
             desc, shown = self._describe(vis[eid], budget)
@@ -4100,13 +4364,14 @@ class Illustrator:
             material.append(f"<background>{_esc(world)}</background>")
             plain.append(world)
             inherits |= set(bg[1])
-        task = TASKS[job.kind] + (" No usual surroundings are known: the background is plain." if job.kind == "portrait"
-                                  and not milieu else "")
+        frame = self.frame_of(job)
+        task = self._task(job.kind, frame) + (" No usual surroundings are known: the background is plain."
+                                               if job.kind == "portrait" and not milieu else "")
         writer = task + "\n\n" + "\n".join(material) + ("\n\n" + SHOWS if scene else "")
         check = "\n".join(plain)
         if any(a in b.ord_of and b.ord_of[a] > b.ord_of[anchor] for a in sources):
             raise Dropped("dropped: written from content after its anchor")   # by construction never; the rule's last guard
-        system, words = self._form(job.kind)
+        system, words = self._form(job.kind, frame)
         labels = self._label_check(set(label_of.values()), keep) if scene else None
         want = self._label_want(label_of, keep, vis) if scene else None
         model = self.writer_for(job.kind)
@@ -4117,13 +4382,15 @@ class Illustrator:
                                               system, labels, model, want)
         if body is None:
             raise Dropped(_reason(why), why, self._say(why, bi, anchor, fin))
-        body = self._framed(job.kind, body)
+        body = self._framed(job.kind, body, frame)
         no_text = no_text_for(COMIC_NO_TEXT if job.kind == "comic" else NO_TEXT, body)
         figures = None
         if scene:                          # an entity's own picture always shows it
             entity_of = {lab: eid for eid, lab in label_of.items()}
             figures = [{"label": lab, "entity": entity_of[lab], **({} if entity_of[lab] in pictured else {"portrait": False})}
                        for lab in labels_in(body) if lab in entity_of]
+            figures = self._dressed(figures, self._clothes_of(out, body, list(entity_of), bi, anchor, check, fin,
+                                                              len(job.panels) if job.kind == "comic" else 0))
             labelled = [f["entity"] for f in figures]
             # the labelled figures first; a figure with a picture that the text does not label is not drawn (one with none,
             # the writer may have drawn unlabelled: `shows` decides)
@@ -4157,6 +4424,81 @@ class Illustrator:
             if (finished is None or self._bkey(j) in finished) and rx.search(json.dumps(self.books[j].doc, ensure_ascii=False)):
                 return phrase
         return hidden
+
+    @staticmethod
+    def clothes_in(clothes: str, text: str) -> bool:
+        """Whether a figure's clothes, as the reply names them, are carried by `text`: at most half of their content words
+        missing from it (endings allowed, `ask.STOP` ignored: the test `portraits.lost_looks` makes, at a half rather than a
+        third, since a short phrase of three content words would otherwise fail on one word put another way)."""
+        want = P._content(clothes)
+        return bool(want) and 2 * len(P._missing(clothes, P._words(text))) <= len(want)
+
+    def _clothes_of(self, out: dict, body: str, labels: Sequence[str], bi: int, anchor: str, source: str,
+                    finished: frozenset[str] | None, panels: int = 0) -> dict[str, dict]:
+        """What the writer's reply (`out`, the one whose text was kept) says each labelled figure wears, checked by code: label
+        -> {"clothes"} (and, for a comic page of `panels` panels, "panels": the panel numbers it names, when valid). Only a
+        label of `labels` (the figures the material labelled) that `body` uses; at most CLOTHES_CHARS, cut at a word; carried
+        by the body (`clothes_in`, else "dropped: clothes not in the description", as for a label the body does not use); no
+        person's or creature's name or word the book has not used by the anchor ("dropped: clothes name check"); no hindsight
+        or "now" wording, no talk of the passage and no tie the material does not state ("dropped: clothes wording"). One
+        entry per figure: the first that passes. No list, or none that passes: nothing (the body stands as it is)."""
+        raw = out.get("clothes") if isinstance(out, dict) else None
+        if not isinstance(raw, list):
+            return {}
+        used = set(labels_in(body)) & set(labels)
+        known = self._known(bi, anchor, finished)
+        skip = frozenset(re.findall(r"\b[A-Z][a-z]{2,}\b", body))     # the body's own words passed the body's checks
+        got: dict[str, dict] = {}
+        why: Counter = Counter()
+        for x in raw:
+            if not isinstance(x, dict) or not isinstance(x.get("text"), str):
+                continue
+            lab = str(x.get("figure") or "").strip()
+            lab = lab[-1:].upper() if re.fullmatch(r"(?i)(?:figure\s+)?[A-F]", lab) else ""
+            text = re.sub(r"^(?:in|wearing|wears)\s+", "", lower_labels(" ".join(x["text"].split())), flags=re.IGNORECASE)
+            text = _cut_words(text, CLOTHES_CHARS).rstrip(" .;,")
+            if not lab or lab in got or not text:
+                continue
+            if lab not in used or not self.clothes_in(text, body):
+                why["dropped: clothes not in the description"] += 1
+                continue
+            ok, bad = P._checked(text, known, source or None, None, limit=CLOTHES_CHARS, skip=skip)
+            # `_PROPER` passes over the word that opens the text (and the trim of "in " can bring one there): the body's own
+            # opening rule (`_opening_unknown`, no NAMES call), and every capitalised word written as the kept body writes
+            # it, an ordinary sentence word opening the text aside ("Whitby coat" with no Whitby in the body is dropped)
+            caps = [(m.start(), m.group(0)) for m in re.finditer(r"\b[A-Z][a-z]{2,}\b", text)]
+            if any(w not in skip and not (at == 0 and w.lower() in SENTENCE_FIRST) for at, w in caps) or (
+                    ok is not None and _opening_unknown(text, known, source, skip)):
+                why["dropped: clothes name check"] += 1
+                continue
+            if ok is None and bad.startswith("unknown name"):
+                why["dropped: clothes name check"] += 1
+                continue
+            if ok is None or ABOUT_THE_TEXT.search(text):
+                why["dropped: clothes wording"] += 1
+                continue
+            if self.names[bi].find(text):
+                why["dropped: clothes name check"] += 1
+                continue
+            entry: dict = {"clothes": text}
+            nums = x.get("panels")
+            if panels and isinstance(nums, list):
+                keep = sorted({n for n in nums if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= panels})
+                if keep and len(keep) < panels:
+                    entry["panels"] = keep
+            got[lab] = entry
+        if why:
+            with self.lock:
+                self.report.dropped.update(why)
+        return got
+
+    @staticmethod
+    def _dressed(figures: list[dict] | None, clothes: dict[str, dict]) -> list[dict] | None:
+        """`figures` with each label's clothes (and a comic's panels) as `_clothes_of` gives them, any older ones taken off."""
+        if figures is None:
+            return None
+        return [{**{k: v for k, v in f.items() if k not in ("clothes", "panels")}, **clothes.get(f.get("label"), {})}
+                for f in figures]
 
     @staticmethod
     def _label_want(label_of: dict[str, str], keep: set[str] | None, vis: dict) -> Callable[[str, dict], list[str]]:
@@ -4630,7 +4972,8 @@ class Illustrator:
                 if data and len(got) < images.MAX_REFERENCES:
                     got.append((hit[0], hit[1], data))
                     labels.append(f["label"])
-                figures.append({"label": f["label"], "entity": f["entity"], "ref": self.ref_id(hit[1]) if data else None})
+                figures.append({"label": f["label"], "entity": f["entity"], "ref": self.ref_id(hit[1]) if data else None,
+                                **self._worn(f, pr.text)})
             # then the place and things in the slots the figures leave free (`references` put them there with place_refs)
             taken = {f["entity"] for f in pr.figures}
             for j, r in pr.references:
@@ -4641,6 +4984,14 @@ class Illustrator:
                     labels.append(None)
             return got, labels, figures
         return [(j, r, d) for j, r in pr.references if (d := self.reference_bytes(j, r))][:images.MAX_REFERENCES], None, None
+
+    def _worn(self, f: dict, text: str) -> dict:
+        """A labelled figure's clothes (and a comic's panels) for the record: only when the text being drawn still carries
+        them (`clothes_in`), so a person's own words that dress the figure otherwise record none."""
+        c = f.get("clothes")
+        if not isinstance(c, str) or not c or not self.clothes_in(c, text):
+            return {}
+        return {"clothes": c, **({"panels": list(f["panels"])} if isinstance(f.get("panels"), list) and f["panels"] else {})}
 
     def style_ref(self, bi: int) -> StyleRef | None:
         """The reference picture of book bi's set's style (a saved style that sends its picture, `SAVED_STYLE_REFS`), else
@@ -4684,6 +5035,9 @@ class Illustrator:
                **({"notes": pr.version} if pr.version is not None else {})}
         if figures is not None:
             rec["figures"] = figures
+        # no key: a bust (every older entity picture), and a person's own words with no type frame in them, which read as one
+        if (frame := self.frame_of(job)) in ("creature", "group") and FRAME_WORDS[frame][0] in pr.text:
+            rec["frame"] = frame
         if job.kind == "comic":            # the page's moments, one per panel: the Reader captions each from the view
             rec["panels"] = list(pr.panels if pr.panels is not None else job.panels)
             rec["grid"] = comic_grid(pic.data, len(rec["panels"]))   # the panel boxes, for a panel fix; None when not found
@@ -4788,7 +5142,19 @@ class Illustrator:
             self.log(f"    skipped {job.kind} {job.target}: {e}")
             return None
         if text:
+            # a portrait prompt of a creature or a group framed as a bust (an older record drawn again as it is, a prompt
+            # written before the frame followed the type) takes its type's frame; the words between stay as written
+            if job.kind == "portrait" and (frame := self.frame_of(job)) != "bust":
+                swapped = reframed("portrait", text, pr.style or self._style(bi), frame)
+                if swapped != text:      # the stored shape was the bust's default, not a choice for the new framing
+                    pr.shape = shape_for("portrait", self._kind_of(job.target))
+                text = swapped
             pr.text = text
+        if job.kind == "portrait" and self.frame_of(job) == "group":
+            # a group's earlier picture drawn as a bust (one member, before the frame followed the type) would pull it back
+            # to one person: only a picture drawn as a group goes with it, whoever gathered the references (a redraw's are
+            # the stored record's)
+            pr.references = [(j, r) for j, r in pr.references if r.get("frame") == "group"]
         image, prov, name = self.image_for(job.kind)
         takes = llm.image_takes_references(prov, name)
         user_refs, fell_back = self._applies(job, pr, list(user_refs))
@@ -4816,7 +5182,8 @@ class Illustrator:
             refs = ([(d, r["mime"]) for _, r, d in got] + [(u.data, u.mime) for u in mine]
                     + ([(sref.data, sref.mime)] if sref else []))
             note = self.reference_note(job.kind, [(j, r) for j, r, _ in got], labels, self._ref_names(job, got),
-                                       style_ref=sref is not None, user=[(u.note, u.applies) for u in mine])
+                                       style_ref=sref is not None, user=[(u.note, u.applies) for u in mine],
+                                       frame=self.frame_of(job) if job.kind == "portrait" else None)
             sent = pr.text if takes or not user_refs else with_described(
                 pr.text, [described_line(u) for u in user_refs], pr.style or self._style(bi), pr.no_text)
             why, amount = self._reserve(price, held)
@@ -4838,19 +5205,25 @@ class Illustrator:
                 if not softened:
                     softened = True
                     try:
-                        system, words = self._form(job.kind)
+                        system, words = self._form(job.kind, self.frame_of(job))
                         refused = unframed(pr.scene)
                         given = {f["label"] for f in pr.figures or []}
                         keep = set(labels_in(refused)) & given
                         labels = self._label_check(given, keep) if pr.figures is not None else None
+                        fin_ = self._finished(bi, job.finished)
+                        n_panels = len(pr.panels or job.panels) if job.kind == "comic" else 0
                         if job.kind == "comic":
-                            soft, _, _ = self._write_comic(pr.writer + soften_request(refused, e.reason, SOFTEN_COMIC_CHARS),
-                                                           bi, pr.anchor, pr.check, len(pr.panels or job.panels), self._finished(bi, job.finished),
-                                                           labels, self.writer_for(job.kind))
+                            soft, _, soft_out = self._write_comic(pr.writer + soften_request(refused, e.reason, SOFTEN_COMIC_CHARS),
+                                                                  bi, pr.anchor, pr.check, n_panels, fin_,
+                                                                  labels, self.writer_for(job.kind))
                         else:
-                            soft, _ = self._write(pr.writer + soften_request(refused, e.reason), bi, pr.anchor, pr.check, words,
-                                                  self._finished(bi, job.finished), system, labels, self.writer_for(job.kind))
-                        soft = self._framed(job.kind, soft) if soft else soft
+                            soft, _, soft_out = self._write_full(pr.writer + soften_request(refused, e.reason), bi, pr.anchor,
+                                                                 pr.check, words, SCENE_SCHEMA if job.kind in SCENE_KINDS
+                                                                 else SCHEMA, fin_, system, labels, self.writer_for(job.kind))
+                        if soft and pr.figures is not None:   # the quieter text's own clothes, never the refused one's
+                            pr.figures = self._dressed(pr.figures, self._clothes_of(
+                                soft_out, soft, [f["label"] for f in pr.figures], bi, pr.anchor, pr.check, fin_, n_panels))
+                        soft = self._framed(job.kind, soft, self.frame_of(job)) if soft else soft
                     except TextFailed:
                         soft = None
                 if not soft:

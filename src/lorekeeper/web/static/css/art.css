@@ -133,6 +133,10 @@ dialog.lightbox::backdrop { background: var(--backdrop); }
 .lb-fault-del { flex: none; }
 .lb-add { justify-self: start; }
 .lb-add[hidden] { display: none; }
+/* "Clothes are wrong for Mina": one quiet text button per dressed figure, under the faults; wraps, never sideways */
+.lb-clothes-btns { display: flex; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.lb-clothes { max-width: 100%; white-space: normal; text-align: left; height: auto; min-height: 32px; }
+.lb-clothes[hidden] { display: none; }
 .lb-fix-price { color: var(--text-3); }
 /* The check's grade on a fault it found: a quiet word after where it is, never a colour of its own. */
 .lb-where:has(.lb-minor) { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }

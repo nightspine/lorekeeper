@@ -1,5 +1,6 @@
 import { api } from "./api.js";
-import { parseHash, setParams } from "./app.js";
+import { claimHash, parseHash, pushParams, setParams } from "./app.js";
+import { entryTab, readEntry, TAB_NAMES, tabSwitchEntry, wayBack, wayBackLabel } from "./wayback.js";
 import { readingList, rememberReading } from "./reading.js";
 import { loadBookStyle, openBookStyle } from "./bookpreviews.js";
 import { announce, clear, describe, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
@@ -17,6 +18,7 @@ import { createAsk, passageBlocks, passageLabel, passageOpenable } from "./ask.j
 import { createReading } from "./read.js";
 import { variantUrl } from "./artsrc.js";
 import { artImg, artOn, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt } from "./art.js";
+import { pictureNoun } from "./artkind.js";
 
 const TYPES = ["person", "creature", "place", "group", "object", "concept", "term"];
 
@@ -113,7 +115,8 @@ export function mountReader(root) {
     // No position in the address (Read in the Library, the book page, Switch book, the Runs monitor): the position
     // the person last set for this index, from the rail's Reading list. A Book Orbit sync still wins after load.
     p: params.has("p") ? Math.min(1, Math.max(0, +params.get("p") / 1000)) : (readingList().find((e) => e.key === params.get("i"))?.p ?? 0),
-    tab: !preview && ["ask", "read"].includes(params.get("tab")) ? params.get("tab") : "overview", types: new Set(), q: "", sort: "first", newestFirst: true, chaptersNewest: true, prevIds: null, prevP: null, view: null, drawer: null, bkAll: new Set(), bkOpen: new Set(),
+    // The tab: Read or Ask from the address, else the one this history entry last showed (wayback.js), else Overview.
+    tab: preview ? "overview" : entryTab(history.state, params), types: new Set(), q: "", sort: "first", newestFirst: true, chaptersNewest: true, prevIds: null, prevP: null, view: null, drawer: null, bkAll: new Set(), bkOpen: new Set(),
     sync: { on: false, override: false }, graph: { sel: null, mode: "map", hops: 1, together: false, things: false, hideMinor: false, history: false, list: false, q: "" }, reveals: null,
     edit: params.get("edit") === "1", hash: null,
     earlier: (() => { try { return localStorage.getItem("lk-earlier") === "1"; } catch { return false; } })(),
@@ -154,6 +157,7 @@ export function mountReader(root) {
     openEntry: (id, from) => openDrawer(id, { from }),
     canAsk: () => !preview && Boolean(ask.available?.available), ask: (text) => showAsk({ text }),
     jump: () => openJump(),
+    wayBack: () => wayBackLabel(wayBack(history.state).tab), goBack: () => goWayBack(), entryOpen: () => Boolean(s.drawer),
   });
 
   // The first load: a spinner after a moment, and a page that says what failed with a way to try again.
@@ -485,6 +489,66 @@ export function mountReader(root) {
     return anchor;
   }
 
+  /** The Reader's address now: the index, the position, the series choices, edit mode and the Read or Ask tab. */
+  function addressParams(tab = s.tab) {
+    const q = { i: s.key, p: String(Math.round(s.p * 1000)) };
+    if (s.series) { q.book = s.book; q.order = s.order; if (s.finished != null) q.fin = s.finished; }
+    if (s.edit) q.edit = "1";
+    if (tab === "ask" || tab === "read") q.tab = tab;
+    return q;
+  }
+
+  // ---- history: Read opened from another tab is one entry, so Back returns to that tab (wayback.js) ---------------
+  let paintedTab = null;   // the tab paintTabs last showed
+  let tabFromHistory = false;   // the tab change being painted came from Back or Forward: it adds no entry
+  /** A tab change is painted: entering Read from another tab adds an entry; any other change only records the tab in the
+   *  entry on screen. */
+  function noteTab(from, to) {
+    if (preview || disposed || from == null || from === to || parseHash().route !== "reader") return;
+    if (tabFromHistory) return;
+    if (to === "read") {
+      // The entry being left keeps the tab it showed and the position now; the new one is Read's.
+      setParams(addressParams(from), { state: { ...(history.state || {}), lkTab: from } });
+      pushParams(addressParams("read"), readEntry(from));
+    } else {
+      history.replaceState({ ...(history.state || {}), lkTab: to }, "", location.href);
+    }
+  }
+  // Scroll restoration. The browser keeps a mode per history entry and copies it into each new one. Every entry the
+  // Reader shows is "manual": with "auto", Forward into Read gets the entry's old scroll put back once the text has
+  // loaded (Chrome and WebKit wait until the page is tall enough), a pixel offset from another layout, which Read would
+  // take as reading. Unmounting runs once the next page's entry is current and sets that one back to "auto".
+  try { history.scrollRestoration = "manual"; } catch {}
+  /** Back or Forward to an entry this page wrote for this index (tabSwitchEntry), whatever else it recorded (an older
+   *  `p`, edit mode, the series book, Finished, the order): switch tab, keep everything on screen (the position, those
+   *  choices, an open form with typed text), write the address over the entry at once, never re-render the Reader. */
+  const releaseHash = claimHash((next, state) => {
+    if (disposed || preview || !s.doc || !s.view || !el.tabs) return false;
+    // An entry this page wrote for this index: a tab switch, whatever else it recorded (an older p, edit mode, the series
+    // book, Finished, the order). The page keeps all of what it shows now, an open entry form included.
+    if (!tabSwitchEntry(next, state, s.key)) return false;
+    const tab = entryTab(state, next.params);
+    if (tab !== s.tab) {
+      tabFromHistory = true;
+      try { s.tab = tab; paintTabs(); } finally { tabFromHistory = false; }
+      // Focus was in the text or its bar, which is gone now: it goes to the tab on screen.
+      const a = document.activeElement;
+      if (!a || a === document.body || !a.isConnected) document.getElementById(`tab-${s.tab}`)?.focus({ preventScroll: true });
+    }
+    clearTimeout(urlTimer);
+    setParams(addressParams(), { state: { ...(history.state || {}), lkTab: s.tab } });
+    saveUrl();
+    return true;
+  });
+  /** The way back from Read: Back when Read was opened from another tab here, else a switch to Overview. */
+  function goWayBack() {
+    if (s.tab !== "read") return;
+    const w = wayBack(history.state);
+    if (w.back) { history.back(); return; }
+    s.tab = w.tab; paintTabs(); saveUrl();
+    document.getElementById(`tab-${s.tab}`)?.focus({ preventScroll: true });
+  }
+
   let urlTimer;
   function saveUrl() {
     clearTimeout(urlTimer);
@@ -495,11 +559,8 @@ export function mountReader(root) {
         setParams({ catalog: preview.catalog, listing: preview.listing, p: String(Math.round(s.p * 1000)) });
         return;
       }
-      const q = { i: s.key, p: String(Math.round(s.p * 1000)) };
-      if (s.series) { q.book = s.book; q.order = s.order; if (s.finished != null) q.fin = s.finished; }
-      if (s.edit) q.edit = "1";
-      if (s.tab === "ask" || s.tab === "read") q.tab = s.tab;
-      setParams(q);
+      const q = addressParams();
+      setParams(q, { state: { ...(history.state || {}), lkTab: s.tab } });
       // The rail's "Reading" list: the title and the position the person set, nothing from the index.
       const back = { ...q };
       delete back.edit;   // reopening from the rail reads; it does not reopen edit mode
@@ -1146,12 +1207,17 @@ export function mountReader(root) {
     if (s.tab === "read" && !canRead()) s.tab = "overview";
     wrap.classList.toggle("reading-tab", s.tab === "read");
     if (s.tab !== "read") reading.leave();
+    noteTab(paintedTab, s.tab);
+    // Leaving Read deep in the book: the page height drops to the other tab's, so it opens at its top with its tab row.
+    if (paintedTab === "read" && s.tab !== "read") window.scrollTo({ top: 0, behavior: "instant" });
+    paintedTab = s.tab;
     // The short names are for a phone, where all four tabs share one row without scrolling sideways.
-    const tabs = [["overview", "Overview", null, "Home"], ...(canRead() ? [["read", "Read", null, "Read"]] : []), ["chapters", "Chapters", chapterGroups().length, "Chapters"], ["cast", "Cast & World", castEntities().length, "Cast"],
-      ["timeline", "Timeline", v.events.length, "Timeline"], ["links", "Connections", v.relations.length, "Map"]];
+    const tab = (k, n = null) => [k, TAB_NAMES[k][0], n, TAB_NAMES[k][1]];
+    const tabs = [tab("overview"), ...(canRead() ? [tab("read")] : []), tab("chapters", chapterGroups().length), tab("cast", castEntities().length),
+      tab("timeline", v.events.length), tab("links", v.relations.length)];
     // Ask needs a library key (not a community preview) and a model; opened by address it explains instead of hiding.
     const askInfo = ask.available;
-    if (!preview && (s.tab === "ask" || (askInfo && (askInfo.available || askInfo.reason === "ollama-busy")))) tabs.push(["ask", "Ask", null, "Ask"]);
+    if (!preview && (s.tab === "ask" || (askInfo && (askInfo.available || askInfo.reason === "ollama-busy")))) tabs.push(tab("ask"));
     const keys = tabs.map((x) => x[0]);
     el.tabs.classList.toggle("five", tabs.length > 4);   // a phone has no room for the counts beside five names
     const select = (k, focus) => {
@@ -2231,7 +2297,8 @@ export function mountReader(root) {
   function redrawPicture(rec, title, slug) {
     if (!canRewrite(rec)) return;
     drawPicture({ kind: rec.kind, target: rec.target, title: rec.kind === "plate" ? tidyTitle(title) : rec.kind === "comic" ? tidyTitle(String(title).replace(/^Comic: /, "")) : title, replaces: rec.id, replacesStyle: slug,
-      refs: Array.isArray(rec.userRefs) ? rec.userRefs : null });   // the person's own reference pictures start in the row
+      refs: Array.isArray(rec.userRefs) ? rec.userRefs : null,   // the person's own reference pictures start in the row
+      type: ENTITY_KINDS.has(rec.kind) ? nameOf(rec.target)?.type || null : null });   // the entry's type gives the default shape
   }
   /** Open the lightbox; it closes itself if a later repaint would hide any picture it can step to. */
   function showPictures(pics, index, caption) {
@@ -2331,11 +2398,11 @@ export function mountReader(root) {
     return missing.length ? bookTitleOf(missing[0]) : null;
   }
   /** Open the picture sheet for one item; after a picture is filed, the art set is fetched again and the page repaints. */
-  function drawPicture({ kind, target, title, moments = null, drawnLine = null, replaces = null, replacesStyle = null, through = false, refs = null }) {
+  function drawPicture({ kind, target, title, moments = null, drawnLine = null, replaces = null, replacesStyle = null, through = false, refs = null, type = null }) {
     const set = s.art.sets.get(bkKey(s.series ? s.book : null));
     const { world, canEditWorld } = sheetWorld(set);
     // The position and finished books are asked at every call, so "Write it again" after a move writes for where the reader is.
-    const opened = openPictureSheet({ key: s.key, kind, target, title, moments, drawnLine, replaces, replacesStyle, figureName, through, refs,
+    const opened = openPictureSheet({ key: s.key, kind, target, title, moments, drawnLine, replaces, replacesStyle, figureName, through, refs, type,
       panelText: (id) => eventSummary(id, s.series ? s.book : null),
       position: () => ({ p: s.map.frontier(s.p), finished: s.series ? finishedSet() || [] : [] }),
       // A prompt written for a position the reader has since moved back from is never put on screen.
@@ -2508,7 +2575,7 @@ export function mountReader(root) {
     };
     const row = (list, label) => h("ol.portrait-row", { "aria-label": label }, list.map(tile));
     const books = s.series ? [...new Set(pics.map((p) => p.book))] : [null];
-    const label = ["person", "creature", "group"].includes(e.type) ? "Portraits" : "Pictures";
+    const label = pictureNoun(e.type) === "portrait" ? "Portraits" : "Pictures";   // a group's are pictures, never portraits
     const groups = books.length > 1
       ? books.map((b) => {
         const full = s.series.books.find((x) => x.key === b)?.title || b;
@@ -2750,7 +2817,7 @@ export function mountReader(root) {
     else if (inThisBook(e.id) && !real.some((c) => c.classList.contains("current"))) {
       // This book's pictures of the entry sit in "Portraits" above; a card with nothing else says so rather than "nothing new".
       const n = entityPictures(e.id).filter((p) => p.book === s.book).length;
-      const noun = ["person", "creature", "group"].includes(e.type) ? "portrait" : "picture";
+      const noun = pictureNoun(e.type);
       nodes.unshift(quiet(n ? `${bookNumber(s.book, order)}${title}, so far: ${n} ${noun}${n === 1 ? "" : "s"}, shown above.`
         : `${bookNumber(s.book, order)}${title}, so far: appears, nothing new yet.`));
     }
@@ -2915,7 +2982,7 @@ export function mountReader(root) {
     // "Draw a picture", also when the entry has one (the new one is another version beside it; Redraw in the lightbox
     // replaces one). Only for an entry of the book being read (the prompt is written from this book's passages).
     const drawLink = !s.edit && s.art.canDraw && KIND_OF_TYPE[e.type] && (!s.series || inThisBook(e.id))
-      ? h("p.d-art", h("button.linkish.art-draw", { type: "button", on: { click: () => drawPicture({ kind: KIND_OF_TYPE[e.type], target: e.id, title: e.name,
+      ? h("p.d-art", h("button.linkish.art-draw", { type: "button", on: { click: () => drawPicture({ kind: KIND_OF_TYPE[e.type], target: e.id, title: e.name, type: e.type,
         // a person or creature can also be drawn through the book so far: every look up to the position, as a run
         through: e.type === "person" || e.type === "creature" }) } }, icon("sparkle"), "Draw a picture")) : null;
     const title = s.edit ? h("div.d-title", h("h2#drawer-title.sr-only", { tabindex: "-1" }, e.name), editor.drawerTitle(e), origin, askLink)
@@ -3160,7 +3227,7 @@ export function mountReader(root) {
   import("./palette.js").then((m) => { if (!disposed) unregister = m.registerProvider("reader", paletteItems); }).catch((e) => { console.warn("palette provider", e); });
 
   return () => {
-    disposed = true; s.art.styleSheet?.close(true); s.art.lightbox?.close(); s.art.sheet?.opened.then((sh) => sh?.close(true)); if (s.mergeToast && s.mergeToast.host?.contains(s.mergeToast.node) !== false && s.mergeToast.node?.isConnected) toastedMerges.delete(s.mergeToast.auto.id); s.dropMergeToast?.(); ask.dispose(); s.askPassage?.close(true); reading.dispose(); dropPending(); unregister?.(); clearTimeout(s.autoTimer); clearTimeout(s.dupesTimer); closeDrawer({ focus: false }); clearTimeout(urlTimer); clearInterval(pollTimer);
+    disposed = true; s.art.styleSheet?.close(true); s.art.lightbox?.close(); s.art.sheet?.opened.then((sh) => sh?.close(true)); if (s.mergeToast && s.mergeToast.host?.contains(s.mergeToast.node) !== false && s.mergeToast.node?.isConnected) toastedMerges.delete(s.mergeToast.auto.id); s.dropMergeToast?.(); ask.dispose(); s.askPassage?.close(true); reading.dispose(); dropPending(); unregister?.(); clearTimeout(s.autoTimer); clearTimeout(s.dupesTimer); closeDrawer({ focus: false }); clearTimeout(urlTimer); clearInterval(pollTimer); releaseHash(); try { history.scrollRestoration = "auto"; } catch {}
     window.removeEventListener("resize", onResize);
     document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("focus", onVisible);
   };

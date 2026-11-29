@@ -6,6 +6,7 @@
 import { api } from "./api.js";
 import { choiceSentence, composePrompt, promptParts, restyle, squash } from "./artprompt.js";
 import { cleanPanels, panelCaptions } from "./artgate.js";
+import { shapeFor } from "./artkind.js";
 import { confirmDialog } from "./build.js";
 import { startStyle } from "./bookstyle.js";
 import { clear, foldList, h, icon, loading, sheet, showModalLocked, closeLocked, toast } from "./dom.js";
@@ -25,8 +26,8 @@ const STYLE_LABEL = Object.fromEntries(STYLES);
 export const QUALITIES = [["draft", "Draft"], ["standard", "Standard"], ["best", "Best"]];
 export const SHAPES = [["landscape", "Landscape"], ["portrait", "Portrait"], ["square", "Square"]];
 /** The picture kind an entry type is drawn as; concepts and terms are not drawn. */
-export const KIND_OF_TYPE = { person: "portrait", creature: "portrait", group: "portrait", place: "place", object: "thing" };
-const SHAPE_OF = { plate: "landscape", event: "landscape", comic: "portrait", portrait: "portrait", place: "landscape", thing: "landscape" };
+// The entry type → wire kind table and the default shapes (per kind, and per the entry's type) live in artkind.js.
+export { KIND_OF_TYPE, shapeFor } from "./artkind.js";
 export const ENTITY_KINDS = new Set(["portrait", "place", "thing"]);
 /** The image providers' names, for "on Gemini" (the record holds the id). */
 const PROVIDER_LABEL = { gemini: "Gemini", openai: "OpenAI" };
@@ -48,6 +49,7 @@ const LOOSE = "*words";
 const slugOf = (text) => String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "custom";
 export { estimateText, money } from "./artestimate.js";
 import { estimateText, money } from "./artestimate.js";
+import { clothesAsked, clothesButton, clothesFault, clothesIn, clothesOf, dressedFigures, figureText, panelsOf } from "./artclothes.js";
 import { autoFixed, beforeSrc, cleanFaults, doubtful, fixBody, fixLines, MAX_FAULTS, NOTE_CHARS, panelBody, panelTextsOf, panelWish, PANEL_TEXT_CHARS, kindOf, severityOf, verdictLine, WHAT_CHARS } from "./artfix.js";
 
 // ---- per-viewer preferences (localStorage) ----------------------------------------------------
@@ -338,18 +340,17 @@ export function labelsIn(text) {
   for (const m of String(text || "").matchAll(LABEL_RE)) seen.add(m[1]);
   return [...seen].sort();
 }
-/** The figures a server reply or record carries, checked: [{ label, entity, ref }] with ref the raw reference or null. */
+/** The figures a server reply or record carries, checked: [{ label, entity, ref }] with ref the raw reference or null, plus
+ *  `clothes` (and a comic's `panels`) when the figure has them. */
 export function cleanFigures(list) {
   if (!Array.isArray(list)) return [];
   return list.filter((f) => f && typeof f.label === "string" && /^[A-F]$/.test(f.label) && typeof f.entity === "string" && f.entity)
-    .map((f) => ({ label: f.label, entity: f.entity, ref: f.ref ?? null }))
+    .map((f) => {
+      const clothes = clothesOf(f), panels = clothes ? panelsOf(f) : [];
+      return { label: f.label, entity: f.entity, ref: f.ref ?? null, ...(clothes ? { clothes } : {}), ...(panels.length ? { panels } : {}) };
+    })
     .sort((a, b) => (a.label < b.label ? -1 : 1));
 }
-/**
- * One quiet line per figure: "Figure A is Greyhand" with a 24px round thumbnail of its reference. `name(entity)` gives the
- * name from the reader's own view (null: not visible there, so just "Figure A"), `thumb(figure)` the picture's URL or null
- * (the caller decides what may show). Only labels in `text` (when given) are listed. Null when there is nothing to list.
- */
 const panelList = (caps, cls, label, action = null) => (caps.length ? h(`ol.${cls}`, { "aria-label": label },
   caps.map((c) => h("li", { value: String(c.n) }, h("span.panel-n.num", `${c.n}`), h("span", c.text), action ? action(c) : null))) : null);
 
@@ -362,6 +363,13 @@ export function gridBoxes(rec) {
   return ok ? g : null;
 }
 
+/**
+ * One quiet line per figure: "Figure A is Greyhand" with a 24px round thumbnail of its reference, and what the figure wears
+ * when the record or reply says ("Figure A is Mina, in a grey travelling dress and a cloak."). `name(entity)` gives the
+ * name from the reader's own view (null: not visible there, so just "Figure A"), `thumb(figure)` the picture's URL or null
+ * (the caller decides what may show). Only labels in `text` (when given) are listed, and clothes only while `text` still
+ * carries them (the server records none it no longer does). Null when there is nothing to list.
+ */
 export function figureLines(figures, { text = null, name = () => null, thumb = () => null } = {}) {
   const used = text == null ? null : new Set(labelsIn(text));
   const rows = cleanFigures(figures).filter((f) => !used || used.has(f.label));
@@ -369,7 +377,8 @@ export function figureLines(figures, { text = null, name = () => null, thumb = (
   return h("ul.art-figures", { "aria-label": "Which picture is which figure" }, rows.map((f) => {
     const nm = name(f.entity), src = thumb(f);
     const img = src ? artImg(src, "", "art-fig-img", { sizes: SIZES.mini, px: 24 }) : null;
-    return h("li.art-figure", img ? h("span.art-fig-face", img) : null, h("span", nm ? `Figure ${f.label} is ${nm}` : `Figure ${f.label}`));
+    const worn = f.clothes && (text == null || clothesIn(f.clothes, text)) ? f.clothes : "";
+    return h("li.art-figure", img ? h("span.art-fig-face", img) : null, h("span", figureText(f.label, nm, worn, worn ? f.panels || [] : [])));
   }));
 }
 
@@ -548,8 +557,24 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
       for (const r of rows) if (r.input) r.what = r.input.value;
       clear(list, rows.map(row));
       add.hidden = rows.length >= MAX_FAULTS;
+      paintWear?.();
     }
     add.addEventListener("click", () => { const r = { what: "", where: "", severity: "major" }; rows.push(r); paintRows(); r.input.focus(); ready(); });
+    // "Clothes are wrong": one quiet button per figure the record dresses, adding an editable row for that figure's clothes.
+    const dressed = dressedFigures(it.rec.figures);
+    const asked = (label) => rows.some((r) => r.clothesFor === label) || clothesAsked(rows.map((r) => ({ what: r.input ? r.input.value : r.what, where: r.where })), label);
+    const wearBtns = dressed.map((f) => {
+      const name = it.figureName ? it.figureName(f.entity) || null : null;
+      return h("button.btn.quiet.lb-clothes", { type: "button", dataset: { label: f.label }, on: { click: () => {
+        if (rows.length >= MAX_FAULTS || asked(f.label)) return;
+        // the empty starting row gives way to it
+        if (rows.length === 1 && !rows[0].input?.value.trim() && !rows[0].where) rows.splice(0, 1);
+        const r = { ...clothesFault(f.label, f.clothes), clothesFor: f.label };
+        rows.push(r); paintRows(); r.input.focus(); ready();
+      } } }, clothesButton(f.label, name));
+    });
+    const wearBox = wearBtns.length ? h("div.lb-clothes-btns", wearBtns) : null;
+    const paintWear = () => { for (const b of wearBtns) b.hidden = rows.length >= MAX_FAULTS || asked(b.dataset.label); };
     note.addEventListener("input", ready);
     paintRows();
     const p = drawers?.find((x) => x.id === it.rec.provider);
@@ -581,7 +606,7 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
         fixForm(it, keep.faults, said, { note: keep.note, error: why });
       }
     });
-    clear(acts, h("div.lb-fix", h("p.hint", said), fixHint(), list, add,
+    clear(acts, h("div.lb-fix", h("p.hint", said), fixHint(), list, add, wearBox,
       h("label.label", { for: "lb-fix-note" }, "Anything else, optional"), note, err, price, h("div.btns", cancel, go_)));
     ready();
     (error ? go_ : rows[0].input).focus();
@@ -1108,6 +1133,8 @@ function refsRow({ key, kind = null, subject = () => null, initial = [], onChang
  *                the old one stays (no `replaces` is sent)
  *   refs         with `replaces`: the old picture's `userRefs`, the person's own reference pictures, which start in the
  *                "Reference pictures" row (sent with Draw as the row holds them then)
+ *   type         for a portrait, place or thing: the entry's type (person, creature, group...), which gives the default shape
+ *                (`shapeFor`: portrait for a person, square for a creature, landscape for a group); the server frames by it
  *   through      a person or creature portrait: the sheet also offers "Through the book so far", the portraits a run would
  *                plan for this one entry (first look, then each lasting look change) up to the position, already drawn ones
  *                skipped, counted by the estimate and started as a pictures run on the queue (never with `replaces`)
@@ -1127,7 +1154,7 @@ export async function openPictureSheet(opts) {
   const st = {
     kind: opts.kind, target: opts.target,
     // The book's picture style when it has one that is still offered, else the flow's own (the set shown), else Settings.
-    style: startStyle(opts.bookStyle, opts.style || d.style, styleList.map((x) => x.slug)), custom: "", shape: SHAPE_OF[opts.kind] || "landscape",
+    style: startStyle(opts.bookStyle, opts.style || d.style, styleList.map((x) => x.slug)), custom: "", shape: shapeFor(opts.kind, opts.type),
     quality: d.quality, provider: provs.find((p) => p.id === d.provider) || provs[0], model: null,
     prompt: "", written: "", price: null, asked: null, slug: null,
     parts: null, sentence: null, missing: false,   // the prompt's parts, the style sentence in it now, and whether that is lost
@@ -1442,7 +1469,7 @@ export async function openPictureSheet(opts) {
       // The first few moments, the chosen one always among them; the rest behind "Show all".
       foldList(opts.moments.map((m, n) => {
         const radio = h("input", { type: "radio", name: "art-moment", checked: m.kind === st.kind && m.target === st.target,
-          on: { change: () => { st.kind = m.kind; st.target = m.target; st.shape = SHAPE_OF[m.kind] || st.shape; momentsOpen = true; write(); } } });
+          on: { change: () => { st.kind = m.kind; st.target = m.target; st.shape = shapeFor(m.kind, m.type ?? opts.type); momentsOpen = true; write(); } } });
         return h(`label.art-moment${m.kind === st.kind && m.target === st.target ? ".on" : ""}`, radio, h("span", m.label || (n ? "A moment" : "The chapter's main moment")));
       }), (nodes) => h("div.art-moments", { role: "radiogroup", "aria-label": "Moment to draw" }, nodes),
       { show: 4, noun: "moments", open: momentsOpen, onToggle: (o) => { momentsOpen = o; },
