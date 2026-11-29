@@ -6,6 +6,7 @@
 import { api } from "./api.js";
 import { choiceSentence, composePrompt, promptParts, restyle, squash } from "./artprompt.js";
 import { cleanPanels, panelCaptions } from "./artgate.js";
+import { shapeFor } from "./artkind.js";
 import { confirmDialog } from "./build.js";
 import { clear, foldList, h, icon, loading, sheet, showModalLocked, closeLocked, toast } from "./dom.js";
 import { galleryName, gallerySentence, loadStyles, savedStyle, styleRow } from "./styles.js";
@@ -24,8 +25,8 @@ const STYLE_LABEL = Object.fromEntries(STYLES);
 export const QUALITIES = [["draft", "Draft"], ["standard", "Standard"], ["best", "Best"]];
 export const SHAPES = [["landscape", "Landscape"], ["portrait", "Portrait"], ["square", "Square"]];
 /** The picture kind an entry type is drawn as; concepts and terms are not drawn. */
-export const KIND_OF_TYPE = { person: "portrait", creature: "portrait", group: "portrait", place: "place", object: "thing" };
-const SHAPE_OF = { plate: "landscape", event: "landscape", comic: "portrait", portrait: "portrait", place: "landscape", thing: "landscape" };
+// The entry type → wire kind table and the default shapes (per kind, and per the entry's type) live in artkind.js.
+export { KIND_OF_TYPE, shapeFor } from "./artkind.js";
 export const ENTITY_KINDS = new Set(["portrait", "place", "thing"]);
 /** The image providers' names, for "on Gemini" (the record holds the id). */
 const PROVIDER_LABEL = { gemini: "Gemini", openai: "OpenAI" };
@@ -1107,6 +1108,8 @@ function refsRow({ key, kind = null, subject = () => null, initial = [], onChang
  *                the old one stays (no `replaces` is sent)
  *   refs         with `replaces`: the old picture's `userRefs`, the person's own reference pictures, which start in the
  *                "Reference pictures" row (sent with Draw as the row holds them then)
+ *   type         for a portrait, place or thing: the entry's type (person, creature, group...), which gives the default shape
+ *                (`shapeFor`: portrait for a person, square for a creature, landscape for a group); the server frames by it
  *   through      a person or creature portrait: the sheet also offers "Through the book so far", the portraits a run would
  *                plan for this one entry (first look, then each lasting look change) up to the position, already drawn ones
  *                skipped, counted by the estimate and started as a pictures run on the queue (never with `replaces`)
@@ -1125,7 +1128,7 @@ export async function openPictureSheet(opts) {
   const d = artDefaults();
   const st = {
     kind: opts.kind, target: opts.target,
-    style: opts.style || d.style, custom: "", shape: SHAPE_OF[opts.kind] || "landscape",
+    style: opts.style || d.style, custom: "", shape: shapeFor(opts.kind, opts.type),
     quality: d.quality, provider: provs.find((p) => p.id === d.provider) || provs[0], model: null,
     prompt: "", written: "", price: null, asked: null, slug: null,
     parts: null, sentence: null, missing: false,   // the prompt's parts, the style sentence in it now, and whether that is lost
@@ -1435,7 +1438,7 @@ export async function openPictureSheet(opts) {
       // The first few moments, the chosen one always among them; the rest behind "Show all".
       foldList(opts.moments.map((m, n) => {
         const radio = h("input", { type: "radio", name: "art-moment", checked: m.kind === st.kind && m.target === st.target,
-          on: { change: () => { st.kind = m.kind; st.target = m.target; st.shape = SHAPE_OF[m.kind] || st.shape; momentsOpen = true; write(); } } });
+          on: { change: () => { st.kind = m.kind; st.target = m.target; st.shape = shapeFor(m.kind, m.type ?? opts.type); momentsOpen = true; write(); } } });
         return h(`label.art-moment${m.kind === st.kind && m.target === st.target ? ".on" : ""}`, radio, h("span", m.label || (n ? "A moment" : "The chapter's main moment")));
       }), (nodes) => h("div.art-moments", { role: "radiogroup", "aria-label": "Moment to draw" }, nodes),
       { show: 4, noun: "moments", open: momentsOpen, onToggle: (o) => { momentsOpen = o; },

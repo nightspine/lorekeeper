@@ -39,7 +39,8 @@ def test_the_style_picture_goes_last_with_every_drawing_of_a_run_and_the_record_
     first = next(c for c in im.calls if c["shape"] == "portrait")
     assert first["references"] == [STYLE_PNG] and first["note"] == art.STYLE_REF
     # a scene with labelled figures: their pictures first, in label order, then the style picture
-    scene = next(c for c, r in zip(im.calls, sink.m["pictures"]) if r.get("figures"))
+    # (one with a figure pictured at or before it: an early scene's figures have no picture yet, and are sent none)
+    scene = next(c for c, r in zip(im.calls, sink.m["pictures"]) if any(f.get("ref") for f in r.get("figures") or []))
     assert len(scene["references"]) >= 2 and scene["note"].startswith("Reference picture 1 is figure A.")
 
 

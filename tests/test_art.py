@@ -111,7 +111,8 @@ FAKE_LOOK = re.compile(r"\b(hair|haired|shawl|dress|coat|cloak|hooded|apron|boot
 FAKE_CHANGE = re.compile(r"\b(scarred|older than she was|lost an eye|eyes replaced)\b", re.IGNORECASE)
 
 
-WRITERS = (art.WRITER, art.SCENE_WRITER, art.PORTRAIT_WRITER, art.COMIC_WRITER)
+WRITERS = (art.WRITER, art.SCENE_WRITER, art.PORTRAIT_WRITER, art.COMIC_WRITER, art.CREATURE_WRITER, art.GROUP_WRITER,
+           art.PLACE_WRITER, art.THING_WRITER)
 PANEL = ("A young woman stands at the wooden gate of a grey stone mill in soft morning light, a basket on her arm, with the "
          "river bright beyond the wheel and low green hills behind.")
 
@@ -1386,7 +1387,7 @@ def test_an_on_demand_prompt_is_one_writer_call_and_nothing_else_on_a_fresh_set(
     for kind, target in (("portrait", "mira"), ("event", "e5"), ("plate", "Two"), ("place", "mill")):
         il, t = fresh()
         pr = il.make_prompt(il.job(kind, target, at="a11"))
-        system = {"portrait": art.PORTRAIT_WRITER, "place": art.WRITER}.get(kind, art.SCENE_WRITER)
+        system = {"portrait": art.PORTRAIT_WRITER, "place": art.PLACE_WRITER}.get(kind, art.SCENE_WRITER)
         # an entity with items is classified once on the way (where its picture shows from); the mill has none
         looked = kind == "portrait"
         assert len(writer_calls(t)) == 1 and t.systems[-1] == system and pr.body, kind
@@ -2079,9 +2080,9 @@ def test_a_likeness_is_never_past_the_anchor_older_partial_or_another_edition():
     pr = il.make_prompt(il.job("event", "e6", at="a11"))    # e6 shows from a9: the a10 portrait is after it
     assert [r["id"] for _, r in pr.references] == ["pok00001"]
     il = comic(d, bk, {"digital-art": likeness_set(d, *later)})
-    assert il.make_prompt(il.job("event", "e6", at="a9")).references == []        # the reader is at the event: a10 not reached
-    # read past it, the a10 portrait is the figure's earliest available one (the older, unversioned and partial ones never)
-    assert [r["id"] for _, r in il.make_prompt(il.job("event", "e6", at="a11")).references] == ["plate001"]
+    assert il.make_prompt(il.job("event", "e6", at="a9")).references == []        # the reader is at the event
+    # read past it, the a10 likeness is still after the scene: never sent (the older, unversioned and partial ones never)
+    assert il.make_prompt(il.job("event", "e6", at="a11")).references == []
 
 
 def test_the_latest_likeness_wins_then_the_most_recently_drawn():
@@ -2152,7 +2153,7 @@ def test_a_portrait_is_a_likeness_with_the_framing_put_first_by_code():
     for kind, target in (("event", "e5"), ("plate", "Two"), ("place", "mill")):
         il, t = fresh()
         pr = il.make_prompt(il.job(kind, target, at="a11"))
-        assert t.systems == [art.WRITER if kind == "place" else art.SCENE_WRITER] and art.PORTRAIT_FRAME not in pr.text, kind
+        assert t.systems == [art.PLACE_WRITER if kind == "place" else art.SCENE_WRITER] and art.PORTRAIT_FRAME not in pr.text, kind
     # the checks take a portrait's own word range: a 150-word portrait is too long, a scene of that length is not
     long_ = " ".join(["A tall man with a grey coat stands still."] * 17)
     il, t = fresh(text_=Text(scene=long_))
@@ -2380,9 +2381,10 @@ def test_every_figure_gets_a_label_those_with_a_picture_first_most_tied_first():
     il.make_prompt(il.job("event", "e2", at="a2"))       # e2 shows from a1, the reader at a2: neither portrait reached
     w = writer_calls(t)[-1]
     assert 'portrait="yes"' not in w and 'name="Oren" type="person" figure="A" portrait="no"' in w
-    pr = il.make_prompt(il.job("event", "e2", at="a11"))  # read past both: each takes its earliest portrait, after the scene
-    # (no tie is visible at a1, so the event's own order: Oren, then Mira)
-    assert 'figure="A"' in writer_calls(t)[-1] and [r["id"] for _, r in pr.references] == ["poren001", "pmira001"]
+    pr = il.make_prompt(il.job("event", "e2", at="a11"))  # read past both: both portraits are still after the scene
+    w = writer_calls(t)[-1]
+    assert 'portrait="yes"' not in w and 'figure="A" portrait="no"' in w and pr.references == []
+    assert all(f.get("portrait") is False for f in pr.figures)
     for rule in ('is called by that label the first time', '"figure A, a tidewarden in a dark travelling coat"',
                  'With portrait="yes", do not describe their face, hair, eyes, skin or build',
                  'With portrait="no", say after the label how they look', "Never write the label of a figure you do not draw",
@@ -3263,64 +3265,87 @@ def test_builtin_previews_ship_for_every_style():
     assert total < 1.5 * 1024 * 1024
 
 
-# ---- a scene figure with no picture at or before the scene takes its earliest available one
+# ---- a scene never borrows a figure's later picture: the figure is drawn from its description at the moment
 
-def test_a_runs_early_scene_takes_the_figures_earliest_portrait_drawn_after_it():
+def test_a_runs_early_scene_never_takes_the_figures_portrait_drawn_after_it():
     il, rep, sink, t, im = run(level="all")
     mira = next(p for p in pics(sink, "portrait") if p["target"] == "mira")
     assert ordinal(il.books[0].doc)[mira["from"]] > ordinal(il.books[0].doc)["a0"]
     e1 = next(p for p in pics(sink, "event") if p["target"] == "e1")     # at a0, before her only portrait (a4)
-    assert mira["id"] in e1["references"] and {"label": "A", "entity": "mira", "ref": mira["id"]} in e1["figures"]
-    assert il.latest_picture("mira", (0, 0)) is None                    # the at-or-before rule itself is unchanged
+    assert mira["id"] not in e1["references"] and {"label": "A", "entity": "mira", "ref": None} in e1["figures"]
 
 
-def test_a_look_change_recorded_between_the_scene_and_the_later_portrait_keeps_it_out():
-    bk = book(("One", CH1), ("Two", CH2))
-    d = base_doc(bk)
-    d["entities"][0]["facets"].insert(0, {"id": "bk.mira.f0", "from": "a2", "basis": "stated", "evidence": ["a2"],
-                                          "text": "Walks with a limp since the fall."})
-    limp = lambda t: "limp" if "limp" in t else ""     # noqa: E731
-    il, rep, sink, t, im = run(d, bk, level="all", text_=Text(change=limp))
-    assert sink.m["looks"]["mira"]["items"]["bk.mira.f0"]["change"]
-    e1 = next(p for p in pics(sink, "event") if p["target"] == "e1")     # a0; the limp at a2; her first portrait at a4
-    assert not any(r["entity"] == "mira" and r["ref"] for r in e1["figures"] or []) and not e1["references"]
-    # with no look index cached the later portrait is allowed
-    sink.m["looks"] = {}
-    il2 = art.Illustrator([art.Book(d, bk, sink)], Text(), Image(), "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
-    pr = il2.make_prompt(il2.job("event", "e1", at="a11"))
-    assert [r["target"] for _, r in pr.references] == ["mira"]
-
-
-def test_the_later_portrait_must_be_within_the_runs_until():
-    bk = book(("One", CH1), ("Two", CH2))
-    d = base_doc(bk)
-    sink = Mem()
-    sink.m = {**art.blank(d["editions"][0]["textHash"], "ink"), "pictures": [pic("pmira001", "mira", "a4")]}
-    sink.files["pmira001.png"] = b"mira"
-    il = art.Illustrator([art.Book(d, bk, sink)], Text(), Image(), "ink", portraits="all", workers=1, log=lambda *_: None,
-                         pause=0, until=(0, "a3"))
-    job = art.Job("event", "e1", 0, "a0", event=il.books[0].events["e1"], chapter=il.books[0].chapter_of("a0"))
-    assert il.references(job, ["mira"]) == []                             # a4 is past the run's until
-    il = art.Illustrator([art.Book(d, bk, sink)], Text(), Image(), "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
-    assert [r["id"] for _, r in il.references(job, ["mira"])] == ["pmira001"]
-
-
-def test_a_stored_later_reference_is_sent_again_only_within_the_readers_frontier():
+def later_only():
+    """Mira's only portrait at a4, Oren's at a0: e1 (a0) and e2 (a1) come before hers and at or after his."""
     bk = book(("One", CH1), ("Two", CH2))
     d = base_doc(bk)
     sink = Mem()
     sink.m = {**art.blank(d["editions"][0]["textHash"], "ink"),
               "pictures": [pic("pmira001", "mira", "a4"), pic("poren001", "oren", "a0")]}
-    il = art.Illustrator([art.Book(d, bk, sink)], Text(), Image(), "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
+    sink.files.update({"pmira001.png": b"mira", "poren001.png": b"oren"})
+    t, im = Text(), Image()
+    il = art.Illustrator([art.Book(d, bk, sink)], t, im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
+    return il, t, im, sink
+
+
+@pytest.mark.parametrize("looks", [False, True])
+def test_a_figure_whose_only_picture_is_later_gets_no_reference_and_is_described(looks):
+    il, t, im, sink = later_only()
+    if looks:       # a cached look index with no change between the scene and the portrait: still never the later one
+        il.man[0]["looks"] = {"mira": {"key": il._items_key(il.items(0, "mira")), "items": {}}}
+    job = il.job("event", "e1", at="a11")                  # read to the end, the scene at a0
+    pr = il.make_prompt(job)
+    w = writer_calls(t)[-1]
+    assert 'name="Mira" type="person" figure="A" portrait="no"' in w and 'portrait="yes"' not in w
+    assert pr.figures == [{"label": "A", "entity": "mira", "portrait": False}] and pr.references == []
+    assert il.references(job, ["mira"]) == [] and il.references(job, ["mira"], figures=[{"label": "A", "entity": "mira"}]) == []
+    rec = il.draw(job, pr)
+    assert im.calls[-1]["references"] == [] and rec["references"] == []
+    assert rec["figures"] == [{"label": "A", "entity": "mira", "ref": None}]
+
+
+def test_a_figure_with_a_picture_at_or_before_the_scene_still_gets_it():
+    il, t, im, sink = later_only()
+    job = il.job("event", "e2", at="a11")                  # Oren (a0, at or before a1) and Mira (a4, after it)
+    pr = il.make_prompt(job)
+    w = writer_calls(t)[-1]
+    assert 'name="Oren" type="person" figure="A" portrait="yes"' in w and 'name="Mira" type="person" figure="B" portrait="no"' in w
+    assert [r["id"] for _, r in pr.references] == ["poren001"]
+    later = il.job("event", "e6", at="a11")                # a9: her a4 portrait is before it
+    assert [r["id"] for _, r in il.make_prompt(later).references] == ["pmira001"]
+
+
+@pytest.mark.parametrize("looks", [False, True])
+def test_a_comic_never_takes_a_figures_later_picture(looks):
+    il, t, im, sink = later_only()
+    if looks:
+        il.man[0]["looks"] = {"mira": {"key": il._items_key(il.items(0, "mira")), "items": {}}}
+    job = il.job("comic", "One", at="a11")                 # e1, e2: the page shows from a1, Mira's portrait is at a4
+    assert job.anchor == "a1"
+    pr = il.make_prompt(job)
+    w = writer_calls(t)[-1]
+    assert 'name="Mira" type="person"' in w and 'name="Mira" type="person" figure="B" portrait="no"' in w
+    assert {"label": "B", "entity": "mira", "portrait": False} in pr.figures
+    assert [r["id"] for _, r in pr.references] == ["poren001"]
+
+
+def test_a_stored_later_reference_is_never_sent_again_whatever_the_reader_reached():
+    il, t, im, sink = later_only()
     mira, oren = sink.m["pictures"]
     at = lambda p: il.job("event", "e2", at=p)       # noqa: E731  (e2 shows from a1)
-    assert il.reference_reached(at("a11"), 0, mira) and il.reference_reached(at("a4"), 0, mira)
-    assert not il.reference_reached(at("a3"), 0, mira)                  # her portrait (a4) not reached yet
-    assert il.reference_reached(at("a1"), 0, oren)                      # at or before the scene: always
-    assert il.reference_reached(il.job("portrait", "mira", at="a11"), 0, mira)
-    first = next(it["id"] for it in il.items(0, "mira") if it["from"] == "a4")   # her profile, flagged as a look change
-    il.man[0]["looks"] = {"mira": {"key": il._items_key(il.items(0, "mira")), "items": {first: {"look": True, "change": True}}}}
-    assert not il.reference_reached(at("a11"), 0, mira)                 # a recorded look change between: never
+    for p in ("a1", "a4", "a11"):
+        assert not il.reference_reached(at(p), 0, mira)                 # her portrait (a4) is after the scene
+        assert il.reference_reached(at(p), 0, oren)                     # at or before the scene: always
+    plain = art.Job("event", "e2", 0, "a1")                             # a job with no position (a redraw without `p`)
+    assert not il.reference_reached(plain, 0, mira) and il.reference_reached(plain, 0, oren)
+    assert not il.reference_reached(art.Job("comic", "One", 0, "a1"), 0, mira)
+    assert il.reference_reached(il.job("portrait", "mira", at="a11"), 0, mira)      # a portrait at a4: hers is not after it
+    for kind, target in (("portrait", "mira"), ("place", "mill"), ("thing", "mill"), ("plate", "One")):
+        early = art.Job(kind, target, 0, "a1")                          # every kind: never a reference after its own moment
+        assert not il.reference_reached(early, 0, mira) and il.reference_reached(early, 0, oren)
+        # a reference whose anchor is not in its book (a rebuilt index) is not known to be before: left out
+        assert not il.reference_reached(early, 0, {**oren, "from": "nowhere"})
+        assert not il.reference_reached(early, 0, {k: v for k, v in oren.items() if k != "from"})
 
 
 # ---- an on-demand entity picture shows from the first point its look is known
@@ -4846,3 +4871,368 @@ def test_fix_sends_the_sets_style_with_a_style_fault_and_the_checker_reads_the_k
     assert "1. the whole picture: it reads as a photograph" in eye.verified[-1][0]
     names = il._nameless([{**WRONG, "what": "it is Mira's photograph"}], 0)
     assert names[0]["kind"] == "style" and names[0]["severity"] == "major"
+
+
+# ---- every kind is drawn with looks and references as of its own moment, never from after it
+
+LATE = {"mira": "Wears a crimson silk sash since the wedding.", "mill": "Rebuilt with a crimson slate roof after the fire.",
+        "coin": "Blackened by the fire, its face worn smooth."}
+
+
+def later_everything():
+    """Mira, the mill and a coin (a thing), each with a look detail and a current picture at a10, after every job below; Oren
+    with a portrait at a0. e1 happens at the mill (a linked setting)."""
+    bk = book(("One", CH1), ("Two", CH2))
+    d = base_doc(bk)
+    d["entities"].append(ent("coin", "the silver coin", "object", frm="a2",
+                             facets=[{"id": "bk.coin.f1", "from": "a2", "basis": "stated", "evidence": ["a2"],
+                                      "text": "A small silver coin with a hole through it."}]))
+    for e in d["entities"]:
+        if e["id"] in LATE:
+            e["facets"].append({"id": f"bk.{e['id']}.late", "from": "a10", "basis": "stated", "evidence": ["a10"],
+                                "text": LATE[e["id"]]})
+    d["events"][0]["setting"] = {"text": "at the mill gate", "place": "mill"}
+    d["events"][0]["entities"] = ["mira", "mill", "coin"]
+    d["events"][0]["summary"] = "Mira walks to the mill with a basket and the silver coin and waits at the gate."
+    sink = Mem()
+    sink.m = {**art.blank(d["editions"][0]["textHash"], "ink"),
+              "pictures": [pic("pmira010", "mira", "a10"), pic("poren001", "oren", "a0"),
+                           pic("pmill010", "mill", "a10", kind="place"), pic("pcoin010", "coin", "a10", kind="thing")]}
+    for r in sink.m["pictures"]:
+        sink.files[r["file"]] = r["id"].encode()
+    t, im = Text(), Image()
+    il = art.Illustrator([art.Book(d, bk, sink)], t, im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0,
+                         place_refs=True)
+    return il, t, im
+
+
+@pytest.mark.parametrize("kind,target,at", [
+    # the reader read to the end (the pictures at a10 were drawn then) and went back to a5
+    ("plate", "One", "a5"), ("event", "e1", "a5"), ("comic", "One", "a5"), ("portrait", "mira", "a5"),
+    ("place", "mill", "a5"), ("thing", "coin", "a5"),
+    # a scene's moment is its own anchor: read to the end, nothing after the moment either (an entity asked for at the
+    # end shows from its latest look, a10, so its later look is its own moment's)
+    ("plate", "One", "a11"), ("event", "e1", "a11"), ("comic", "One", "a11")])
+def test_every_kind_holds_no_later_look_and_sends_no_later_picture(kind, target, at):
+    il, t, im = later_everything()
+    job = il.job(kind, target, at=at)
+    o = ordinal(il.books[0].doc)
+    assert o[job.anchor] <= o["a5"]
+    pr = il.make_prompt(job)
+    w = writer_calls(t)[-1]
+    assert not any(late in w or late in pr.check for late in LATE.values())
+    assert not any(r["from"] == "a10" for _, r in pr.references)
+    rec = il.draw(job, pr)
+    assert not any(str(x).endswith("010") for x in rec["references"])
+    assert not any(c in (b"pmira010", b"pmill010", b"pcoin010") for c in im.calls[-1]["references"])
+    for r in il.man[0]["pictures"][:4]:                     # a same-prompt redraw of this kind keeps only the earlier ones
+        assert il.reference_reached(job, 0, r) == (r["from"] != "a10")
+
+
+def test_the_later_look_and_picture_do_reach_a_picture_whose_moment_is_after_them():
+    il, t, im = later_everything()
+    job = il.job("portrait", "mira", at="a11", looks="off")   # her latest detail is a10: the picture shows from there
+    assert job.anchor == "a10"
+    pr = il.make_prompt(job)
+    assert LATE["mira"] in writer_calls(t)[-1] and pr.references == []    # her own a10 portrait is not strictly before
+    pr = il.make_prompt(il.job("event", "e6", at="a11"))      # a9: still before the a10 picture
+    assert not any(r["from"] == "a10" for _, r in pr.references)
+
+
+# ---- the frame follows what the entity is: a person from mid-chest up, a creature whole, a group as a whole, a place as an
+# establishing view, a thing as the object itself
+
+
+WOLF = "A great grey wolf with a torn left ear, a pale scar across its muzzle and a thick ruff of silver fur about its neck."
+FLEET = ("A fleet of long grey warships with black sails and bronze rams, sailing in close order under the banner of a white "
+         "tower.")
+
+
+def typed_doc():
+    """base_doc with a creature, a group whose profile says it is a fleet of ships, and a thing."""
+    bk = book(("One", CH1), ("Two", CH2))
+    d = base_doc(bk)
+    d["entities"] += [ent("wolf", "the grey wolf", "creature", facets=[portrait("wolf", "a5", WOLF)]),
+                      ent("armada", "the Armada", "group", facets=[portrait("armada", "a5", FLEET)]),
+                      ent("order", "the Order", "organization", facets=[portrait("order", "a5", "An order of monks in grey.")]),
+                      ent("coin", "the silver coin", "object", frm="a10",
+                          facets=[portrait("coin", "a10", "A worn silver coin stamped with a tower.")])]
+    return d, bk
+
+
+def test_frame_for_and_shape_for():
+    assert [art.frame_for("portrait", t) for t in ("person", None, "", "creature", "group", "organization", "concept")] == [
+        "bust", "bust", "bust", "creature", "group", "group", "group"]
+    assert [art.frame_for(k, "person") for k in ("place", "thing", "plate", "event", "comic")] == [
+        "place", "thing", "scene", "scene", "scene"]
+    # a person upright, a creature square, every type framed as a group wide, else the kind's own
+    assert [art.shape_for("portrait", t) for t in ("person", None, "creature", "group", "organization", "concept")] == [
+        "portrait", "portrait", "square", "landscape", "landscape", "landscape"]
+    assert all(art.shape_for(k, "group") == art.SHAPE_OF[k] for k in ("place", "thing", "plate", "event", "comic"))
+
+
+def test_a_persons_portrait_is_byte_for_byte_what_it_was():
+    import hashlib
+    h = lambda s: hashlib.sha256(s.encode()).hexdigest()[:16]     # noqa: E731
+    # pinned from main before the frame followed the type: the writer's system text, its task line, the frame and crop, the
+    # reference note, the writer's whole material and the assembled prompt of one portrait
+    assert h(art.PORTRAIT_WRITER) == "d5a1ef100204b5a7" and h(art.TASKS["portrait"]) == "459ca36cbfd2fbb3"
+    assert h(art.PORTRAIT_FRAME + art.PORTRAIT_CROP) == "a1b1fd9583edcd6a" and h(art.SAME_FIGURE) == "e7e8daf03b31147e"
+    il, t = fresh(style="anime")
+    job = il.job("portrait", "mira", at="a11", looks="off")
+    pr = il.make_prompt(job)
+    assert h(t.systems[-1]) == "d5a1ef100204b5a7" and h(writer_calls(t)[-1]) == "b6561d3bc34cff01"
+    assert h(pr.text) == "f29eb08aab388550" and pr.shape == job.shape == "portrait" and il.frame_of(job) == "bust"
+    assert "frame" not in il.draw(job, pr)                    # a bust's record has no frame key, as every older one
+
+
+def test_each_type_gets_its_frame_writer_task_line_shape_and_record():
+    d, bk = typed_doc()
+    cases = {"wolf": ("portrait", "creature", art.CREATURE_WRITER, art.TASKS["creature"], "square"),
+             "armada": ("portrait", "group", art.GROUP_WRITER, art.TASKS["group"], "landscape"),
+             "order": ("portrait", "group", art.GROUP_WRITER, art.TASKS["group"], "landscape"),
+             "mill": ("place", "place", art.PLACE_WRITER, art.TASKS["place"], "landscape"),
+             "coin": ("thing", "thing", art.THING_WRITER, art.TASKS["thing"], "landscape")}
+    for eid, (kind, frame, system, task, shape) in cases.items():
+        il, t = fresh(d, bk)
+        job = il.job(kind, eid, at="a11")
+        pr = il.make_prompt(job)
+        assert il.frame_of(job) == frame and job.shape == pr.shape == shape, eid
+        assert t.systems[-1] == system and writer_calls(t)[-1].startswith(task), eid
+        assert art.PORTRAIT_FRAME not in pr.text and art.PORTRAIT_CROP not in pr.text, eid
+        if frame in art.FRAME_WORDS:
+            head, close = art.FRAME_WORDS[frame]
+            assert pr.body == f"{head} {SCENE} {close}" and pr.text == f"{pr.body} {pr.style} {art.NO_TEXT}", eid
+        else:
+            assert pr.body == SCENE, eid
+        rec = il.draw(job, pr)
+        assert rec.get("frame") == (frame if frame in ("creature", "group") else None) and rec["kind"] == kind, eid
+        assert il.image.calls[-1]["shape"] == shape, eid
+    # a shape asked for wins over the type's
+    il, t = fresh(d, bk)
+    assert il.job("portrait", "wolf", at="a11", shape="portrait").shape == "portrait"
+
+
+def test_a_group_that_is_a_fleet_is_drawn_from_its_material_as_a_group_never_a_bust():
+    d, bk = typed_doc()
+    il, t = fresh(d, bk)
+    pr = il.make_prompt(il.job("portrait", "armada", at="a11"))
+    w = writer_calls(t)[-1]
+    assert FLEET in w and '<entry_to_draw name="the Armada" type="group"' in w and t.systems[-1] == art.GROUP_WRITER
+    assert pr.body.startswith(art.GROUP_FRAME) and pr.body.endswith(art.GROUP_CLOSE) and "mid-chest" not in pr.text
+    # the writer's rules: the group as many together, from the material, its emblem when nothing else is told; general words
+    for rule in ("not a portrait of one member", "Never draw one figure standing for the group",
+                 "When the material says nothing of how its members or its things look", "never invent a look"):
+        assert rule in art.GROUP_WRITER, rule
+    told = " ".join([art.GROUP_WRITER, art.GROUP_FRAME, art.GROUP_CLOSE, art.SAME_GROUP, art.TASKS["group"]]).lower()
+    assert not re.search(r"\b(fleet|ships?|armada|army|navy)\b", told)   # a fleet is ships because the material says so
+    # nothing of a portrait's figure is left in the other entity writers; the bust and scene writers are untouched
+    for w_ in (art.CREATURE_WRITER, art.GROUP_WRITER, art.PLACE_WRITER, art.THING_WRITER):
+        assert "mid-chest" not in w_ and "figure of a portrait" not in w_ and "A portrait shows" not in w_
+        assert "portrait's one clause" not in w_
+    assert "<surroundings>" not in art.PLACE_WRITER and "<surroundings>" not in art.THING_WRITER
+    assert "where the group has mostly been seen" in art.GROUP_WRITER and "where the creature has mostly been" in art.CREATURE_WRITER
+    assert "40 to 100 words" in art.CREATURE_WRITER and art.CREATURE_WORDS == (25, 125)
+    assert "establishing view" in art.PLACE_WRITER and "No figure is the subject" in art.PLACE_WRITER
+    assert "No one holds, wears or uses it unless" in art.THING_WRITER
+    for line in (art._ALIVE_LINE, art._SURROUNDINGS_LINE, art._WORLD_PORTRAIT):
+        assert line in art.WRITER and line in art.PORTRAIT_WRITER and line in art.SCENE_WRITER
+
+
+def test_unframed_and_reframed_by_type():
+    for frame in ("creature", "group"):
+        head, close = art.FRAME_WORDS[frame]
+        assert art.unframed(f"{head} A grey wolf. {close}") == "A grey wolf."
+        new = f"{head} A grey wolf. {close} Ink. {art.NO_TEXT}"
+        # an older record of a creature or group, framed as a bust (either bust frame): the type's frame and closing line
+        assert art.reframed("portrait", f"{art.PORTRAIT_FRAME} A grey wolf. {art.PORTRAIT_CROP} Ink. {art.NO_TEXT}",
+                            "Ink.", frame) == new
+        assert art.reframed("portrait", f"{art.PORTRAIT_FRAME_OLD} A grey wolf. Ink. {art.NO_TEXT}", "Ink.", frame) == new
+        assert art.reframed("portrait", new, "Ink.", frame) == new                     # already framed by type
+        assert art.reframed("portrait", "My own words.", "Ink.", frame) == "My own words."
+        assert art.reframed("place", f"{art.PORTRAIT_FRAME} A mill.", "", frame) == f"{art.PORTRAIT_FRAME} A mill."
+    # the bust keeps its rule
+    old = f"{art.PORTRAIT_FRAME_OLD} A young woman. Ink. {art.NO_TEXT}"
+    assert art.reframed("portrait", old, "Ink.", "bust") == art.reframed("portrait", old, "Ink.")
+
+
+def test_a_same_prompt_redraw_of_an_older_group_or_creature_takes_its_frame_and_stores_it():
+    d, bk = typed_doc()
+    for eid, frame in (("armada", "group"), ("wolf", "creature")):
+        il, t = fresh(d, bk)
+        job = il.job("portrait", eid, at="a11")
+        style = il.style_sentence()
+        old = f"{art.PORTRAIT_FRAME} {SCENE} {art.PORTRAIT_CROP} {style} {art.NO_TEXT}"     # as an older bust record has it
+        pr = art.Prompt(text=old, scene=old, anchor=job.anchor, shape="portrait", body=old)
+        rec = il.draw(job, pr, text=old)
+        head, close = art.FRAME_WORDS[frame]
+        assert rec["prompt"] == f"{head} {SCENE} {close} {style} {art.NO_TEXT}" == il.image.calls[-1]["prompt"]
+        assert rec["frame"] == frame and not writer_calls(t)       # no writer call: the words stay as written
+    # a person's older bust stays a bust
+    il, t = fresh(d, bk)
+    old = f"{art.PORTRAIT_FRAME} {SCENE} {art.PORTRAIT_CROP}"
+    job = il.job("portrait", "mira", at="a11", looks="off")
+    rec = il.draw(job, art.Prompt(text=old, scene=old, anchor=job.anchor, shape="portrait", body=old), text=old)
+    assert rec["prompt"] == old and "frame" not in rec
+
+
+def test_soften_of_a_creature_or_group_is_framed_again_by_type():
+    d, bk = typed_doc()
+    for eid, frame in (("armada", "group"), ("wolf", "creature")):
+        il, t = fresh(d, bk, text_=Text(scene=lambda p: QUIET if "refused" in p else SCENE))
+        job = il.job("portrait", eid, at="a11")
+        first = il.make_prompt(job)
+        pr = il.soften(job, first.text, "safety")
+        head, close = art.FRAME_WORDS[frame]
+        w = writer_calls(t)[-1]
+        assert head not in w and close not in w and f'"{SCENE}"' in w
+        assert t.systems[-1] == {"group": art.GROUP_WRITER, "creature": art.CREATURE_WRITER}[frame]
+        assert pr.body == f"{head} {QUIET} {close}" and art.PORTRAIT_FRAME not in pr.text
+        # a refused older bust of it is stripped too, and framed by type
+        old = f"{art.PORTRAIT_FRAME} {SCENE} {art.PORTRAIT_CROP}"
+        pr = il.soften(job, old, "safety")
+        assert art.PORTRAIT_FRAME not in writer_calls(t)[-1] and pr.body.startswith(head)
+
+
+def test_a_run_refusal_of_a_creature_is_softened_in_its_frame():
+    d, bk = typed_doc()
+    im = Image(refuse=[lambda p, n: n == 1])
+    il = art.Illustrator([art.Book(d, bk, Mem())], Text(scene=lambda p: QUIET if "refused" in p else SCENE), im, "ink",
+                         portraits="all", workers=1, log=lambda *_: None, pause=0)
+    rec = il.draw(il.job("portrait", "wolf", at="a11"))
+    assert rec["prompt"].startswith(f"{art.CREATURE_FRAME} {QUIET} {art.CREATURE_CLOSE}") and rec["frame"] == "creature"
+
+
+def test_chest_up_goes_only_with_a_bust_reference():
+    bust = (0, {"id": "p1", "kind": "portrait", "target": "mira"})
+    old_bust = (0, {"id": "p2", "kind": "portrait", "target": "oren", "frame": "bust"})
+    whole = (0, {"id": "p3", "kind": "portrait", "target": "wolf", "frame": "creature"})
+    note = art.Illustrator.reference_note
+    assert note("event", [bust], ["A"]).endswith(art.CHEST_UP) and note("event", [old_bust], ["A"]).endswith(art.CHEST_UP)
+    assert art.CHEST_UP not in note("event", [whole], ["A"]) and art.CHEST_UP not in note("event", [whole])
+    assert note("event", [whole, bust], ["A", "B"]).endswith(art.CHEST_UP)
+
+
+def test_a_creatures_and_a_groups_own_earlier_picture_get_their_own_line():
+    note = art.Illustrator.reference_note
+    ref = [(0, {"id": "p1", "kind": "portrait", "target": "x"})]
+    assert note("portrait", ref) == art.SAME_FIGURE == note("portrait", ref, frame="bust")
+    assert note("portrait", ref, frame="creature") == art.SAME_CREATURE
+    assert note("portrait", ref, frame="group") == art.SAME_GROUP
+    assert "framing and the composition from the prompt" in art.SAME_GROUP and "face" not in art.SAME_GROUP
+    assert "draw the rest as the prompt describes" in art.SAME_CREATURE
+    # drawn: a later picture of each sends its earlier one with its line
+    d, bk = typed_doc()
+    by = {e["id"]: e for e in d["entities"]}
+    by["armada"]["facets"].append(portrait("armada", "a10", FLEET + " Two ships are burned.", 2))
+    by["wolf"]["facets"].append(portrait("wolf", "a10", WOLF + " It limps.", 2))
+    for eid, line in (("armada", art.SAME_GROUP), ("wolf", art.SAME_CREATURE)):
+        il, t = fresh(d, bk)
+        first = il.draw(il.job("portrait", eid, at="a6", looks="off"))
+        later = il.draw(il.job("portrait", eid, at="a11", looks="off"))
+        assert later["references"] == [first["id"]] and il.image.calls[-1]["note"] == line, eid
+
+
+def test_a_groups_earlier_bust_is_never_its_reference():
+    d, bk = typed_doc()
+    next(e for e in d["entities"] if e["id"] == "armada")["facets"].append(portrait("armada", "a10", FLEET, 2))
+    il, t = fresh(d, bk)
+    first = il.draw(il.job("portrait", "armada", at="a6", looks="off"))
+    first.pop("frame")                     # as a group picture drawn before the frame followed the type
+    later = il.job("portrait", "armada", at="a11", looks="off")
+    assert il.references(later, ["armada"]) == []
+    first["frame"] = "group"
+    assert [r["id"] for _, r in il.references(later, ["armada"])] == [first["id"]]
+
+
+def test_a_fix_of_a_group_keeps_its_frame_and_says_nothing_of_a_person():
+    d, bk = typed_doc()
+    eye = Seeing()
+    il, t = fresh(d, bk, cheap_text=eye)
+    rec = il.draw(il.job("portrait", "armada", at="a11"))
+    new = il.fix(rec, [{"what": "a mast is broken in two", "where": "the ship on the left"}])
+    assert new["frame"] == "group" and new["prompt"] == rec["prompt"] and new["shape"] == "landscape"
+    assert "composition and framing" in il.image.calls[-1]["prompt"]
+
+
+def test_the_check_takes_a_picture_with_no_figures_as_clean():
+    class NoFigures(Text):
+        def complete(self, system, prompt, schema, prefix=None, images=()):
+            assert system == art.ANATOMY
+            return {"figures": [], "faults": []}
+    got = art.check_picture(NoFigures(), b"x", "image/png", f"{art.GROUP_FRAME} {FLEET} {art.GROUP_CLOSE}")
+    assert got.checked and got.faults == []
+    # the stock-take counts only the people and creatures it sees: a picture with none gives an empty list, no fault
+    assert "for every person and creature in the picture" in art.ANATOMY
+
+
+def test_a_same_prompt_redraw_of_a_group_never_sends_an_older_bust_of_it():
+    d, bk = typed_doc()
+    il, t = fresh(d, bk)
+    bust = il.draw(il.job("portrait", "armada", at="a6", looks="off"))
+    bust.pop("frame")                      # as a group picture drawn before the frame followed the type
+    grp = il.draw(il.job("portrait", "armada", at="a6", looks="off"), text=f"{art.GROUP_FRAME} {SCENE} {art.GROUP_CLOSE}")
+    assert grp["frame"] == "group"
+    job = il.job("portrait", "armada", at="a11", looks="off")
+    old = f"{art.PORTRAIT_FRAME} {SCENE} {art.PORTRAIT_CROP}"
+    # the stored references of an older record, as the web app's same-prompt redraw passes them
+    pr = art.Prompt(text=old, scene=old, anchor=job.anchor, shape="landscape", body=old,
+                    references=[(0, bust), (0, grp)])
+    rec = il.draw(job, pr, text=old)
+    assert rec["references"] == [grp["id"]] and il.image.calls[-1]["references"] == [il.books[0].b.sink.read(grp["file"])]
+    assert il.image.calls[-1]["note"] == art.SAME_GROUP and rec["frame"] == "group"
+    pr = art.Prompt(text=old, scene=old, anchor=job.anchor, shape="landscape", body=old, references=[(0, bust)])
+    rec = il.draw(job, pr, text=old)
+    assert rec["references"] == [] and il.image.calls[-1]["references"] == [] and il.image.calls[-1]["note"] == ""
+    # a creature keeps its older bust as a reference (the face carries over; SAME_CREATURE draws the rest)
+    wolf = il.draw(il.job("portrait", "wolf", at="a6", looks="off"))
+    wolf.pop("frame")
+    job = il.job("portrait", "wolf", at="a11", looks="off")
+    pr = art.Prompt(text=old, scene=old, anchor=job.anchor, shape="square", body=old, references=[(0, wolf)])
+    assert il.draw(job, pr, text=old)["references"] == [wolf["id"]]
+
+
+def test_a_same_prompt_redraw_with_a_note_first_is_reframed_in_place_with_the_types_shape():
+    d, bk = typed_doc()
+    for eid, frame, shape in (("armada", "group", "landscape"), ("wolf", "creature", "square")):
+        il, t = fresh(d, bk)
+        job = il.job("portrait", eid, at="a11", shape="portrait")       # the redraw passes the stored bust shape
+        style = il.style_sentence()
+        for bust in (f"{art.PORTRAIT_FRAME} {SCENE} {art.PORTRAIT_CROP} {style} {art.NO_TEXT}",
+                     f"{art.PORTRAIT_FRAME_OLD} {SCENE} {style} {art.NO_TEXT}"):
+            old = "Make it night. " + bust                               # the web redraw puts the note first
+            pr = art.Prompt(text=old, scene=old, anchor=job.anchor, shape="portrait", body=old)
+            rec = il.draw(job, pr, text=old)
+            head, close = art.FRAME_WORDS[frame]
+            sent = il.image.calls[-1]
+            assert sent["prompt"] == rec["prompt"] == f"Make it night. {head} {SCENE} {close} {style} {art.NO_TEXT}", eid
+            assert "mid-chest" not in rec["prompt"] and art.PORTRAIT_CROP not in rec["prompt"]
+            assert rec["frame"] == frame and rec["shape"] == sent["shape"] == shape, eid
+
+
+def test_a_persons_own_words_for_a_group_store_no_frame():
+    d, bk = typed_doc()
+    il, t = fresh(d, bk)
+    job = il.job("portrait", "armada", at="a11")
+    mine = "My own words: a long line of grey warships under black sails at dawn, seen from a cliff."
+    rec = il.draw(job, art.Prompt(text=mine, scene=mine, anchor=job.anchor, shape="landscape", body=mine), text=mine)
+    assert rec["prompt"] == mine and "frame" not in rec and rec["shape"] == "landscape"   # read as a bust from now on
+
+
+def test_the_entity_writers_carry_no_person_only_rules():
+    for w in (art.CREATURE_WRITER, art.GROUP_WRITER, art.PLACE_WRITER, art.THING_WRITER):
+        assert art._PEOPLE_LINE not in w and art._AGE_LINE not in w
+        assert '"a man" or "a woman"' not in w and "Never age a figure" not in w and "describe each figure on their own" not in w
+        assert art._ENTITY_PEOPLE in w and art._ENTITY_AGE in w and "Do not ask for the likeness of a real person" in w
+    for w in (art.WRITER, art.PORTRAIT_WRITER, art.SCENE_WRITER, art.COMIC_WRITER):
+        assert art._PEOPLE_LINE in w and art._AGE_LINE in w
+
+
+def test_a_creatures_or_groups_earlier_picture_in_another_style_gets_its_own_likeness_words():
+    note = art.Illustrator.reference_note
+    other = [(0, {"id": "p1", "kind": "portrait", "target": "x", "set": "ink"})]
+    assert note("portrait", other) == f"{art.SAME_FIGURE} " + art.LIKENESS.format(which="Reference picture 1 is", them="it")
+    for frame in ("creature", "group"):
+        got = note("portrait", other, frame=frame)
+        assert got == f"{art.SAME_OF[frame]} " + art.LIKENESS_OF[frame].format(which="Reference picture 1 is", them="it")
+        assert "face, hair" not in got and "never the drawing style" in got

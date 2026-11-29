@@ -17,6 +17,7 @@ import { createAsk, passageBlocks, passageLabel, passageOpenable } from "./ask.j
 import { createReading } from "./read.js";
 import { variantUrl } from "./artsrc.js";
 import { artImg, artOn, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt } from "./art.js";
+import { pictureNoun } from "./artkind.js";
 
 const TYPES = ["person", "creature", "place", "group", "object", "concept", "term"];
 
@@ -2289,7 +2290,8 @@ export function mountReader(root) {
   function redrawPicture(rec, title, slug) {
     if (!canRewrite(rec)) return;
     drawPicture({ kind: rec.kind, target: rec.target, title: rec.kind === "plate" ? tidyTitle(title) : rec.kind === "comic" ? tidyTitle(String(title).replace(/^Comic: /, "")) : title, replaces: rec.id, replacesStyle: slug,
-      refs: Array.isArray(rec.userRefs) ? rec.userRefs : null });   // the person's own reference pictures start in the row
+      refs: Array.isArray(rec.userRefs) ? rec.userRefs : null,   // the person's own reference pictures start in the row
+      type: ENTITY_KINDS.has(rec.kind) ? nameOf(rec.target)?.type || null : null });   // the entry's type gives the default shape
   }
   /** Open the lightbox; it closes itself if a later repaint would hide any picture it can step to. */
   function showPictures(pics, index, caption) {
@@ -2389,11 +2391,11 @@ export function mountReader(root) {
     return missing.length ? bookTitleOf(missing[0]) : null;
   }
   /** Open the picture sheet for one item; after a picture is filed, the art set is fetched again and the page repaints. */
-  function drawPicture({ kind, target, title, moments = null, drawnLine = null, replaces = null, replacesStyle = null, through = false, refs = null }) {
+  function drawPicture({ kind, target, title, moments = null, drawnLine = null, replaces = null, replacesStyle = null, through = false, refs = null, type = null }) {
     const set = s.art.sets.get(bkKey(s.series ? s.book : null));
     const { world, canEditWorld } = sheetWorld(set);
     // The position and finished books are asked at every call, so "Write it again" after a move writes for where the reader is.
-    const opened = openPictureSheet({ key: s.key, kind, target, title, moments, drawnLine, replaces, replacesStyle, figureName, through, refs,
+    const opened = openPictureSheet({ key: s.key, kind, target, title, moments, drawnLine, replaces, replacesStyle, figureName, through, refs, type,
       panelText: (id) => eventSummary(id, s.series ? s.book : null),
       position: () => ({ p: s.map.frontier(s.p), finished: s.series ? finishedSet() || [] : [] }),
       // A prompt written for a position the reader has since moved back from is never put on screen.
@@ -2551,7 +2553,7 @@ export function mountReader(root) {
     };
     const row = (list, label) => h("ol.portrait-row", { "aria-label": label }, list.map(tile));
     const books = s.series ? [...new Set(pics.map((p) => p.book))] : [null];
-    const label = ["person", "creature", "group"].includes(e.type) ? "Portraits" : "Pictures";
+    const label = pictureNoun(e.type) === "portrait" ? "Portraits" : "Pictures";   // a group's are pictures, never portraits
     const groups = books.length > 1
       ? books.map((b) => {
         const full = s.series.books.find((x) => x.key === b)?.title || b;
@@ -2793,7 +2795,7 @@ export function mountReader(root) {
     else if (inThisBook(e.id) && !real.some((c) => c.classList.contains("current"))) {
       // This book's pictures of the entry sit in "Portraits" above; a card with nothing else says so rather than "nothing new".
       const n = entityPictures(e.id).filter((p) => p.book === s.book).length;
-      const noun = ["person", "creature", "group"].includes(e.type) ? "portrait" : "picture";
+      const noun = pictureNoun(e.type);
       nodes.unshift(quiet(n ? `${bookNumber(s.book, order)}${title}, so far: ${n} ${noun}${n === 1 ? "" : "s"}, shown above.`
         : `${bookNumber(s.book, order)}${title}, so far: appears, nothing new yet.`));
     }
@@ -2958,7 +2960,7 @@ export function mountReader(root) {
     // "Draw a picture", also when the entry has one (the new one is another version beside it; Redraw in the lightbox
     // replaces one). Only for an entry of the book being read (the prompt is written from this book's passages).
     const drawLink = !s.edit && s.art.canDraw && KIND_OF_TYPE[e.type] && (!s.series || inThisBook(e.id))
-      ? h("p.d-art", h("button.linkish.art-draw", { type: "button", on: { click: () => drawPicture({ kind: KIND_OF_TYPE[e.type], target: e.id, title: e.name,
+      ? h("p.d-art", h("button.linkish.art-draw", { type: "button", on: { click: () => drawPicture({ kind: KIND_OF_TYPE[e.type], target: e.id, title: e.name, type: e.type,
         // a person or creature can also be drawn through the book so far: every look up to the position, as a run
         through: e.type === "person" || e.type === "creature" }) } }, icon("sparkle"), "Draw a picture")) : null;
     const title = s.edit ? h("div.d-title", h("h2#drawer-title.sr-only", { tabindex: "-1" }, e.name), editor.drawerTitle(e), origin, askLink)
