@@ -235,7 +235,7 @@ node tests/js/run_conformance.mjs        # the JavaScript client against the gat
 <li>Restart KOReader.</li>
 <li>Open the plugin's menu and set the server address, for example <code>http://192.168.1.20:8765</code>. If the server has a token, enter that too.</li>
 </ol>
-<p>In a book that belongs to a series, the plugin asks once for each earlier book: "Have you read A Study in Scarlet?" It fetches the series from <code>/v0/series/{id}</code>, keeps your answers in its settings, and sends the books you read as <code>finished</code> with every view and entity request. The first book of a series is not asked about. Until you say yes, nothing of an earlier book shows. <strong>Earlier books I've read</strong> in the menu changes an answer later. The plugin uses the series' default reading order.</p>
+<p>In a book that belongs to a series, the plugin asks once for each earlier book: "Have you read A Study in Scarlet?" It fetches the series from <code>/v0/series/{id}</code>, keeps your answers in its settings, and sends the books you read as <code>finished</code> with every view and entity request. The first book of a series is not asked about. Until you say yes, nothing of an earlier book shows. <strong>Earlier books I've read</strong> in the menu changes an answer later. The plugin uses the series' default reading order. It asks about every earlier book in the manifest, while the web Reader asks only about earlier books that have an index on the server.</p>
 <p>The server must hold the same EPUB file you read, which is the case when you built the index from it, and must be reachable from the device. See <a href="self-hosting.html#exposing">exposing the server</a>.</p>
 
 </main>
