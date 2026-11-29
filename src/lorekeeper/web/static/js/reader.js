@@ -509,13 +509,14 @@ export function mountReader(root) {
       history.replaceState({ ...(history.state || {}), lkTab: to }, "", location.href);
     }
   }
-  /** Back or Forward between two entries of this index that differ only in tab and position: switch tab, keep the
-   *  position on screen (the entry's `p` is older; it is written over at once), never re-render the Reader. */
   // Scroll restoration. The browser keeps a mode per history entry and copies it into each new one. Every entry the
   // Reader shows is "manual": with "auto", Forward into Read gets the entry's old scroll put back once the text has
   // loaded (Chrome and WebKit wait until the page is tall enough), a pixel offset from another layout, which Read would
   // take as reading. Unmounting runs once the next page's entry is current and sets that one back to "auto".
   try { history.scrollRestoration = "manual"; } catch {}
+  /** Back or Forward to an entry this page wrote for this index (tabSwitchEntry), whatever else it recorded (an older
+   *  `p`, edit mode, the series book, Finished, the order): switch tab, keep everything on screen (the position, those
+   *  choices, an open form with typed text), write the address over the entry at once, never re-render the Reader. */
   const releaseHash = claimHash((next, state) => {
     if (disposed || preview || !s.doc || !s.view || !el.tabs) return false;
     // An entry this page wrote for this index: a tab switch, whatever else it recorded (an older p, edit mode, the series
