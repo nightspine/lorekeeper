@@ -7,6 +7,7 @@ Cross-book checks run when a series and its other indexes are supplied.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import unicodedata
@@ -21,6 +22,7 @@ from referencing import Registry, Resource
 
 from . import anchors as anchor_mod
 from . import chapters as chapters_mod
+from . import merge
 from . import text
 from .epub import Block
 
@@ -410,6 +412,13 @@ def refusing(issues: list[Issue]) -> list[Issue]:
 LOOKS_AHEAD = re.compile(r"\b(his|her|their|its|whose) (later|future|eventual)\b", re.IGNORECASE)
 _CAPS = re.compile(r"[A-Z][a-z]{2,}")
 _SENTENCE_START = re.compile(r"(?:^|(?<=[.!?:;\"“(])\s+)(?=[A-Z])")
+# "Mr. Hawkins" does not end a sentence at "Mr.": the period goes before the text is read. The titles a book
+# abbreviates are the short ones of `merge.HONORIFICS` (mr, mrs, ms, dr, st), not ordinary words like "the".
+_ABBREVIATED = re.compile(r"\b(%s)\.(?=\s+[A-Z])" % "|".join(
+    sorted((h.capitalize() for h in merge.HONORIFICS if len(h) <= 3 and h not in {"the", "old", "sir"}))))
+# What the generator's own rule (`generate.ABOUT_THE_TEXT`, "this passage") misses: the notes the companion was
+# written from. Proposed for generate.ABOUT_THE_TEXT; kept here until then.
+ABOUT_BOOK_NOTES = re.compile(r"\bthe passages\b|\bthe companion\b(?![-\w])", re.IGNORECASE)
 _UPPER = re.compile(r"\b[A-Z]{3,}\b")
 
 
@@ -434,14 +443,18 @@ def early_text(index: dict, blocks: list[Block], chapters=None, prior: list[dict
       facet's `from` uses: the book has not said it yet. The table of contents and cast lists never
       count as a use (`counts_as_use`), the title page and dedication do.
     - Hindsight wording (`generate.HINDSIGHT`, `LOOKS_AHEAD`) in any item's text.
-    - An item whose evidence lies only in the table of contents or a cast list.
+    - An item whose evidence lies only in the table of contents or a cast list, and (a separate warning)
+      evidence that does not resolve in this edition.
+    - Text that talks about the text, not the story: `generate.ABOUT_THE_TEXT` ("this passage") and
+      `ABOUT_BOOK_NOTES` ("the passages never show", "the companion's notes").
+    An event's `setting.text` is read like its summary.
 
     Anchors are placed as gating places them: an unresolved anchor takes the next resolved one's
     block, and an item whose anchor is never reached is not checked. A series book's reader has met
     the earlier books before this one begins: every word of their names (`prior`, their indexes, as
     in `check_names`) and, when given, of their text (`earlier`, their blocks) counts as used.
     """
-    from .generate import HINDSIGHT
+    from .generate import ABOUT_THE_TEXT, HINDSIGHT
     from .portraits import _PROPER
 
     issues: list[Issue] = []
@@ -449,6 +462,7 @@ def early_text(index: dict, blocks: list[Block], chapters=None, prior: list[dict
     resolved = anchor_mod.resolve(index["anchors"], blocks)
     eff = anchor_mod.effective_locations(index["anchors"], resolved)
     loc = {a["id"]: eff[i] for i, a in enumerate(index["anchors"])}
+    found = {a["id"]: resolved.get(a["id"]) is not None for a in index["anchors"]}
     first: dict[str, int] = {}                  # capitalised word → first block that uses it
     for b in blocks:
         if b.seq in used:
@@ -469,17 +483,20 @@ def early_text(index: dict, blocks: list[Block], chapters=None, prior: list[dict
         return min(seqs) if seqs else None
 
     # A word that opens a sentence is not name-like by itself (`_PROPER` skips it: "The", "He"), but it is one
-    # when it begins a run that is a name the index itself lists for an entity ("Van Helsing arrives").
+    # when it begins a run that is a name the index itself lists for an entity ("Van Helsing arrives"). Names,
+    # the item's text and the book's words are all compared with accents folded.
     named: dict[str, list[tuple[str, ...]]] = {}
     for ent in index.get("entities", []):
         for nm in ent.get("names", []):
-            nw = tuple(text.words(nm.get("value", "")))
+            nw = tuple(text.words(_fold(nm.get("value", ""))))
             if nw and nw not in named.get(nw[0], []) \
                     and not all(first_use(w) == -1 for w in _capitalised(nm.get("value", ""))):  # an earlier book's
                 named.setdefault(nw[0], []).append(nw)
     for v in named.values():
         v.sort(key=len, reverse=True)
-    name_first = first_use_of([nw for v in named.values() for nw in v], blocks, used)
+    folded = [dataclasses.replace(b, words=[_fold(w) for w in b.words]) if not b.raw.isascii() else b
+              for b in blocks] if named else blocks
+    name_first = first_use_of([nw for v in named.values() for nw in v], folded, used)
 
     def opening_names(body: str):
         """(name as written, its words) for each listed name a sentence of `body` opens with."""
@@ -491,22 +508,7 @@ def early_text(index: dict, blocks: list[Block], chapters=None, prior: list[dict
                     yield " ".join(rest.split()[:len(nw)]).rstrip(".,;:!?\"”’"), nw
                     break
 
-    fields = {"facet": "text", "event": "summary", "recap": "text", "relation": "label"}
-    for kind, _, item in _items(index):
-        field = fields.get(kind)
-        if field is None:
-            continue
-        where = item["id"]
-        at = loc.get(item["from"])
-        body = _fold(" ".join(str(item.get(field, "")).split()))
-        bad = HINDSIGHT.search(body) or LOOKS_AHEAD.search(body)
-        if bad:
-            issues.append(Issue("warning", where, f'spoiler: hindsight wording "{bad.group(0)}"'))
-        ev = [loc.get(e) for e in item.get("evidence", [])]
-        if ev and all(e is not None and e not in used for e in ev):
-            issues.append(Issue("warning", where, "spoiler: evidence only in the table of contents"))
-        if at is None:
-            continue
+    def words_of(where: str, at, body: str) -> None:
         seen: set[str] = set()
         for shown, nw in opening_names(body):
             q = name_first.get(nw)
@@ -524,6 +526,35 @@ def early_text(index: dict, blocks: list[Block], chapters=None, prior: list[dict
             seen.add(w)
             when = f"first used at seq {q}" if q is not None else "never used in the story text"
             issues.append(Issue("warning", where, f"spoiler: text uses {w} before the book does ({when})"))
+
+    fields = {"facet": "text", "event": "summary", "recap": "text", "relation": "label"}
+    for kind, _, item in _items(index):
+        field = fields.get(kind)
+        if field is None:
+            continue
+        where = item["id"]
+        at = loc.get(item["from"])
+        # What a reader sees: an event's setting too. "Mr. " is not the end of a sentence.
+        bodies = [_ABBREVIATED.sub(r"\1", _fold(" ".join(str(t).split())))
+                  for t in (item.get(field, ""), item.get("setting", {}).get("text", "")) if t]
+        for body in bodies:
+            bad = HINDSIGHT.search(body) or LOOKS_AHEAD.search(body)
+            if bad:
+                issues.append(Issue("warning", where, f'spoiler: hindsight wording "{bad.group(0)}"'))
+            about = ABOUT_THE_TEXT.search(body) or ABOUT_BOOK_NOTES.search(body)
+            if about:
+                issues.append(Issue("warning", where,
+                                    f'spoiler: talks about the text, not the story "{about.group(0)}"'))
+        for e in item.get("evidence", []):
+            if e in found and not found[e]:
+                issues.append(Issue("warning", where, f"evidence anchor {e!r} is not found in this edition"))
+        ev = [loc.get(e) for e in item.get("evidence", []) if found.get(e)]
+        if ev and all(e is not None and e not in used for e in ev):
+            issues.append(Issue("warning", where, "spoiler: evidence only in the table of contents"))
+        if at is None:
+            continue
+        for body in bodies:
+            words_of(where, at, body)
     return issues
 
 
