@@ -769,7 +769,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     async def create_job(request: Request):
         body = await request.json()
         config = body.get("config", {})
-        check_config(config)
+        try:
+            check_config(config)
+        except MissingKey as e:     # a chosen picture model's provider has no key
+            return JSONResponse(e.json("start"), status_code=409)
         miss = jobs.missing_key(config, "index")    # before submit_for, which may download the book first
         if miss:
             return JSONResponse(miss.json("start"), status_code=409)
@@ -843,10 +846,16 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         """Queue several books in the given order (e.g. a series' missing books, earliest first)."""
         body = await request.json()
         config = body.get("config", {})
-        check_config(config)
-        out = []
-        for key in body.get("keys", []):
-            out.append(job_json(submit_for(key, dict(config))))
+        try:
+            check_config(config)
+            miss = jobs.missing_key(config, "index")    # before any book is fetched or queued
+            if miss:
+                raise miss
+            out = []
+            for key in body.get("keys", []):
+                out.append(job_json(submit_for(key, dict(config))))
+        except MissingKey as e:
+            return JSONResponse(e.json("start"), status_code=409)
         return {"jobs": out}
 
     @app.get("/api/catalog/cover/{key}")

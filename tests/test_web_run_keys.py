@@ -235,3 +235,50 @@ def test_an_older_no_key_failure_loads_as_stopped(tmp_path, monkeypatch):
     assert j.report["noKey"] == {"code": "no-key", "provider": "claude",
                                  "detail": "Add a Claude key in Settings to resume this run."}
     assert m.jobs["old000000002"].status == "failed"
+
+
+# ---- round 2 -----------------------------------------------------------------------------------
+
+def test_building_several_books_without_the_key_is_refused_before_any_book_is_fetched(client, monkeypatch):
+    fetched = []
+    monkeypatch.setattr(jobs_mod.JobManager, "submit", lambda self, *a, **kw: fetched.append(a))
+    r = client.post("/api/catalog/build", json={"keys": ["bookorbit--1", "bookorbit--2"], "config": {"provider": "claude"}})
+    assert r.status_code == 409
+    assert r.json() == {"code": "no-key", "provider": "claude", "detail": "Add a Claude key in Settings to start this run."}
+    assert not fetched and client.get("/api/jobs").json() == []
+
+
+def test_a_chosen_picture_writer_without_its_key_is_no_key_not_a_bad_config(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "g-fake")
+    book = upload(client, tmp_path)
+    art = {"style": "ink", "level": "main", "cap": 10, "writer": {"provider": "claude", "model": "claude-haiku-5-5"}}
+    r = client.post("/api/jobs", json={"book_id": book["id"], "config": {"provider": "gemini", "art": art}})
+    assert r.status_code == 409 and r.json()["provider"] == "claude"
+    assert r.json()["detail"] == "Add a Claude key in Settings to start this run."
+    art = {"style": "ink", "level": "main", "cap": 10, "portraitProvider": "openai"}
+    r = client.post("/api/catalog/build", json={"keys": ["x"], "config": {"provider": "gemini", "art": art}})
+    assert r.status_code == 409 and r.json()["provider"] == "openai"
+    assert client.get("/api/jobs").json() == []
+
+
+def test_a_migrated_run_replays_no_exception(tmp_path, monkeypatch):
+    for p in llm.PROVIDERS.values():
+        monkeypatch.delenv(p["key_env"], raising=False)
+    root = tmp_path / "data" / "jobs"
+    root.mkdir(parents=True)
+    err = "ValueError: No API key for Claude. Add one in Settings."
+    rec = {"id": "old000000001", "book_id": "0" * 16, "book_title": "Lighthouse", "config": {"provider": "claude"},
+           "output": str(tmp_path / "x.lore.json"), "status": "failed", "created": time.time(), "error": err}
+    (root / "old000000001.json").write_text(json.dumps(rec))
+    evs = [{"n": 0, "t": 1.0, "type": "queued"}, {"n": 1, "t": 2.0, "type": "running"},
+           {"n": 2, "t": 3.0, "type": "failed", "error": err, "trace": "Traceback ... ValueError: No API key"}]
+    (root / "old000000001.events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in evs))
+    m = jobs_mod.JobManager(root, jobs_mod.BookStore(tmp_path / "books"), tmp_path / "idx", "http://127.0.0.1:9")
+    stream = m.events_after("old000000001", 0)
+    assert [e["type"] for e in stream] == ["queued", "running", "stopped"]
+    assert stream[-1] == {"n": 2, "t": 3.0, "type": "stopped", "reason": "no-key", "provider": "claude",
+                          "detail": "Add a Claude key in Settings to resume this run."}
+    on_disk = (root / "old000000001.events.jsonl").read_text()
+    assert no_exception_name(on_disk) and "Traceback" not in on_disk
+    saved = json.loads((root / "old000000001.json").read_text())
+    assert saved["status"] == "stopped" and saved["error"] is None and saved["report"]["noKey"]["provider"] == "claude"

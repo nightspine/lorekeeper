@@ -438,9 +438,7 @@ class JobManager:
             was = job.status
             m = NO_KEY_ERROR.match(job.error or "") if was == "failed" else None
             if m:       # an older server failed a run for a missing key; it was never a failure, so it is stopped (resumable)
-                pid = next((p for p, spec in llm.PROVIDERS.items() if spec["label"] == m.group(1)), None)
-                job.status, job.error = "stopped", None
-                job.report = {**(job.report or {}), "noKey": MissingKey(pid, _a_key(pid) if pid else "a key").json("resume")}
+                self._migrate_no_key(job, m.group(1))
             if was not in TERMINAL:
                 job.status = "interrupted"
             self.jobs[job.id] = job
@@ -453,6 +451,31 @@ class JobManager:
             elif was in ("running", "queued"):
                 job.status, job.resume, job.error, job.finished = "queued", was == "running", None, None
                 self._resume_on_start.append(job.id)
+
+    def _migrate_no_key(self, job: Job, label: str) -> None:
+        """An older server's "failed: ValueError: No API key for <label>" run, made what this server would have made of it:
+        stopped, no error, `report.noKey`, and its stored events rewritten so that a replay never shows the exception (each
+        such `failed` event becomes a `stopped` event with `reason: "no-key"`). The record and the events are saved."""
+        pid = next((p for p, spec in llm.PROVIDERS.items() if spec["label"] == label), None)
+        miss = MissingKey(pid, _a_key(pid) if pid else "a key")
+        job.status, job.error = "stopped", None
+        job.report = {**(job.report or {}), "noKey": miss.json("resume")}
+        ev = self.root / f"{job.id}.events.jsonl"
+        if ev.exists():
+            out = []
+            for line in ev.read_text().splitlines():
+                try:
+                    e = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if e.get("type") == "failed" and NO_KEY_ERROR.match(str(e.get("error") or "")):
+                    e = {"n": e.get("n"), "t": e.get("t"), "type": "stopped", "reason": "no-key", "provider": pid,
+                         "detail": miss.detail("resume")}
+                out.append(json.dumps(e))
+            tmp = ev.with_suffix(".tmp")
+            tmp.write_text("".join(x + "\n" for x in out))
+            tmp.replace(ev)
+        self._save(job)
 
     def _save(self, job: Job) -> None:
         (self.root / f"{job.id}.json").write_text(json.dumps(asdict(job)))
@@ -867,12 +890,15 @@ class JobManager:
     def check_art_models(self, cfg: dict) -> None:
         """The model choices of a checked art config against what is set up here: every text choice (`TEXT_ROLES`), and a
         named portrait image provider must have a key (its model is checked by `art_config`, or here when only the model is
-        named and the portraits draw with the first image provider that has a key). Raises ValueError."""
+        named and the portraits draw with the first image provider that has a key). Raises ValueError for a bad choice and MissingKey for a chosen provider with no key."""
         for k, what in TEXT_ROLES.items():
-            self.check_text_choice(cfg.get(k), what)
+            c = cfg.get(k)
+            if c and c.get("provider") in llm.PROVIDERS and c["provider"] not in self.configured():
+                raise MissingKey(c["provider"], _a_key(c["provider"]))     # a key, not a bad config: 409 no-key
+            self.check_text_choice(c, what)
         pp = cfg.get("portraitProvider")
         if pp is not None and not self.keys(pp):
-            raise ValueError(f"{llm.PROVIDERS[pp]['label']} is not set up, so it can't draw the portraits. Add its key in Settings.")
+            raise MissingKey(pp, _a_key(pp))
         pm = cfg.get("portraitModel")
         on = pp or cfg.get("provider") or next((p for p in llm.IMAGE_PROVIDERS if self.keys(p)), None)
         if pm is not None and on and not llm.image_model(on, pm):
