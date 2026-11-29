@@ -1689,7 +1689,8 @@ export async function openPictureSheet(opts) {
     } catch (e) {
       st.starting = false;
       if (st.closed) { toast(`Couldn't start the run: ${e.message}`, "error", { host: modalToasts() }); return; }
-      clear(err, h("p", runError(e, "Couldn't start the run")));
+      clear(err, h("p", runError(e, "Couldn't start the run"),
+        e.code === "no-key" ? [" ", h("a", { href: "#/settings/cloud" }, "Open Settings")] : null));
       paintFoot();
     }
   });
@@ -1802,6 +1803,7 @@ function runError(e, what) {
   if (e.code === "busy") return "Pictures are being drawn for this book. Try again once that run has finished.";
   if (e.code === "bad-entity") return "Only people and creatures can be drawn through the book.";
   if (e.code === "bad-position") return "Your position or finished books don't fit this book. Move the position and try again.";
+  if (e.code === "no-key") return e.message;      // "Add a Claude key in Settings to start this run."
   return `${what}: ${e.message}`;
 }
 

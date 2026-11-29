@@ -116,7 +116,7 @@ export function mountSettings(root) {
       head("account", "Account"),
       h("div.set-rows",
         row("Signed in as", h("strong", user.name), h("button.btn", { type: "button", on: { click: () => signOut() } }, "Sign out")),
-        row("Change password", h("div.account-form", passwordForm({ username: user.name, ruleHint: false })), null, { top: true })),
+        row("Change password", h("div.account-form", passwordForm({ username: user.name })), null, { top: true })),
       howItWorks(`A password is ${PASSWORD_RULE}, and it must differ from the current one. Changing it signs you out everywhere else.`,
         "Forgot it? Run lorekeeper reset-password on the server: it prints a new one and ends every session."));
   }
