@@ -159,7 +159,11 @@ def stopped_plainly(c, job_id, provider, what):
     j = wait_for(c, job_id, {"stopped", "failed", "done"})
     assert j["status"] == "stopped" and j["error"] is None
     assert j["report"]["noKey"]["provider"] == provider and j["report"]["noKey"]["code"] == "no-key"
-    evs = events(c, job_id)
+    for _ in range(200):    # the status is set before the events are emitted: wait for the stopped event itself
+        evs = events(c, job_id)
+        if evs and evs[-1]["type"] == "stopped":
+            break
+        time.sleep(0.01)
     lines = [e["line"] for e in evs if e["type"] == "log"]
     assert any(what in line and "Settings" in line for line in lines), lines
     assert evs[-1]["type"] == "stopped" and evs[-1]["reason"] == "no-key"
