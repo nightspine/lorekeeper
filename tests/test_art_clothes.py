@@ -379,3 +379,36 @@ def test_the_spoiler_rule_holds_for_every_scene_kind():
                 assert raw not in w, (kind, s)
         assert "golden ballgown" not in w and "crimson sash" not in w, kind
     assert isinstance(epub.Block, type)
+
+
+# ---- review round 1
+
+
+def test_a_clothes_text_opening_with_a_name_the_book_has_not_used_is_dropped():
+    d, bk = clothes_doc()
+    t = Dressing(clothes=[{"figure": "A", "text": "in Whitby coat"},              # "in " trimmed: "Whitby" opens it
+                          {"figure": "B", "text": "The long dark cloak"},          # an ordinary opening word passes
+                          {"figure": "C", "text": "a riding coat of Bistritz cut"}])  # a name later in the text
+    il, _ = il_for(d, bk, t)
+    pr = il.make_prompt(il.job("event", "e3", at="a11"))
+    assert {f["label"]: f.get("clothes") for f in pr.figures} == {"A": None, "B": "The long dark cloak", "C": None}
+    assert il.report.dropped["dropped: clothes name check"] == 2
+
+
+def test_a_scene_break_the_passage_already_sends_stops_the_window():
+    d, bk = clothes_doc()
+    il, _ = il_for(d, bk)
+    ch = il.books[0].chapter_of("a11")
+    # the passage's context reaches back to the break at block 8 before the moment's cited paragraph at 9
+    assert il.before_moment(0, ch, [8, 9, 10], 11, cited=[9]) == ("", [])
+    # with no break before the cited paragraph, the window is as before
+    assert il.before_moment(0, ch, [10, 11], 11, cited=[11])[1] == [9]
+
+
+def test_a_figure_paragraph_that_never_fits_leaves_the_window_as_it_was(monkeypatch):
+    d, bk = clothes_doc()
+    il, _ = il_for(d, bk)
+    ch = il.books[0].chapter_of("a11")
+    monkeypatch.setattr(art, "BEFORE_WORDS", 16)
+    # block 9 (16 words) fills the window; Gabriel's paragraph at block 7 (17 words) can never fit: the window stays
+    assert il.before_moment(0, ch, [10, 11], 11, [("gabriel", ["Gabriel"])]) == (TWO[3], [9])

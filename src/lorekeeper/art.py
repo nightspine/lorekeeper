@@ -2725,22 +2725,30 @@ class Illustrator:
         return any(s == seq and at <= upto for s, at in b.hits(eid)) or self._names_in(names, b.text.get(seq, ""))
 
     def before_moment(self, bi: int, chapter: dict | None, sent: list[int], upto: int,
-                      figures: Sequence[tuple[str, list[str]]] = ()) -> tuple[str, list[int]]:
+                      figures: Sequence[tuple[str, list[str]]] = (), cited: Sequence[int] = ()) -> tuple[str, list[int]]:
         """A scene's <before_moment> (text, blocks used, in reading order): the paragraphs of `chapter` just before the first
         block of `sent` (the passage's blocks; none: just before `upto`'s next block), back to the chapter's start or a scene
         break (`generate.is_scene_break`), whichever comes first, the latest kept within BEFORE_WORDS; then, for each of
         `figures` ((entity id, its names visible at the anchor), the labelled people and creatures) that no sent or window
         paragraph names, the latest paragraph of the chapter at or before `upto` that names it, one per figure, the latest
         first, in what is left of the budget (the window's earliest paragraphs give way to one when they name no figure).
-        Never a block after `upto`, outside the chapter or one `sent` holds."""
+        Never a block after `upto`, outside the chapter or one `sent` holds. `cited` (else `sent`): the paragraphs the moment
+        itself cites; a scene break between the chapter's start and the first of them stops the window even when the
+        passage's context already sends it (the scene before it is not what the figures wear now), so the window is empty.
+        A figure paragraph is taken only when it fits once window paragraphs naming no figure give way; when it never fits,
+        the window stays as it was."""
         b = self.books[bi]
         lo = max(chapter["lo"] if chapter else b.lo, b.lo)
         hi = min(chapter["hi"] if chapter else upto, upto)
         taken = set(sent)
         start = min(min(sent) if sent else upto + 1, hi + 1)
+        first = min(cited) if cited else (min(sent) if sent else upto + 1)
+        broken = any(x in b.text and x < first and is_scene_break(b.text[x], _words(b.text[x])) for x in taken)
         window: list[int] = []         # latest first while it grows
         size = 0
         for s in range(start - 1, lo - 1, -1):
+            if broken:
+                break
             t = b.text.get(s)
             if t is None or s in taken:
                 continue
@@ -2766,9 +2774,13 @@ class Illustrator:
         extra: list[int] = []
         for s in sorted(wanted, reverse=True):          # the latest figure paragraph first
             w = _words(b.text[s])
-            while window and size + w > BEFORE_WORDS and not named(window[0]):
-                size -= _words(b.text[window.pop(0)])
-            if size + w <= BEFORE_WORDS:
+            gone, room = 0, size          # how many of the window's first paragraphs (naming no figure) must give way
+            while room + w > BEFORE_WORDS and gone < len(window) and not named(window[gone]):
+                room -= _words(b.text[window[gone]])
+                gone += 1
+            if room + w <= BEFORE_WORDS:
+                del window[:gone]
+                size = room
                 extra.append(s)
                 size += w
         used = sorted(set(window) | set(extra))
@@ -4200,10 +4212,12 @@ class Illustrator:
                     plain.append(so_far)
                     sources |= {r["from"] for r in recaps}
                 panel_blocks: set[int] = set()
+                cited_blocks: list[int] = []
                 for k, e2 in enumerate(evs, 1):
                     seqs = [b.seq_of[a] for a in e2.get("evidence", []) if a in b.seq_of and b.seq_of[a] <= upto]
                     told, used_ = self.passage(bi, seqs, upto, PASSAGE_WORDS // len(evs))
                     panel_blocks |= set(used_)
+                    cited_blocks += [x for x in seqs if x in b.text]
                     if told:
                         material.append(f'<passage n="{k}">{_esc(told)}</passage>')
                         plain.append(told)
@@ -4239,6 +4253,7 @@ class Illustrator:
                 cited = ev["evidence"] if ev else [a for e2 in ch.get("events", [])[:6] for a in e2["evidence"]]
                 passage, blocks = self.passage(bi, [b.seq_of[a] for a in cited if a in b.seq_of and b.seq_of[a] <= upto], upto)
                 sent_blocks = list(blocks)
+                cited_blocks = [b.seq_of[a] for a in cited if a in b.seq_of and b.seq_of[a] <= upto]
                 summaries = [ev["summary"]] if ev else []
             ids = [x for x in self._figures(job) if x in vis]
             # a thing the moment's summary names as written, by a name it has at the anchor, is in the scene too: events
@@ -4269,7 +4284,8 @@ class Illustrator:
             # what the figures wear and how they look just before the moment: the chapter's paragraphs before the passage
             # (a comic's first panel's), and the latest paragraph naming a labelled figure that no paragraph sent names
             figs = [(eid, self._visible_names(vis[eid])) for eid in sorted(label_of, key=label_of.get)]
-            ahead, ahead_blocks = self.before_moment(bi, job.chapter or b.chapter_of(anchor), sent_blocks, upto, figs)
+            ahead, ahead_blocks = self.before_moment(bi, job.chapter or b.chapter_of(anchor), sent_blocks, upto, figs,
+                                                     cited_blocks)
             if ahead:
                 material.insert(before_at, f"<before_moment>{_esc(ahead)}</before_moment>")
                 plain.append(ahead)
@@ -4419,6 +4435,14 @@ class Illustrator:
                 why["dropped: clothes not in the description"] += 1
                 continue
             ok, bad = P._checked(text, known, source or None, None, limit=CLOTHES_CHARS, skip=skip)
+            # `_PROPER` passes over the word that opens the text (and the trim of "in " can bring one there): the body's own
+            # opening rule (`_opening_unknown`, no NAMES call), and every capitalised word written as the kept body writes
+            # it, an ordinary sentence word opening the text aside ("Whitby coat" with no Whitby in the body is dropped)
+            caps = [(m.start(), m.group(0)) for m in re.finditer(r"\b[A-Z][a-z]{2,}\b", text)]
+            if any(w not in skip and not (at == 0 and w.lower() in SENTENCE_FIRST) for at, w in caps) or (
+                    ok is not None and _opening_unknown(text, known, source, skip)):
+                why["dropped: clothes name check"] += 1
+                continue
             if ok is None and bad.startswith("unknown name"):
                 why["dropped: clothes name check"] += 1
                 continue
