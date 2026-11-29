@@ -7,6 +7,7 @@ import { api } from "./api.js";
 import { choiceSentence, composePrompt, promptParts, restyle, squash } from "./artprompt.js";
 import { cleanPanels, panelCaptions } from "./artgate.js";
 import { confirmDialog } from "./build.js";
+import { startStyle } from "./bookstyle.js";
 import { clear, foldList, h, icon, loading, sheet, showModalLocked, closeLocked, toast } from "./dom.js";
 import { galleryName, gallerySentence, loadStyles, savedStyle, styleRow } from "./styles.js";
 import { cleanUserRefs, describeCost, describeModel, earlyProblem, leftOutLine, MAX_REFS, pathLine, REF_ACCEPT, REF_NOTE_CHARS,
@@ -72,8 +73,8 @@ export function artDefaults() {
     portraitModel: typeof d.portraitModel === "string" && d.portraitModel ? d.portraitModel : null,
     // Check every new picture for drawing faults and fix it once when one is found (off unless chosen).
     check: d.check === true,
-    // After a book's first build, draw its own style previews (on unless turned off).
-    previews: d.previews !== false };
+    // After a book's first build, draw its own style previews (off unless turned on: they cost money for every book).
+    previews: d.previews === true };
 }
 const textPick = (v) => (v && typeof v === "object" && typeof v.provider === "string" && v.provider && typeof v.model === "string" && v.model
   ? { provider: v.provider, model: v.model } : null);
@@ -1113,7 +1114,7 @@ function refsRow({ key, kind = null, subject = () => null, initial = [], onChang
  * Returns the sheet, with `current()` → { kind, target } (the moment selected now) and `listed()` → every item named on it.
  */
 export async function openPictureSheet(opts) {
-  const [{ image: provs, text: writers, describer }] = await Promise.all([modelProviders({ fresh: true }), loadStyles()]);
+  const [{ image: provs, text: writers, describer }, styleList] = await Promise.all([modelProviders({ fresh: true }), loadStyles()]);
   if (!provs.length) {
     const sh = sheet({ title: "Draw a picture", className: "art-sheet",
       content: h("div.art-sheet-body", h("p", "Pictures need a Gemini or OpenAI key."),
@@ -1125,7 +1126,8 @@ export async function openPictureSheet(opts) {
   const d = artDefaults();
   const st = {
     kind: opts.kind, target: opts.target,
-    style: opts.style || d.style, custom: "", shape: SHAPE_OF[opts.kind] || "landscape",
+    // The book's picture style when it has one that is still offered, else the flow's own (the set shown), else Settings.
+    style: startStyle(opts.bookStyle, opts.style || d.style, styleList.map((x) => x.slug)), custom: "", shape: SHAPE_OF[opts.kind] || "landscape",
     quality: d.quality, provider: provs.find((p) => p.id === d.provider) || provs[0], model: null,
     prompt: "", written: "", price: null, asked: null, slug: null,
     parts: null, sentence: null, missing: false,   // the prompt's parts, the style sentence in it now, and whether that is lost
@@ -1395,7 +1397,7 @@ export async function openPictureSheet(opts) {
     textarea.value = st.prompt;
     // The chosen style as one row (its preview and name) that opens the gallery as a sheet over this one.
     const extra = setStyles();
-    const styleChoice = styleRow({ id: "art-style-row", extra, book: opts.key, provider: st.provider, value: st.style === LOOSE ? (st.slug || slugOf(st.custom)) : st.style,
+    const styleChoice = styleRow({ id: "art-style-row", extra, book: opts.key, provider: st.provider, at: () => { const x = here(); return x.p != null ? x : null; }, value: st.style === LOOSE ? (st.slug || slugOf(st.custom)) : st.style,
       onPick: (s) => {
         const legacy = extra.find((x) => x.slug === s.slug);
         if (legacy) { if (st.style === LOOSE && st.custom === legacy.text) return; st.style = LOOSE; st.custom = legacy.text; st.slug = legacy.slug; }
@@ -1817,7 +1819,7 @@ export function chapterCount(c) {
   return `${n} picture${n === 1 ? "" : "s"}${done ? `, ${done} already drawn` : ""}`;
 }
 
-export function picturesForm({ estimate, fallback = null, open = false, always = false, idPrefix = "art", chapters: listChapters = false, onChange = null, runProvider = null, book = null } = {}) {
+export function picturesForm({ estimate, fallback = null, open = false, always = false, idPrefix = "art", chapters: listChapters = false, onChange = null, runProvider = null, book = null, bookStyle = null } = {}) {
   const d = artDefaults();
   // The style is a slug (built-in, or custom saved on this server), or an older default typed as words, sent as it is.
   const st = { on: always, style: d.style, level: "main", cast: "main",
@@ -1920,6 +1922,15 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
   const slug = () => st.style;
   // A custom style's name and preview come with the styles list: paint again once it is here (a built-in one needs nothing).
   loadStyles().then(() => { if (provs && !STYLE_LABEL[st.style]) paint(); });
+  // The book's picture style (a slug, or a promise of it: the build form learns the book late) is where the style starts,
+  // once it is in and still offered, unless the person has chosen one meanwhile.
+  let stylePicked = false;
+  if (bookStyle) Promise.all([Promise.resolve(bookStyle).catch(() => null), loadStyles()]).then(([b, list]) => {
+    const want = startStyle(b, null, list.map((x) => x.slug));
+    if (!want || stylePicked || want === st.style) return;
+    st.style = want;
+    if (provs) paint();
+  });
   function paint() {
     sum.textContent = st.on ? `${styleLabel(slug())}, ${LEVEL_SUMMARY[st.level]}${CAST_SUMMARY[st.cast]}` : "Off";
     if (provs && !provs.length) {
@@ -1936,7 +1947,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
     const extra = STYLE_LABEL[st.style] || savedStyle(st.style) ? [] : [{ slug: st.style, name: styleLabel(st.style), text: st.style }];
     // `book`: the index's library key (or a function giving it, null before a first build), for the book's own style previews.
     const styleChoice = styleRow({ id: `${idPrefix}-style`, value: st.style, extra, disabled: !st.on, book, provider: st.provider,
-      onPick: (s) => { if (s.slug === st.style) return; st.style = s.slug; paint(); el.querySelector(`#${idPrefix}-style`)?.focus({ preventScroll: true }); } }).el;
+      onPick: (s) => { stylePicked = true; if (s.slug === st.style) return; st.style = s.slug; paint(); el.querySelector(`#${idPrefix}-style`)?.focus({ preventScroll: true }); } }).el;
     // Every level is shown; the ones the chosen model does not offer are disabled (Nano Banana 2 Lite has no Best).
     const levels = (st.provider ? levelsOf(st.provider, st.model) : QUALITIES).map(([k]) => k);
     if (st.provider) st.quality = fitQuality(st.provider, st.model, st.quality);

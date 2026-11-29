@@ -1,90 +1,77 @@
-// The book page's "Style previews" row: the book's own previews of every style (one scene from its first two story
-// chapters, drawn per image provider; web/previews.py), what they cost to draw or redraw, and another opening scene.
+// A book's picture style: the style new pictures of that book start from (saved on the server per edition), chosen on
+// a grid of every style drawn from a scene of this book, per image provider (web/previews.py). Reachable from the book
+// page's "Picture style" row and from the Reader's menu, at any time after the build.
 //
-// Everything said comes from the previews route: the scene's chapter by its place among the story chapters, and the
-// opening moments' summaries in the scene sheet (index content, shown through h() only). The route only ever offers
-// moments of the first two story chapters.
+// Nothing is drawn unless the person asks: a card's Draw, "Draw the N missing", or a scene chosen with its own Draw.
+// Everything said about the scene comes from the previews route (its chapter by its place among the story chapters, and
+// the moments' summaries in the scene sheet: index content, shown through h() only). With the Reader's position
+// (`at`: { p, finished }) the route offers moments up to it and shows a scene drawn further on only at a position that
+// reaches it; without one (the book page) only the opening's moments, and a later scene reads as hidden.
 import { api } from "./api.js";
+import { artDefaults, styleLabel } from "./art.js";
 import { money } from "./artestimate.js";
+import { cleanBookStyle, previewsLine, styleSentence } from "./bookstyle.js";
 import { confirmDialog } from "./build.js";
 import { clear, h, sheet, toast } from "./dom.js";
-import { bookPreviews, forgetBookPreviews, providerName, sceneChapter } from "./styles.js";
+import { bookPreviews, forgetBookPreviews, loadStyles, providerName, sceneChapter, sceneLine, stylePicker } from "./styles.js";
 
 const ACTIVE = ["running", "queued", "stopping"];
 const isPreviewsJob = (j, key) => j && (j.kind === "previews" || j.config?.kind === "previews") && (j.index === key || j.config?.index_key === key);
-/** "Gemini and OpenAI", "Gemini, OpenAI and X". */
-const listing = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 const cap1 = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
+/** The previews run drawing for `key` now, or null. */
+async function previewsJob(key) {
+  try { return (await api.jobs()).find((j) => isPreviewsJob(j, key) && ACTIVE.includes(j.status)) || null; } catch { return null; }
+}
+const progressOf = (job) => (Array.isArray(job?.progress?.previews) ? job.progress.previews : null);
+/** The book's style, checked; null for an older server (no route) or a failed request. */
+export const loadBookStyle = (key) => api.bookStyle(key).then(cleanBookStyle).catch(() => null);
+
+/** Queue a previews run; true when it was queued. The toast goes to `host` (the sheet's own stack) when given. */
+async function drawPreviews(key, body, at, host = null) {
+  try {
+    await api.previewsDraw(key, body, at);
+    toast("Drawing style previews", "ok", host ? { host } : undefined);
+    forgetBookPreviews(key);
+    return true;
+  } catch (e) { toast(e.message, "error", host ? { host } : undefined); return false; }
+}
+
 /**
- * The row for the index `key`: returns { el, dispose() }. `row(label, value, action)` builds the page's label / value row.
- * It fills in once the previews answer and keeps itself up to date while a previews run draws (every 5 s).
+ * The book page's row for the index `key`: returns { el, dispose() }. `row(label, value, action)` builds the page's
+ * label / value row. It says the book's style, a quiet line on the previews, Change (opening the sheet) and
+ * "Remove previews"; while a previews run draws it follows it (every 5 s).
  */
-export function previewsRow(key, row) {
+export function pictureStyleRow(key, row) {
   const value = h("div.pv-state", h("span.subtle", "Looking…"));
   const actions = h("div.pv-acts");
-  const el = row("Style previews", value, actions);
+  const el = row("Picture style", value, actions);
   let timer = null, gone = false, sig = "";
 
   async function load(fresh = false) {
     clearTimeout(timer);
-    const data = await bookPreviews(key, { fresh });
+    const [style, data] = await Promise.all([loadBookStyle(key), bookPreviews(key, { fresh })]);
     if (gone) return;
-    if (!data) { el.remove(); return; }   // an older server, or the index has none of this: the page says nothing
-    const have = Object.keys(data.providers);
-    // While a run draws: its progress, from the run itself.
-    let job = null;
-    if (data.drawing) {
-      try { job = (await api.jobs()).find((j) => isPreviewsJob(j, key) && ACTIVE.includes(j.status)) || null; } catch {}
-      if (gone) return;
-    }
-    const plain = data.drawing ? null : await api.previewsEstimate(key, { redraw: false }).catch(() => null);
-    const again = data.drawing || !have.length ? null : await api.previewsEstimate(key, { redraw: true }).catch(() => null);
+    if (!style) { el.remove(); return; }   // an older server: the page says nothing
+    const job = data?.drawing ? await previewsJob(key) : null;
     if (gone) return;
-    const next = JSON.stringify([data, job?.id, job?.progress?.previews, plain, again]);
-    if (next !== sig) { sig = next; paint(data, have, job, plain, again); }
-    if (data.drawing) timer = setTimeout(() => load(true), 5000);
+    const next = JSON.stringify([style, data, job?.id, progressOf(job)]);
+    if (next !== sig) { sig = next; paint(style, data, job); }
+    if (data?.drawing) timer = setTimeout(() => load(true), 5000);
   }
 
-  function paint(data, have, job, plain, again) {
+  function paint(style, data, job) {
     const focus = el.contains(document.activeElement) ? document.activeElement.dataset.act : null;
-    const pr = Array.isArray(job?.progress?.previews) ? job.progress.previews : null;
-    const sentence = data.drawing
-      ? (pr && +pr[1] ? `Drawing, ${+pr[0] || 0} of ${+pr[1]}.` : "Drawing.")
-      : have.length && data.scene ? `Drawn for ${listing(have.map(providerName))} from a scene in ${sceneChapter(data.scene)}.`
-        : "None yet.";
-    const canDraw = (plain?.providers || []).length > 0;
+    const line = previewsLine(data, { progress: progressOf(job), names: providerName, chapter: sceneChapter });
     clear(value,
-      h("span", sentence),
-      data.drawing && job ? [" ", h("a", { href: `#/studio/job/${encodeURIComponent(job.id)}` }, "View progress")] : null,
-      !data.drawing && !data.moments.length ? h("span.subtle.pv-note", "The first chapters have no moments to draw.") : null,
-      !data.drawing && data.moments.length && plain && !canDraw ? h("span.subtle.pv-note", "Add a Gemini or OpenAI key in ",
-        h("a", { href: "#/settings/cloud" }, "Settings"), " to draw them.") : null);
-    const btn = (act, label, cls, on, title = null) => h(`button.${cls}`, { type: "button", dataset: { act }, title, on: { click: on } }, label);
-    const acts = [];
-    if (!data.drawing && data.moments.length && canDraw) {
-      if (!have.length) acts.push(btn("draw", "Draw style previews", "btn", () => draw({})),
-        h("span.subtle.pv-price", `${cap1(money(plain.price))}.`));
-      else {
-        acts.push(btn("redraw", "Redraw", "btn", () => draw({ redraw: true })), again ? h("span.subtle.pv-price", `${cap1(money(again.price))}.`) : null);
-        if (plain.pictures > 0) acts.push(btn("missing", `Draw the ${plain.pictures} missing`, "linkish", () => draw({})));
-      }
-      acts.push(btn("scene", "Choose another scene", "linkish", () => chooseScene(data)));
-    }
-    if (!data.drawing && have.length) acts.push(btn("remove", "Remove previews", "linkish.danger", remove));
-    clear(actions, acts);
+      h("span", styleSentence(style, styleLabel(artDefaults().style))),
+      line ? h("span.subtle.pv-note", line, data?.drawing && job ? [" ", h("a", { href: `#/studio/job/${encodeURIComponent(job.id)}` }, "View progress")] : null) : null);
+    const btn = (act, label, cls, on) => h(`button.${cls}`, { type: "button", dataset: { act }, on: { click: on } }, label);
+    const have = Object.keys(data?.providers || {}).length > 0;
+    clear(actions,
+      btn("change", "Change", "btn", () => openBookStyle(key, { onChange: () => { sig = ""; load(true); } })),
+      !data?.drawing && have ? btn("remove", "Remove previews", "linkish.danger", remove) : null);
     if (focus) (actions.querySelector(`[data-act="${focus}"]`) || actions.querySelector("button"))?.focus({ preventScroll: true });
-  }
-
-  async function draw(body) {
-    try {
-      await api.previewsDraw(key, body);
-      toast("Drawing style previews");
-      forgetBookPreviews(key);
-      sig = "";
-      load(true);
-      return true;
-    } catch (e) { toast(e.message, "error"); return false; }
   }
 
   async function remove() {
@@ -94,10 +81,99 @@ export function previewsRow(key, row) {
     catch (e) { toast(e.message, "error"); }
   }
 
-  /** A sheet listing the opening moments (chapter and summary, the one drawn now marked) and Draw with its price. */
+  load();
+  return { el, dispose: () => { gone = true; clearTimeout(timer); } };
+}
+
+/**
+ * The Picture style sheet for the index `key`: every style as a card, drawn from a scene of this book for the provider
+ * shown (the shared scene, marked "Not drawn for this book", where it has none), Draw per card and "Draw the N missing"
+ * with the price, where the scene is from and "Choose another scene". Choosing a card saves it as the book's style at
+ * once and draws nothing. `opts`:
+ *   at          the Reader's position ({ p, finished }); none on the book page
+ *   onChange(style)   after the book's style was saved, and after a run was queued
+ * Returns the sheet (with `at`, the position it was opened at, so the Reader can close it when that no longer holds).
+ */
+export function openBookStyle(key, { at = null, onChange = null } = {}) {
+  let style = null, est = null, job = null, timer = null, closed = false, saving = 0;
+  const lede = h("p.hint.pv-style-lede", "New pictures of this book start in the style you choose here. Pictures already drawn stay as they are.");
+  const body = h("div.pv-style-body", lede);
+  const sh = sheet({ title: "Picture style", content: body, className: "style-sheet pv-style-sheet",
+    onClose: () => { closed = true; clearTimeout(timer); } });
+  sh.at = at;
+  const host = sh.toasts;
+  let picker = null;
+  /** The estimate's row for provider `p` (only providers with a key have one): { price each, pictures still to draw }. */
+  const rowOf = (p) => (est?.providers || []).find((r) => r.provider === p) || null;
+  const keyed = () => (est?.providers || []).map((r) => r.provider);
+
+  function cardExtra(s, { prov, ofBook, stale }) {
+    const data = current;
+    const r = rowOf(prov);
+    if (!prov || !r || !data || data.hidden || data.drawing || (ofBook && !stale)) return null;
+    const price = r.price == null ? "price unknown" : money(r.price);
+    return h("div.pv-card-draw",
+      h("button.btn.small.pv-draw", { type: "button", dataset: { act: "draw" }, "aria-label": `Draw ${s.name} for this book with ${providerName(prov)}, ${price}`,
+        on: { click: (e) => { e.currentTarget.disabled = true; draw({ styles: [s.slug], providers: [prov] }); } } }, "Draw"),
+      h("span.subtle.pv-card-price", cap1(price)));
+  }
+  function headExtra(prov, data) {
+    if (!data) return null;
+    const r = rowOf(prov);
+    const line = data.drawing ? previewsLine(data, { progress: progressOf(job) })
+      : data.hidden ? previewsLine(data, { atPosition: Boolean(at && at.p != null) })
+        : data.scene && prov && data.providers[prov] ? sceneLine(data.scene)
+          : "Not drawn for this book yet.";
+    const n = r?.pictures || 0;
+    const total = r && r.price != null ? r.price * n : null;
+    return h("div.pv-style-head",
+      h("p.hint.style-book-line", { role: "status" }, line,
+        data.drawing && job ? [" ", h("a", { href: `#/studio/job/${encodeURIComponent(job.id)}` }, "View progress")] : null),
+      !keyed().length && !data.drawing ? h("p.hint", "Drawing previews needs a Gemini or OpenAI key. ", h("a", { href: "#/settings/cloud" }, "Add one in Settings, Cloud models"), ".") : null,
+      h("div.pv-style-acts",
+        !data.drawing && !data.hidden && prov && r && n > 0 ? h("button.btn.pv-missing", { type: "button", dataset: { act: "missing" },
+          on: { click: (e) => { e.currentTarget.disabled = true; draw({ providers: [prov] }); } } },
+        `Draw the ${n} missing, ${total == null ? "price unknown" : money(total)}`) : null,
+        !data.drawing && data.moments.length && keyed().length ? h("button.linkish.pv-scene", { type: "button", dataset: { act: "scene" },
+          on: { click: () => chooseScene(data) } }, "Choose another scene") : null));
+  }
+
+  let current = null;
+  async function load(fresh = false) {
+    clearTimeout(timer);
+    const [data, e] = await Promise.all([bookPreviews(key, { fresh, at }), api.previewsEstimate(key, { at }).catch(() => null)]);
+    if (closed) return;
+    job = data?.drawing ? await previewsJob(key) : null;
+    if (closed) return;
+    current = data; est = e;
+    if (picker) picker.reload(data, { offered: keyed() });
+    if (data?.drawing) timer = setTimeout(() => load(true), 5000);
+  }
+
+  async function draw(req) {
+    if (await drawPreviews(key, req, at, host)) { onChange?.(style); await load(true); }
+    else if (!closed && picker) picker.reload(current, { offered: keyed() });   // the Draw buttons come back
+  }
+
+  async function pick(s) {
+    const was = style?.style || null, n = ++saving;
+    try {
+      const r = cleanBookStyle(await api.setBookStyle(key, s.slug));
+      if (n !== saving) return;
+      style = r || { style: s.slug, name: s.name, text: s.text || "", builtin: s.builtin === true };
+      toast(`Picture style: ${style.name || s.name}`, "ok", { host });
+      onChange?.(style);
+    } catch (e) {
+      if (n !== saving) return;
+      toast(e.message, "error", { host });
+      picker?.set(was);
+    }
+  }
+
+  /** A sheet over this one listing the moments (chapter and summary, the one drawn now marked), and Draw with its price. */
   function chooseScene(data) {
     const now = data.scene?.target || null;
-    let pick = data.moments.some((m) => m.target === now) ? now : data.moments[0]?.target;
+    let choice = data.moments.some((m) => m.target === now) ? now : data.moments[0]?.target;
     const price = h("p.hint.pv-sheet-price", { role: "status" });
     const go = h("button.btn.primary", { type: "button" }, "Draw");
     const cancel = h("button.btn", { type: "button" }, "Cancel");
@@ -105,32 +181,46 @@ export function previewsRow(key, row) {
     async function estimate() {
       const n = ++asked;
       price.textContent = "Working out the price…";
-      const same = pick === now;
-      const r = await api.previewsEstimate(key, { scene: pick, redraw: same }).catch((e) => ({ error: e.message }));
-      if (n !== asked || !sh.el.open) return;
+      const same = choice === now;
+      const r = await api.previewsEstimate(key, { scene: choice, redraw: same, at }).catch((e) => ({ error: e.message }));
+      if (n !== asked || !ss.el.open) return;
       if (r.error) { price.textContent = r.error; return; }
       price.textContent = `${r.pictures} picture${r.pictures === 1 ? "" : "s"}, ${money(r.price)}.`;
     }
     const rows = h("div.prows", { role: "radiogroup", "aria-label": "Scenes" }, data.moments.map((m, i) => {
-      const r = h("input", { type: "radio", name: "pv-scene", value: m.target, id: `pv-scene-${i}`, checked: m.target === pick,
-        on: { change: () => { if (!r.checked) return; pick = m.target; rows.querySelectorAll(".prow").forEach((x) => x.classList.toggle("on", x.contains(r))); estimate(); } } });
-      return h(`label.prow${m.target === pick ? ".on" : ""}`, { for: `pv-scene-${i}` }, r,
+      const r = h("input", { type: "radio", name: "pv-scene", value: m.target, id: `pv-scene-${i}`, checked: m.target === choice,
+        on: { change: () => { if (!r.checked) return; choice = m.target; rows.querySelectorAll(".prow").forEach((x) => x.classList.toggle("on", x.contains(r))); estimate(); } } });
+      return h(`label.prow${m.target === choice ? ".on" : ""}`, { for: `pv-scene-${i}` }, r,
         h("span.pr-text", h("span.pr-title", sceneChapter(m), m.target === now ? h("span.pv-now", "Drawn now") : null),
           m.summary ? h("span.pr-line", m.summary) : null));
     }));
-    const sh = sheet({ title: "Choose a scene",
-      content: [h("p.hint.pv-sheet-lede", "Scenes from the book's first two chapters, so the previews show nothing past its opening."), rows],
+    const lede = at && at.p != null ? "Scenes up to where you are." : "Scenes from the book's first two chapters.";
+    const ss = sheet({ title: "Choose a scene", stack: true,
+      content: [h("p.hint.pv-sheet-lede", lede), rows],
       footer: h("div.pv-sheet-foot", price, h("div.confirm-actions", cancel, go)), className: "pv-sheet" });
-    cancel.addEventListener("click", () => sh.close());
+    cancel.addEventListener("click", () => ss.close());
     go.addEventListener("click", async () => {
       go.disabled = true;
-      if (await draw(pick === now ? { scene: pick, redraw: true } : { scene: pick })) sh.close(true);
-      else go.disabled = false;
+      if (await drawPreviews(key, choice === now ? { scene: choice, redraw: true } : { scene: choice }, at, host)) {
+        ss.close(true);
+        onChange?.(style);
+        load(true);
+      } else go.disabled = false;
     });
     estimate();
     requestAnimationFrame(() => rows.querySelector("input:checked")?.focus({ preventScroll: true }));
   }
 
-  load();
-  return { el, dispose: () => { gone = true; clearTimeout(timer); } };
+  (async () => {
+    const [s0] = await Promise.all([loadBookStyle(key), loadStyles()]);
+    if (closed) return;
+    style = s0 || { style: null, name: "", text: "", builtin: false };
+    await load();
+    if (closed) return;
+    picker = stylePicker({ value: style.style, book: key, at, providers: keyed(), missing: true, cardExtra, headExtra, onPick: pick });
+    body.append(picker.el);
+    picker.reload(current, { offered: keyed() });
+    requestAnimationFrame(() => { if (!closed) (sh.el.querySelector(".style-card.on .style-pick") || sh.el.querySelector(".style-pick"))?.focus({ preventScroll: true }); });
+  })();
+  return sh;
 }
