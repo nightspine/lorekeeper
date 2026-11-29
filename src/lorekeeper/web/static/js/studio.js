@@ -5,6 +5,7 @@ import { confirmDialog, cover, partLine } from "./build.js";
 import { openShare, readyMade } from "./community.js";
 import { registerProvider } from "./palette.js";
 import { artDefaults, picturesForm, styleLabel } from "./art.js";
+import { loadBookStyle } from "./bookpreviews.js";
 
 const PHASES = [
   { key: "extract", label: "Reading", icon: "book-open" },
@@ -400,6 +401,8 @@ function configure(target, book, ctx, fromJob = null) {
     onChange: () => { if (pics) update(); },   // the form paints once while it is made, before `pics` is set
     runProvider: () => cfg.provider,   // "ollama" matches no picture writer, so Default is then the first working provider's
     book: indexKeyLater,   // a rebuild's style cards show the book's own previews when it has them
+    // A rebuild of a book with a picture style starts from it.
+    bookStyle: indexKeyLater ? indexKeyLater.then((k) => (k ? loadBookStyle(k).then((x) => x?.style || null) : null)) : null,
     fallback: (st) => {
       const n = [...picked].filter((n) => storySet.has(n)).length;
       if (st.level === "none") return `${st.cast === "main" ? "Portraits of the main characters" : "Portraits of everyone with a part"}, no chapter pictures; the count is set once the index is written.`;

@@ -2,6 +2,7 @@ import { api } from "./api.js";
 import { claimHash, parseHash, pushParams, setParams } from "./app.js";
 import { entryTab, readEntry, TAB_NAMES, tabSwitchEntry, wayBack, wayBackLabel } from "./wayback.js";
 import { readingList, rememberReading } from "./reading.js";
+import { loadBookStyle, openBookStyle } from "./bookpreviews.js";
 import { announce, clear, describe, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
 import { view as gate } from "./gating.js";
 import { artChapterKeys, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
@@ -208,6 +209,9 @@ export function mountReader(root) {
     s.series = null; s.seriesDocs = new Map();
     s.bookKeys = new Map([[bkKey(preview ? null : s.doc.series?.book || null), key]]);
     s.art.sets = new Map(); s.art.styles = []; s.art.memo = null; s.art.canDraw = false; s.art.loadedBooks = null;
+    // The book's picture style: where its new pictures start (the Picture style sheet sets it). Not for a community preview.
+    s.art.bookStyle = null; s.art.styleSheet?.close(true); s.art.styleSheet = null;
+    if (!preview) loadBookStyle(key).then((x) => { if (!disposed && s.key === key) { s.art.bookStyle = x; s.art.hasBookStyle = Boolean(x); paintArtControl(); } });
     const sid = preview ? null : s.doc.series?.id;
     // The other books of the series and the edition do not depend on each other: fetch them together.
     const man = sid ? s.lib.series.find((x) => x.id === sid) : null;
@@ -618,10 +622,11 @@ export function mountReader(root) {
     const items = [];
     if (canEdit()) items.push(h("button.more-item", { type: "button", on: { click: () => { closeTop(); setEdit(!s.edit); } } }, icon(s.edit ? "check" : "pen"), s.edit ? "Done editing" : "Edit this index"));
     if (!preview) items.push(h("button.more-item", { type: "button", on: { click: () => { closeTop(); pickBook(); } } }, icon("layers"), "Switch book"));
+    if (canBookStyle()) items.push(h("button.more-item", { type: "button", on: { click: () => { closeTop(); openStyleSheet(); } } }, icon("feather"), "Picture style"));
     if (!preview && s.art.styles.length) {
       items.push(h("button.more-item", { type: "button", "aria-pressed": String(s.art.on), on: { click: () => { closeTop(); setPicturesOn(!s.art.on); } } },
         icon("eye"), s.art.on ? "Hide the pictures" : "Show the pictures"));
-      if (s.art.styles.length > 1 && s.art.on) items.push(h("label.more-item.more-select", h("span", "Picture style"),
+      if (s.art.styles.length > 1 && s.art.on) items.push(h("label.more-item.more-select", h("span", "Pictures shown in"),
         h("select.select", { on: { change: (e) => { closeTop(); setPictureStyle(e.target.value); } } },
           s.art.styles.map((x) => h("option", { value: x.slug, selected: x.slug === s.art.slug }, styleLabel(x.slug, x.text))))));
     }
@@ -1172,6 +1177,8 @@ export function mountReader(root) {
     s.art.lightbox?.refresh?.();
     s.art.sheet?.sh?.refreshFigures?.();
     s.art.sheet?.sh?.moved?.();   // "Through the book so far" counts again up to the position now
+    // The Picture style sheet shows the book's previews as the position it was opened at may see them: any move closes it.
+    if (s.art.styleSheet && s.art.styleSheet.atKey !== JSON.stringify(previewsAt())) { const o = s.art.styleSheet; s.art.styleSheet = null; o.close(true); }
     const repaint = () => {
       frame = 0;
       paintTabs();
@@ -2400,7 +2407,7 @@ export function mountReader(root) {
       position: () => ({ p: s.map.frontier(s.p), finished: s.series ? finishedSet() || [] : [] }),
       // A prompt written for a position the reader has since moved back from is never put on screen.
       reached: anchorReached,
-      style: s.art.slug || null, styles: s.art.styles, world, canEditWorld,
+      style: s.art.slug || null, bookStyle: s.art.bookStyle?.style || null, styles: s.art.styles, world, canEditWorld,
       // The art set's text hash only (never the server's guess for another edition), the style by the server's slug.
       srcFor: (rec, slug) => (set?.manifest?.textHash ? artUrl(rec, set.manifest.textHash, slug) : null),
       canShow: (rec) => {
@@ -2476,13 +2483,28 @@ export function mountReader(root) {
   function paintArtControl() {
     if (!el.artCtl) return;
     const styles = s.art.styles;
-    if (!styles.length || preview) return clear(el.artCtl);
+    // "Picture style": the book's style for new pictures, chosen on a scene of this book (bookpreviews.js).
+    const styleBtn = canBookStyle() ? h("button.btn.quiet.book-style", { type: "button", "aria-haspopup": "dialog", title: "The style new pictures of this book start in",
+      on: { click: openStyleSheet } }, icon("feather"), h("span.btn-lbl", "Picture style")) : null;
+    if (!styles.length || preview) return clear(el.artCtl, styleBtn);
     const toggle = h("button.btn.quiet.art-toggle", { type: "button", "aria-pressed": String(s.art.on), title: s.art.on ? "Hide the pictures" : "Show the pictures",
       on: { click: () => setPicturesOn(!s.art.on) } }, icon("eye"), h("span.btn-lbl", "Pictures"));
-    const sel = styles.length > 1 ? h("select.select.art-style", { "aria-label": "Picture style", disabled: !s.art.on,
+    const sel = styles.length > 1 ? h("select.select.art-style", { "aria-label": "Pictures shown in", disabled: !s.art.on,
       on: { change: (e) => setPictureStyle(e.target.value) } },
       styles.map((x) => h("option", { value: x.slug, selected: x.slug === s.art.slug }, styleLabel(x.slug, x.text)))) : null;
-    clear(el.artCtl, toggle, sel);
+    clear(el.artCtl, toggle, sel, styleBtn);
+  }
+  /** The Picture style sheet is offered for a book of this server with its book file (never a community preview). */
+  const canBookStyle = () => !preview && s.art.hasBookStyle === true && Boolean(s.hash && s.map?.exact);
+  /** Where the reader is, for the book's previews: the frontier anchor and the finished books (none before the first anchor). */
+  const previewsAt = () => { const p = s.map.frontier(s.p); return p == null ? null : { p, finished: s.series ? finishedSet() || [] : [] }; };
+  function openStyleSheet() {
+    s.art.styleSheet?.close(true);
+    const at = previewsAt();
+    const sh = openBookStyle(s.key, { at, onChange: (x) => { if (x && x.style !== undefined) s.art.bookStyle = x; } });
+    sh.atKey = JSON.stringify(at);
+    s.art.styleSheet = sh;
+    sh.closed.then(() => { if (s.art.styleSheet === sh) s.art.styleSheet = null; });
   }
   function setPicturesOn(on) {
     s.art.on = on; setArtOn(on);
@@ -3205,7 +3227,7 @@ export function mountReader(root) {
   import("./palette.js").then((m) => { if (!disposed) unregister = m.registerProvider("reader", paletteItems); }).catch((e) => { console.warn("palette provider", e); });
 
   return () => {
-    disposed = true; s.art.lightbox?.close(); s.art.sheet?.opened.then((sh) => sh?.close(true)); if (s.mergeToast && s.mergeToast.host?.contains(s.mergeToast.node) !== false && s.mergeToast.node?.isConnected) toastedMerges.delete(s.mergeToast.auto.id); s.dropMergeToast?.(); ask.dispose(); s.askPassage?.close(true); reading.dispose(); dropPending(); unregister?.(); clearTimeout(s.autoTimer); clearTimeout(s.dupesTimer); closeDrawer({ focus: false }); clearTimeout(urlTimer); clearInterval(pollTimer); releaseHash(); try { history.scrollRestoration = "auto"; } catch {}
+    disposed = true; s.art.styleSheet?.close(true); s.art.lightbox?.close(); s.art.sheet?.opened.then((sh) => sh?.close(true)); if (s.mergeToast && s.mergeToast.host?.contains(s.mergeToast.node) !== false && s.mergeToast.node?.isConnected) toastedMerges.delete(s.mergeToast.auto.id); s.dropMergeToast?.(); ask.dispose(); s.askPassage?.close(true); reading.dispose(); dropPending(); unregister?.(); clearTimeout(s.autoTimer); clearTimeout(s.dupesTimer); closeDrawer({ focus: false }); clearTimeout(urlTimer); clearInterval(pollTimer); releaseHash(); try { history.scrollRestoration = "auto"; } catch {}
     window.removeEventListener("resize", onResize);
     document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("focus", onVisible);
   };

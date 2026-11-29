@@ -76,6 +76,11 @@ function fileForm(file) {
 
 let catalogCache = null;
 let aboutCache = null;
+/** The Reader's position as query pairs (`p`, and `finished` as "key,key"); none without a position. */
+const atPairs = (at) => (at && at.p != null ? [["p", String(at.p)], ...(at.finished?.length ? [["finished", at.finished.join(",")]] : [])] : []);
+const atQuery = (at) => { const q = new URLSearchParams(atPairs(at)).toString(); return q ? `?${q}` : ""; };
+const atBody = (at) => (at && at.p != null ? { p: at.p, finished: at.finished || [] } : {});
+
 export const api = {
   /** The server's version ({version}), asked once per page load. Plain fetch, never redirects: signed out, a failed
    *  request or an older server without the route answer null (and a later call asks again). */
@@ -242,14 +247,21 @@ export const api = {
   /** Describe a picture's drawing style in a sentence, storing nothing: { text, provider, model, cost }.
    *  409 `no-vision-model` when no configured model can see pictures. */
   styleDescribe: (file, opts = {}) => request("POST", "/api/styles/describe", fileForm(file), opts),
-  // ---- a book's own style previews: one opening scene in every style, per image provider (web/previews.py) ----
-  /** { scene, providers: { gemini: { slug: { url, model, quality, stale } } }, moments: [{ kind, target, chapter, storyChapter, summary }], drawing }. */
-  previews: (key) => request("GET", `/api/library/${encodeURIComponent(key)}/previews`),
+  // ---- a book's own style previews: one scene of the book in every style, per image provider (web/previews.py) ----
+  // `at` is the Reader's position ({ p, finished }) when there is one: the moments then reach up to it, and a scene drawn
+  // further on shows only at a position that reaches it. Without it only the opening's moments are offered.
+  /** { scene, providers: { gemini: { slug: { url, model, quality, stale } } }, moments: [{ kind, target, chapter, storyChapter, summary }], drawing, hidden, bookStyle }. */
+  previews: (key, at = null) => request("GET", `/api/library/${encodeURIComponent(key)}/previews${atQuery(at)}`),
   /** { pictures, price (null: unknown), styles, providers: [{ provider, label, model, quality, price, pictures }] }. */
-  previewsEstimate: (key, { scene = null, redraw = false } = {}) => request("GET", `/api/library/${encodeURIComponent(key)}/previews/estimate?${new URLSearchParams([
-    ...(scene ? [["scene", scene]] : []), ...(redraw ? [["redraw", "true"]] : [])])}`),
-  /** Queue the previews job ({ scene?, redraw? }): the job back. */
-  previewsDraw: (key, body = {}) => request("POST", `/api/library/${encodeURIComponent(key)}/previews`, body),
+  previewsEstimate: (key, { scene = null, redraw = false, at = null } = {}) => request("GET", `/api/library/${encodeURIComponent(key)}/previews/estimate?${new URLSearchParams([
+    ...(scene ? [["scene", scene]] : []), ...(redraw ? [["redraw", "true"]] : []),
+    ...atPairs(at)])}`),
+  /** Queue the previews job ({ scene?, redraw?, styles?, providers? }, plus the position as `at`): the job back. */
+  previewsDraw: (key, body = {}, at = null) => request("POST", `/api/library/${encodeURIComponent(key)}/previews`, { ...body, ...atBody(at) }),
+  /** The book's picture style, the one new pictures of this book start from: { style: slug | null, name, text, builtin }. */
+  bookStyle: (key) => request("GET", `/api/library/${encodeURIComponent(key)}/art/style`),
+  /** Set it (a live style's slug), or clear it with null: the same shape back. */
+  setBookStyle: (key, style) => request("PUT", `/api/library/${encodeURIComponent(key)}/art/style`, { style: style || null }),
   previewsRemove: (key) => request("DELETE", `/api/library/${encodeURIComponent(key)}/previews`),
   /** Every art set on disk, per book: [{ key, title, textHash, styles: [{ style, slug, pictures, bytes }], bytes }]. */
   artSets: () => request("GET", "/api/art"),

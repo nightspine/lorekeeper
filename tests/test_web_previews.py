@@ -35,10 +35,11 @@ def pipeline(monkeypatch):
         box["seen"].append({"chapters": chapters, "story": story})
         return real_open(self, bi, chapters, story) + box["extra"]
 
-    def preview_body(self, moment, finished=frozenset(), story=None, chapters=2):
+    def preview_body(self, moment, finished=frozenset(), story=None, chapters=2, upto=None):
         box["bodies"].append((moment, finished))
         box["body_story"].append(story)
-        return real_body(self, moment, finished, story=story, chapters=chapters)
+        box.setdefault("body_upto", []).append(upto)
+        return real_body(self, moment, finished, story=story, chapters=chapters, upto=upto)
     monkeypatch.setattr(art.Illustrator, "opening_moments", opening_moments)
     monkeypatch.setattr(art.Illustrator, "preview_body", preview_body)
     monkeypatch.setattr(jobs_mod.JobManager, "text_choice", lambda self, tier="cheap", jp=None: ("claude", "fake"))
@@ -151,16 +152,16 @@ def test_a_scene_past_the_opening_is_never_offered_or_served(env, pipeline, monk
     pipeline["extra"].append(Moment("event", "e4", "Chapter Two", "a8", "A hooded stranger comes"))
     g = got(env)
     assert [m["target"] for m in g["moments"]] == ["Chapter One", "e1"]       # chapter two's, even asked for, are not
-    for scene in ("e4", "Chapter Two", "e99"):
+    for scene, code in (("e4", "not-visible"), ("Chapter Two", "not-visible"), ("e99", "bad-scene")):
         r = env.c.post(f"/api/library/{KEY}/previews", json={"scene": scene})
-        assert r.status_code == 422 and r.json()["code"] == "bad-scene", scene
-        assert env.c.get(f"/api/library/{KEY}/previews/estimate?scene={scene}").json()["code"] == "bad-scene"
+        assert r.status_code == 422 and r.json()["code"] == code, scene
+        assert env.c.get(f"/api/library/{KEY}/previews/estimate?scene={scene}").json()["code"] == code
     monkeypatch.setattr(pv, "OPENING_CHAPTERS", 2)
     draw(env, scene="e5")
     assert got(env)["scene"]["target"] == "e5"
     monkeypatch.setattr(pv, "OPENING_CHAPTERS", 1)       # a stored scene outside the opening as it reads now
     g = got(env)
-    assert g["scene"] is None and g["providers"] == {}
+    assert g["scene"] is None and g["providers"] == {} and g["hidden"]
 
 
 def test_route_errors(env, pipeline, monkeypatch):
@@ -379,8 +380,9 @@ def test_previews_json_shape(env):
     draw(env)
     data = json.loads((env.data / "previews" / env.hash / "previews.json").read_text())
     assert set(data) == {"scene", "items"}
-    assert set(data["scene"]) == {"kind", "target", "chapter", "storyChapter", "anchor", "summary", "body", "writer",
-                                  "chosen", "created"}
+    assert set(data["scene"]) == {"kind", "target", "chapter", "storyChapter", "anchor", "opening", "summary", "body",
+                                  "writer", "chosen", "created"}
+    assert data["scene"]["opening"] is True
     assert data["scene"]["body"] and data["scene"]["writer"] is None     # the scripted writer has no model name
     it = data["items"]["gemini"]["ink"]
     assert set(it) == {"file", "model", "quality", "cost", "created", "text", "reference"} and it["file"] == "gemini-ink.png"

@@ -398,6 +398,7 @@ export function mountSettings(root) {
     const said = `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
     return `${said[0].toUpperCase()}${said.slice(1)}.`;
   }
+  const lowerFirst = (t) => (t ? `${t[0].toLowerCase()}${t.slice(1)}` : t);
   // The defaults new pictures start from (kept in this browser), and the art sets on this server with their size.
   async function paintPictures(focusId = null) {
     const d = artDefaults();
@@ -459,10 +460,11 @@ export function mountSettings(root) {
           h("p.hint", `A cheap model looks at each new picture for drawing faults, such as an extra hand or a head far too small. When it finds one you would see at a glance, the picture is fixed once, and the original is kept if a second look finds the fix put nothing right. Smaller faults are left as drawn. ${CHECK_COST}`)), null, { top: true }) : null,
         provs.length ? row(h("label", { for: "pic-previews" }, "Draw style previews for new books"), h("div.pic-check",
           h("span.switch", previews, h("span", d.previews ? "On" : "Off")),
-          h("p.hint", `After a book's first build, one scene from its opening is drawn in every style, once per image provider, so the style cards show that book. ${previewCost(provs, styles.length)}`)), null, { top: true }) : null),
+          h("p.hint", `After a book's first build, one scene from its opening is drawn in every style, once per image provider, so the style cards show that book. This costs money for every book: ${lowerFirst(previewCost(provs, styles.length))} Off, a book's previews are drawn only when you ask, from its Picture style.`)), null, { top: true }) : null),
       h("h3.pic-sets-h#pic-styles-h", "Styles"),
       h("p.set-note", "Every style shows the same scene; the one you choose is where new pictures start."),
       h("div.pic-styles", { role: "region", "aria-labelledby": "pic-styles-h" }, picker.el),
+      h("p.set-note.pic-book-style", "Each book can have its own picture style, shown on a scene from that book: open the book and choose Picture style."),
       // Shown whenever a text provider has a key, working or not, so a key that fails says so here instead of the rows
       // quietly going away.
       writers.length || broken.length ? [

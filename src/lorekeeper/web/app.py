@@ -20,6 +20,7 @@ import shutil
 import threading
 import time
 import urllib.request
+from urllib.parse import quote
 import uuid
 from collections import OrderedDict
 from dataclasses import asdict
@@ -3124,22 +3125,102 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                             f"fixed panel {k} of a comic")
         return await work()
 
-    # ---- style previews: one opening scene of the book in every style, per image provider (web/previews.py) ----------
+    # ---- the book's picture style: the style new pictures of this book start from (one per edition, a setting) ---------
 
-    def preview_moments(ctx: dict, need: bool = True):
-        """(Illustrator, opening moments) of an index, no model call; (None, []) without the EPUB unless `need`."""
+    def live_style(slug_: str | None) -> dict | None:
+        """The picker's row of a style that is still offered (built-in or saved in `StyleStore`), else None."""
+        if not isinstance(slug_, str):
+            return None
+        return next((st for st in style_store.all() if st["slug"] == slug_), None)
+
+    def book_style_json(h: str) -> dict:
+        """{style, name, text, builtin} of the edition's saved picture style; all null when none is saved or the saved slug
+        is no longer a live style (the file is left as it is, so a style made again under that name comes back)."""
+        got = arts.book_style(h)
+        st = live_style((got or {}).get("style"))
+        if st is None:
+            return {"style": None, "name": None, "text": None, "builtin": None}
+        return {"style": st["slug"], "name": st["name"], "text": st["text"], "builtin": st["builtin"]}
+
+    @app.get("/api/library/{key}/art/style")
+    @art_route
+    def book_style_get(key: str):
+        """The book's picture style: what new pictures of it start from. Not the index, so community and example indexes
+        have one too."""
+        return book_style_json(art_index(key)["hash"])
+
+    @app.put("/api/library/{key}/art/style")
+    async def book_style_put(key: str, request: Request):
+        """Set ({style: slug}) or clear ({style: null}) the book's picture style. A slug that is not a live style is 422
+        `bad-style`. A setting, not content: no journal entry, and it never changes a picture or an art set."""
+        body = await json_body(request)
+
+        @art_route
+        def work():
+            ctx = art_index(key)
+            if "style" not in body:
+                raise ArtRefusal(422, "bad-style", "Say which style, or null to clear it.")
+            raw = body.get("style")
+            if raw is not None and live_style(raw) is None:
+                raise ArtRefusal(422, "bad-style", "That is not one of the styles.")
+            arts.set_book_style(ctx["hash"], raw)
+            return book_style_json(ctx["hash"])
+        return await work()
+
+    # ---- style previews: one scene of the book in every style, per image provider (web/previews.py) -------------------
+    # The scene comes from the opening, or from anything reached at the reader's position `p` (the Reader sends it); a
+    # stored scene past the position asked with is never shown, nor its pictures served.
+
+    def preview_upto(ctx: dict, p, finished) -> str | None:
+        """The anchor of the reader's position (`p`: a word fraction or an anchor id, finished mode, as the art routes), or
+        None without `p` (or before the first anchor). `finished` ("key,key" or a list) is checked as the art routes check it;
+        the previews never use an earlier book, so it changes nothing else."""
+        if isinstance(finished, str):
+            finished = [k for k in finished.split(",") if k.strip()]
+        art_finished(ctx, {"finished": finished})
+        if p is None:
+            return None
+        if isinstance(p, str):
+            p = query_position(ctx, p)
+        _, at = art_position(ctx, {"p": p})
+        return at
+
+    def preview_il(ctx: dict, need: bool = True):
+        """An Illustrator over the index for the previews (no model, writes nothing); None without the EPUB unless `need`."""
         try:
             book = art_epub(ctx)
         except ArtRefusal:
             if need:
                 raise
-            return None, []
-        il = previewsmod.illustrator(ctx["doc"], book, art_prior(ctx), None, preview_seed(ctx["hash"]))
-        return il, previewsmod.opening(il, is_story)
+            return None
+        return previewsmod.illustrator(ctx["doc"], book, art_prior(ctx), None, preview_seed(ctx["hash"]))
+
+    def preview_moments(ctx: dict, need: bool = True, upto: str | None = None, keep: frozenset[str] = frozenset()):
+        """(Illustrator, moments) of an index, no model call: the opening's, plus everything reached at anchor `upto`
+        (`keep`: `previews.keeps`); (None, []) without the EPUB unless `need`."""
+        il = preview_il(ctx, need)
+        return (None, []) if il is None else (il, previewsmod.moments(il, is_story, upto, keep))
 
     def preview_seed(h: str) -> dict | None:
         sets = arts.styles(h)
         return arts.manifest(h, sets[0]["slug"]) if sets else None
+
+    def doc_reached(doc: dict, anchor, upto: str | None) -> bool:
+        """Whether anchor `anchor` of the index is at or before `upto` by ordinal (False when either is unknown)."""
+        order = {a.get("id"): n for n, a in enumerate(doc.get("anchors") or [])}
+        return anchor in order and upto in order and order[anchor] <= order[upto]
+
+    def preview_shown(ctx: dict, il, scene, upto: str | None) -> bool:
+        """Whether a stored scene may be shown to a reader at `upto` (None: no position): an opening scene (one drawn from
+        the opening, `opening` absent on older records, all of which were) still in the opening as the book reads now, or
+        any scene whose anchor is reached at `upto`. Without the EPUB an opening scene as drawn."""
+        if not isinstance(scene, dict):
+            return False
+        if upto is not None and doc_reached(ctx["doc"], scene.get("anchor"), upto):
+            return True
+        if scene.get("opening", True) is False:
+            return False
+        return il is None or previewsmod.in_opening(il, scene, is_story)
 
     def preview_scene_json(scene: dict | None) -> dict | None:
         if not isinstance(scene, dict):
@@ -3153,86 +3234,141 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                                "model": r["model"], "quality": r["quality"], "price": r["price"],
                                "pictures": len(r["styles"])} for r in plan["providers"]]}
 
-    def preview_target(ctx: dict, raw) -> tuple[dict, dict | None, bool]:
-        """(the moment a previews job would draw, the stored data, whether the scene is new): 422 `no-moments` when the
-        opening has none, `bad-scene` for a target that is not one of them."""
-        _, moments = preview_moments(ctx)
+    def preview_target(ctx: dict, raw, upto: str | None = None) -> tuple[dict, dict | None, bool]:
+        """(the moment a previews job would draw, the stored data, whether the scene is new): 422 `no-moments` when there are
+        none, `not-visible` for a moment of the book past the position (asked for, or the stored scene when none is asked
+        for), `bad-scene` for a target that is no moment at all."""
+        cur = preview_store.get(ctx["hash"])
+        stored = (cur or {}).get("scene")
+        il, moments = preview_moments(ctx, upto=upto, keep=previewsmod.keeps(raw, stored))
         if not moments:
             raise ArtRefusal(422, "no-moments", "The first chapters of this book have no moments to draw.")
-        cur = preview_store.get(ctx["hash"])
-        m = previewsmod.choose(moments, raw, (cur or {}).get("scene"))
+        m = previewsmod.choose(moments, raw, stored)
+        whole = il.scene_moments(-1, None, story=is_story) or []
+        later = {(getattr(x, "kind", None), getattr(x, "target", None)) for x in whole}
         if m is None:
-            raise ArtRefusal(422, "bad-scene", "Choose a moment from the first chapters of the book.")
-        return m, cur, not previewsmod.same_scene((cur or {}).get("scene"), m)
+            if any(t == raw for _, t in later):
+                raise ArtRefusal(422, "not-visible", "You haven't reached that scene yet.")
+            raise ArtRefusal(422, "bad-scene", "Choose one of the scenes offered.")
+        if raw is None and isinstance(stored, dict) and not preview_shown(ctx, il, stored, upto) and \
+                (stored.get("kind"), stored.get("target")) in later:
+            # never replace a scene the person chose further on from where it can't be seen: say so instead
+            raise ArtRefusal(422, "not-visible", "These previews show a later scene. Choose a scene, or open the book "
+                                                 "in the Reader to see it.")
+        return m, cur, not previewsmod.same_scene(stored, m)
 
     @app.get("/api/library/{key}/previews")
     @art_route
-    def previews_get(key: str):
+    def previews_get(key: str, p: str | None = None, finished: str | None = None):
         """The book's own style previews: the scene (never its prompt), one URL per provider and style with whether it is
-        stale, the opening moments a person may choose instead, and whether a previews job is under way."""
+        stale, the moments a person may choose instead (the opening's, and with `p` everything reached there), whether a
+        previews job is under way, and the book's picture style. A stored scene not shown at this position answers
+        `scene: null`, `providers: {}` and `hidden: true`, never its chapter or summary."""
         ctx = art_index(key)
         h = ctx["hash"]
-        il, moments = preview_moments(ctx, need=False)
+        try:
+            upto = preview_upto(ctx, p, finished)
+        except ArtRefusal as e:
+            if e.code != "no-edition":
+                raise
+            upto = None             # a fraction needs the book file: without it, the opening only
         data = preview_store.get(h) or {}
         scene = data.get("scene")
-        if il is not None and isinstance(scene, dict):
-            b = il.books[-1]       # a stored scene outside the opening as the book reads now is never shown
-            story = [c for c in b.chapters if is_story(c["title"], c.get("words", 0))][:previewsmod.OPENING_CHAPTERS]
-            s = b.seq_of.get(scene.get("anchor"))
-            if s is None or not any(c["lo"] <= s <= c["hi"] for c in story):
-                scene = None
+        il, moments = preview_moments(ctx, need=False, upto=upto, keep=previewsmod.keeps(None, scene))
+        hidden = isinstance(scene, dict) and not preview_shown(ctx, il, scene, upto)
+        if hidden:
+            scene = None
         words = jobs.preview_styles()
         providers = {}
+        pq = f"&p={quote(p, safe='')}" if p is not None and scene else ""
         if scene:
-            for p, per in (data.get("items") or {}).items():
-                if p not in llm.IMAGE_PROVIDERS or not isinstance(per, dict):
+            for prov, per in (data.get("items") or {}).items():
+                if prov not in llm.IMAGE_PROVIDERS or not isinstance(per, dict):
                     continue
                 row = {}
                 for slug_, it in per.items():
-                    if slug_ not in words or not isinstance(it, dict) or preview_store.path(h, p, slug_) is None:
+                    if slug_ not in words or not isinstance(it, dict) or preview_store.path(h, prov, slug_) is None:
                         continue
                     ref = artmod.style_reference(slug_) if slug_ not in artmod.STYLES else None
-                    row[slug_] = {"url": f"/api/previews/{h}/{p}/{slug_}?v={int(it.get('created') or 0)}",
+                    row[slug_] = {"url": f"/api/previews/{h}/{prov}/{slug_}?v={int(it.get('created') or 0)}{pq}",
                                   "model": it.get("model"), "quality": it.get("quality"),
                                   "stale": previewsmod.stale(it, words[slug_], ref.sha if ref else None)}
                 if row:
-                    providers[p] = row
-        return {"scene": preview_scene_json(scene), "providers": providers,
-                "moments": [previewsmod.public_moment(m) for m in moments], "drawing": jobs.previewing(h)}
+                    providers[prov] = row
+        return {"scene": preview_scene_json(scene), "providers": providers, "hidden": hidden,
+                "moments": [previewsmod.public_moment(m) for m in moments], "drawing": jobs.previewing(h),
+                "bookStyle": book_style_json(h)}
 
     @app.get("/api/previews/{text_hash}/{provider}/{slug}")
-    def preview_file(text_hash: str, provider: str, slug: str):
-        p = preview_store.path(text_hash, provider, slug)
-        if p is None:
+    def preview_file(text_hash: str, provider: str, slug: str, p: str | None = None):
+        """A preview's file, only when listed and only when the previews GET would show its scene (`preview_shown`): an
+        opening scene still in the opening as the book reads now, or a scene reached at `p`, checked against each index of
+        that edition (any one that shows it will do). 404 otherwise, as for a file not listed."""
+        f = preview_store.path(text_hash, provider, slug)
+        if f is None:
             raise HTTPException(404, "no such preview")
-        return FileResponse(p, media_type=previewsmod.MIME.get(p.suffix[1:], "application/octet-stream"),
+        scene = (preview_store.get(text_hash) or {}).get("scene")
+        ok = False
+        if isinstance(scene, dict):
+            for it in library.scan().values():
+                if it["doc"].get("kind") != "index" or artstore.text_hash(it["doc"]) != text_hash:
+                    continue
+                ctx = {"item": it, "doc": it["doc"], "hash": text_hash}
+                try:
+                    upto = preview_upto(ctx, p, None)
+                except ArtRefusal:
+                    upto = None             # a position this index can't read: as if none was sent
+                try:
+                    il = preview_il(ctx, need=False)
+                except Exception:           # noqa: BLE001 - an index that can't be read never opens the gate
+                    continue
+                if preview_shown(ctx, il, scene, upto):
+                    ok = True
+                    break
+        if not ok:
+            raise HTTPException(404, "no such preview")
+        return FileResponse(f, media_type=previewsmod.MIME.get(f.suffix[1:], "application/octet-stream"),
                             headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+
+    def preview_list(raw: str | None) -> list[str] | None:
+        return None if raw is None else [x for x in raw.split(",") if x.strip()]
 
     @app.get("/api/library/{key}/previews/estimate")
     @art_route
-    def previews_estimate(key: str, scene: str | None = None, redraw: bool = False):
-        """What drawing the previews would cost, no model call: every style for each image provider with a key, at its
-        default model's cheapest level, square; with the same scene, only the styles not drawn yet or stale (all with
-        `redraw`). `price` null when a picture to draw has no known price."""
+    def previews_estimate(key: str, scene: str | None = None, redraw: bool = False, styles: str | None = None,
+                          providers: str | None = None, p: str | None = None, finished: str | None = None):
+        """What drawing the previews would cost, no model call: every style (or `styles`, "slug,slug") for each image
+        provider with a key (or `providers`), at its default model's cheapest level, square; with the same scene, only the
+        styles not drawn yet or stale (all with `redraw`). `price` null when a picture to draw has no known price. `p` and
+        `finished` as the previews GET: a scene is chosen among what is reached there."""
         ctx = art_index(key)
-        _, _, fresh = preview_target(ctx, scene or None)
-        return preview_estimate_json(jobs.preview_plan(ctx["hash"], None, None, fresh=fresh, redraw=redraw))
+        try:
+            cfg = previews_config({"styles": preview_list(styles), "providers": preview_list(providers),
+                                   "scene": scene or None, "redraw": redraw})
+        except ValueError as e:
+            raise ArtRefusal(422, "bad-config", str(e)) from e
+        upto = preview_upto(ctx, p, finished)
+        _, _, fresh = preview_target(ctx, cfg["scene"], upto)
+        return preview_estimate_json(jobs.preview_plan(ctx["hash"], cfg["styles"], cfg["providers"], fresh=fresh,
+                                                       redraw=cfg["redraw"]))
 
     @app.post("/api/library/{key}/previews")
     async def previews_post(key: str, request: Request):
-        """Queue the book's style previews ({scene?: a moment's target, redraw?: bool, styles?, providers?}); answers the job."""
+        """Queue the book's style previews ({scene?: a moment's target, redraw?: bool, styles?, providers?, p?, finished?});
+        answers the job. With `p` the scene may be any moment reached there."""
         body = await json_body(request)
 
         @art_route
         def work():
             ctx = art_index(key)
             try:
-                cfg = previews_config(body)
+                cfg = previews_config({k: v for k, v in body.items() if k not in ("upto", "p", "finished")})
             except ValueError as e:
                 raise ArtRefusal(422, "bad-config", str(e)) from e
+            upto = preview_upto(ctx, body.get("p"), body.get("finished"))
             if not any(jobs.keys(p) for p in (cfg["providers"] or llm.IMAGE_PROVIDERS)):
                 raise ArtRefusal(409, "no-image-key", "Add a Gemini or OpenAI key in Settings to draw style previews.")
-            m, _, fresh = preview_target(ctx, cfg["scene"])
+            m, _, fresh = preview_target(ctx, cfg["scene"], upto)
             if fresh and jobs.text_choice("cheap") is None:
                 raise ArtRefusal(409, "no-text-model", "Style previews need a cloud model to write the scene. Add a key in Settings.")
             if jobs.previewing(ctx["hash"]):
@@ -3243,7 +3379,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             owner = next((e for e in catalog.entries() if any(v["key"] == key for v in e["versions"])), None)
             title = ctx["doc"].get("work", {}).get("title") or key
             try:
-                job = jobs.submit_previews(key, {**cfg, "scene": m["target"] if cfg["scene"] else None},
+                job = jobs.submit_previews(key, {**cfg, "scene": m["target"] if cfg["scene"] else None, "upto": upto},
                                            index_path=str(ctx["item"]["path"]), book_id=(owner or {}).get("localId") or "",
                                            title=title, text_hash=ctx["hash"], catalog_key=(owner or {}).get("key"))
             except ValueError as e:
