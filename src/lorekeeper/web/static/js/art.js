@@ -86,7 +86,7 @@ export const setArtDefaults = (d) => write("lk-art-defaults", JSON.stringify({ .
 
 export { lightboxHides, refParts, sheetWorld, unfinishedSources, visibleArt, visibleAt, visibleWorld } from "./artgate.js";
 import { refParts } from "./artgate.js";
-import { fallbackWidth, SIZES, srcsetFor, variantUrl } from "./artsrc.js";
+import { fallbackWidth, SIZES, sizedUrl, srcsetFor, variantUrl } from "./artsrc.js";
 export { SIZES };
 
 // ---- the manifest cache --------------------------------------------------------------------------
@@ -670,7 +670,7 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
     return h("div.lb-refs", h("span.label", "Your reference pictures"),
       h("ul.lb-refs-list", list.map((r, n) => h("li.lb-ref",
         r.url ? h("a.lb-ref-thumb", { href: r.url, target: "_blank", rel: "noopener noreferrer", "aria-label": `Open your reference picture ${n + 1}` },
-          artImg(r.url, "", "lb-ref-img")) : h("span.lb-ref-thumb"),
+          artImg(sizedUrl(r.url, 160) || r.url, "", "lb-ref-img")) : h("span.lb-ref-thumb"),
         h("div.lb-ref-text",
           r.note ? h("p.lb-ref-note", r.note) : h("p.lb-ref-note.subtle", "No note."),
           // which figure (or the subject) it was for, named from the reader's view now; nothing for the whole scene
@@ -971,7 +971,7 @@ function refsRow({ key, kind = null, subject = () => null, initial = [], onChang
 
   function row(it, n) {
     const thumb = h("span.art-ref-thumb", it.uploading ? h("span.spinner", { role: "img", "aria-label": "Uploading" }) : null);
-    const src = it.local || it.url;
+    const src = it.local || sizedUrl(it.url, 160) || it.url;     // a picture just chosen shows from this browser
     if (src) {
       const img = h("img", { src, alt: `Your reference picture ${n + 1}`, decoding: "async", draggable: "false" });
       img.addEventListener("error", () => img.remove());
