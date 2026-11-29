@@ -260,14 +260,14 @@ def _problem_kind(message: str) -> tuple[str, str]:
     """(short label for the count, plain sentence) for one validator message. Never carries book text."""
     m = message.lower()
     if m.startswith("quotes more than"):
-        return "quotes too long", "quotes the book at too great a length"
+        return "quote too long", "quotes the book at too great a length"
     if "not found in this edition" in m:
-        return "anchors not found", "the place it points to is not in this text"
+        return "anchor not found", "the place it points to is not in this text"
     if "fewer than" in m and "anchor block" in m:
-        return "anchors in a short paragraph", "its anchor sits in a paragraph that is too short"
+        return "anchor in a short paragraph", "its anchor sits in a paragraph that is too short"
     if m.startswith("seq hint"):
-        return "anchors in the wrong place", "its anchor is not where the book has that passage"
-    return "other problems", "it does not match the text"
+        return "anchor in the wrong place", "its anchor is not where the book has that passage"
+    return "other problem", "it does not match the text"
 
 
 def _place(chapters, seq: int) -> str:
@@ -279,6 +279,14 @@ def _place(chapters, seq: int) -> str:
         else:
             break
     return _clip(title, 80) if title else "before the first chapter"
+
+
+def _many(label: str) -> str:
+    """Plural of a problem label: the noun is its first word ("quote too long"), or the second after "other"."""
+    words = label.split()
+    i = 1 if words[0] == "other" else 0
+    words[i] += "s"
+    return " ".join(words)
 
 
 def _plural(n: int, one: str, many: str) -> str:
@@ -309,6 +317,14 @@ def book_problem_details(doc: dict, problems) -> list[dict]:
             entry, item = "", "an anchor"
         else:
             entry = names.get(entity["id"], "") if entity else ""
+            m2 = re.match(r"(relations|events)\[(\d+)\]$", where)
+            if m2 and int(m2.group(2)) < len(doc.get(m2.group(1), [])):
+                it = doc[m2.group(1)][int(m2.group(2))]
+                if m2.group(1) == "relations":
+                    ends = [names.get(it.get(k), "") for k in ("src", "dst")]
+                    entry = " and ".join(x for x in ends if x)
+                else:
+                    entry = next((names[i] for i in it.get("entities", []) if i in names), "")
             item = _ITEM_WORD.get(kind or "", "an item")
         label, sentence = _problem_kind(p.message)
         out.append({"entry": entry, "kind": item, "problem": sentence, "label": label, "where": _clip(where, 120)})
@@ -319,7 +335,7 @@ def early_name_details(doc: dict, gate: dict, chapters) -> list[dict]:
     names = _entry_names(doc)
     return [{"entry": names.get(e["entity"], e["entity"]), "kind": "a name", "name": e["name"],
              "problem": f"shown at {_place(chapters, e['shownAt'])}, first used in the book at {_place(chapters, e['firstUse'])}",
-             "where": _clip(e["entity"], 120)} for e in gate["earlyNames"]]
+             "where": _clip(e["path"], 120)} for e in gate["earlyNames"]]
 
 
 def _capped(rows: list[dict]) -> dict:
@@ -916,7 +932,7 @@ class Community:
                 tally: dict[str, int] = {}
                 for r_ in rows:
                     tally[r_["label"]] = tally.get(r_["label"], 0) + 1
-                parts = ", ".join(f"{n} {label}" for label, n in tally.items())
+                parts = ", ".join(f"{n} {label if n == 1 else _many(label)}" for label, n in tally.items())
                 add("book-checks", "fail",
                     f"{_plural(len(problems), 'problem', 'problems')} found against the text: {parts}.", rows)
             else:
