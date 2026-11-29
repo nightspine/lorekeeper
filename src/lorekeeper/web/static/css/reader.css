@@ -550,6 +550,8 @@ details.history .fact-list { padding-bottom: var(--space-3); }
 /* ---------- Where it comes up (the entry's mentions per chapter, mentions.js) ---------- */
 .mentions { gap: 12px; }
 .mentions[hidden] { display: none; }
+/* Only chapters reached are drawn, so early on there are few columns: each is at most 28px wide, the plot left-aligned. */
+.mplot { max-width: calc(var(--cols, 27) * 31px); }
 .mchart { position: relative; display: grid; grid-template-columns: repeat(var(--cols, 27), 1fr); gap: 3px; align-items: end; height: 96px; }
 .mchart .m-col { position: relative; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-width: 0; }
 .mchart .m-bar { width: 100%; background: var(--beacon); border-radius: 2px 2px 0 0; min-height: 2px; }
