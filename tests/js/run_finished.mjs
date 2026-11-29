@@ -124,5 +124,14 @@ test("the question's words", () => {
   assert.match(F.question([{ key: "a", title: "A" }, { key: "b", title: "B" }], "").title, /of this series/);
 });
 
+test("a superseded book switch never writes the previous book's finished books back", () => {
+  // book 2 has "scarlet" ticked; switch to book 1 (load #5), then to book 3 (load #6) before #5 returns stale
+  assert.equal(F.afterFailedSwitch({ was: "scarlet", current: null, started: 5, now: 6 }), null, "newer load started: keep what it has");
+  assert.equal(F.afterFailedSwitch({ was: "scarlet", current: "x", started: 5, now: 6 }), "x");
+  // the only load failed (an error opening the index): the book on screen keeps its choice
+  assert.equal(F.afterFailedSwitch({ was: "scarlet", current: null, started: 5, now: 5 }), "scarlet");
+  assert.equal(F.afterFailedSwitch({ was: null, current: null, started: 5, now: 5 }), null);
+});
+
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log("all passed");

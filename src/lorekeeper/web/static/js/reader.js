@@ -2,7 +2,7 @@ import { api } from "./api.js";
 import { claimHash, parseHash, pushParams, setParams } from "./app.js";
 import { entryTab, readEntry, TAB_NAMES, tabSwitchEntry, wayBack, wayBackLabel } from "./wayback.js";
 import { readingList, rememberReading } from "./reading.js";
-import { askAbout, chosenFinished, question, questionHint, rememberedFinished, rememberFinished, seedFromReading, startFinished } from "./finished.js";
+import { afterFailedSwitch, askAbout, chosenFinished, question, questionHint, rememberedFinished, rememberFinished, seedFromReading, startFinished } from "./finished.js";
 import { loadBookStyle, openBookStyle } from "./bookpreviews.js";
 import { announce, clear, describe, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
 import { view as gate } from "./gating.js";
@@ -1164,7 +1164,9 @@ export function mountReader(root) {
     if (!target || !(await okToMove())) return;
     const was = s.finished;
     s.finished = null;
-    if (await load(target.key, { book: k })) saveUrl(); else s.finished = was;
+    const started = loadSeq + 1;   // load() takes this number synchronously
+    if (await load(target.key, { book: k })) saveUrl();
+    else s.finished = afterFailedSwitch({ was, current: s.finished, started, now: loadSeq });   // never over a newer load's choice
   }
 
   /** "Last setting: a carriage." from the latest visible event with one, only when it lies in the chapter the position is in. */

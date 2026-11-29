@@ -122,3 +122,8 @@ export function question(books, series) {
 export const questionHint = (one) => (one
   ? "What you know from it is added only if you have read it. You can change this later with the Finished boxes."
   : "What you know from the books you tick is added. You can change this later with the Finished boxes.");
+
+/** What `s.finished` is after a switch to another book did not finish loading. The previous book's choice goes back only
+ *  when no newer load started meanwhile (`now` is still the number this switch's load took, `started`): a superseded
+ *  switch must not write one book's finished books into the next, where they would count as an address. */
+export const afterFailedSwitch = ({ was, current, started, now }) => (now === started ? was : current);
