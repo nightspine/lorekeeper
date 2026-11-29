@@ -50,7 +50,7 @@ def _facet(fid, at, body, evidence=None):
 
 
 def _found(index, blocks=None, chapters=CHAPTERS, earlier=()):
-    return [(i.level, i.where, i.message) for i in validate.early_text(index, blocks or _blocks(), chapters, earlier)]
+    return [(i.level, i.where, i.message) for i in validate.early_text(index, blocks or _blocks(), chapters, earlier=earlier)]
 
 
 def test_a_name_the_story_has_not_used_yet_is_flagged_with_its_first_use():
@@ -152,7 +152,7 @@ def _example(rel):
 def test_the_examples_say_nothing_before_the_book_does(rel, book, earlier):
     bk = epub.read(corpus_epub(book))
     prior = [epub.blocks(corpus_epub(p)) for p in earlier]
-    found = [str(i) for i in validate.early_text(_example(rel), bk.blocks, bk.chapters, prior)]
+    found = [str(i) for i in validate.early_text(_example(rel), bk.blocks, bk.chapters, earlier=prior)]
     assert found == []
 
 
