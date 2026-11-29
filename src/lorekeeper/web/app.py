@@ -1806,8 +1806,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     def prompt_key(key: str, job, fin) -> tuple:
         """What a cached Prompt is for: never the style or the shape, which change no word the writer wrote. `finished`
         None (every earlier book read) and [] (none read) are two keys: ("*",) and (). The reader's frontier (`job.reach`) is
-        part of it: a scene's figure may take its earliest picture after the moment up to there, so a prompt written further on
-        is never drawn for a reader who has not reached that picture."""
+        part of it too, kept as a safe margin: a comic's panels are chosen among the moments reached, so a page written
+        further on is never reused for a reader who is further back."""
         return (key, job.kind, job.target, job.anchor, ("*",) if fin is None else tuple(fin), getattr(job, "reach", None))
 
     def picked_references(il, job, pr, fin) -> list:
@@ -2821,10 +2821,9 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     @app.post("/api/library/{key}/art/{pid}/redraw")
     async def art_redraw(key: str, pid: str, request: Request):
         """Draw a picture again, with the person's note put first in its prompt; the new record `replaces` the old,
-        which leaves the set and is kept for undo. An optional `p` is the reader's position (as the prompt route's): a scene's
-        reference from after the scene is sent again only when the reader has reached it with no recorded look change
-        between (`Illustrator.reference_reached`); one left out is drawn without, as a reference that is gone. No `p`: every
-        stored reference, as before."""
+        which leaves the set and is kept for undo. A stored reference drawn after the picture's moment (its `from`) is never
+        sent again, whatever the kind (`Illustrator.reference_reached`), with or without `p`; one left out is drawn without,
+        as a reference that is gone. An optional `p` is the reader's position (as the prompt route's), still checked."""
         body = await json_body(request) if int(request.headers.get("content-length") or 0) else {}
         note = " ".join(str(body.get("note") or "").split())
 
@@ -2850,11 +2849,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 panels = [x for x in rec.get("panels") or [] if isinstance(x, str)] if rec["kind"] == "comic" else []
                 job = artmod.Job(rec["kind"], rec["target"], len(il.books) - 1, rec["from"], shape=rec.get("shape") or "",
                                  panels=panels)
-                refs = redraw_references(il, rec, pid)
                 if body.get("p", body.get("anchor")) is not None:
-                    given, at = art_position(ctx, body)
-                    job.reach = (job.bi, il.books[job.bi].ord_of[at] if at is not None else -1)
-                    refs = [(j, r) for j, r in refs if il.reference_reached(job, j, r)]
+                    art_position(ctx, body)         # checked as before (422 `bad-position`); the rule below needs no position
+                # every kind sends again only references drawn at or before its moment, with or without `p`
+                refs = [(j, r) for j, r in redraw_references(il, rec, pid) if il.reference_reached(job, j, r)]
                 figures = None      # older records and non-scenes: no labels, drawn as before
                 if rec.get("kind") in artmod.SCENE_KINDS and isinstance(rec.get("figures"), list):
                     figures = [{"label": f["label"], "entity": f["entity"]} for f in rec["figures"]
