@@ -98,10 +98,14 @@ def cmd_validate(args) -> int:
             issues += [validate.Issue(i.level, f"{p}: {i.where}", i.message)
                        for i in validate.check_index(ix)]
     if args.epub:
-        if len(indexes) != 1:
-            print("--epub needs exactly one index", file=sys.stderr)
+        if len(indexes) != 1 and not args.series:
+            print("--epub needs exactly one index (or --series, where it is the last index's book)", file=sys.stderr)
             return 2
-        issues += validate.check_against_book(indexes[0], epub.blocks(args.epub))
+        book = epub.read(args.epub)
+        prior = validate.series_prior(_load(args.series), indexes, len(indexes) - 1) if args.series else None
+        where = f"{args.index[-1]}: " if len(indexes) > 1 else ""
+        issues += [validate.Issue(i.level, f"{where}{i.where}", i.message)
+                   for i in validate.check_against_book(indexes[-1], book.blocks, book.chapters, prior)]
     for i in issues:
         print(i)
     errors = sum(1 for i in issues if i.level == "error")
@@ -129,12 +133,14 @@ def cmd_share(args) -> int:
     try:
         index = _load(args.index)
         series = _load(args.series) if args.series else None
-        blocks = epub.blocks(args.epub) if args.epub else None
+        book = epub.read(args.epub) if args.epub else None
     except (OSError, ValueError) as e:
         return _report(args, False, [validate.Issue("error", "input", str(e))])
+    blocks = book.blocks if book else None
     if args.now is not None and not registry.valid_timestamp(args.now):
         return _report(args, False, [validate.Issue("error", "now", f"{args.now!r} is not a UTC timestamp like 2026-11-13T20:00:00Z")])
-    bundle, rep = registry.make_bundle(index, series=series, derived_from=args.derived_from, blocks=blocks, now=args.now)
+    bundle, rep = registry.make_bundle(index, series=series, derived_from=args.derived_from, blocks=blocks, now=args.now,
+                                       chapters=book.chapters if book else None)
     issues = rep["issues"]
     extra: dict = {}
     gate = rep.get("spoilerGate")
@@ -433,6 +439,62 @@ def cmd_profiles(args) -> int:
         tmp.replace(paths[i])
     print(f"wrote {len(changed)} file(s); originals in {backup}")
     return 0
+
+
+def cmd_repair_names(args) -> int:
+    """Move names revealed before the book first uses them to their first use (no model). Dry run unless --write."""
+    import shutil
+    import time
+
+    from . import repair
+    paths = [Path(x) for x in args.index]
+    if len(args.epub) != len(paths):
+        print("give one --epub per index, in the same order", file=sys.stderr)
+        return 2
+    docs = [_load(str(p)) for p in paths]
+    priors = [_load(x) for x in args.prior or []]
+    series = _load(args.series) if args.series else None
+    results: list[tuple[Path, repair.Result]] = []
+    failed = False
+    for i, (path, doc) in enumerate(zip(paths, docs)):
+        earlier = [*priors, *docs[:i]]
+        if series is not None:
+            prior = validate.series_prior(series, [*earlier, doc], len(earlier))
+        elif "series" in doc:
+            prior = earlier if earlier else None
+        else:
+            prior = []
+        book = epub.read(args.epub[i])
+        res = repair.repair(doc, book, prior)
+        print(f"{path}:")
+        for c in res.changes:
+            print(f"  {c.line()}")
+        for eid, name in res.unused:
+            print(f"  left: {eid} {name!r} is never used in the story text")
+        if res.coverage:
+            print(f"  coverage.through -> {res.coverage}")
+        if not res.ok:
+            failed = True
+            for p in res.problems:
+                print(f"  not repaired: {p}")
+        print(f"{path}: {res.summary()}{'' if res.ok else ' (not kept)'}")
+        if res.ok and res.changed:
+            results.append((path, res))
+    if not args.write:
+        print("dry run: nothing written")
+        return 1 if failed else 0
+    if results:
+        backup = Path(args.backup) / time.strftime("%Y%m%d-%H%M%S")
+        backup.mkdir(parents=True, exist_ok=True)
+        for path, res in results:
+            shutil.copy2(path, backup / path.name)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(_dump(res.doc))
+            tmp.replace(path)
+        print(f"wrote {len(results)} file(s); originals in {backup}")
+    else:
+        print("nothing to write")
+    return 1 if failed else 0
 
 
 def cmd_ties(args) -> int:
@@ -802,7 +864,8 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("validate", help="validate index files")
     s.add_argument("index", nargs="+")
     s.add_argument("--series")
-    s.add_argument("--epub", help="also check anchors and quotes against this book")
+    s.add_argument("--epub", help="also check anchors, quotes and names against this book (with --series: the last "
+                   "index's book, the indexes before it exempting the names they already list)")
     s.set_defaults(fn=cmd_validate)
 
     s = sub.add_parser("share", help="turn an index into one share bundle for a registry (scrubbed, with book checks)")
@@ -945,6 +1008,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--backup", default="lorekeeper-data/backups", help="where originals are copied first")
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(fn=cmd_profiles)
+
+    s = sub.add_parser("repair-names", help="move names an index reveals before the book first uses them to that first "
+                       "use (no model; a dry run unless --write)")
+    s.add_argument("index", nargs="+", help="index files (a series: in reading order)")
+    s.add_argument("--epub", nargs="+", required=True, help="the book of each index, in the same order")
+    s.add_argument("--series", help="the series manifest, for a series book")
+    s.add_argument("--prior", nargs="*", help="indexes of earlier series books (only read)")
+    s.add_argument("--write", action="store_true", help="write the repaired indexes (originals copied to --backup first)")
+    s.add_argument("--backup", default="lorekeeper-data/backups", help="where originals are copied first")
+    s.set_defaults(fn=cmd_repair_names)
 
     s = sub.add_parser("ties", help="tag kinship ties family and normalise their labels in existing indexes")
     s.add_argument("index", nargs="+")

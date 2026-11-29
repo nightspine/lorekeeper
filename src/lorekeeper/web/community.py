@@ -829,7 +829,7 @@ class Community:
             add("book-checks", "todo", "Checked once the index is valid.")
             add("spoiler-gate", "todo", "Checked once the index is valid.")
         else:
-            problems = registry.errors_of(validate.check_against_book(scrubbed, blocks))
+            problems = validate.refusing(validate.check_against_book(scrubbed, blocks))   # names: the spoiler gate
             resolved = anchor_mod.resolve(scrubbed["anchors"], blocks)
             found = sum(1 for v in resolved.values() if v is not None)
             add("book-checks", "fail" if problems else "pass",
