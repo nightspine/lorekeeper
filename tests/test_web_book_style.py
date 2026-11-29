@@ -201,6 +201,8 @@ def test_a_later_scene_is_shown_only_to_a_reader_who_reached_it(env, pipeline, m
     for p in (None, "a9", "0", "zz"):
         u = bare if p is None else f"{bare}&p={p}"
         assert env.c.get(u).status_code == 404, p                 # the file of a hidden scene
+        assert env.c.get(u, params={"w": 320}).status_code == 404, p   # and every resized copy of it
+    assert not list((env.data / "art-cache" / "previews").rglob("*.webp"))     # nothing was made for the hidden scene
     assert env.c.get(f"{bare}&p=a13").status_code == 200
     for p in (None, "a9"):
         r = env.c.get(f"/api/library/{KEY}/previews" + (f"?p={p}" if p else ""))
