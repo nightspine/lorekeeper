@@ -3409,8 +3409,10 @@ class Illustrator:
         """Whether a stored reference (book j, its record) may be sent again with the job's picture (a same-prompt redraw),
         for every kind: only one drawn at or before the picture's own moment, the job's anchor (an earlier book's counts as
         before it), so a reference stored when a scene could still borrow a later picture is left out. A picture is drawn
-        with looks as of its moment, never with one it has only later."""
-        return (j, self.books[j].ord_of.get(rec.get("from"), -1)) <= self._pos(job.bi, job.anchor)
+        with looks as of its moment, never with one it has only later. A reference whose `from` is no anchor of its book is
+        not known to be before the moment, so it is left out too."""
+        at = self.books[j].ord_of.get(rec.get("from"))
+        return at is not None and (j, at) <= self._pos(job.bi, job.anchor)
 
     def reference_bytes(self, j: int, rec: dict) -> bytes | None:
         """A reference picture's file, from the set it belongs to (this book's, or the other style's set it came from)."""
