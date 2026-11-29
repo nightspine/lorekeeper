@@ -101,6 +101,16 @@ SAME_GROUP = ("Reference picture 1 is this same group earlier in the story: keep
               "emblem and banners, the things it is made of), except where the prompt describes a change. Take the framing "
               "and the composition from the prompt, not from the reference picture.")
 SAME_OF = {"bust": SAME_FIGURE, "creature": SAME_CREATURE, "group": SAME_GROUP}
+# ...and, for a creature's or a group's earlier picture from another style's set, what to take from it in place of LIKENESS's
+# face and hair
+LIKENESS_OF = {
+    "creature": ("{which} drawn in another style. Take from {them} only the creature's look (its head, body, colouring and "
+                 "markings), never the drawing style, medium, line or colour treatment: draw everything in the style the "
+                 "prompt asks for."),
+    "group": ("{which} drawn in another style. Take from {them} only the group's look (its members' dress and colours, its "
+              "emblem and banners, the things it is made of), never the drawing style, medium, line or colour treatment: draw "
+              "everything in the style the prompt asks for."),
+}
 # sent with a scene's references when its figures are labelled ("figure A" in the prompt): after one line per reference
 # sent with a scene's references whenever one is a portrait: portraits are cropped at mid-chest, and a scene must not shrink the
 # figure to the portrait's crop nor leave out what its text gives the hands
@@ -318,7 +328,21 @@ _ALIVE_LINE = ("- A portrait shows the figure as a living presence, as they look
                "point, undead or transformed.\n")
 _WORLD_PORTRAIT = "a portrait's one clause of background when it has one"
 assert _SURROUNDINGS_LINE in WRITER and _ALIVE_LINE in WRITER and _WORLD_PORTRAIT in WRITER
-_ENTITY_WRITER = WRITER.replace(_WORLD_PORTRAIT, "the one clause of background when it has one")
+# the people and age rules are a person's: the entity writers get one general line each (a creature, a group, a place or a
+# thing is never "a man" or "a woman"), still saying who the people are wherever they appear (a group's members, a place's
+# passers-by)
+_PEOPLE_LINE = next(x for x in WRITER.split("\n") if x.startswith("- Describe people by how they look")) + "\n"
+_AGE_LINE = next(x for x in WRITER.split("\n") if x.startswith("- Age: state it as the material gives it")) + "\n"
+_ENTITY_PEOPLE = ("- Never use a name except the names of peoples, nations, castes, houses, orders, places and things that the "
+                  "material itself uses; never the name or title of a person or creature: a name means nothing to the image "
+                  "model. Wherever people appear, describe them by how they look and who they are as the material gives it "
+                  "(their people, rank or role, and what that looks like), never by name. Do not ask for the likeness of a "
+                  "real person.\n")
+_ENTITY_AGE = ("- Age: give one only as the material states it, and never make anyone or anything look older with words the "
+               "material does not use; hard living or long use is described as marks, not as age.\n")
+_ENTITY_WRITER = (WRITER.replace(_WORLD_PORTRAIT, "the one clause of background when it has one")
+                  .replace(_PEOPLE_LINE, _ENTITY_PEOPLE).replace(_AGE_LINE, _ENTITY_AGE))
+assert _ENTITY_PEOPLE in _ENTITY_WRITER and _ENTITY_AGE in _ENTITY_WRITER
 
 
 def _entity_writer(surroundings: str, alive: str, form: str, rules: str) -> str:
@@ -671,15 +695,17 @@ def reframed(kind: str, prompt: str, style: str = "", frame: str = "bust") -> st
     them, else before the no-text line, else at the very end. The old body is kept as written, even where it names hands
     or gear. Anything else, the person's own words included, as given.
 
-    `frame` (`frame_for` of the entity, "bust" by default): for a creature or a group, a prompt that opens with either bust
-    frame (drawn before the frame followed the type) gets that type's frame in its place and its closing line in place of
-    the crop line, or where the crop line would go; one already framed by type is as given."""
+    `frame` (`frame_for` of the entity, "bust" by default): for a creature or a group, a prompt that carries either bust
+    frame anywhere (drawn before the frame followed the type; a redraw's note may come before it) gets that type's frame in
+    its place and its closing line in place of the crop line, or where the crop line would go; one with no bust frame (one
+    already framed by type, a person's own words) is as given."""
     if frame in ("creature", "group"):
         head, close = FRAME_WORDS[frame]
-        old = next((f for f in (PORTRAIT_FRAME, PORTRAIT_FRAME_OLD) if prompt.startswith(f)), None)
+        # where it is: a redraw's note may come first ("Make it night. Close portrait cropped at mid-chest: ...")
+        old = next((f for f in (PORTRAIT_FRAME, PORTRAIT_FRAME_OLD) if f in prompt), None)
         if kind != "portrait" or old is None:
             return prompt
-        text = head + prompt[len(old):]
+        text = prompt.replace(old, head, 1)
         if PORTRAIT_CROP in text:
             return text.replace(PORTRAIT_CROP, close, 1)
         return _closed(text, close, style)
@@ -3495,16 +3521,16 @@ class Illustrator:
         prompt) gets the likeness words alone, as `likeness_note` words them. A scene's place or thing picture in a spare slot
         (no label, the record's kind "place" or "thing") says what to take from it (PLACE_NOTE, THING_NOTE with its name from
         `names`, entity id to the name visible at the anchor) and, from another style's set, never its style. A scene with a
-        portrait among its references (a record of kind "portrait", labelled or not) ends with CHEST_UP: the portrait is
-        cropped at mid-chest and the rest of the figure comes from the prompt. `style_ref`: the style's own picture is sent
+        bust among its references (a record of kind "portrait" whose `frame` is missing or "bust", labelled or not) ends
+        with CHEST_UP: the bust is cropped at mid-chest and the rest of the figure comes from the prompt. `style_ref`: the style's own picture is sent
         after `refs` as the last reference (numbered len(refs) + 1), and STYLE_REF ends the note, the only words when it is
         the one reference. `user`: the notes of the person's own pictures ("" for one without), sent after `refs` and
         before the style picture, each a note or (note, applies) as `draw` settled it: one line each, numbered on from `refs`
         (`user_ref_line`: USER_REF_LINE with the note as written, else USER_REF_PLAIN, for the whole picture; the figure or
         subject lines for one tied to a figure or the subject), then USER_REF once (USER_REF_SCOPED when one is tied to a
         figure), all before STYLE_REF. "" when there are no references. `frame` (`frame_for` of a portrait; None a bust): a
-        creature's own earlier picture gets SAME_CREATURE and a group's SAME_GROUP in place of SAME_FIGURE; CHEST_UP goes only
-        with a bust among a scene's references (a portrait record with no `frame`), never a creature drawn whole."""
+        creature's own earlier picture gets SAME_CREATURE and a group's SAME_GROUP in place of SAME_FIGURE, and from another
+        style's set LIKENESS_OF's words for its frame in place of LIKENESS's face and hair."""
         tail = [STYLE_REF] if style_ref else []
         pairs = [(x, APPLIES_SCENE) if isinstance(x, str) else (x[0], x[1] or APPLIES_SCENE) for x in user]
         mine = [user_ref_line(n, t, a) for n, (t, a) in enumerate(pairs, len(refs) + 1)]
@@ -3538,7 +3564,8 @@ class Illustrator:
                 which, them = f"Reference picture {other[0]} is", "it"
             else:
                 which, them = "Reference pictures " + ", ".join(map(str, other[:-1])) + f" and {other[-1]} are", "them"
-            out.append(LIKENESS.format(which=which, them=them))
+            words = LIKENESS_OF.get(frame or "", LIKENESS) if kind == "portrait" else LIKENESS
+            out.append(words.format(which=which, them=them))
         return " ".join(out + chest + tail)
 
     def _passage_first(self, bi: int, seqs: list[int], upto: int, words: int) -> tuple[str, list[int]]:
@@ -4823,7 +4850,8 @@ class Illustrator:
                **({"notes": pr.version} if pr.version is not None else {})}
         if figures is not None:
             rec["figures"] = figures
-        if (frame := self.frame_of(job)) in ("creature", "group"):   # no key: a bust (every older entity picture)
+        # no key: a bust (every older entity picture), and a person's own words with no type frame in them, which read as one
+        if (frame := self.frame_of(job)) in ("creature", "group") and FRAME_WORDS[frame][0] in pr.text:
             rec["frame"] = frame
         if job.kind == "comic":            # the page's moments, one per panel: the Reader captions each from the view
             rec["panels"] = list(pr.panels if pr.panels is not None else job.panels)
@@ -4932,7 +4960,10 @@ class Illustrator:
             # a portrait prompt of a creature or a group framed as a bust (an older record drawn again as it is, a prompt
             # written before the frame followed the type) takes its type's frame; the words between stay as written
             if job.kind == "portrait" and (frame := self.frame_of(job)) != "bust":
-                text = reframed("portrait", text, pr.style or self._style(bi), frame)
+                swapped = reframed("portrait", text, pr.style or self._style(bi), frame)
+                if swapped != text:      # the stored shape was the bust's default, not a choice for the new framing
+                    pr.shape = shape_for("portrait", self._kind_of(job.target))
+                text = swapped
             pr.text = text
         if job.kind == "portrait" and self.frame_of(job) == "group":
             # a group's earlier picture drawn as a bust (one member, before the frame followed the type) would pull it back
