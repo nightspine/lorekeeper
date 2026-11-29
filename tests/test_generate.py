@@ -1329,3 +1329,80 @@ def test_titled_name_counts_by_its_core_once_the_book_has_written_it(tmp_path):
     assert g.seq_of[g.entities["count-varga"]["from"]] == 4
     assert "mrs-harker" not in g.entities and g.stats["dropped: not named in the passage"] == 1
     _first_use_ok(g)
+
+
+# ---- a name first used for a relative (QA-005) -----------------------------------------------------------------
+
+HOLMWOOD_CH1 = ["Lucy wrote that Mr. Holmwood is the Hon. Arthur Holmwood, only son of Lord Godalming, and kind.",  # seq 1
+                "The weather at the coast was fine and the two girls walked out every single day."]       # seq 2
+HOLMWOOD_CH2 = ["Many weeks later Lord Godalming came down to the house and asked to see Lucy.",            # seq 4
+                "Nobody in the house had slept for two nights and the doctor looked grey."]               # seq 5
+
+
+def _holmwood(tmp_path, llm=None):
+    return _harker(tmp_path, llm or NameScript(), ch1=HOLMWOOD_CH1, ch2=HOLMWOOD_CH2)
+
+
+def test_a_name_used_for_a_relative_is_not_a_use_for_the_person(tmp_path):
+    new = [{"name": "Arthur Holmwood", "type": "person", "p": 2, "desc": "", "desc_p": 2}]
+    claim = [{"id": "Arthur Holmwood", "name": "Lord Godalming", "p": 2}]
+    # "only son of Lord Godalming" names his father: the claim has no own use in the part, so it goes.
+    g = _holmwood(tmp_path, NameScript(new=new, names=claim))
+    g.process(generate.Chunk(0, 0, 2))
+    assert [n["value"] for n in g.entities["arthur-holmwood"]["names"]] == ["Arthur Holmwood"]
+    assert g.first_use("Lord Godalming") == 1 and g.first_use("Lord Godalming", "arthur-holmwood") == 4
+    # With a later own use in the part, the claim is placed there (never at his father's sentence), where the
+    # older rule for a titled name read beside his own in an earlier sentence (`names_two_people`) still drops it.
+    g = _holmwood(tmp_path, NameScript(new=new, names=claim))
+    g.process(generate.Chunk(0, 0, 5))
+    assert [n["value"] for n in g.entities["arthur-holmwood"]["names"]] == ["Arthur Holmwood"]
+    assert g.stats["dropped: name of a relative"] == 1
+    assert g.first_mention("Lord Godalming", generate.Chunk(0, 0, 5), eid="arthur-holmwood") == 4
+    assert g.first_mention("Lord Godalming", generate.Chunk(0, 0, 5)) == 1
+
+
+def _two_godalmings(g, had=()):
+    one = g.anchor(1)
+    for eid, names in (("arthur", ["Arthur Holmwood"]), ("godalming", ["Lord Godalming"]),
+                       ("father", ["Lord Godalming", "Godalming"])):
+        g.entities[eid] = {"id": eid, "type": "person", "from": one, "facets": [],
+                           "names": [{"value": n, "kind": "primary" if not i else "alias", "from": one}
+                                     for i, n in enumerate(names)]}
+        g.entity_from[eid] = 1
+    g._had_names = {(eid, n.casefold()) for eid, n in had}
+
+
+def test_a_merge_moves_a_relative_name_to_the_persons_own_use(tmp_path):
+    g = _holmwood(tmp_path)
+    _two_godalmings(g, had=[("arthur", "Arthur Holmwood"), ("godalming", "Lord Godalming"),
+                            ("father", "Lord Godalming"), ("father", "Godalming")])
+    g._merge_entities("arthur", "godalming")          # the name joins Arthur now
+    g._indexed_end = 5
+    g._guard_names()
+    names = {n["value"]: n["from"] for n in g.entities["arthur"]["names"]}
+    assert names == {"Arthur Holmwood": g.anchor(1), "Lord Godalming": g.anchor(4)}
+    # The father's own names are left alone: no other name of his is in that sentence.
+    assert all(n["from"] == g.anchor(1) for n in g.entities["father"]["names"])
+    # No own use inside the indexed text yet: a name that joins him now goes.
+    g = _holmwood(tmp_path)
+    _two_godalmings(g, had=[("arthur", "Arthur Holmwood"), ("godalming", "Lord Godalming")])
+    g._merge_entities("arthur", "godalming")
+    g._indexed_end = 2
+    g._guard_names()
+    assert [n["value"] for n in g.entities["arthur"]["names"]] == ["Arthur Holmwood"]
+
+
+def test_a_relative_name_the_person_already_had_stays(tmp_path):
+    # From an earlier part or a resumed index, with no own use in the indexed text: left where it is
+    # (repair-names and the validator report it), never dropped from under the entry.
+    g = _holmwood(tmp_path)
+    _two_godalmings(g)
+    g.entities["arthur"]["names"].append({"value": "Lord Godalming", "kind": "alias", "from": g.anchor(1)})
+    g._had_names = {("arthur", "arthur holmwood"), ("arthur", "lord godalming")}
+    g._indexed_end = 2
+    g._guard_names()
+    assert {n["value"] for n in g.entities["arthur"]["names"]} == {"Arthur Holmwood", "Lord Godalming"}
+    # Once the part reaches his own use, the same guard moves it there.
+    g._indexed_end = 5
+    g._guard_names()
+    assert {n["value"]: n["from"] for n in g.entities["arthur"]["names"]}["Lord Godalming"] == g.anchor(4)

@@ -666,6 +666,33 @@ def slug(name: str) -> str:
     return "-".join(parts) or "entity"
 
 
+_SENTENCE_END = re.compile(r"(?<=[.!?])[\"'’”)\]]*\s+")
+_ABBREV = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Dr|St|Hon|Rev|Sr|Jr|Lt|Col|Gen|Capt|Prof|Mme|Mlle)|\b[A-Z])\.$")
+
+
+def _sentences(raw: str) -> list[str]:
+    """TEMP until core-engineer's sentence rule lands: a block cut at sentence ends, titles and initials kept."""
+    out: list[str] = []
+    for piece in _SENTENCE_END.split(raw):
+        if out and _ABBREV.search(out[-1]):
+            out[-1] += " " + piece
+        elif piece.strip():
+            out.append(piece)
+    return out
+
+
+def _is_relative_use(name: str, own_names: list[str], sentence: str) -> bool:
+    """TEMP until `validate.is_relative_use` lands: the sentence uses `name` in a kin phrase and also holds
+    another of the entity's names that is not part of `name`."""
+    core = getattr(validate, "is_relative_use", None)
+    if core:
+        return core(name, own_names, sentence)
+    nw = text.words(name)
+    others = [o for o in own_names if o.casefold() != name.casefold()
+              and not Generator._words_in(o, name) and Generator._words_in(o, sentence)]
+    return bool(others) and names_a_relative(name, [sentence]) and bool(nw)
+
+
 class Generator:
     def __init__(self, book: Book, llm: LLM, opts: Options, epub_path: str | Path,
                  log: Callable[[str], None] = print) -> None:
@@ -681,6 +708,8 @@ class Generator:
         self._word_seqs: dict[str, list[int]] | None = None
         self._first_use: dict[tuple, int | None] = {}
         self._prior_names: dict[str, set[str]] | None = None
+        self._own_first: dict[tuple, int | None] = {}
+        self._had_names: set[tuple[str, str]] = set()
 
         self.anchors: dict[int, str] = {}          # seq → anchor id
         self.seq_of: dict[str, int] = {}           # anchor id → seq
@@ -993,7 +1022,8 @@ class Generator:
             kept, changed = [], False
             for n in e["names"]:
                 s = self.seq_of.get(n["from"])
-                to = s if s is None else self.name_seq(n["value"], s, eid)
+                had = (eid, n["value"].casefold()) in self._had_names
+                to = s if s is None else self.name_seq(n["value"], s, eid, new=not had)
                 if to is not None and to != s:
                     snapped = self.snap_forward(to)
                     if snapped is not None:
@@ -1305,20 +1335,52 @@ class Generator:
         w, t = self.book.blocks[seq].words, list(t)
         return any(w[i:i + len(t)] == t for i in range(len(w) - len(t) + 1))
 
-    def first_use(self, name: str) -> int | None:
-        """The seq of the name's first use in the whole book, or None when the book never uses it."""
+    def _own(self, eid: str | None) -> tuple[str, ...]:
+        """The names a relative use is read against: a person's or creature's own names, else none."""
+        if not eid or eid not in self._ids() or self._type(eid) not in ("person", "creature"):
+            return ()
+        return tuple(self._names(eid))
+
+    def _relative(self, name: str, own: tuple[str, ...], seq: int) -> bool:
+        """Block `seq` uses `name` for a relative of the entity with these names, not for it ("the Hon. Arthur
+        Holmwood, only son of Lord Godalming"): `validate.relative_use`, the validator's and the repair's rule."""
+        if not own:
+            return False
+        said = [x for x in _sentences(self.book.blocks[seq].raw) if self._words_in(name, x)]
+        return bool(said) and all(_is_relative_use(name, list(own), x) for x in said)
+
+    @staticmethod
+    def _words_in(name: str, sentence: str) -> bool:
+        t, w = text.words(name), text.words(sentence)
+        return bool(t) and any(w[i:i + len(t)] == t for i in range(len(w) - len(t) + 1))
+
+    def first_use(self, name: str, eid: str | None = None) -> int | None:
+        """The seq of the name's first use in the whole book, or None when the book never uses it. With a
+        person or creature `eid`, its own first use: a block naming that entity's relative by it does not count."""
         t = tuple(text.words(name))
         if not t:
             return None
+        own = self._own(eid)
+        if own:
+            key = (t, name, own)
+            if key not in self._own_first:
+                general = self.first_use(name)
+                seqs = [] if general is None else [q for q in self._seqs_with(t) if q >= general]
+                self._own_first[key] = next((q for q in seqs if self._has(q, t) and not self._relative(name, own, q)),
+                                            None)
+            return self._own_first[key]
         if t not in self._first_use:
-            if self._word_seqs is None:
-                self._word_seqs = {}
-                for seq in sorted(self._uses()):
-                    for w in set(self.book.blocks[seq].words):
-                        self._word_seqs.setdefault(w, []).append(seq)
-            seqs = min((self._word_seqs.get(w, []) for w in set(t)), key=len)
-            self._first_use[t] = next((q for q in seqs if self._has(q, t)), None)
+            self._first_use[t] = next((q for q in self._seqs_with(t) if self._has(q, t)), None)
         return self._first_use[t]
+
+    def _seqs_with(self, t: tuple) -> list[int]:
+        """Counted blocks holding the rarest of these words, in reading order (a superset of the uses)."""
+        if self._word_seqs is None:
+            self._word_seqs = {}
+            for seq in sorted(self._uses()):
+                for w in set(self.book.blocks[seq].words):
+                    self._word_seqs.setdefault(w, []).append(seq)
+        return min((self._word_seqs.get(w, []) for w in set(t)), key=len)
 
     def _prior_name(self, eid: str | None, name: str) -> bool:
         """An earlier book already gives this entity this name: the reader has met it, wherever this book uses it."""
@@ -1326,24 +1388,38 @@ class Generator:
             self._prior_names = validate.prior_names(self.opts.prior)   # the validator's exemption, carried names too
         return bool(eid) and name.casefold() in self._prior_names.get(eid, set())
 
-    def name_seq(self, name: str, seq: int, eid: str | None = None) -> int | None:
-        """Where a name may be revealed when something asks for `seq`: there when the book has used it by then
-        (or never uses it, or an earlier book gave it to this entity), else forward to its first use when that
-        lies inside the text indexed so far, else nowhere (None)."""
+    def name_seq(self, name: str, seq: int, eid: str | None = None, new: bool = True) -> int | None:
+        """Where a name may be revealed when something asks for `seq`, or None for nowhere:
+        - an earlier book's name for this entity: at `seq`;
+        - the book's first use of the name (`first_use`) after `seq`: forward to it when it lies inside the text
+          indexed so far, else nowhere; a name the book never uses stays at `seq`;
+        - for a person or creature, its own first use (a block naming its relative by the name does not count,
+          "only son of Lord Godalming" beside "Arthur Holmwood"): forward to the first own use after `seq` inside
+          the indexed text. With none there, a `new` name (joining the entity now) goes, while one the entity
+          already had (from an earlier part or a resumed index) stays where it is."""
         if self._prior_name(eid, name):
             return seq
         first = self.first_use(name)
-        if first is None or first <= seq:
-            return seq
         end = getattr(self, "_indexed_end", len(self.book.blocks) - 1)
-        return first if first <= end else None
+        if first is not None and first > seq:
+            if first > end:
+                return None
+            seq = first
+        if first is None or not self._own(eid):
+            return seq
+        own = self.first_use(name, eid)
+        if own is not None and own <= seq:
+            return seq
+        if own is not None and own <= end:
+            return own
+        return None if new else seq
 
-    def _core_ok(self, name: str, seq: int) -> bool:
+    def _core_ok(self, name: str, seq: int, eid: str | None = None) -> bool:
         """May a block holding only the name's core ("Dracula", "chapel") carry the name? For a name with a title
         or an article, only once the book has used it as written ("Count Dracula") at or before that block: its
         bare rest ("Harker" for "Mrs. Harker") may be someone else, and may be all the passage says. For a name
         with neither, also when the book never uses it as written (a note: "Quincey (the American)")."""
-        first = self.first_use(name)
+        first = self.first_use(name, eid)
         if merge._titles(name):
             return first is not None and first <= seq
         return first is None or first <= seq
@@ -1374,23 +1450,24 @@ class Generator:
                 return seq
         return at
 
-    def first_mention(self, name: str, chunk: Chunk, also: str | None = None) -> int | None:
+    def first_mention(self, name: str, chunk: Chunk, also: str | None = None, eid: str | None = None) -> int | None:
         """The first block of the chunk that uses the name as written. Failing that, a block that uses the
         couple it was named in (`also`: "Mr. and Mrs. Dursley") when the book has used the name itself by then
         or never does, or its core where `_core_ok` allows it. None when no block of the chunk may
-        carry it: the model's cited paragraph is never taken on trust, since it may only say "Harker"."""
-        exact = text.words(name)
+        carry it: the model's cited paragraph is never taken on trust, since it may only say "Harker". With
+        `eid`, a block that names that person's relative by the name does not count (`_relative`)."""
+        exact, own = text.words(name), self._own(eid)
         for seq in range(chunk.start, chunk.end + 1):
-            if self._has(seq, exact):
+            if self._has(seq, exact) and not self._relative(name, own, seq):
                 return seq
-        first = self.first_use(name)
+        first = self.first_use(name, eid)
         if also:
             for seq in range(chunk.start, chunk.end + 1):
                 if self._has(seq, text.words(also)):
                     return seq if first is None or first <= seq else None
         core = list(self._core(name))
         for seq in range(chunk.start, chunk.end + 1):
-            if core and self._has(seq, core) and self._core_ok(name, seq):
+            if core and self._has(seq, core) and self._core_ok(name, seq, eid):
                 return seq
         return None
 
@@ -1533,6 +1610,8 @@ class Generator:
         passage = self._passage(chunk)
         self._chunk_len = chunk.end - chunk.start + 1
         self._indexed_end = chunk.end
+        # Names each entity already had: the guard leaves one of these with no own use where it is.
+        self._had_names = {(eid, n["value"].casefold()) for eid, e in self.entities.items() for n in e["names"]}
         self.on_phase("extract")
         self._bridge = self.bridge_text(chunk)
         raw = self.llm.complete(SYSTEM, EXTRACT.format(
@@ -1723,7 +1802,7 @@ class Generator:
                 continue
             if eid and at is not None and nn.get("name"):
                 # A claim like any other: the checker must find the passage using this name for this individual.
-                at_name = self.first_mention(nn["name"], chunk)
+                at_name = self.first_mention(nn["name"], chunk, eid=eid)
                 if at_name is None:
                     self.stats["dropped: not named in the passage"] += 1
                     continue
