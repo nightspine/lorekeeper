@@ -318,7 +318,7 @@
         },
         "finished": {
           "type": "string",
-          "description": "Comma-separated book keys"
+          "description": "Comma-separated keys of the books the reader has finished. Absent or empty: none (SPEC.md \u00a77.1)."
         }
       }
     },

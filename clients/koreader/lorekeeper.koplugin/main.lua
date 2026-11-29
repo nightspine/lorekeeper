@@ -17,7 +17,13 @@
 --     If KOReader gives no usable pos0, the page-start XPointer is sent instead, which is earlier
 --     or equal, so it can only under-reveal.
 --   * Positions are never derived from percentages or page numbers (SPEC 3.7).
+--   * No earlier book of a series counts as read until the reader says so (SPEC 7.1). The plugin
+--     asks once per book ("Have you read A Study in Scarlet?"), keeps the answers in its settings,
+--     and sends them as `finished` with every view and entity request of a series book: an empty
+--     list until something is answered "yes", so an unanswered question can only under-reveal.
 
+local ButtonDialog = require("ui/widget/buttondialog")
+local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
@@ -29,6 +35,7 @@ local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local _ = require("gettext")
+local T = require("ffi/util").template
 
 local Client = require("lorekeeper_client")
 local fmt = require("lorekeeper_format")
@@ -48,6 +55,9 @@ function Lorekeeper:init()
     self.settings = LuaSettings:open(DataStorage:getSettingsDir() .. "/" .. SETTINGS_FILE)
     self.hashes = self.settings:readSetting("file_hashes", {}) -- path -> {size, mtime, hash}
     self.told = self.settings:readSetting("told_no_index", {})  -- file hash -> true
+    -- "<series id>/<book key>" -> { books = { {key, title, read}, ... } }: the reader's answers to
+    -- "Have you read ...?" for the books before that one (titles kept for the menu).
+    self.finished_books = self.settings:readSetting("finished_books", {})
     self.caps = nil  -- discovery result for the current server (position-independent)
     self.book = nil  -- { hash, index_id, title, match } for the open book
     self.ui.menu:registerToMainMenu(self)
@@ -74,17 +84,22 @@ end
 function Lorekeeper:onReaderReady()
     self:registerHighlight()
     self.book = nil
+    self.asking_earlier = nil
     if not self:readable() or self:serverAddress() == "" then return end
     -- Quietly look the book up once, only if already online (never switch Wi-Fi on unasked).
+    -- A later book of a series then asks once which earlier books the reader has read.
     UIManager:scheduleIn(2, function()
         if self.ui and self.ui.document and NetworkMgr:isConnected() then
-            self:findBook(true, function() end)
+            self:findBook(true, function(book)
+                if book then self:earlierBooks(book, true, function() end) end
+            end)
         end
     end)
 end
 
 function Lorekeeper:onCloseDocument()
     self.book = nil
+    self.asking_earlier = nil
     self.settings:flush()
 end
 
@@ -179,7 +194,8 @@ function Lorekeeper:addToMainMenu(menu_items)
             callback = function()
                 UIManager:show(InfoMessage:new{ text = _(
                     "Lorekeeper only shows what the server returns for the page you are on. " ..
-                    "Your reading position is sent to your own server with each question and is not stored by this plugin.") })
+                    "Your reading position is sent to your own server with each question and is not stored by this plugin. " ..
+                    "In a series, earlier books count only once you say you have read them.") })
             end,
         },
     }
@@ -199,6 +215,11 @@ function Lorekeeper:addToMainMenu(menu_items)
                     end
                 end)
             end,
+        })
+        table.insert(items, 2, {
+            text = _("Earlier books I've read"),
+            keep_menu_open = true,
+            callback = function() self:chooseEarlierBooks() end,
         })
     end
     menu_items.lorekeeper = {
@@ -342,7 +363,9 @@ function Lorekeeper:findBook(quiet, done)
         if not res then return nil, k, d end
         local best = (res.results or {})[1]
         if not best then return false, hash end
-        return { hash = hash, index_id = best.id, title = best.title, match = best.match }
+        local series = type(best.series) == "table" and type(best.series.id) == "string"
+            and type(best.series.book) == "string" and { id = best.series.id, book = best.series.book } or nil
+        return { hash = hash, index_id = best.id, title = best.title, match = best.match, series = series }
     end
     -- work() returns a book table, or nil plus a problem kind and detail, or false plus the file
     -- hash when the server has no index for the book.
@@ -380,6 +403,134 @@ function Lorekeeper:pageXPointer()
 end
 
 -- ---------------------------------------------------------------------------------------------
+-- earlier books of a series (SPEC 7.1)
+
+-- The stored answers for a series book, or nil before it has been asked.
+function Lorekeeper:earlierAnswers(book)
+    if not (book and book.series) then return nil end
+    return self.finished_books[fmt.series_key(book.series.id, book.series.book)]
+end
+
+-- The `finished` value sent with a view or entity request: nil outside a series; otherwise the
+-- earlier books answered "read", "" (an explicit empty list) when none or not yet asked.
+function Lorekeeper:finishedParam(book)
+    if not (book and book.series) then return nil end
+    return fmt.finished_param(self:earlierAnswers(book))
+end
+
+-- Makes sure the reader has been asked about this book's earlier books, then calls done().
+-- Asks once per book: the series manifest (GET /v0/series/{id}) gives the books before this one
+-- in the default order, and one question per book follows. Every answer starts as "not read" and
+-- is stored before the first question shows, so the question never comes back, however it ends;
+-- the menu's "Earlier books I've read" changes the answers later. If the manifest cannot be
+-- fetched, nothing is stored (it is asked next time) and done() runs with nothing finished.
+function Lorekeeper:earlierBooks(book, quiet, done)
+    if not (book and book.series) or self:earlierAnswers(book) then return done() end
+    if self.asking_earlier then
+        -- Questions are on screen: run done() once they are answered.
+        table.insert(self.asking_earlier.waiters, done)
+        return
+    end
+    local function work()
+        local ok, manifest = pcall(function() return self:client():series(book.series.id) end)
+        return ok and manifest or nil
+    end
+    local function got(manifest)
+        if self:earlierAnswers(book) then
+            -- Answered meanwhile (another action fetched it first).
+            if self.asking_earlier then table.insert(self.asking_earlier.waiters, done) else done() end
+            return
+        end
+        if not manifest then return done() end
+        local entry = { books = {} }
+        for _i, b in ipairs(fmt.earlier_books(manifest, book.series.book)) do
+            entry.books[#entry.books + 1] = { key = b.key, title = b.title, read = false }
+        end
+        self.finished_books[fmt.series_key(book.series.id, book.series.book)] = entry
+        self:saveFinished()
+        local chain = { waiters = { done } }
+        self.asking_earlier = chain
+        local i = 0
+        local function next_question()
+            if self.asking_earlier ~= chain then return end -- the book was closed meanwhile
+            i = i + 1
+            local b = entry.books[i]
+            if not b then
+                self.asking_earlier = nil
+                for _j, w in ipairs(chain.waiters) do w() end
+                return
+            end
+            UIManager:show(ConfirmBox:new{
+                text = T(_("Have you read %1?"), b.title) .. "\n\n" ..
+                    _("Lorekeeper shows what happens in it only if you have."),
+                ok_text = _("Yes, I've read it"),
+                cancel_text = _("No"),
+                dismissable = false,
+                ok_callback = function()
+                    b.read = true
+                    self:saveFinished()
+                    next_question()
+                end,
+                cancel_callback = next_question,
+            })
+        end
+        next_question()
+    end
+    if quiet then got(work()) else self:ask(work, got) end
+end
+
+function Lorekeeper:saveFinished()
+    self.settings:saveSetting("finished_books", self.finished_books)
+    self.settings:flush()
+end
+
+-- The menu's "Earlier books I've read": one button per earlier book, tapping it flips the answer.
+function Lorekeeper:chooseEarlierBooks()
+    self:findBook(false, function(book)
+        if not book then return end
+        if not book.series then
+            UIManager:show(InfoMessage:new{ text = _("This book is not part of a series.") })
+            return
+        end
+        self:earlierBooks(book, false, function()
+            local entry = self:earlierAnswers(book)
+            if not entry then
+                UIManager:show(InfoMessage:new{ text = _("Could not get this book's series from the server.") })
+                return
+            end
+            if #entry.books == 0 then
+                UIManager:show(InfoMessage:new{ text = _("This is the first book of its series, so there is nothing earlier to have read.") })
+                return
+            end
+            self:showEarlierBooks(entry)
+        end)
+    end)
+end
+
+function Lorekeeper:showEarlierBooks(entry)
+    local dialog
+    local buttons = {}
+    for _i, b in ipairs(entry.books) do
+        buttons[#buttons + 1] = {{
+            text = (b.read and "\226\156\147 " or "   ") .. b.title, -- "✓ " when read
+            align = "left",
+            callback = function()
+                b.read = not b.read
+                self:saveFinished()
+                UIManager:close(dialog)
+                self:showEarlierBooks(entry)
+            end,
+        }}
+    end
+    buttons[#buttons + 1] = {{ text = _("Close"), callback = function() UIManager:close(dialog) end }}
+    dialog = ButtonDialog:new{
+        title = _("Earlier books I've read. Tap a book to change it."),
+        buttons = buttons,
+    }
+    UIManager:show(dialog)
+end
+
+-- ---------------------------------------------------------------------------------------------
 -- the two actions
 
 -- "Who is this?": selected text + the selection's own XPointer.
@@ -396,42 +547,47 @@ function Lorekeeper:whoIsThis(text, pos0)
     end
     self:findBook(false, function(book)
         if not book then return end
-        local function work()
-            local client = self:client()
-            -- GET entities?name&xpointer&fileHash; retried once without a trailing 's.
-            local res, kind, detail = client:entities(book.index_id, name, xp, book.hash)
-            local shown = name
-            local alt = fmt.without_possessive(name)
-            if res and #(res.entities or {}) == 0 and alt then
-                res, kind, detail = client:entities(book.index_id, alt, xp, book.hash)
-                shown = alt
-            end
-            if not res then return nil, kind, detail end
-            local names = {}
-            local wants_names = false
-            for _i, e in ipairs(res.entities or {}) do
-                if #(e.relations or {}) > 0 then wants_names = true end
-            end
-            if wants_names then
-                -- GET view?xpointer&fileHash&inclusive=true at the same position, only to turn the
-                -- entity ids in relations into names the reader may already see.
-                local view = client:view(book.index_id, xp, book.hash, true)
-                names = fmt.name_map(view)
-            end
-            return res, shown, names
+        self:earlierBooks(book, false, function() self:showWho(book, name, xp) end)
+    end)
+end
+
+function Lorekeeper:showWho(book, name, xp)
+    local finished = self:finishedParam(book)
+    local function work()
+        local client = self:client()
+        -- GET entities?name&xpointer&fileHash&finished; retried once without a trailing 's.
+        local res, kind, detail = client:entities(book.index_id, name, xp, book.hash, finished)
+        local shown = name
+        local alt = fmt.without_possessive(name)
+        if res and #(res.entities or {}) == 0 and alt then
+            res, kind, detail = client:entities(book.index_id, alt, xp, book.hash, finished)
+            shown = alt
         end
-        -- work() gives res, shown, names; on failure nil, problem kind, detail
-        self:ask(work, function(res, shown, names)
-            if not res then return self:showProblem(shown, names) end
-            if #(res.entities or {}) == 0 then
-                UIManager:show(InfoMessage:new{ text = fmt.nothing_known(name) })
-                return
-            end
-            UIManager:show(TextViewer:new{
-                title = res.entities[1].name,
-                text = fmt.entities_text(res.entities, names),
-            })
-        end)
+        if not res then return nil, kind, detail end
+        local names = {}
+        local wants_names = false
+        for _i, e in ipairs(res.entities or {}) do
+            if #(e.relations or {}) > 0 then wants_names = true end
+        end
+        if wants_names then
+            -- GET view?xpointer&fileHash&inclusive=true&finished at the same position, only to
+            -- turn the entity ids in relations into names the reader may already see.
+            local view = client:view(book.index_id, xp, book.hash, true, finished)
+            names = fmt.name_map(view)
+        end
+        return res, shown, names
+    end
+    -- work() gives res, shown, names; on failure nil, problem kind, detail
+    self:ask(work, function(res, shown, names)
+        if not res then return self:showProblem(shown, names) end
+        if #(res.entities or {}) == 0 then
+            UIManager:show(InfoMessage:new{ text = fmt.nothing_known(name) })
+            return
+        end
+        UIManager:show(TextViewer:new{
+            title = res.entities[1].name,
+            text = fmt.entities_text(res.entities, names),
+        })
     end)
 end
 
@@ -444,26 +600,31 @@ function Lorekeeper:storySoFar()
     end
     self:findBook(false, function(book)
         if not book then return end
-        -- GET view?xpointer&fileHash (finished mode); the answer is shown once and not kept.
-        local function work() return self:client():view(book.index_id, xp, book.hash) end
-        self:ask(work, function(view, kind, detail)
-            if not view then return self:showProblem(kind, detail) end
-            local viewer
-            viewer = TextViewer:new{
-                title = _("Story so far"),
-                text = fmt.story(view),
-                buttons_table = {{
-                    {
-                        text = _("Cast"),
-                        callback = function()
-                            -- Same answer as above (same page); no new request, nothing newer.
-                            UIManager:show(TextViewer:new{ title = _("Cast"), text = fmt.cast(view) })
-                        end,
-                    },
-                }},
-            }
-            UIManager:show(viewer)
-        end)
+        self:earlierBooks(book, false, function() self:showStory(book, xp) end)
+    end)
+end
+
+function Lorekeeper:showStory(book, xp)
+    -- GET view?xpointer&fileHash&finished (finished mode); the answer is shown once and not kept.
+    local finished = self:finishedParam(book)
+    local function work() return self:client():view(book.index_id, xp, book.hash, nil, finished) end
+    self:ask(work, function(view, kind, detail)
+        if not view then return self:showProblem(kind, detail) end
+        local viewer
+        viewer = TextViewer:new{
+            title = _("Story so far"),
+            text = fmt.story(view),
+            buttons_table = {{
+                {
+                    text = _("Cast"),
+                    callback = function()
+                        -- Same answer as above (same page); no new request, nothing newer.
+                        UIManager:show(TextViewer:new{ title = _("Cast"), text = fmt.cast(view) })
+                    end,
+                },
+            }},
+        }
+        UIManager:show(viewer)
     end)
 end
 

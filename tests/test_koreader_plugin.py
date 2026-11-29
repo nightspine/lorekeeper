@@ -161,3 +161,217 @@ print("ok")
 '''
     r = subprocess.run([LUA, "-e", f"ARGV_DIR={str(PLUGIN)!r}\n" + script], capture_output=True, text=True)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout + r.stderr
+
+
+# ---- earlier books of a series (SPEC 7.1: none finished until the reader says so) -------------
+
+def test_view_and_entities_send_finished():
+    used = plugin_routes()
+    assert "finished" in used["/v0/indexes/{id}/view"]
+    assert "finished" in used["/v0/indexes/{id}/entities"]
+    assert "/v0/series/{id}" in used, "the plugin reads book titles from the series manifest"
+
+
+def test_every_view_and_entity_call_passes_finished():
+    """main.lua never asks for a view or entities without the reader's `finished` answer."""
+    main = code_only((PLUGIN / "main.lua").read_text())
+    calls = re.findall(r":(view|entities)\(([^()]*)\)", main)
+    assert calls
+    for name, args in calls:
+        assert args.split(",")[-1].strip() == "finished", f":{name}({args}) does not pass finished"
+
+
+def test_format_module_stays_pure():
+    code = code_only((PLUGIN / "lorekeeper_format.lua").read_text())
+    assert not re.search(r"\brequire\s*\(", code)
+
+
+@pytest.mark.skipif(LUA is None, reason="no Lua interpreter on PATH")
+def test_earlier_book_helpers_run():
+    script = r'''
+package.path = ARGV_DIR .. "/?.lua;" .. package.path
+local f = require("lorekeeper_format")
+local m = { books = { { key = "a", title = "A Study in Scarlet" }, { key = "b", title = "The Sign of the Four" },
+                      { key = "c" } },
+            orders = { publication = { "a", "b", "c" }, chrono = { "c", "a", "b" } }, defaultOrder = "publication" }
+local e = f.earlier_books(m, "c")
+assert(#e == 2 and e[1].key == "a" and e[1].title == "A Study in Scarlet" and e[2].key == "b")
+assert(#f.earlier_books(m, "a") == 0)
+assert(#f.earlier_books(m, "zzz") == 0)          -- not in the order: nothing before it
+m.defaultOrder = "chrono"
+e = f.earlier_books(m, "a")
+assert(#e == 1 and e[1].key == "c" and e[1].title == "c")   -- no title: the key
+assert(#f.earlier_books(nil, "a") == 0 and #f.earlier_books({}, "a") == 0)
+assert(#f.earlier_books({ orders = { x = "no" }, defaultOrder = "x" }, "a") == 0)
+assert(f.series_key("sherlock-holmes", "sign-of-four") == "sherlock-holmes/sign-of-four")
+assert(f.finished_param(nil) == "")
+assert(f.finished_param({ books = {} }) == "")
+assert(f.finished_param({ books = { { key = "a", read = false }, { key = "b", read = true },
+                                    { key = "c", read = true }, { key = "x,y", read = true } } }) == "b,c")
+print("ok")
+'''
+    r = subprocess.run([LUA, "-e", f"ARGV_DIR={str(PLUGIN)!r}\n" + script], capture_output=True, text=True)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout + r.stderr
+
+
+# main.lua with every KOReader module stubbed: the network is a table of canned answers keyed by
+# path, ConfirmBox answers come from ANSWERS in order, and every requested URL is printed.
+STUBS = r'''
+unpack = unpack or table.unpack   -- LuaJIT (KOReader) has the global; Lua 5.4 here does not
+package.path = ARGV_DIR .. "/?.lua;" .. package.path
+local shown, urls, settings_store = {}, {}, {}
+local answers = ANSWERS
+local function stub(name, value) package.preload[name] = function() return value end end
+local UIManager = { show = function(_s, w) shown[#shown + 1] = w; if w.on_show then w:on_show() end end,
+    close = function() end, forceRePaint = function() end,
+    scheduleIn = function(_s, _t, fn) fn() end }
+stub("ui/uimanager", UIManager)
+stub("ui/widget/confirmbox", { new = function(_s, o)
+    o.on_show = function(self)
+        local a = table.remove(answers, 1)
+        print("ASKED " .. self.text:match("^[^\n]*"))
+        if a == "yes" then self.ok_callback() else self.cancel_callback() end
+    end
+    return o end })
+stub("ui/widget/buttondialog", { new = function(_s, o) return o end })
+stub("ui/widget/infomessage", { new = function(_s, o) print("INFO " .. o.text); return o end })
+stub("ui/widget/inputdialog", { new = function(_s, o) return o end })
+stub("ui/widget/textviewer", { new = function(_s, o) print("VIEWER " .. o.title); return o end })
+stub("ui/network/manager", { isConnected = function() return true end, runWhenConnected = function(_s, fn) fn() end })
+stub("ui/widget/container/widgetcontainer", { extend = function(_s, o) return o end })
+stub("datastorage", { getSettingsDir = function() return "/x" end })
+stub("luasettings", { open = function() return {
+    readSetting = function(_s, k, d) if settings_store[k] == nil then settings_store[k] = d end return settings_store[k] end,
+    saveSetting = function(_s, k, v) settings_store[k] = v end, flush = function() end } end })
+stub("libs/libkoreader-lfs", { attributes = function() return { size = 1, modification = 1 } end })
+stub("logger", { dbg = function() end, warn = function(...) print("WARN", ...) end })
+stub("gettext", function(s) return s end)
+stub("ffi/util", { template = function(s, a) return (s:gsub("%%1", a)) end })
+stub("ffi/sha2", { sha256 = function() return string.rep("a", 64) end })
+stub("ltn12", { sink = { table = function(t) return t end } })
+stub("socket", {})
+stub("socketutil", { set_timeout = function() end, reset_timeout = function() end })
+stub("json", { decode = function(s) return ROUTES_JSON[s] end })
+stub("socket.http", { request = function(req)
+    urls[#urls + 1] = req.url
+    print("GET " .. req.url)
+    local path = req.url:gsub("^http://srv", ""):gsub("%?.*$", "")
+    local body = ROUTES[path]
+    if not body then return 1, 404, {}, "404" end
+    req.sink[#req.sink + 1] = body
+    return 1, 200, {}, "200"
+end })
+local Plugin = require("main")
+local doc = { file = "/books/sign.epub", getXPointer = function() return "/body/DocFragment[3]/body/p[2]" end }
+local p = setmetatable({ ui = { document = doc, rolling = {}, menu = { registerToMainMenu = function() end } } },
+    { __index = Plugin })
+p.settings = nil
+p:init()
+settings_store.server = "http://srv"
+p.hashes[doc.file] = { size = 1, mtime = 1, hash = string.rep("a", 64) }
+'''
+
+ROUTES_LUA = r'''
+ROUTES = {
+  ["/.well-known/lorekeeper"] = "disc", ["/v0/lookup"] = "lookup", ["/v0/series/holmes"] = "series",
+  ["/v0/indexes/sign/view"] = "view", ["/v0/indexes/sign/entities"] = "ents",
+}
+ROUTES_JSON = {
+  disc = { lorekeeper = "0.1", capabilities = { "lookup", "view", "view-cfi", "entities", "series" } },
+  lookup = { results = { { id = "sign", title = "The Sign of the Four", match = "file",
+                           series = { id = SERIES_ID, book = "sign" } } } },
+  series = { books = { { key = "scarlet", title = "A Study in Scarlet" }, { key = "valley", title = "The Valley of Fear" },
+                       { key = "sign", title = "The Sign of the Four" } },
+             orders = { pub = { "scarlet", "valley", "sign" } }, defaultOrder = "pub" },
+  view = { entities = {}, chapters = {} }, ents = { entities = {} },
+}
+'''
+
+
+def run_plugin(answers: list[str], body: str, series_id: str = "holmes") -> str:
+    head = f"ARGV_DIR={str(PLUGIN)!r}\nANSWERS={{{', '.join(repr(a) for a in answers)}}}\nSERIES_ID={series_id!r}\n"
+    r = subprocess.run([LUA, "-e", head + ROUTES_LUA + STUBS + body], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r.stdout
+
+
+def gets(out: str, path: str) -> list[str]:
+    return [l[4:] for l in out.splitlines() if l.startswith("GET ") and path in l]
+
+
+@pytest.mark.skipif(LUA is None, reason="no Lua interpreter on PATH")
+def test_plugin_asks_once_per_earlier_book_and_sends_the_answers():
+    out = run_plugin(["no", "yes"], r'''
+p:storySoFar()
+p:storySoFar()                                  -- asked once: no question the second time
+p:whoIsThis("Holmes", "/body/DocFragment[3]/body/p[2]/text().0")
+p.book = nil                                    -- "Look up this book again" keeps the answers
+p:storySoFar()
+''')
+    asked = [l for l in out.splitlines() if l.startswith("ASKED ")]
+    assert asked == ["ASKED Have you read A Study in Scarlet?", "ASKED Have you read The Valley of Fear?"]
+    assert len(gets(out, "/v0/series/holmes")) == 1
+    views, ents = gets(out, "/v0/indexes/sign/view"), gets(out, "/v0/indexes/sign/entities")
+    assert len(views) == 3 and len(ents) == 1
+    for url in views + ents:
+        assert url.endswith("&finished=valley"), url
+
+
+@pytest.mark.skipif(LUA is None, reason="no Lua interpreter on PATH")
+def test_plugin_sends_an_empty_finished_until_answered_yes():
+    out = run_plugin(["no", "no"], "p:storySoFar()\n")
+    (view,) = gets(out, "/v0/indexes/sign/view")
+    assert view.endswith("&finished="), view
+
+
+@pytest.mark.skipif(LUA is None, reason="no Lua interpreter on PATH")
+def test_plugin_sends_no_finished_outside_a_series():
+    out = run_plugin([], r'''
+ROUTES_JSON.lookup.results[1].series = nil
+p:storySoFar()
+''')
+    assert not [l for l in out.splitlines() if l.startswith("ASKED ")]
+    assert not gets(out, "/v0/series/")
+    (view,) = gets(out, "/v0/indexes/sign/view")
+    assert "finished" not in view
+
+
+@pytest.mark.skipif(LUA is None, reason="no Lua interpreter on PATH")
+def test_plugin_without_the_manifest_reveals_nothing_and_asks_later():
+    out = run_plugin(["yes", "no"], r'''
+local saved = ROUTES["/v0/series/holmes"]
+ROUTES["/v0/series/holmes"] = nil
+p:storySoFar()                                  -- manifest missing: nothing finished, nothing stored
+ROUTES["/v0/series/holmes"] = saved
+p:storySoFar()                                  -- asked now
+''')
+    views = gets(out, "/v0/indexes/sign/view")
+    assert views[0].endswith("&finished=") and views[1].endswith("&finished=scarlet")
+    assert len([l for l in out.splitlines() if l.startswith("ASKED ")]) == 2
+
+
+@pytest.mark.skipif(LUA is None, reason="no Lua interpreter on PATH")
+def test_plugin_menu_changes_the_answers():
+    out = run_plugin(["no", "no"], r'''
+p:storySoFar()
+local dialog
+UIManager.show = function(_s, w) dialog = w end
+p:chooseEarlierBooks()
+assert(dialog and #dialog.buttons == 3, "two books and Close")
+dialog.buttons[1][1].callback()                 -- tick A Study in Scarlet
+UIManager.show = function(_s, w) end
+p:storySoFar()
+''')
+    views = gets(out, "/v0/indexes/sign/view")
+    assert views[0].endswith("&finished=") and views[-1].endswith("&finished=scarlet")
+
+
+@pytest.mark.skipif(LUA is None, reason="no Lua interpreter on PATH")
+def test_plugin_asks_when_the_book_opens():
+    out = run_plugin(["yes", "yes"], r'''
+p:onReaderReady()                               -- the quiet lookup on open asks the questions
+p:storySoFar()                                  -- already answered: no question here
+''')
+    assert len([l for l in out.splitlines() if l.startswith("ASKED ")]) == 2
+    (view,) = gets(out, "/v0/indexes/sign/view")
+    assert view.endswith("&finished=scarlet%2Cvalley"), view
