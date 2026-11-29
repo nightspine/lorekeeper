@@ -407,7 +407,7 @@ def refusing(issues: list[Issue]) -> list[Issue]:
 
 # Hindsight that generate.HINDSIGHT misses: a possessive that looks ahead ("her later marriage",
 # "his future wife", "their eventual fate"). Proposed for generate.HINDSIGHT; kept here until then.
-LOOKS_AHEAD = re.compile(r"\b(his|her|their|its) (later|future|eventual)\b", re.IGNORECASE)
+LOOKS_AHEAD = re.compile(r"\b(his|her|their|its|whose) (later|future|eventual)\b", re.IGNORECASE)
 _CAPS = re.compile(r"[A-Z][a-z]{2,}")
 _UPPER = re.compile(r"\b[A-Z]{3,}\b")
 
