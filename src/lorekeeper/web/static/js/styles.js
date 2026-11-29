@@ -12,7 +12,7 @@ import { api } from "./api.js";
 import { artDefaults, fitQuality, imagePrice, imageProviders, modalToasts, modelFor, modelProviders, money, STYLES, writerFact } from "./art.js";
 import { confirmDialog } from "./build.js";
 import { clear, h, icon, loading, overSheet, sheet, showModalLocked, closeLocked, toast } from "./dom.js";
-import { atKey, cleanPreviews, switchProviders } from "./bookstyle.js";
+import { atKey, cleanPreviews, isMissingRoute, switchProviders } from "./bookstyle.js";
 export { cleanPreviews };
 import { describedLine, latestOnly, REF_ACCEPT, refProblem, sniff } from "./styleref.js";
 
@@ -88,13 +88,20 @@ export const sceneLine = (scene) => `Drawn from a scene in ${sceneChapter(scene)
 const bookCache = new Map();   // "library key|position" → { at, promise }
 /** A book's previews, cached a minute per position (`at`: the Reader's { p, finished }, none on the book page and the
  *  build form). Null for no book, an older server or a failed request (that one is not kept). */
-export function bookPreviews(key, { fresh = false, at = null } = {}) {
-  if (!key || typeof key !== "string") return Promise.resolve(null);
+export function bookPreviews(key, opts = {}) {
+  return bookPreviewsState(key, opts).then((s) => s.data);
+}
+/** The same as { data, failed }: `failed` is true when the request failed in a way a retry may mend (a server error, a
+ *  dropped connection, an answer that is not previews); an older server or a book that can have no pictures is
+ *  { data: null, failed: false }. Neither is kept in the cache. */
+export function bookPreviewsState(key, { fresh = false, at = null } = {}) {
+  if (!key || typeof key !== "string") return Promise.resolve({ data: null, failed: false });
   const ck = `${key}|${atKey(at)}`;
   const c = bookCache.get(ck);
   if (!fresh && c && Date.now() - c.at < 60000) return c.promise;
-  const promise = api.previews(key, at).then((r) => cleanPreviews(r, at)).catch(() => null).then((r) => {
-    if (!r && bookCache.get(ck)?.promise === promise) bookCache.delete(ck);
+  const promise = api.previews(key, at).then((r) => { const data = cleanPreviews(r, at); return { data, failed: !data }; },
+    (e) => ({ data: null, failed: !isMissingRoute(e) })).then((r) => {
+    if (!r.data && bookCache.get(ck)?.promise === promise) bookCache.delete(ck);
     return r;
   });
   bookCache.set(ck, { at: Date.now(), promise });
