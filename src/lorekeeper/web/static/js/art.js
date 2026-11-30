@@ -1867,6 +1867,9 @@ export async function openPictureSheet(opts) {
       } else clear(err, e.code === "not-visible" || e.code === "too-few-moments" || e.code === "bad-position" || e.code === "no-face" || e.code === "has-face" ? errLine(e, promptError(e)) : h("p", `Couldn't draw it: ${e.message}`));
       paintFoot();
       textarea.focus();
+      // A move or a finished-book change while the draw was in flight was ignored (`faceMoved` waits for a draw): the words
+      // restored above are for the old ones, so they come down and are asked for again now.
+      if (isFace) sh.faceMoved();
     }
   });
   write();

@@ -229,5 +229,12 @@ test("an open face sheet's words are stale when the position or the finished boo
   assert.equal(faceWordsStale(faceAskKey({ p: "a5" }), { p: "a5", finished: [] }), false);
 });
 
+test("a face move during a draw is caught when the draw ends: the key asked with at the start differs from the one now", () => {
+  const asked = faceAskKey({ p: "a5", finished: ["one"] });      // the prompt on screen was asked with this
+  const during = { p: "a5", finished: [] };                       // book one unticked while the draw was in flight
+  assert.equal(faceWordsStale(asked, during), true);              // checked again when the draw fails: words down, asked again
+  assert.equal(faceWordsStale(faceAskKey(during), during), false); // and not again once re-asked
+});
+
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log("all passed");
