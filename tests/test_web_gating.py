@@ -557,3 +557,20 @@ def test_bad_positions_are_still_refused(drawn, bad):
 def test_plain_decimal_forms_are_accepted(drawn):
     for ok in ("0", "1", "1.0", "0.5", ".5", "0.", "0.000000000000000000001"):
         assert drawn.c.get(f"/api/library/{KEY}/read/toc?p={ok}").status_code == 200, ok
+
+
+def test_decimal_position_never_rounds_up():
+    from decimal import Decimal
+
+    from lorekeeper.web.app import decimal_position
+    for raw in ("0.9999999999999999", "0.49999999999999998", "0.30000000000000004", "0.9534053744127404"):
+        v = decimal_position(raw)
+        assert v is not None and Decimal(v) <= Decimal(raw), raw
+    assert decimal_position("0.9999999999999999") < 1
+    assert decimal_position("0.49999999999999998") < 0.5
+    assert decimal_position("1") == 1 and decimal_position("1.0000000") == 1 and decimal_position("1.0000000000000001") is None
+
+
+def test_a_position_just_below_the_end_does_not_send_the_last_block(drawn):
+    ids = lambda q: [r["id"] for r in art(drawn, q).json()["pictures"]]
+    assert ids("&p=0.9999999999999999") == ids("&p=0.999999")

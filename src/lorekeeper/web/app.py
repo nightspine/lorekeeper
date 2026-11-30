@@ -15,6 +15,7 @@ import hashlib
 import html
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -24,6 +25,7 @@ import urllib.request
 from urllib.parse import quote
 import uuid
 from collections import OrderedDict
+from decimal import Decimal
 from dataclasses import asdict
 from pathlib import Path
 
@@ -276,6 +278,21 @@ class JsonGzip:
             await send({"type": "http.response.body", "body": body})
 
         await self.app(scope, receive, wrap)
+
+
+def decimal_position(raw: str) -> float | None:
+    """A fraction 0..1 written in plain ASCII decimal notation with any number of decimals (a JS float is up to 17
+    digits), at most 32 characters; None for anything else (exponent, nan, sign, space, non-ASCII digits). The float
+    is never later than the exact decimal sent: one that rounds up (0.9999999999999999 is 1.0) steps down a float."""
+    if len(raw) > 32 or not re.fullmatch(r"[01]?(\.[0-9]+)?|[01]\.?", raw) or not re.search(r"[0-9]", raw):
+        return None
+    d = Decimal(raw)
+    if d > 1:
+        return None
+    f = float(d)
+    if Decimal(f) > d:
+        f = math.nextafter(f, 0.0)
+    return f if 0 <= f <= 1 else None
 
 
 def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: list[Path],
@@ -2112,14 +2129,6 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if not style or len(style) > 200:
             raise ArtRefusal(422, "bad-style", "Choose a style, or write one of at most 200 characters.")
         return style
-
-    def decimal_position(raw: str) -> float | None:
-        """A fraction 0..1 written in plain ASCII decimal notation with any number of decimals (a JS float is up to 17
-        digits), at most 32 characters; None for anything else (exponent, nan, sign, space, non-ASCII digits)."""
-        if len(raw) > 32 or not re.fullmatch(r"[01]?(\.[0-9]+)?|[01]\.?", raw) or not re.search(r"[0-9]", raw):
-            return None
-        v = float(raw)
-        return v if 0 <= v <= 1 else None
 
     def query_position(ctx: dict, raw: str) -> str | float:
         """A position from a query string: an anchor id of the index when it is one (an id may look like a number, "1"),
