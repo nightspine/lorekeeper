@@ -499,3 +499,61 @@ def test_a_restart_reason_is_kept_as_restarted(drawn, run):
     _, evs = sse(drawn.c, f"/api/jobs/{jid}/events?p=0.45", len(ev) - 1)
     assert evs[-1]["reason"] == "restarted"
     assert sse(drawn.c, f"/api/jobs/{jid}/events?finished=all", len(ev) - 1)[1][-1]["reason"] == "server restarted"
+
+
+# A JS float is up to 17 significant digits; the server takes any plain decimal position.
+LONG = ("0.9534053744127404", "0.30000000000000004")
+
+
+def _routes(e, pid, pic_url):
+    return [
+        f"/api/library/{KEY}/art?style=ink&p={{p}}",
+        f"{pic_url}?p={{p}}",
+        f"/api/library/{KEY}/art/{pid}/before?p={{p}}",
+        f"/api/library/{KEY}/read/toc?p={{p}}",
+        f"/api/library/{KEY}/read?chapter=1&p={{p}}",
+        f"/api/editions/{e.hash}?p={{p}}&i={KEY}",
+        f"/api/art/estimate?key={KEY}&style=ink&level=all&p={{p}}",
+        f"/api/library/{KEY}/previews?p={{p}}",
+        f"/api/catalog?p={{p}}",
+        f"/api/catalog/books/{KEY}?p={{p}}",
+    ]
+
+
+@pytest.mark.parametrize("p", LONG)
+def test_a_position_with_many_decimals_is_understood_on_every_route(drawn, p):
+    whole = art(drawn, "&p=1").json()
+    pic = whole["pictures"][0]
+    pic_url = f"/api/art/{drawn.hash}/{whole['slug']}/{pic['id']}"
+    rounded = f"{int(float(p) * 1e6) / 1e6:.6f}"
+    for tmpl in _routes(drawn, pic["id"], pic_url):
+        r = drawn.c.get(tmpl.format(p=p))
+        assert r.status_code != 422, (tmpl, r.text)
+        same = drawn.c.get(tmpl.format(p=rounded))
+        assert r.status_code == same.status_code, tmpl      # gated exactly as the rounding would be
+        if "/ink/p" not in tmpl and "/before" not in tmpl and "/previews" not in tmpl and "/catalog" not in tmpl:
+            assert r.status_code == 200, (tmpl, r.status_code)
+        if "art?" in tmpl or "toc" in tmpl or "/read?" in tmpl:
+            assert r.json() == same.json(), tmpl
+
+
+def test_a_long_position_gates_as_its_rounding_would(drawn):
+    ids = lambda q: [r["id"] for r in art(drawn, q).json()["pictures"]]
+    assert ids("&p=0.45000000000000001") == ids("&p=0.45")
+    assert ids("&p=0.9534053744127404") == ids("&p=0.953405")
+
+
+@pytest.mark.parametrize("bad", ("1e-3", "nan", "inf", "-0.1", "1.5", "0.5%20", "%200.5", "0.5e0", "%D9%A0.5", ".", "", "x" * 40,
+                                 "0." + "5" * 40, "2", "01"))
+def test_bad_positions_are_still_refused(drawn, bad):
+    r = drawn.c.get(f"/api/library/{KEY}/read/toc?p={bad}")
+    if bad == "":
+        assert r.status_code == 200      # absent, as before
+        return
+    assert r.status_code == 422, bad
+    assert r.json()["detail"] == "The position is not understood."
+
+
+def test_plain_decimal_forms_are_accepted(drawn):
+    for ok in ("0", "1", "1.0", "0.5", ".5", "0.", "0.000000000000000000001"):
+        assert drawn.c.get(f"/api/library/{KEY}/read/toc?p={ok}").status_code == 200, ok

@@ -2113,12 +2113,21 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             raise ArtRefusal(422, "bad-style", "Choose a style, or write one of at most 200 characters.")
         return style
 
+    def decimal_position(raw: str) -> float | None:
+        """A fraction 0..1 written in plain ASCII decimal notation with any number of decimals (a JS float is up to 17
+        digits), at most 32 characters; None for anything else (exponent, nan, sign, space, non-ASCII digits)."""
+        if len(raw) > 32 or not re.fullmatch(r"[01]?(\.[0-9]+)?|[01]\.?", raw) or not re.search(r"[0-9]", raw):
+            return None
+        v = float(raw)
+        return v if 0 <= v <= 1 else None
+
     def query_position(ctx: dict, raw: str) -> str | float:
         """A position from a query string: an anchor id of the index when it is one (an id may look like a number, "1"),
         else the fraction of the book read when it reads as one, else the string as given (`art_position` refuses it)."""
         if any(a.get("id") == raw for a in ctx["doc"].get("anchors", [])):
             return raw
-        return float(raw) if re.fullmatch(r"(0|1)(\.[0-9]{1,12})?", raw) else raw
+        v = decimal_position(raw)
+        return raw if v is None else v
 
     def art_position(ctx: dict, body: dict) -> tuple[bool, str | None]:
         """(given, anchor) of the reader's position `p`: an anchor id, or the fraction of the book's words read (as the
@@ -2196,8 +2205,9 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if isinstance(raw, str):
             if doc is not None and any(a.get("id") == raw for a in doc.get("anchors", [])):
                 return raw
-            if re.fullmatch(r"(0|1)(\.[0-9]{1,12})?", raw):
-                return float(raw)
+            v = decimal_position(raw)
+            if v is not None:
+                return v
         raise HTTPException(422, "The position is not understood.")
 
     hash_map: list = [None, {}]      # (signature of the index files, {textHash: [keys]})
