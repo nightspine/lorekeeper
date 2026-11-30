@@ -16,6 +16,7 @@ const BASIS_HELP = "Stated: the text says it outright. Inferred: a careful reade
  *   key      the library key of the index being read
  *   hash     the text hash of the edition on disk (paragraphs are fetched by it)
  *   chapters the edition's chapters [{ n, title, start }]
+ *   at       the position for the server ({ p, finished }, capped until the sync answered): it names the chapter of a paragraph
  *   seqAt    the paragraph the reader is at now (the default reveal point for new items)
  *   docs     the raw index documents in view (this book and, in a series, the others)
  *   view     the gated view at the current position
@@ -134,7 +135,7 @@ export function createEditor(ctx) {
       async function fill() {
         err.textContent = "";
         let r;
-        try { r = await api.blocks(ctx.hash(), center, 4, 4, ctx.key()); }
+        try { r = await api.blocks(ctx.hash(), center, 4, 4, ctx.key(), ctx.at?.()); }
         catch (e) { err.textContent = e.message; return; }
         total = r.total;
         earlier.disabled = center <= 0;
@@ -170,7 +171,7 @@ export function createEditor(ctx) {
       if (state.seq == null) { text.textContent = "No paragraph chosen yet."; return; }
       text.textContent = `Revealed at ${whereLabel(state.seq)}`;
       try {
-        const r = await api.blocks(ctx.hash(), state.seq, 0, 0, ctx.key());
+        const r = await api.blocks(ctx.hash(), state.seq, 0, 0, ctx.key(), ctx.at?.());
         const b = r.blocks[0];
         if (b) text.textContent = `Revealed at ${whereLabel(state.seq)}: “${clip(b.text, 70)}”`;
       } catch {}

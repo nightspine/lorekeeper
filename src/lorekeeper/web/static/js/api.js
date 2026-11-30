@@ -175,8 +175,10 @@ export const api = {
   /** Undo the latest change, edit or merge. */
   undo: (key, id) => request("POST", `/api/library/${encodeURIComponent(key)}/undo/${encodeURIComponent(id)}`),
   /** Paragraphs around `seq` in an edition on disk, for choosing a reveal point. */
-  blocks: (hash, seq, before = 2, after = 2, indexKey = null) =>
-    request("GET", `/api/editions/${encodeURIComponent(hash)}/blocks?seq=${seq}&before=${before}&after=${after}${indexKey ? `&i=${encodeURIComponent(indexKey)}` : ""}`),
+  // Only the edit form's paragraph picker and reveal line ask for these (`edit=1`: the paragraph the person is choosing a reveal
+  // point at, which may lie past the position); the position (`at`) names the chapter for them. Nothing else sends `edit`.
+  blocks: (hash, seq, before = 2, after = 2, indexKey = null, at = null) =>
+    request("GET", `/api/editions/${encodeURIComponent(hash)}/blocks?${new URLSearchParams([["seq", String(seq)], ["before", String(before)], ["after", String(after)], ["edit", "1"], ...atPairs(at, indexKey)])}`),
   /** Mentions of one entry per chapter, up to block `seq` (finished). Null when the server has nothing to count (no EPUB, older server, entry not visible). */
   mentions: async (key, entity, seq, { order = null, fin = null } = {}) => {
     // order and fin are the Reader's own URL values, so the server gates with the view the drawer shows.
