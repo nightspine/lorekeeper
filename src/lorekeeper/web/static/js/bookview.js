@@ -195,7 +195,12 @@ export async function createBookView(o) {
  */
 export function bookCss({ size, lh, font, colors }) {
   const { bg, text, link, line } = colors;
+  // The pages are their own document: Manrope (the app's self-hosted face) is declared again for them, from this server.
+  const face = (file, range) => `@font-face { font-family: 'Manrope'; font-style: normal; font-weight: 400 800; font-display: swap;
+  src: url(${location.origin}/static/fonts/${file}) format('woff2'); unicode-range: ${range}; }`;
   return `
+${face("manrope-latin-ext.woff2", "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C4, U+2C60-2C7F, U+A720-A7FF")}
+${face("manrope-latin.woff2", "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD")}
 html { color-scheme: ${colors.scheme}; font-size: ${size}px !important; background: ${bg} !important; color: ${text} !important;
   -webkit-text-size-adjust: none; text-size-adjust: none; }
 body { font-family: ${font} !important; font-size: 1rem !important; line-height: ${lh} !important; color: ${text} !important;
