@@ -1,3 +1,5 @@
+import { positionPairs } from "./serverat.js";
+
 /**
  * The query string of a mentions request. `fin` is "key,key" of the finished earlier books, "" for none (sent as
  * `fin=`, never left out); null only outside a series, where it is not sent.
@@ -78,7 +80,7 @@ let catalogCache = null;
 let aboutCache = null;
 /** The Reader's position as query pairs (`p`, and `finished` as "key,key", sent as `finished=` when none is finished so
  *  the request never leans on a server default); none without a position. */
-const atPairs = (at) => (at && at.p != null ? [["p", String(at.p)], ...(Array.isArray(at.finished) ? [["finished", at.finished.join(",")]] : [])] : []);
+const atPairs = (at, key = null) => positionPairs(at, key);
 const atQuery = (at) => { const q = new URLSearchParams(atPairs(at)).toString(); return q ? `?${q}` : ""; };
 /** Book ids and index keys whose "I've read this book" flag is set here (`lk-reveal-<id>` = 1): the Runs page sends them as
  *  `read=` so the server shows those books' runs whole and every other run with unread chapters by number. */
@@ -187,8 +189,8 @@ export const api = {
     return res.ok ? res.json() : null;
   },
   /** One chapter of the book's own text for the reading view, by `chapter` (n of the chapter map) or by the `seq` of a block in it. */
-  readChapter: (key, { chapter = null, seq = null } = {}) =>
-    request("GET", `/api/library/${encodeURIComponent(key)}/read?${chapter != null ? `chapter=${chapter}` : `seq=${seq}`}`),
+  readChapter: (key, { chapter = null, seq = null, at = null } = {}) =>
+    request("GET", `/api/library/${encodeURIComponent(key)}/read?${new URLSearchParams([chapter != null ? ["chapter", String(chapter)] : ["seq", String(seq)], ...atPairs(at)])}`),
   /** Start an empty index for a library book, to write by hand. */
   handmade: (catalogKey, license = null) => request("POST", `/api/catalog/books/${encodeURIComponent(catalogKey)}/handmade`, license ? { license } : {}),
   /** Book Orbit's reading position for this index. A 404 means an older server: treated as "not synced", no message. */
@@ -294,7 +296,7 @@ export const api = {
   /** The edition's chapter map. `at` is the reader's position ({ p, finished }) and `indexKey` the index it is read for: chapters past it
    *  come named by number only. */
   edition: async (hash, { at = null, indexKey = null } = {}) => {
-    const q = new URLSearchParams([...(indexKey ? [["i", indexKey]] : []), ...atPairs(at)]).toString();
+    const q = new URLSearchParams(atPairs(at, indexKey)).toString();
     const res = await fetch(`/api/editions/${hash}${q ? `?${q}` : ""}`);
     return res.ok ? res.json() : null;
   },
