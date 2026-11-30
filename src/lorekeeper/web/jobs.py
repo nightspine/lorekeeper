@@ -21,7 +21,7 @@ import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from .. import art as artmod, arcs as book_arcs, bookkind, epub, generate, llm, portraits, text, validate
+from .. import art as artmod, arcs as book_arcs, bookkind, epub, generate, llm, portraits, stableids, text, validate
 from ..chapters import numbering
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
@@ -224,7 +224,9 @@ NO_KEY_ERROR = re.compile(r"ValueError: No API key for (.+?)\. Add one in Settin
 
 def art_config(raw) -> dict:
     """The pictures part of a job config, checked: {style, level, chapters, portraits, quality, provider, model, cap,
-    check}. check (missing: false) has every picture looked at for drawing faults and fixed once (`Illustrator(check=)`).
+    check, fidelity}. check (missing: false) has every picture looked at for drawing faults and fixed once (`Illustrator(check=)`).
+    fidelity (missing: false) has every scene and plate checked against its moment twice by a strong model that sees pictures and a
+    major fault both runs find fixed once (`Illustrator(fidelity=)`).
     level is "main" (missing), "all" or "none" (no chapter pictures); chapters is None (missing: every chapter) or the
     sorted plan chapter numbers `n` whose scenes are drawn (an empty list: none; portraits are never limited by it; that
     each `n` is one of the book's chapters is checked where the index is known, `chapter_choice`); portraits is "main",
@@ -287,6 +289,9 @@ def art_config(raw) -> dict:
     check = raw.get("check", False)     # look at every picture for drawing faults and fix them once (missing: off)
     if not isinstance(check, bool):
         raise ValueError("check must be true or false.")
+    fidelity = raw.get("fidelity", False)   # check every scene and plate against its moment, twice, and fix a confirmed major (missing: off)
+    if not isinstance(fidelity, bool):
+        raise ValueError("fidelity must be true or false.")
     writers = {k: text_choice_config(raw.get(k), what) for k, what in TEXT_ROLES.items()}
     portrait_provider = raw.get("portraitProvider")
     if portrait_provider is not None and portrait_provider not in llm.IMAGE_PROVIDERS:
@@ -300,7 +305,8 @@ def art_config(raw) -> dict:
     return {"style": style, "level": level, "chapters": chapters, "portraits": cast, "quality": quality,
             "provider": provider, "model": model, "cap": cap, **writers,
             "portraitProvider": portrait_provider, "portraitModel": portrait_model,
-            "entities": entities, "until": until, "finished": finished, "check": check}
+            "entities": entities, "until": until, "finished": finished, "check": check,
+            "fidelity": fidelity}
 
 
 def entity_run(cfg: dict, doc: dict) -> bool:
@@ -399,12 +405,14 @@ def previews_config(raw) -> dict:
 class JobManager:
     def __init__(self, root: Path, books: BookStore, index_dir: Path, ollama_url: str,
                  keys=lambda provider: None, provider_config=lambda provider: {},
-                 prior_for=lambda job: [], distinct_for=lambda job: set()) -> None:
+                 prior_for=lambda job: [], distinct_for=lambda job: set(),
+                 previous_for=lambda job: None) -> None:
         self.root, self.books, self.index_dir, self.ollama_url = root, books, index_dir, ollama_url
         self.prior_for = prior_for   # job → earlier books' index documents, for series context
         self.keys = keys   # provider id → API key or None; a callable, so a key saved in Settings applies to the next run
         self.provider_config = provider_config   # provider id → {base_url, model} (the custom server)
         self.distinct_for = distinct_for   # job → pairs of entity ids a person marked "not the same"
+        self.previous_for = previous_for   # job → the index of this edition a rebuild replaces (its ids are kept), or None
         self.after_run = None   # job → dict, run on a finished index (the app sets editor.reapply)
         self.art_store = None   # web.art.ArtStore, set by the app
         self.art_inputs = None  # job → (index doc, epub.Book, earlier books' docs), set by the app
@@ -976,11 +984,18 @@ class JobManager:
                 self._emit(job, {"type": "log", "line": f"pictures: not checked for drawing faults ({pref['model']}, which makes "
                                                         "the choosing calls, cannot see pictures)"})
                 check = False
+            fidelity, fid_model = cfg["fidelity"], None
+            if fidelity:
+                fid_model = self.vision_model(None, tier="strong")     # the strong tier that sees pictures, as the lightbox's check
+                if fid_model is None:
+                    self._emit(job, {"type": "log", "line": "pictures: not checked against the passage (no configured model can see pictures)"})
+                    fidelity = False
             if self.art_store is None:
                 raise RuntimeError("no art store")
             self._emit(job, {"type": "phase", "phase": "art"})
-            for m in (text_model, portrait_text, picker, image, portrait_image):
-                m.cancel = flag.is_set
+            for m in (text_model, portrait_text, picker, image, portrait_image, fid_model):
+                if m is not None:
+                    m.cancel = flag.is_set
             store = self.art_store
             slug, style = store.resolve(h, cfg["style"])    # one set per slug: "Ink" draws into the "ink" set
             books, sets = [], []    # sets: (text hash, slug) of every set the run draws into, this book's last
@@ -1024,7 +1039,7 @@ class JobManager:
                                                         scene_chapters=cfg["chapters"], quality=cfg["quality"],
                                                         cap=cfg["cap"], log=log, progress=progress, cheap_text=picker,
                                                         portrait_text=portrait_text, portrait_image=portrait_image,
-                                                        check=check)
+                                                        check=check, fidelity=fidelity, fidelity_checker=fid_model)
                     rep = il.run()
                 finally:
                     got = {k: [r["id"] for r in (store.manifest(*k) or {}).get("pictures", []) if r.get("id") not in had[k]]
@@ -1041,7 +1056,7 @@ class JobManager:
         out = {"drawn": rep.drawn, "refused": rep.refused, "skipped": dict(rep.skipped), "cost_usd": round(rep.cost, 4),
                "text_cost_usd": round(rep.text_cost, 4), "text_costs": dict(rep.text_costs), "stopped": rep.stopped,
                "reasons": rep.reasons[:200], "style": slug, "textHash": h,
-               "checked": rep.checked, "fixed": rep.fixed, "fix_refused": rep.fix_refused, "checks": dict(rep.checks)}
+               "checked": rep.checked, "fidelity_checked": rep.fidelity_checked, "fixed": rep.fixed, "fix_refused": rep.fix_refused, "checks": dict(rep.checks)}
         self._emit(job, {"type": "art", "done": il.done, "total": il.total, "cost": round(rep.cost + rep.text_cost, 4)})
         for line in rep.lines()[:40]:
             self._emit(job, {"type": "log", "line": f"pictures: {line.strip()}"})
@@ -1293,6 +1308,31 @@ class JobManager:
             self._emit(job, {"type": "log", "line": f"your edits: {got.get('applied', 0)} applied again{gone}"})
         return got
 
+    def _previous(self, job: Job) -> dict | None:
+        try:
+            return self.previous_for(job)
+        except Exception:  # noqa: BLE001 - ids not kept is the old behaviour, never a failed build
+            return None
+
+    def _keep_ids(self, job: Job, opts, scope: str) -> None:
+        """Portraits and arcs are written after the build: give their facets the previous version's ids too
+        (stableids, `scope`). A failure leaves the index as the stage wrote it."""
+        if not opts.previous:
+            return
+        try:
+            out = Path(job.output)
+            d = json.loads(out.read_text())
+            if not stableids.same_edition(d, opts.previous):
+                return
+            d, rep = stableids.stabilize(d, opts.previous, prior=opts.prior, distinct=opts.distinct, scope=scope)
+            tmp = out.with_suffix(".tmp")
+            tmp.write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+            tmp.replace(out)
+            kept, total = rep["kept"]["facets"]
+            self._emit(job, {"type": "log", "line": f"kept ids: {kept} of {total} {scope}"})
+        except Exception as e:  # noqa: BLE001
+            self._emit(job, {"type": "log", "line": f"kept ids: not applied to {scope} ({type(e).__name__}: {e})"})
+
     def _run(self, job: Job) -> None:
         flag = self.stop_flags[job.id] = threading.Event()
         job.status, job.started = "running", job.started or _now()
@@ -1311,7 +1351,8 @@ class JobManager:
                 verify=bool(c.get("verify", True)), series_id=c.get("series_id") or None,
                 book_key=c.get("book_key") or None, license=c.get("license") or "CC0-1.0",
                 prior=self.prior_for(job) if c.get("series_id") else [],
-                whole_story=bool(c.get("whole_story")), distinct=set(self.distinct_for(job)))
+                whole_story=bool(c.get("whole_story")), distinct=set(self.distinct_for(job)),
+                previous=self._previous(job))
             kind = c.get("book_kind") or "auto"
             opts.book_kind = None if kind == "auto" else kind   # None: the generator infers it
             if opts.prior:
@@ -1349,10 +1390,12 @@ class JobManager:
                                   on_event=on_event, should_stop=flag.is_set)
             if not report.get("stopped") and c.get("portraits", True):
                 report["portraits"] = self._portraits(job, book, opts.prior, flag)
+                self._keep_ids(job, opts, "portraits")
             if not report.get("stopped") and self.after_run is not None:
                 report["edits"] = self._reapply_edits(job)
             if not report.get("stopped") and c.get("arcs", True):   # last: arcs tell the events as the person edited them
                 report["arcs"] = self._arcs(job, book, opts.prior, flag)
+                self._keep_ids(job, opts, "arcs")
             if not report.get("stopped") and c.get("art"):   # after arcs: pictures read the finished index
                 self._finish_art(job, report, book, opts.prior, flag)
                 return

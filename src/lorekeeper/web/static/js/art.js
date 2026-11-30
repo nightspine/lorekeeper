@@ -48,7 +48,7 @@ const LOOSE = "*words";
 /** The folder slug the server files a style's words under (art.style_slug), for telling one custom style from another. */
 const slugOf = (text) => String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "custom";
 export { estimateText, money } from "./artestimate.js";
-import { estimateText, money } from "./artestimate.js";
+import { estimateText, money, checkConfig, checkQuery } from "./artestimate.js";
 import { clothesAsked, clothesButton, clothesFault, clothesIn, clothesOf, dressedFigures, figureText, panelsOf } from "./artclothes.js";
 import { autoFixed, beforeSrc, cleanFaults, doubtful, fixBody, fixLines, MAX_FAULTS, NOTE_CHARS, panelBody, panelTextsOf, panelWish, PANEL_TEXT_CHARS, kindOf, severityOf, verdictLine, WHAT_CHARS } from "./artfix.js";
 
@@ -75,6 +75,8 @@ export function artDefaults() {
     portraitModel: typeof d.portraitModel === "string" && d.portraitModel ? d.portraitModel : null,
     // Check every new picture for drawing faults and fix it once when one is found (off unless chosen).
     check: d.check === true,
+    // Also compare each new scene with its passage and fix a clear mismatch (off unless chosen).
+    fidelity: d.fidelity === true,
     // After a book's first build, draw its own style previews (off unless turned on: they cost money for every book).
     previews: d.previews === true };
 }
@@ -86,6 +88,7 @@ export const setArtDefaults = (d) => write("lk-art-defaults", JSON.stringify({ .
 
 export { lightboxHides, refParts, sheetWorld, unfinishedSources, visibleArt, visibleAt, visibleWorld } from "./artgate.js";
 import { refParts } from "./artgate.js";
+import { withPosition } from "./serverat.js";
 import { fallbackWidth, SIZES, sizedUrl, srcsetFor, variantUrl } from "./artsrc.js";
 export { SIZES };
 
@@ -95,11 +98,15 @@ const cache = new Map();   // `${key}\n${style}` → { at, promise } of { manife
 const FRESH_MS = 30000;   // a run may add pictures meanwhile: an answer older than this is asked for again
 /** The art set of an index in one style (the server's default style when none is asked). Null without an art set, on an
  *  older server, or when the request fails: pictures are an extra, never a reason for the Reader to fail. */
-export function loadArt(key, style = null) {
-  const k = `${key}\n${style || ""}`;
+export function loadArt(key, style = null, at = null) {
+  // The server holds back what lies past the position it is told (`at` = { p, finished }), so a manifest is kept per position.
+  const base = `${key}\n${style || ""}`;
+  // no position, a position and a whole book are three different questions: three entries
+  const k = `${base}\n${at ? `${at.p ?? "whole"}|${(at.finished || []).join(",")}` : "none"}`;
   const hit = cache.get(k);
   if (!hit || Date.now() - hit.at > FRESH_MS) {
-    const promise = api.art(key, style).then((r) => (r && typeof r === "object" ? normalise(r) : null)).catch(() => null);
+    for (const old of [...cache.keys()]) if (old !== k && old.startsWith(`${base}\n`)) cache.delete(old);
+    const promise = api.art(key, style, at).then((r) => (r && typeof r === "object" ? normalise(r) : null)).catch(() => null);
     cache.set(k, { at: Date.now(), promise });
   }
   return cache.get(k).promise;
@@ -308,9 +315,11 @@ export function imageLine(p, quality = "standard", model = null) {
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 /** The file of one picture, from the API only. `textHash` and `style` are the art set's (checked by the caller against the
  *  index's own edition); the id must look like an id. Null when anything is off: no picture rather than a guessed URL. */
-export function artUrl(rec, textHash, style, { w = 0 } = {}) {
+export function artUrl(rec, textHash, style, { w = 0, at = null, key = null } = {}) {
   if (!rec || !ID_RE.test(rec.id || "") || typeof textHash !== "string" || !textHash || typeof style !== "string" || !style) return null;
-  const base = `/api/art/${encodeURIComponent(textHash)}/${encodeURIComponent(style)}/${encodeURIComponent(rec.id)}`;
+  // The file carries the position its manifest was fetched at, so the server never depends on a held one (and the URL is
+  // the same for one position, which keeps the browser's cache right).
+  const base = withPosition(`/api/art/${encodeURIComponent(textHash)}/${encodeURIComponent(style)}/${encodeURIComponent(rec.id)}`, at, key);
   return w ? variantUrl(base, w) : base;
 }
 /** An <img> for a picture: alt is the caption (a chapter title or an entry name, never the prompt), lazy and async.
@@ -484,7 +493,8 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
     clear(acts, it.canEdit ? [
       fixable(it) ? h("button.btn.quiet.lb-fix-btn", { type: "button", on: { click: () => fix(it) } }, icon("sparkle"), "Fix") : null,
       it.canRedraw === false ? null : h("button.btn.quiet", { type: "button", on: { click: () => redraw(it) } }, icon("refresh"), "Redraw"),
-      h("button.btn.quiet.danger", { type: "button", on: { click: () => remove(it) } }, icon("trash"), "Delete"),
+      // Delete is quiet and set apart at the far end of the row: the danger colour only on hover or focus. It still asks first.
+      h("button.btn.quiet.lb-delete", { type: "button", on: { click: () => remove(it) } }, "Delete"),
     ] : null);
   }
   /** Where the reader is, for the check and the fix: { p, finished } (p only for a picture of the book being read). */
@@ -1398,7 +1408,7 @@ export async function openPictureSheet(opts) {
   const figuresBox = h("div.art-figures-box");
   function paintFigures() {
     // the reply's `ref` is the reference's URL (a string; `{url}` accepted too), only ever an /api/art/<hash>/<set>/<id> address
-    const pic = (f) => refParts(f.ref)?.url || null;
+    const pic = (f) => { const u = refParts(f.ref)?.url || null; const fa = u ? opts.fileAt?.(/^\/api\/art\/([^/?#]+)\//.exec(u)?.[1] || "") : null; return u && fa ? withPosition(u, fa.at, fa.key) : u; };
     clear(figuresBox, figureLines(st.figures, { text: st.prompt, name: opts.figureName || undefined, thumb: pic }));
     // the reference pictures' "Applies to" choices follow the same figures: labels in the text now, names from the view
     if (refs) {
@@ -1589,7 +1599,7 @@ export async function openPictureSheet(opts) {
       quality: st.quality, provider: st.provider.id, ...(st.model ? { model: st.model } : {}),
       portraitProvider: st.provider.id, ...(st.model ? { portraitModel: st.model } : {}),
       // the drawing-fault check: priced by the estimate and done by the run (both read it as a boolean)
-      ...(artDefaults().check ? { check: true } : {}) };
+      ...checkConfig(artDefaults()) };
   }
   let estGen = 0, estTimer = null;
   /** Ask the estimate for the choices and position now, unless it already answered for exactly those. */
@@ -1714,7 +1724,7 @@ export async function openPictureSheet(opts) {
         prompt: st.prompt, provider: st.provider.id, ...(st.model ? { model: st.model } : {}), ...(replacing ? { replaces } : {}),
         // a redraw sends its list even when empty, so pictures taken out here are not carried over from the old picture
         ...(userRefs.length || replacing ? { refs: userRefs } : {}),
-        ...(artDefaults().check ? { check: true } : {}), ...here() });
+        ...checkConfig(artDefaults()), ...here() });
       st.drawing = false;
       const rec = r?.record || r;
       const slug = !STYLE_LABEL[st.style] ? (typeof r?.slug === "string" && /^[a-z0-9-]{1,64}$/.test(r.slug) ? r.slug : folder()) : folder();
@@ -2073,7 +2083,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
       const pc = portraitImageChoice(provs || [], st.pProvider, st.pModel);
       r = await estimate?.({ style: slug(), level: st.level, portraits: st.cast, quality: st.quality, provider: st.provider.id, model: st.model,
         ...(pc ? { portraitProvider: pc.provider, ...(pc.model ? { portraitModel: pc.model } : {}) } : {}),
-        ...(listChapters ? { chapters: asked } : {}), ...(artDefaults().check ? { check: "1" } : {}) });
+        ...(listChapters ? { chapters: asked } : {}), ...checkQuery(artDefaults()) });
     } catch { r = null; }
     if (mine !== seq) return;
     // A level "none" answer has no chapter counts worth keeping; the list is hidden then and asked again on the way back.
@@ -2118,7 +2128,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
     runProviderChanged,
     config: () => (st.on && st.provider && slug() ? { style: slug(), level: st.level, portraits: st.cast === "none" ? false : st.cast, quality: st.quality,
       provider: st.provider.id, model: st.model || null, cap: st.cap, ...(listChapters && chapterParam() ? { chapters: chapterParam() } : {}), ...models(),
-      ...(artDefaults().check ? { check: true } : {}) } : null),
+      ...checkConfig(artDefaults()) } : null),
     refresh,
     reason,
     /** The chapter rows again (their names changed: "Show chapter titles"), in place. */

@@ -1,0 +1,86 @@
+{
+  "description": "A standalone book at ch1.para20: pictures from anchors at or before it are visible; an anchor of another book, an unknown anchor and a record with no kind never are.",
+  "rule": "art",
+  "book": null,
+  "earlier": [],
+  "anchors": [
+    "front.para01",
+    "ch1.para01",
+    "ch1.para20",
+    "ch2.para07",
+    "ch3.para02"
+  ],
+  "position": {
+    "anchor": "ch1.para20"
+  },
+  "finished": [],
+  "manifest": {
+    "pictures": [
+      {
+        "id": "p-front",
+        "kind": "portrait",
+        "from": "front.para01",
+        "target": "t",
+        "inherits": []
+      },
+      {
+        "id": "p-ch1a",
+        "kind": "plate",
+        "from": "ch1.para01",
+        "target": "t",
+        "inherits": [
+          "one"
+        ]
+      },
+      {
+        "id": "p-ch1b",
+        "kind": "event",
+        "from": "ch1.para20",
+        "target": "t"
+      },
+      {
+        "id": "p-ch3",
+        "kind": "plate",
+        "from": "ch3.para02",
+        "target": "t",
+        "inherits": []
+      },
+      {
+        "id": "p-other-book",
+        "kind": "portrait",
+        "from": "ch1.para09",
+        "target": "t",
+        "inherits": []
+      },
+      {
+        "id": "p-unknown",
+        "kind": "event",
+        "from": "ch9.para99",
+        "target": "t",
+        "inherits": []
+      },
+      {
+        "id": "p-no-kind",
+        "from": "ch1.para01",
+        "target": "t"
+      }
+    ],
+    "world": {
+      "text": "Gaslit London.",
+      "from": "ch1.para01",
+      "edited": true
+    }
+  },
+  "expect": {
+    "pictures": [
+      "p-front",
+      "p-ch1a",
+      "p-ch1b"
+    ],
+    "prompts": [
+      "p-front",
+      "p-ch1b"
+    ],
+    "world": true
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "description": "In front matter, before the first story chapter: nothing to chart, and still no total.",
+  "rule": "mentions-chart",
+  "chapters": [
+    {
+      "title": "Contents",
+      "start": 0,
+      "story": false,
+      "number": null
+    },
+    {
+      "title": "Chapter I. The Letter",
+      "start": 2,
+      "story": true,
+      "number": 1
+    },
+    {
+      "title": "The Ship",
+      "start": 10,
+      "story": true,
+      "number": 2
+    },
+    {
+      "title": "Interlude",
+      "start": 20,
+      "story": false,
+      "number": null
+    },
+    {
+      "title": "Mina Harker's Journal",
+      "start": 24,
+      "story": true,
+      "number": 3
+    },
+    {
+      "title": "The Last Night",
+      "start": 33,
+      "story": true,
+      "number": 4
+    },
+    {
+      "title": "Afterword",
+      "start": 45,
+      "story": false,
+      "number": null
+    }
+  ],
+  "mentions": [
+    3,
+    4,
+    11,
+    15,
+    15,
+    21,
+    22,
+    25,
+    30,
+    34,
+    40,
+    46
+  ],
+  "seq": 1,
+  "expect": {
+    "chapters": [],
+    "current": null
+  }
+}

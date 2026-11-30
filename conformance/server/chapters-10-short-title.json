@@ -1,0 +1,36 @@
+{
+  "description": "In a structured field an unread chapter's title is replaced however short it is: \"Up\" becomes Chapter 2.",
+  "rule": "chapter-names",
+  "chapters": [
+    {
+      "title": "Chapter I. Arrival",
+      "start": 0,
+      "words": 300,
+      "story": true,
+      "number": 1
+    },
+    {
+      "title": "Up",
+      "start": 8,
+      "words": 300,
+      "story": true,
+      "number": 2
+    },
+    {
+      "title": "Down the Well",
+      "start": 16,
+      "words": 400,
+      "story": true,
+      "number": 3
+    }
+  ],
+  "totalWords": 1000,
+  "at": {
+    "p": 0.1
+  },
+  "expect": [
+    "Chapter I. Arrival",
+    "Chapter 2",
+    "Chapter 3"
+  ]
+}

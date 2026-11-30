@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Callable, Protocol, Sequence
 
 from . import anchors as A
-from . import epub, gating, images, llm
+from . import carry, epub, gating, images, llm
 from . import portraits as P
 from .chapters import recap_chapter
 from .common_words import SENTENCE_FIRST
@@ -40,16 +40,32 @@ from .generate import is_scene_break
 
 VERSION = "0.1"
 
+# Each sentence names the medium first and, where a medium usually drifts into photographs, says what the picture is made of
+# (brushwork, line, paint); no camera, film or lens words, which pull toward a photograph (both providers' guides: name the
+# medium; camera terms are cues for a photograph's appearance). No artist, no subject.
 STYLES: dict[str, str] = {
-    "digital-art": "Digital art, clean detailed rendering, rich colour, soft cinematic lighting.",
-    "comic-strip": "Comic strip panel, bold ink outlines, flat colour, halftone shading.",
-    "anime": "Anime illustration, clean line art, expressive faces, soft cel shading.",
-    "realism": "Realistic painting, natural proportions, careful detail, natural light.",
-    "hand-drawn": "Hand-drawn illustration, loose pencil and pen lines, light washes of colour on paper.",
-    "oil-painting": "Oil painting, visible brushwork, deep colour, dramatic chiaroscuro.",
-    "epic-sci-fi": "Epic science-fiction concept art, vast scale, hard-surface detail, glowing light against dark.",
-    "watercolour": "Watercolour painting, translucent washes, soft edges, pale paper showing through.",
-    "ink": "Black ink drawing, fine cross-hatching, strong contrast, aged paper.",
+    "digital-art": "A digitally painted illustration with visible painterly brushwork, simplified forms, rich colour and softly modelled light, like a book illustration.",
+    "comic-strip": "A comic-book illustration drawn with bold black ink outlines, flat areas of colour and halftone dot shading.",
+    "anime": "An anime-style illustration drawn with clean line art, expressive faces and flat cel-shaded colour.",
+    "realism": "A realistic painting in oils, with natural proportions, careful detail, natural light and visible brushwork, painted rather than photographed.",
+    "hand-drawn": "A hand-drawn illustration in loose pencil and pen lines with light washes of colour, on paper.",
+    "oil-painting": "An oil painting with visible brushwork, deep colour and strong contrast of light and dark.",
+    "epic-sci-fi": "Epic science-fiction concept art, digitally painted, of vast scale, with hard-surface detail and glowing light against dark.",
+    "watercolour": "A watercolour painting with translucent washes, soft edges and pale paper showing through.",
+    "ink": "A black-and-white ink drawing with fine cross-hatching and strong contrast, on aged paper.",
+}
+# The built-in sentences sent before this wording, slug -> earlier sentences (oldest first). Stored prompts still end in them, so
+# every place that finds or cuts a style sentence in a stored prompt asks `style_sentences`, never STYLES alone.
+RETIRED_STYLES: dict[str, tuple[str, ...]] = {
+    "digital-art": ("Digital art, clean detailed rendering, rich colour, soft cinematic lighting.",),
+    "comic-strip": ("Comic strip panel, bold ink outlines, flat colour, halftone shading.",),
+    "anime": ("Anime illustration, clean line art, expressive faces, soft cel shading.",),
+    "realism": ("Realistic painting, natural proportions, careful detail, natural light.",),
+    "hand-drawn": ("Hand-drawn illustration, loose pencil and pen lines, light washes of colour on paper.",),
+    "oil-painting": ("Oil painting, visible brushwork, deep colour, dramatic chiaroscuro.",),
+    "epic-sci-fi": ("Epic science-fiction concept art, vast scale, hard-surface detail, glowing light against dark.",),
+    "watercolour": ("Watercolour painting, translucent washes, soft edges, pale paper showing through.",),
+    "ink": ("Black ink drawing, fine cross-hatching, strong contrast, aged paper.",),
 }
 # slug -> sentence of each style a person saved in the web app (`web/styles.py` keeps it in step with styles.json, a
 # deleted one included so its art sets still draw in its words); a style is passed around by its slug like a listed one
@@ -128,11 +144,21 @@ CHEST_UP = ("A reference picture that is a portrait may show only the head and u
 # what changes, so the note names the face as the picture's part and the clothes as the description's.
 FIGURE_NOTE = ("Take each labelled figure's face, hair, colouring and build from their reference picture, and their clothes from "
                "the description: dress them as it says for this moment, not as their reference picture shows them.")
-# a scene's spare reference slots after its labelled figures (`Illustrator(place_refs=True)`, the default):
-# the picture of the place it happens at, then of the things it shows, each with what to take from it (never in the prompt)
-PLACE_NOTE = ("Reference picture {n} is the place where the scene happens: take from it only the look of the place itself "
-              "(buildings, landform, materials and colour), never its framing, viewpoint or composition, and nothing of any "
-              "people or objects shown in it. The scene keeps its own time of day, weather, season and light, as the description gives them.")
+# a scene's spare reference slots after its labelled figures (`Illustrator(place_refs=True)`; off by default,
+# since a 20-scene bench showed no setting gain and the scene copying the place picture's framing or props):
+# the picture of the place it happens at, then of the things it shows, each with what to take from it (never in the prompt).
+# Both guides say to give each reference one role and to say how the inputs combine (Google: reference images, relationship,
+# new scenario; OpenAI: each input by number and purpose, which elements come from where) and Google to ask for what is wanted
+# rather than what is not, so the note names the picture's one job (what the place is made of and how it looks), puts the
+# camera and layout in the description, and says what stays out. The place picture is sent as its centre detail
+# (`place_detail`), so no whole composition goes with the words. On 20 scenes (framing copied, objects copied): the old note
+# and the whole picture 5 and 8, this note and the whole picture 2 and 5, this note and the detail 0 and 2.
+PLACE_NOTE = ("Reference picture {n} is a record of the place where the scene happens. Use it only for what the place's buildings "
+              "and ground are made of and how they look: material, colour, age and style. Draw the place from a new viewpoint: the "
+              "camera position, distance and layout come from the description, so no building or landmark stands where it stands "
+              "in the reference. Leave out of the scene any people, and any objects or props, that appear in the reference; the "
+              "description says what is in the scene. The scene keeps its own time of day, weather, season and light, as the "
+              "description gives them.")
 THING_NOTE = "Reference picture {n} is {name}, a thing in the scene: take from it only its design, never its size or placement."
 OTHER_STYLE = " It is drawn in another style: never take its drawing style, medium, line or colour treatment."
 SETTING_KINDS = ("place", "thing")     # the picture kinds a spare slot takes, in this order
@@ -294,15 +320,22 @@ Return "text": the prompt."""
 # The crop is at mid-chest, so the arms, hands, waist, legs and feet are never in a portrait: a longer crop let the image model
 # draw the whole figure to fit the gear the text described, small in a tall frame. Scenes still draw the rest from their text
 # (CHEST_UP goes with a portrait used as a scene's reference).
-PORTRAIT_FRAME = ("Close portrait cropped at mid-chest: the head, neck, shoulders and upper chest fill the picture (for a "
+PORTRAIT_FRAME = ("A head-and-shoulders picture cropped at mid-chest: the head, neck, shoulders and upper chest fill the picture (for a "
                   "creature, its head and the top of its body), and the arms below the shoulders, the hands, the waist, the "
                   "legs and the feet are out of frame. The figure is turned three-quarters toward the viewer, at rest, looking "
                   "toward the viewer.")
 # ...and repeated at the end of the body, since a frame stated only at the start drifts once the text describes the figure
 PORTRAIT_CROP = "Nothing below mid-chest is shown."
+# the frame of portraits drawn until this change: the same crop, opened "Close portrait", a photograph's term that pulled a digital-art
+# set toward photographs; still recognised everywhere an older frame is (`unframed`, `reframed`, `OLDER_FRAMES`)
+PORTRAIT_FRAME_MID = ("Close portrait cropped at mid-chest: the head, neck, shoulders and upper chest fill the picture (for a "
+                      "creature, its head and the top of its body), and the arms below the shoulders, the hands, the waist, the "
+                      "legs and the feet are out of frame. The figure is turned three-quarters toward the viewer, at rest, looking "
+                      "toward the viewer.")
 # the frame of portraits drawn before the crop was fixed at mid-chest: a "same prompt" redraw swaps it (`reframed`)
 PORTRAIT_FRAME_OLD = ("Portrait, head and shoulders to half length, the figure turned three-quarters toward the viewer, at rest, "
                       "looking toward the viewer.")
+OLDER_FRAMES = (PORTRAIT_FRAME_MID, PORTRAIT_FRAME_OLD)
 PORTRAIT_WORDS = (25, 110)      # what the checks accept; the writer is asked for 40 to 90
 _SCENE_FORM = ("60 to 150 words, plain sentences in the present tense: the subject first, then the setting as far as the material "
                "gives it, then light and mood.")
@@ -668,7 +701,7 @@ def _panel_spans(prompt: str, style_text: str = "") -> list[tuple[int, int]] | N
         if s[:end].rstrip().endswith(part):
             end = len(s[:end].rstrip()) - len(part)
     tail = s[:end].rstrip()
-    for sentence in [x for x in (style_text, *STYLES.values(), *SAVED_STYLES.values()) if x]:
+    for sentence in [x for x in (style_text, *style_sentences()) if x]:
         if tail.endswith(sentence) and len(tail) - len(sentence) > starts[-1]:
             tail = tail[:-len(sentence)].rstrip()
             break
@@ -730,7 +763,7 @@ def unframed(text: str) -> str:
     text = " ".join(str(text or "").split())
     if m := _COMIC_FRAME_RX.match(text):
         return text[m.end():]
-    for frame in (PORTRAIT_FRAME, PORTRAIT_FRAME_OLD, CREATURE_FRAME, GROUP_FRAME):
+    for frame in (PORTRAIT_FRAME, *OLDER_FRAMES, CREATURE_FRAME, GROUP_FRAME):
         if text.startswith(frame):
             text = text[len(frame):].lstrip()
             break
@@ -742,29 +775,35 @@ def unframed(text: str) -> str:
 
 
 def reframed(kind: str, prompt: str, style: str = "", frame: str = "bust") -> str:
-    """A stored portrait prompt to draw again as it is ("same prompt"): one drawn with the older half-length frame
-    (PORTRAIT_FRAME_OLD) gets the mid-chest frame in its place and, when it lacks it, the crop line (PORTRAIT_CROP) at the
-    end of its body: before the style sentence (`style`, the set's) and the no-text line where the prompt still ends with
-    them, else before the no-text line, else at the very end. The old body is kept as written, even where it names hands
-    or gear. Anything else, the person's own words included, as given.
+    """A stored prompt to draw again as it is ("same prompt"), with code's own parts brought up to date; the body stays as
+    written, even where it names hands or gear, and a person's own words are as given. Two parts are code's:
 
-    `frame` (`frame_for` of the entity, "bust" by default): for a creature or a group, a prompt that carries either bust
-    frame anywhere (drawn before the frame followed the type; a redraw's note may come before it) gets that type's frame in
-    its place and its closing line in place of the crop line, or where the crop line would go; one with no bust frame (one
-    already framed by type, a person's own words) is as given."""
+    - the style sentence: a retired built-in sentence of `style` (the set's, a slug or its current sentence; `RETIRED_STYLES`)
+      is swapped for the current one, for every kind;
+    - a portrait's frame: one drawn with an older frame (PORTRAIT_FRAME_OLD, half length, or PORTRAIT_FRAME_MID, "Close
+      portrait") gets the current frame in its place and, when it lacks it, the crop line (PORTRAIT_CROP) at the end of its
+      body: before the style sentence and the no-text line where the prompt still ends with them, else before the no-text
+      line, else at the very end.
+
+    `frame` (`frame_for` of the entity, "bust" by default): for a creature or a group, a prompt that carries any bust frame
+    anywhere (drawn before the frame followed the type; a redraw's note may come before it) gets that type's frame in its
+    place and its closing line in place of the crop line, or where the crop line would go; one with no bust frame (one
+    already framed by type, a person's own words) keeps its frame."""
+    prompt = _retired_to_current(prompt, style) if style else prompt
     if frame in ("creature", "group"):
         head, close = FRAME_WORDS[frame]
-        # where it is: a redraw's note may come first ("Make it night. Close portrait cropped at mid-chest: ...")
-        old = next((f for f in (PORTRAIT_FRAME, PORTRAIT_FRAME_OLD) if f in prompt), None)
+        # where it is: a redraw's note may come first ("Make it night. A head-and-shoulders picture cropped at mid-chest: ...")
+        old = next((f for f in (PORTRAIT_FRAME, *OLDER_FRAMES) if f in prompt), None)
         if kind != "portrait" or old is None:
             return prompt
         text = prompt.replace(old, head, 1)
         if PORTRAIT_CROP in text:
             return text.replace(PORTRAIT_CROP, close, 1)
         return _closed(text, close, style)
-    if kind != "portrait" or not prompt.startswith(PORTRAIT_FRAME_OLD):
+    older = next((f for f in OLDER_FRAMES if prompt.startswith(f)), None)
+    if kind != "portrait" or older is None:
         return prompt
-    text = PORTRAIT_FRAME + prompt[len(PORTRAIT_FRAME_OLD):]
+    text = PORTRAIT_FRAME + prompt[len(older):]
     if PORTRAIT_CROP in text:
         return text
     return _closed(text, PORTRAIT_CROP, style)
@@ -811,6 +850,210 @@ def lower_labels(text: str) -> str:
 def labels_in(text: str) -> list[str]:
     """The figure labels a text uses ("figure A", "Figure B"), each once, in label order."""
     return sorted(set(FIGURE.findall(text or "")))
+
+
+# A figure whose <entry> says portrait="yes" has a reference picture, which gives its face, hair, eyes, skin and build; when the
+# text describes them too, the image model follows the words (a "dark-haired" figure drawn black-haired over a fair
+# reference). `reference_looks` finds those words by code in the text about such a figure. Small closed classes, no book's
+# words. Clothes, sex, role and "young" / "old" (who the figure is) stay the writer's; a number of years, "elderly", "middle-aged",
+# "boyish", or a body-size word before a person word ("a small girl", "a frail man") are the body's and are flagged.
+# Words that are a look wherever they stand in a figure's text (never a verb or a piece of clothing or gear).
+_BARE_LOOK = {w: k for k, ws in {
+    "hair": ("hairline", "hairstyle", "ponytail", "beard", "moustache", "mustache", "sideburns", "whiskers", "stubble",
+             "brunette", "redhead", "tresses"),
+    "skin": ("complexion", "freckles", "pallor"),
+    "build": ("physique", "stature"),
+}.items() for w in ws}
+# adjectives that are a look only when they describe the figure: before a hair, face or person word (one or two plain
+# adjectives between) or after "is"; never "blond leather", "curly bracket", "bearded axe", "balding tree", "muscular swing"
+_ADJ_LOOK = {"haired": "hair", "curly": "hair", "bald": "hair", "balding": "hair", "bearded": "hair", "shaven": "hair",
+             "blond": "hair", "blonde": "hair", "auburn": "hair", "ruddy": "skin", "swarthy": "skin", "sallow": "skin",
+             "pallid": "skin", "freckled": "skin", "muscular": "build"}
+_BODY_NOUN = {"hair", "head", "face", "skin", "chin", "jaw", "brow", "scalp", "arms", "shoulders", "chest", "body", "frame",
+              "neck", "hands", "forearms", "build"}
+# a part of the body that is a look only with a describing word right before it ("a strong jaw", "dark eyes", "grey hair"),
+# never "his hair", "lifts her chin", "eyes the gate" (a verb), "then faces the road"
+_PART_KIND = {"hair": "hair", "hairs": "hair", "skin": "skin", "brow": "eyes", "brows": "eyes", "eyebrow": "eyes", "eyebrows": "eyes",
+              "lashes": "eyes", "eyelashes": "eyes", "eyes": "eyes", "eye": "eyes", "face": "face", "faces": "face",
+              "cheekbones": "face", "cheeks": "face", "jaw": "face", "jawline": "face", "chin": "face", "nose": "face",
+              "lips": "face", "forehead": "face", "features": "face"}
+# of those, the ones that are also a verb or that a pose uses ("faces", "eyes"): the describing word must itself stand after a
+# determiner, possessive or "with" ("with dark eyes", "his lean face")
+_PART_STRICT = {"eyes", "eye", "face", "faces", "chin", "nose", "jaw", "lips", "cheeks", "forehead"}
+_DESCRIBER_BEFORE = {"his", "her", "their", "its", "a", "an", "the", "with", "and", "of", "has", "have", "had"}
+_NOT_DESCRIBING = {"his", "her", "their", "its", "a", "an", "the", "into", "in", "at", "on", "to", "toward", "towards", "of", "from",
+                   "one", "each", "every", "our", "my", "your", "and", "with", "by", "own", "whole", "other", "no", "same",
+                   "straight", "away", "about", "up", "down", "then", "also", "now", "just", "still", "already", "he", "she",
+                   "they", "it", "who", "that", "which", "as", "while", "not", "never", "always", "both", "either", "or", "but",
+                   "turns", "turned", "turning", "lifts", "lifted", "raises", "raised", "covers", "covered", "hides", "hid"}
+# an adjective of build or age counts only on a person ("a small girl", "he is tall", ", tall and proud"), never on gear ("tall boots")
+_BUILD_ADJ = {"slight", "slender", "wiry", "lanky", "gaunt", "frail", "stout", "squat", "lean", "broad", "tall", "willowy", "hulking",
+              "portly", "scrawny", "spindly", "petite", "stocky", "burly", "thin", "fat", "heavy", "big", "large", "short", "lithe",
+              "sinewy", "slim", "towering", "diminutive", "bony", "plump", "chubby"}
+_SIZE_AGE_ADJ = {"small", "little"}                     # on a person only
+_AGE_ADJ = {"elderly", "middle-aged", "youthful", "boyish", "girlish", "older", "teenage", "teenaged", "ageing", "aging"}
+_ADJ_SKIP = {"and", "dark", "pale", "young", "old", "very", "quite", "rather", "slightly"}
+_PLAIN_ADJ = set()      # filled below
+_COPULA = {"is", "are", "was", "were", "looks", "looked", "appears", "seems"}
+_PERSON = {"man", "woman", "boy", "girl", "child", "figure", "person", "youth", "lad", "lass", "fellow", "one", "creature",
+           "men", "women", "children", "adult", "teen", "teenager", "infant", "baby", "maiden", "elder", "stranger", "soldier"}
+_PLAIN_ADJ |= _ADJ_SKIP | _BUILD_ADJ | _SIZE_AGE_ADJ | _AGE_ADJ | {"grey", "gray", "white", "black", "red", "brown", "golden", "silver", "long", "short", "thick", "thin", "curly", "wavy", "dark", "pale", "fair", "tanned", "scarred"}
+_NUM = (r"(?:\d+|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-\w+)?|\w+teen|one|two|three|four|five|six|seven|"
+        r"eight|nine|ten|eleven|twelve)")
+_PERSON_RX = "|".join(sorted(_PERSON - {"one", "figure"}))
+_NUMBER_AGE = re.compile(
+    rf"\b(?:(?:{_PERSON_RX})\s+of\s+(?:about |around |nearly |some )?{_NUM}\b|aged\s+(?:about |around |nearly )?{_NUM}\b|"
+    rf"{_NUM}\s+years\s+old\b|\d+-year-old\b|in\s+(?:his|her|their)\s+(?:twenties|thirties|forties|fifties|sixties|seventies|"
+    rf"eighties|nineties|teens)\b|(?:{_PERSON_RX})\s+(?:\w+ly\s+built)\b|(?:is|are|was|looks|looked)\s+\w+ly\s+built\b)", re.I)
+# the hyphen shapes ("a dark-haired man"); the first group are cut by code, the rest only reported
+_LOOK_SUFFIX = {"haired": "hair", "bearded": "hair", "eyed": "eyes", "browed": "eyes", "skinned": "skin", "complexioned": "skin",
+                "faced": "face", "nosed": "face", "jawed": "face", "lipped": "face", "cheeked": "face", "featured": "face",
+                "shouldered": "build", "boned": "build", "limbed": "build", "chested": "build"}
+_COMPOUND = re.compile(r"\b[A-Za-z]+-(" + "|".join(_LOOK_SUFFIX) + r")\b", re.I)
+_CUT_SUFFIX = ("haired", "eyed", "skinned", "faced", "bearded", "browed", "nosed", "jawed", "lipped", "complexioned", "cheeked",
+               "featured")
+_FACE_WORD = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
+_FIGURE_OPEN = re.compile(r"^\W*(?:he|she|his|her|they|their|him|them|it|its)\b", re.I)
+
+
+LOOK_NAMES = {"hair": "hair", "eyes": "eyes", "skin": "skin", "face": "face", "build": "build", "age": "age or size as the body shows it"}
+
+
+def _look_hits(seg: str) -> list[tuple[str, str]]:
+    """(kind, the words as written) of each body look word in a stretch of text about one figure, one per kind, in the order
+    found. Precision over recall: a clothes word, a piece of gear, a pose and a verb are never hits."""
+    words = _FACE_WORD.findall(seg)
+    toks = [t.lower() for t in words]
+    found: dict[str, str] = {}
+
+    def add(k: str, said: str) -> None:
+        found.setdefault(k, said)
+    for m in _COMPOUND.finditer(seg):
+        add(_LOOK_SUFFIX[m.group(1).lower()], m.group(0))
+    if m := _NUMBER_AGE.search(seg):
+        add("age", m.group(0))
+    for i, t in enumerate(toks):
+        prev = toks[i - 1] if i else ""
+        if t in _PART_KIND:
+            if prev in _NOT_DESCRIBING or prev.endswith("ing") or not i:
+                continue
+            if t in _PART_STRICT and (i < 2 or toks[i - 2] not in _DESCRIBER_BEFORE):
+                continue
+            phrase = f"{words[i - 1]} {words[i]}"
+            if re.search(re.escape(words[i - 1]) + r"\s+" + re.escape(words[i]) + r"\b", seg):    # as it stands in the text
+                add(_PART_KIND[t], phrase)
+        elif t in _BARE_LOOK:
+            add(_BARE_LOOK[t], words[i])
+        elif t in _ADJ_LOOK:
+            j = i + 1
+            while j < len(toks) and j <= i + 2 and (toks[j] in _PLAIN_ADJ):
+                j += 1
+            if prev in _COPULA or (j < len(toks) and (toks[j] in _PERSON or toks[j] in _BODY_NOUN)):
+                add(_ADJ_LOOK[t], words[i])
+        elif t in _AGE_ADJ:
+            add("age", words[i])
+        elif t in _BUILD_ADJ or t in _SIZE_AGE_ADJ:
+            # on a person: a person word next (a describing word or one unknown word between), a copula before, or the end of the
+            # clause after it ("a Gold, tall and proud,")
+            j, gap = i + 1, 0
+            while j < len(toks) and (toks[j] in _BUILD_ADJ or toks[j] in _SIZE_AGE_ADJ or toks[j] in _ADJ_SKIP or _COMPOUND.fullmatch(words[j])):
+                j += 1
+            if j < len(toks) and toks[j] not in _PERSON:
+                gap, j = 1, j + 1
+            on_person = j < len(toks) and toks[j] in _PERSON and gap <= 1
+            after = re.search(re.escape(words[i]) + r"(?:\s+and\s+[\w-]+)?\s*(?:[,.;:!?]|$)", seg)
+            if on_person or prev in _COPULA or (after and re.search(r"[,;]\s*(?:and\s+)?" + re.escape(words[i]), seg)):
+                add("age" if t in _SIZE_AGE_ADJ else "build", words[i])
+    return list(found.items())
+
+
+def _figure_spans(text: str) -> list[tuple[str, int, int]]:
+    """(label, start, end) of each stretch of `text` that is about one labelled figure (see `reference_look_hits`). The words
+    that lead into a label that follows a comma ("a small old girl, figure B") are that label's: at the head of a sentence all
+    of them, after another label from the last article on ("greets a small old girl, figure B" is B's from "a")."""
+    out: list[tuple[str, int, int]] = []
+    owner = ""
+    pos = 0
+    for sent in re.split(r"(?<=[.!?])\s+", text or ""):
+        base = text.index(sent, pos)
+        pos = base + len(sent)
+        marks = list(FIGURE.finditer(sent))
+        if not marks:
+            if owner and _FIGURE_OPEN.match(sent):
+                out.append((owner, base, base + len(sent)))
+            else:
+                owner = ""
+        starts = []                       # where each label's own stretch begins and where it leads in
+        for n, m in enumerate(marks):
+            lead = m.start()
+            if sent[:m.start()].rstrip().endswith(","):
+                lo = marks[n - 1].end() if n else 0
+                arts = [a for a in re.finditer(r"\b(?:a|an|the)\b", sent[lo:m.start()], re.I)]
+                lead = lo + arts[-1].start() if n and arts else (0 if not n else m.start())
+            starts.append(lead)
+        for n, m in enumerate(marks):
+            end = starts[n + 1] if n + 1 < len(marks) else len(sent)
+            if starts[n] < m.start():
+                out.append((m.group(1), base + starts[n], base + m.start()))
+            out.append((m.group(1), base + m.end(), base + max(end, m.end())))
+            owner = m.group(1)
+    return out
+
+
+def reference_look_hits(text: str, labels: set[str]) -> dict[str, list[tuple[str, str]]]:
+    """The body looks a scene's text gives each figure label in `labels` (the labels whose figures have a reference
+    picture), as (kind, words) with the kinds hair, eyes, skin, face, build and age. A figure's text runs from each of its
+    label's mentions to the next label's stretch or the end of the sentence; the words that lead into a label after a comma
+    are that label's; and a following sentence with no label that opens with a pronoun ("He has grey hair.") goes on about
+    the same figure. Only labels with a hit are in the answer. Clothes, gear, sex and role words, "young" and "old", a pose
+    and a verb are never hits."""
+    out: dict[str, list[tuple[str, str]]] = {}
+    for lab, lo, hi in _figure_spans(text):
+        if lab in labels:
+            for k, said in _look_hits(text[lo:hi]):
+                if k not in [x for x, _ in out.get(lab, [])]:
+                    out.setdefault(lab, []).append((k, said))
+    return out
+
+
+_CUT = re.compile(r"(?:\b(?P<art>an?|the)\s+)?(?P<chain>(?:[A-Za-z]+-(?:" + "|".join(_CUT_SUFFIX) + r")(?:,\s*|\s+and\s+|\s+))+)"
+                  r"(?=[A-Za-z])", re.I)
+
+
+def strip_looks(text: str, labels: set[str]) -> str:
+    """`text` with the one kind of look word code may always cut taken out of the stretches about `labels`: a hyphen look
+    adjective (with the hit adjectives coordinated to it) that stands before a person word, with plain adjectives at most
+    between ("a dark-haired old man" -> "an old man"), the article repaired to the word after. A verb, a comma, a predicate
+    or any other noun after it and nothing is cut (a bare word like tall or aged may be clothes or a verb); what is left
+    stays in the text and the caller counts it."""
+    for lab, lo, hi in reversed(_figure_spans(text)):
+        if lab not in labels:
+            continue
+        seg = text[lo:hi]
+
+        def cut(m: re.Match) -> str:
+            rest = [t.lower() for t in _FACE_WORD.findall(seg[m.end():])[:4]]
+            k = 0
+            while k < len(rest) and rest[k] in _PLAIN_ADJ and k < 3:
+                k += 1
+            if k >= len(rest) or rest[k] not in _PERSON or m.group("chain").rstrip().endswith(","):
+                return m.group(0)
+            nxt = (rest[0] if rest else "x")
+            art = m.group("art")
+            if not art and not re.search(r"\b(?:his|her|their|its|this|that|these|those|some|each|every|another)\s+$", seg[:m.start()], re.I):
+                return m.group(0)         # with no article, determiner or possessive before it, nothing is cut
+            if not art:
+                return ""
+            if art.lower() in ("a", "an"):
+                return ("An " if nxt[0] in "aeiou" else "A ") if art[0].isupper() else ("an " if nxt[0] in "aeiou" else "a ")
+            return art + " "
+        text = text[:lo] + _CUT.sub(cut, seg) + text[hi:]
+    return text
+
+
+def reference_looks(text: str, labels: set[str]) -> dict[str, list[str]]:
+    """`reference_look_hits` as the kinds alone, by label."""
+    return {lab: [k for k, _ in hits] for lab, hits in reference_look_hits(text, labels).items()}
 
 
 TASKS = {
@@ -920,7 +1163,8 @@ Take stock of its figures, then list its faults, if any."""
 ANATOMY_STYLE = "\nIt was meant to be drawn in this style:\n<style>{style}</style>\n"
 MAX_FAULTS = 6             # what the check keeps of one answer
 SEVERITIES = ("major", "minor")
-KINDS = ("drawing", "text", "style")   # what a fault is: a body or object drawn wrong, writing in the picture, a wrong style
+FIDELITY_KINDS = ("people", "action", "objects", "setting")   # what the passage says the picture should show (`check_fidelity`)
+KINDS = ("drawing", "text", "style", *FIDELITY_KINDS)   # what a fault is: a body or object drawn wrong, writing in the picture, a wrong style, or the picture not showing the moment
 FAULT_CHARS = 200          # one fault's "what", and its "where" (the web route's limits for a person's own list)
 WHERE_CHARS = 120
 CHECK_PROMPT_CHARS = 3000  # the stored prompt sent with the picture
@@ -1063,6 +1307,95 @@ def check_picture(model, data: bytes, mime: str, prompt: str, style: str = "") -
     return Check(faults, True, cost)
 
 
+# ---- the fidelity check: does the picture show the moment? One call on a strong model that sees pictures, with the moment, the
+# passage it comes from and the prompt, and no reference pictures (the 2026-11-30 bench of 40 drawn scenes: references lowered
+# precision and cost 40% more). It runs twice and a fault goes to the fix only when both runs flag a major of the same kind.
+FIDELITY = """You check a picture an image model drew for a reader's illustrated companion to a novel, against the moment of the story it was meant to show. You are not checking how well it is drawn (hands, faces, anatomy: another check does that) and not its style. You check that the picture shows the right thing.
+
+You are given: the moment (what happens, as the companion records it), the passage it comes from, the prompt the image model was given, and the picture. Figures in the prompt are called by labels ("figure A").
+
+First take stock of the picture in "stock": who is in it (a count and a few words for each), what each is doing, the key objects with their counts, where it is and the time of day or light. Count what you see.
+
+Then list the faults, if any, in four kinds:
+- "people": a person the moment needs who is missing; extra people the moment does not give (a crowd or an onlooker the text does not mention is a fault only if it changes who the picture is about); the wrong number of people.
+- "action": the key action of the moment is not what is drawn, or the wrong person does it, or the pose the moment states is not the one drawn ("head first and face down").
+- "objects": a key object the moment or passage names is missing, or is drawn in the wrong number when the text gives a number, or is held by the wrong person, or is a different thing.
+- "setting": the place, the kind of building or ground, the weather or the time of day is not what the moment and passage say.
+
+Rules:
+- The moment and the passage are the truth. The prompt is a reading of them: if the picture follows the prompt but the prompt left out or changed something the moment states, that is still a fault. If the picture shows something the passage does not say but does not contradict it (a lamp, a coat), it is no fault.
+- Report only what you can see is wrong or missing. A thing too small to see, a number you cannot count, or a detail the moment leaves open is not a fault.
+- "major": a reader who knows the moment sees at once that the picture shows something else (a key person missing, the wrong count of people or of a counted key object, the key action wrong, the wrong place or time). "minor": a detail is off but the picture still shows the moment.
+- Not faults: drawing style, anatomy and hands, taste, mood, composition, a figure's face, clothes, hair or build, and anything the prompt and the moment both leave open.
+- At most 6 faults, most important first. Say nothing when the picture shows the moment.
+"what" says what is wrong and what the text gives, in one sentence (at most about 150 characters). "where" says where in the picture, by how the figure looks or its label. "fix" is what that part looks like when it is right: the state the image model should draw, in plain positive words (at most about 150 characters), by label or how the figure looks, never by a name; it says what is there, not what is wrong or what to avoid."""
+FIDELITY_SCHEMA = {"type": "object", "required": ["stock", "faults"], "properties": {
+    "stock": {"type": "string"},
+    "faults": {"type": "array", "items": {
+        "type": "object", "required": ["what", "fix", "where", "severity", "kind"],
+        "properties": {"what": {"type": "string"}, "fix": {"type": "string"}, "where": {"type": "string"},
+                       "severity": {"type": "string", "enum": ["major", "minor"]},
+                       "kind": {"type": "string", "enum": list(FIDELITY_KINDS)}}}}}}
+def fidelity_prompt(moment: str, passage: str, prompt: str, names: str) -> str:
+    """The message sent with the picture, joined (never `str.format`, so a brace in the book's text or the prompt is only text)."""
+    return ("<moment>" + moment + "</moment>\n<passage>" + passage + "</passage>\n<prompt>" + prompt + "</prompt>\n"
+            "Who the figures are (for you only; the image model never sees names):" + names + "\n"
+            "The picture above is the drawing.\n\nTake stock, then list the faults, if any.")
+
+
+FIDELITY_PASSAGE_WORDS = 350   # the cited passage sent with the moment
+FIDELITY_MAX_FIXED = 3         # confirmed major faults one fix is given
+# Measured 2026-11-30 on Sonnet 5.5 (40 scenes): $0.0111 a call; held with a margin
+FIDELITY_TOKENS = (2400, 400)
+FIDELITY_FIX_RATE = 0.25       # the share of pictures with a confirmed major fidelity fault on that bench (11 of 40)
+FIX_HEAD_CONTENT = ("Correct the faults listed below in this picture: redraw each part named so that it shows what its line says, "
+                    "keeping the people drawn right, with natural proportions. A line about writing (a letter, label or caption) "
+                    "is removed, painted over with what was behind it.")
+
+
+def _fidelity_faults(raw) -> list[dict]:
+    """The fidelity check's faults as code keeps them: {"what", "fix", "where", "severity", "kind"}, a kind of FIDELITY_KINDS,
+    cut as `clean_faults` cuts, at most MAX_FAULTS; one with no "what" or another kind is left out."""
+    out = []
+    for f in raw if isinstance(raw, list) else []:
+        if not isinstance(f, dict) or f.get("kind") not in FIDELITY_KINDS:
+            continue
+        what = _cut_words(f.get("what"), FAULT_CHARS)
+        if what and len(out) < MAX_FAULTS:
+            out.append({"what": what, "fix": _cut_words(f.get("fix"), FAULT_CHARS), "where": _cut_words(f.get("where"), WHERE_CHARS),
+                        "severity": "major" if f.get("severity") != "minor" else "minor", "kind": f["kind"]})
+    return out
+
+
+def check_fidelity(model, data: bytes, mime: str, moment: str, passage: str, prompt: str, names: dict[str, str] | None = None) -> Check:
+    """One call on `model` (a text model that sees pictures): the picture, with the moment, the passage it comes from, the
+    stored prompt and who the labelled figures are (`names`, label to name, for the model only: they are never stored). No
+    reference pictures. Raises llm.NoVision and llm.Cancelled like `check_picture`; any other failure is a Check that was not
+    checked. Faults are of the kinds in FIDELITY_KINDS."""
+    before = _cost_of(model)
+    names_text = "".join(f"\n- figure {k} is {v}" for k, v in (names or {}).items() if v) or " none labelled"
+    try:
+        out = _seeing_call(model, FIDELITY, fidelity_prompt(
+            " ".join(str(moment or "").split()), " ".join(str(passage or "").split()),
+            " ".join(str(prompt or "").split())[:CHECK_PROMPT_CHARS], names_text), FIDELITY_SCHEMA, [(data, mime)])
+    except (llm.NoVision, llm.Cancelled):
+        raise
+    except Exception as e:      # noqa: BLE001 - a failed check leaves the picture as it is
+        return Check([], False, _cost_of(model) - before, f"{type(e).__name__}: {str(e)[:160]}")
+    cost = _cost_of(model) - before
+    if not isinstance(out, dict) or not isinstance(out.get("faults"), list):
+        return Check([], False, cost, "no list of faults in the reply")
+    return Check(_fidelity_faults(out["faults"]), True, cost)
+
+
+def confirmed_fidelity(first: list[dict], second: list[dict], limit: int = FIDELITY_MAX_FIXED) -> list[dict]:
+    """The faults of the first fidelity run the fix may be given: a major whose kind the second run also flags as a major,
+    at most `limit` (the first run's wording). A minor, a major only one run found and a major the second run found under
+    another kind are never fixed."""
+    kinds = {f["kind"] for f in second if f.get("severity") == "major"}
+    return [f for f in first if f.get("severity") == "major" and f["kind"] in kinds][:limit]
+
+
 # ---- the verification of a fix: one call with both pictures, the original first. Code reads only the verdict: per fault
 # yes, partly or no, whether the picture changed where the faults were, and the gross faults the fix added.
 VERIFY_FIX = """You check whether an image model fixed a picture. Picture 1 is the original; picture 2 is the same picture after the image model was asked to correct the faults listed with it, and to leave everything else as it was.
@@ -1180,7 +1513,8 @@ def fix_prompt(faults: list[dict], note: str = "", style: str = "") -> str:
     faults = clean_faults(faults, limit=len(faults) if isinstance(faults, list) else 0)
     style = " ".join(str(style or "").split())
     keep = FIX_KEEP_STYLE.format(style=style) if style and any(f["kind"] == "style" for f in faults) else FIX_KEEP
-    lines = [FIX_HEAD + keep]
+    head = FIX_HEAD_CONTENT if any(f["kind"] in FIDELITY_KINDS for f in faults) else FIX_HEAD
+    lines = [head + keep]
     for f in faults:
         lines.append(_fault_line(f))
     note = " ".join(str(note or "").split())[:FIX_NOTE_CHARS]
@@ -1517,6 +1851,27 @@ def style_sentence(style: str) -> str:
     return STYLES.get(style) or SAVED_STYLES.get(style) or " ".join(style.split())
 
 
+def style_sentences(style: str | None = None) -> tuple[str, ...]:
+    """The sentences a stored prompt may end in for `style` (a slug or its current sentence): the current one, then the retired
+    built-in ones. With no style, every built-in's, current and retired, and every saved one's: what a cut looks for."""
+    if style is None:
+        return (*STYLES.values(), *(r for rs in RETIRED_STYLES.values() for r in rs), *SAVED_STYLES.values())
+    slug = style if style in STYLES else next((k for k, v in STYLES.items() if v == style), None)
+    cur = style_sentence(style)
+    return (cur, *RETIRED_STYLES.get(slug, ())) if slug else (cur,)
+
+
+def _retired_to_current(prompt: str, style: str) -> str:
+    """`prompt` with a retired built-in sentence of `style` (its current sentence or slug) swapped for the current one, where
+    the prompt carries it (the last place); as given otherwise."""
+    cur, *old = style_sentences(style)
+    for r in old:
+        if cur and r in prompt:
+            i = prompt.rindex(r)
+            return prompt[:i] + cur + prompt[i + len(r):]
+    return prompt
+
+
 # The one scene every style preview shows, so styles compare like for like: the Mad Tea-Party of Alice's Adventures in
 # Wonderland (1865, public domain), told in our own words and never after any illustrator, written as a real prompt's body
 # (subject, then setting, then light and mood, no style words) and with no names, as a real prompt has none and a name
@@ -1582,6 +1937,22 @@ def mime_of(data: bytes) -> str | None:
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
     return None
+
+
+def place_detail(data: bytes) -> bytes:
+    """The middle half of each side of a place picture, in its own format: the detail a scene's place note asks for, with no
+    whole composition (viewpoint, where the landmarks stand) to repeat. The bytes unchanged when Pillow is missing or the file
+    cannot be read."""
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(data))
+        fmt = im.format or "PNG"
+        w, h = im.size
+        out = io.BytesIO()
+        im.crop((w // 4, h // 4, w - w // 4, h - h // 4)).save(out, fmt, **({"quality": 92} if fmt in ("JPEG", "WEBP") else {}))
+        return out.getvalue()
+    except Exception:  # noqa: BLE001
+        return data
 
 
 def size_of(data: bytes) -> tuple[int | None, int | None]:
@@ -1775,6 +2146,7 @@ class Report:
     reasons: list[dict] = field(default_factory=list)
     dropped: Counter = field(default_factory=Counter)   # parts of a text fixed by code (a name replaced by a role...)
     checked: int = 0            # pictures the drawing-fault check looked at (`Illustrator(check=True)`)
+    fidelity_checked: int = 0   # fidelity calls that answered (two for each scene or plate, `Illustrator(fidelity=True)`)
     fixed: int = 0              # pictures fixed after the check found a fault ("fixed: drawing fault")
     fix_refused: int = 0        # fixes the provider declined (the first picture kept)
     checks: Counter = field(default_factory=Counter)    # the other outcomes of the check and the fix, by reason
@@ -1799,8 +2171,23 @@ class Report:
             out.append(f"checked: {self.checked} pictures")
             out += [f"  {n} x {why}" for why, n in (("fixed: drawing fault", self.fixed), ("fix refused", self.fix_refused),
                                                     *sorted(self.checks.items())) if n]
+        if self.fidelity_checked:
+            out.append(f"checked against the passage: {self.fidelity_checked} calls")
         out += [f"  - {r['target']}: {r['reason']}" for r in self.reasons]
         return out
+
+
+# Closed-class words that end a noun phrase: a role word put in after one of them stands alone ("beside the figure"), so it is
+# never read as the head of "the old ... the figure".
+FUNCTION_WORDS = ("of", "in", "on", "at", "by", "to", "with", "from", "for", "into", "onto", "over", "under", "near", "beside",
+                  "behind", "before", "after", "between", "among", "toward", "towards", "against", "and", "or", "but", "while",
+                  "as", "than", "that", "who", "whom", "which", "where", "when", "is", "are", "was", "were", "has", "have",
+                  "had", "sees", "faces", "holds", "watches", "hands", "gives", "takes", "stands", "beyond", "past", "through",
+                  "across", "along", "around", "above", "below", "behind", "inside", "outside", "like", "unlike", "upon")
+
+
+# A word before a full stop that does not end a sentence ("Dr. Seward"); a single capital initial or a dotted one ("U.S.") too.
+ABBREVIATIONS = frozenset(("mr", "mrs", "ms", "dr", "st", "mt", "jr", "sr", "prof", "capt", "col", "gen", "lt", "rev"))
 
 
 class _Names:
@@ -1953,6 +2340,79 @@ class _Names:
         new = "".join(out) + text[last:]
         new = re.sub(r"(?:\b(?:of|from|in|for|to|with|at|among)\s+)?\x00", "", new)   # "a knight", not "a knight of"
         return " ".join(new.split())
+
+    # The last resort for a text that still names someone: a name is replaced only where the replacement is known to read
+    # well (a positive rule, no guessing which words are adjectives); anywhere else the strip is refused (None) and the
+    # picture is dropped. `strip` above is for notes and styles and is unchanged.
+    _SAFE_AFTER = ("beside", "with", "behind", "near", "toward", "towards", "to", "at", "from", "of", "by", "for", "on", "upon",
+                   "before", "after", "against", "around", "between", "among", "over", "under", "past", "like")
+    _SENTENCE_END = re.compile(r"""(?:^|[.!?])["'“‘”’)\]]*\s*["'“‘]*$""")
+
+    @classmethod
+    def _opens_sentence(cls, before: str) -> bool:
+        """`before` ends where a sentence ends: nothing, or ".", "!" or "?" (and closing quotes), but a "." after an
+        abbreviation, an initial, a dotted abbreviation ("U.S.") or a number ("No. 5.") is not one. A figure label's own
+        stop ("Figure A.") is."""
+        if not cls._SENTENCE_END.search(before):
+            return False
+        b = before.rstrip().rstrip("\"'“‘”’)]").rstrip()
+        if not b.endswith(".") or re.search(r"(?i)\bfigure [A-F]\.$", b):
+            return True
+        tok = (re.search(r"(\S+)\.$", b) or re.search(r"()", b)).group(1).lstrip("\"'“‘(")
+        return not ("." in tok or tok.isdigit() or tok.lower() in ABBREVIATIONS or (len(tok) == 1 and tok.isupper()))
+    _AFTER_PREP = re.compile(r"(?i)(?:^|[\s(\"'“‘,;:])(?:" + "|".join(_SAFE_AFTER) + r")\s+$")
+    _LABEL_COMMA = re.compile(r"(?i)\bfigure [A-F]\s*,\s*$")
+    _LABEL_PAREN = re.compile(r"(?i)\bfigure [A-F]\s*\(\s*$")
+
+    def safe_strip(self, text: str) -> str | None:
+        """The text with every name replaced by a role word, or None when any name stands where that would not read well.
+        Safe places: the start of a sentence ("The figure waits"), right after a closed set of prepositions ("beside the
+        figure"), and a figure label's appositive ("Figure B, Oren, a physician" is "Figure B, a physician"; "Figure B (Oren)"
+        is "Figure B"). A possessive keeps its 's. Anything else (after an article, adjective, verb, comma or "and", a plural,
+        a group, a name in a hyphenated word, a label's name with nothing after it) is None."""
+        out, last = [], 0
+        for s, e, group in self._spans(text):
+            if group or (" " not in text[s:e] and "-" not in text[s:e] and not self._exact(text[s:e])):
+                return None                                  # a group's name, or a plural ("the two Minas")
+            pos = re.match(r"['’][sS](?![^\W_])", text[e:]) or (re.match(r"['’](?![^\W_])", text[e:]) if text[e - 1] in "sS" else None)
+            end = e + (len(pos.group(0)) if pos else 0)
+            if text[s - 1:s] == "-" or text[end:end + 1] == "-":
+                return None
+            pre = self._BEFORE.search(text[last:s]).group(0)
+            start = s - len(pre)
+            before, rest = text[:start], text[end:]
+            if self._opens_sentence(before):
+                put = "The figure" + ("'s" if pos else "")
+                out.append(text[last:start] + put)
+            elif self._AFTER_PREP.search(before):
+                put = "the figure" + ("'s" if pos else "")
+                out.append(text[last:start] + put)
+            elif not pos and self._LABEL_COMMA.search(before) and re.match(r"\s*,\s*\S", rest):
+                out.append(text[last:start])                 # "Figure B, Oren, a physician": the label says who
+                end += len(re.match(r"\s*,\s*", rest).group(0))
+            elif not pos and self._LABEL_PAREN.search(before) and re.match(r"\s*\)", rest):
+                out.append(re.sub(r"\s*\(\s*$", "", text[last:start]))
+                end += len(re.match(r"\s*\)", rest).group(0))
+            else:
+                return None
+            last = end
+        new = " ".join(("".join(out) + text[last:]).split())
+        return None if self.find(new) or self.spliced(new) else new
+
+    def _exact(self, run: str) -> bool:
+        """A one-word span is a name as written, not a plural of one (`_word` also accepts "Bellonas" for "Bellona")."""
+        run = self._apos(self._base(run))
+        return any(self._same(run, hit[0]) for table in (self.tokens, self.alone) if (hit := table.get(run.lower())))
+
+    _SPLICED = re.compile(r"(?i)\bfigure [A-F](?:\s*[,(:]\s*|\s+)the (?:figure|people)\b|\bthe (?:figure|people)\s+the (?:figure|people)\b"
+                          r"|\b(?:the|a|an|his|her|their|its)\s+(?:(?!(?:" + "|".join(FUNCTION_WORDS) + r")\b)[a-z][\w'-]*\s+){1,3}the (?:figure|people)\b"
+                          r"|(?:^|\s)['’]s\b")
+
+    @classmethod
+    def spliced(cls, text: str) -> bool:
+        """The text still reads like a name replaced badly: a role word beside a figure label or doubled after an article and
+        plain words, or a possessive hanging with nothing before it. The last guard after `safe_strip`."""
+        return bool(cls._SPLICED.search(text))
 
     @staticmethod
     def _capital(text: str, at: int) -> bool:
@@ -2164,19 +2624,21 @@ class Illustrator:
     """The pipeline over one or more books in series reading order. `run()` draws whole sets; `job`, `make_prompt`
     and `draw` are the pieces the Reader's on-demand drawing calls one at a time."""
 
+    check_looks = True      # a scene's text may not describe the look of a figure with a reference picture (`reference_looks`); a bench turns it off
+
     def __init__(self, books: list[Book], text, image, style: str, *, portraits: str | bool | None = "main", quality: str = "standard",
                  cap: float | None = None, max_pictures: int | None = None, chapters: set[int] | None = None,
                  scene_chapters: set[int] | list[int] | None = None, series: dict | None = None, workers: int = WORKERS, log: Callable = print, progress: Callable | None = None,
                  pause: float = 1.0, cheap_text=None, portrait_text=None, portrait_image=None,
                  until: tuple[int, str | int] | None = None, finished: set[str] | frozenset[str] | list[str] | None = None,
-                 place_refs: bool = True, check: bool = False, checker=None, describer=None, drift: str = DRIFT_ENDS, drift_check: bool = DRIFT_CHECK) -> None:
+                 place_refs: bool = False, check: bool = False, checker=None, describer=None, fidelity: bool = False, fidelity_checker=None, drift: str = DRIFT_ENDS, drift_check: bool = DRIFT_CHECK) -> None:
         """One model per responsibility. `text` writes the scene prompts (plates and event pictures); `portrait_text` (else
         `text`) the prompts of portraits, places and things; `cheap_text` (else `text`), the picker, makes the choosing calls:
         the chapter screening, the look index (which an on-demand entity job makes on a miss, to place its anchor) and the look
         sentences (made on the prompt path on a miss). A
         softening rewrite is written by the writer of its kind. `image` draws the scenes and `portrait_image` (else `image`)
         the portraits, places and things. `place_refs`: a scene's reference slots its labelled figures leave free take the
-        picture of the place it happens at, then of the things it shows (on by default; False draws a scene with its figures' pictures only). `check`: after
+        picture of the place it happens at, then of the things it shows (off by default, drawing a scene with its figures' pictures only; True sends them). `check`: after
         each drawn picture the picker looks for drawing faults (`check_picture`) and, on a major one, the image model fixes
         the major ones once, then the picker compares the two pictures (`verify_fix`): a fix that changed nothing keeps the
         first picture; none is checked again; the picker must see pictures, else checking stops with one log line.
@@ -2192,6 +2654,7 @@ class Illustrator:
         `finished` is the run's reader's finished earlier book keys (None: all, as a bulk run): an earlier book they have not
         finished is never drawn, every job carries it to its prompt, and what is written for such a reader is `partial`."""
         self.books = [_B(i, b) for i, b in enumerate(books)]
+        self._carry: dict[int, dict[str, str]] = {}      # per book: the places carried to events (`_carried`)
         if len(self.books) > 1:
             ids = {(b.doc.get("series") or {}).get("id") for b in self.books}
             if None in ids or len(ids) > 1 or any(not (b.doc.get("series") or {}).get("book") for b in self.books):
@@ -2207,7 +2670,12 @@ class Illustrator:
         self.drift_ends = drift        # a portrait version still not the same person after one redraw: dropped or kept
         self._compared: dict[tuple[str, str], bool] = {}     # (earlier body, new body) -> whether the look changed
         self.checker = checker if checker is not None else self.cheap
+        # `fidelity`: after the drawing check, a strong model that sees pictures (`fidelity_checker`, else the checker) checks each
+        # scene and plate against its moment twice (`check_fidelity`); a major fault both runs find goes to the same fix
+        self.fidelity = fidelity
+        self.fidelity_checker = fidelity_checker if fidelity_checker is not None else self.checker
         self.describer = describer
+        self.fidelity_blind = ""       # why the fidelity model cannot see pictures: no more fidelity checks this run (the drawing check goes on)
         self.no_vision = ""            # why the picker cannot see pictures, once a call said so: no more checks this run
         self.portrait_text = portrait_text if portrait_text is not None else text
         self.portrait_image = portrait_image if portrait_image is not None else image
@@ -2334,11 +2802,12 @@ class Illustrator:
         prompts" when one model writes both), in the order scene prompts, portrait prompts, choosing calls."""
         out: list[tuple[list[str], object]] = []
         for role, m in (("scene prompts", self.text), ("portrait prompts", self.portrait_text), ("choosing calls", self.cheap),
-                        ("drawing-fault checks", self.checker), ("reference descriptions", self.describer)):
+                        ("drawing-fault checks", self.checker), ("fidelity checks", self.fidelity_checker if self.fidelity else None),
+                        ("reference descriptions", self.describer)):
             if m is None:
                 continue
             hit = next((x for x in out if x[1] is m), None)
-            if hit and role in ("drawing-fault checks", "reference descriptions"):
+            if hit and role in ("drawing-fault checks", "fidelity checks", "reference descriptions"):
                 continue        # the picker makes the check too: counted as choosing calls
             if hit:
                 hit[0].append(role)
@@ -2531,55 +3000,146 @@ class Illustrator:
     def _write_full(self, prompt: str, bi: int, anchor: str, source: str, words: tuple[int, int],
                     schema: dict = SCHEMA, finished: frozenset[str] | None = None,
                     system: str = WRITER, check: Callable[[str], str] | None = None,
-                    model=None, want: Callable[[str, dict], list[str]] | None = None) -> tuple[str | None, str, dict]:
+                    model=None, want: Callable[[str, dict], list[str]] | None = None,
+                    refs: set[str] | None = None) -> tuple[str | None, str, dict]:
         """One writer call (`model`, else the scene writer), one rewrite naming what a check caught, then, when only a name is
         wrong, code replaces it by a role (`_Names.strip`) and checks the text again. (text, "", the reply) or (None, reason,
         the reply). `want` (a scene's, `_label_want`): the figure labels a text and its reply should use and do not; a usable
         text missing one gets the one rewrite naming them ("rewritten: figure not called by its label"), which must pass
         every check and keep every label the first text used, else the first text stands; one still missing a label is kept
-        and counted ("kept: figure not called by its label"). A missing label never drops a text."""
+        and counted ("kept: figure not called by its label"). A missing label never drops a text.
+        `refs` (a scene's: the labels whose figure has a reference picture, `reference_looks`): a usable text that describes
+        such a figure's hair, eyes, skin, face or build (or age by the body) gets the same one rewrite, naming the figure and
+        the look ("rewritten: look words for a figure with a reference"); of the two texts the rewrite is kept when it has
+        fewer such figures' looks. A text still describing a look then has its hyphen look adjectives before a person word cut by
+        code (`strip_looks`, "fixed: look words cut for a figure with a reference" when none is left); anything else stays
+        in the text and is counted ("kept: look words for a figure with a reference"). Look words never drop a text, or the
+        picture."""
         model = model or self.text
         out = self._complete(prompt, schema, system, model)
         got, why = self._vet(out.get("text"), bi, anchor, source, words, finished, check)
         miss = want(str(out.get("text") or ""), out) if want else []
+        lk = reference_look_hits(str(out.get("text") or ""), refs) if refs else {}
 
-        def missing(why_: str, labs: list[str]) -> str:
-            if not labs:
-                return why_
-            return why_ + ("; and " if why_ else "") + "figure not called by its label: " + ", ".join(f"figure {x}" for x in labs)
+        def missing(why_: str, labs: list[str], lk_: dict | None = None) -> str:
+            parts = [why_] if why_ else []
+            if labs:
+                parts.append("figure not called by its label: " + ", ".join(f"figure {x}" for x in labs))
+            for lab, hs in sorted((lk_ or {}).items()):
+                kinds = ", ".join(dict.fromkeys(LOOK_NAMES[k] for k, _ in hs))
+                said = ", ".join('"' + w + '"' for _, w in hs)
+                parts.append(f"figure {lab} has a reference picture that gives their {kinds}: do not describe them (not {said}); "
+                             "their clothes, who they are and what they do are still yours")
+            return "; and ".join(parts)
 
-        def counted(text_: str | None, out_: dict) -> None:
+        def counted(text_: str | None, out_: dict) -> str | None:
             if want and text_ is not None and want(text_, out_):
                 with self.lock:
                     self.report.dropped["kept: figure not called by its label"] += 1
+            if refs and text_ is not None and reference_looks(text_, refs):
+                # the writer left the look in twice: code cuts the one kind that is always safe (a hyphen look adjective before a
+                # noun, `strip_looks`) when the cut text is still usable and keeps its labels; any look left stays and is counted
+                cut = strip_looks(text_, refs)
+                again_, _ = self._vet(cut, bi, anchor, source, words, finished, self._keeping(check, text_)) \
+                    if cut != text_ else (None, "")
+                if again_ is not None:
+                    text_ = again_
+                    if not reference_looks(text_, refs):
+                        with self.lock:
+                            self.report.dropped["fixed: look words cut for a figure with a reference"] += 1
+                        return text_
+                with self.lock:
+                    self.report.dropped["kept: look words for a figure with a reference"] += 1
+            return text_
         if miss and why != "empty":
             with self.lock:
                 self.report.dropped["rewritten: figure not called by its label"] += 1
-        if got is not None and miss:
-            again = self._complete(prompt + REWRITE.format(text=got[:900], why=missing("", miss)), schema, system, model)
+        if lk and why != "empty":
+            with self.lock:
+                self.report.dropped["rewritten: look words for a figure with a reference"] += 1
+        if got is not None and (miss or lk):
+            again = self._complete(prompt + REWRITE.format(text=got[:900], why=missing("", miss, lk)), schema, system, model)
             got2, _ = self._vet(again.get("text"), bi, anchor, source, words, finished, self._keeping(check, got))
+            if got2 is not None and not miss and reference_looks(got2, refs) and len(reference_looks(got2, refs)) > len(lk):
+                got2 = None        # a rewrite that describes more figures than the first text does not replace it
             if got2 is None:
-                counted(got, out)
-                return got, "", out
-            counted(got2, again)
-            return got2, "", again
+                return counted(got, out), "", out
+            return counted(got2, again), "", again
         if got is None and why != "empty":
             tries = [(str(out.get("text") or ""), why, out)]
             # a rewrite naming missing labels besides another fault may not lose a label the first text used either
             again = self._keeping(check, tries[0][0]) if miss else check
-            out = self._complete(prompt + REWRITE.format(text=str(out.get("text", ""))[:900], why=missing(why, miss)), schema,
+            out = self._complete(prompt + REWRITE.format(text=str(out.get("text", ""))[:900], why=missing(why, miss, lk)), schema,
                                  system, model)
             got, why = self._vet(out.get("text"), bi, anchor, source, words, finished, again)
+            if got is None and why == "too long":
+                # a rewrite that only runs long is the best text there is: cut it by code at a sentence end, else ask once
+                # more for the same content shorter; never the earlier draft with its name stripped
+                long_ = str(out.get("text") or "")
+                cut = self._trim(long_, words)
+                kept = self._keeping(check, long_)          # the cut may not lose a figure label the rewrite used
+                got, why = self._vet(cut, bi, anchor, source, words, finished, kept) if cut else (None, why)
+                if got is not None:
+                    with self.lock:
+                        self.report.dropped["fixed: long rewrite trimmed"] += 1
+                else:
+                    with self.lock:
+                        self.report.dropped["rewritten: shorter"] += 1
+                    out = self._complete(prompt + REWRITE.format(
+                        text=long_[:900], why=f"too long: {_words(long_)} words, at most {words[1]}; keep the same content and "
+                        f"every figure label in fewer words"), schema, system, model)
+                    got, why = self._vet(out.get("text"), bi, anchor, source, words, finished, again)
+                    if got is None and why == "too long":        # still long: the cut of this one, before anything else
+                        long_ = str(out.get("text") or "")
+                        cut = self._trim(long_, words)
+                        got, why = self._vet(cut, bi, anchor, source, words, finished, self._keeping(check, long_)) \
+                            if cut else (None, why)
+                        if got is not None:
+                            with self.lock:
+                                self.report.dropped["fixed: long rewrite trimmed"] += 1
+                if got is not None:
+                    return counted(got, out), "", out
             if got is None:
+                corrupt: list[str] = []
                 for (text_, why_, out_), check_ in zip([(str(out.get("text") or ""), why, out)] + tries, (again, check)):
-                    fixed = self._fix(text_, why_, bi, anchor, source, words, finished, check_)
+                    fixed = self._fix(text_, why_, bi, anchor, source, words, finished, check_, corrupt)
                     if fixed is not None:
                         with self.lock:
                             self.report.dropped["fixed: name replaced by a role"] += 1
-                        counted(fixed, out_)
-                        return fixed, "", out_
-            counted(got, out)
+                        return counted(fixed, out_), "", out_
+                if corrupt:          # the caller files it as "dropped: name strip would corrupt the prompt"
+                    return None, "name strip would corrupt the prompt", out
+            got = counted(got, out)
         return got, why, out
+
+    ABBREVIATIONS = ABBREVIATIONS
+
+    @classmethod
+    def _cut_sentences(cls, text: str) -> list[str]:
+        """The text cut into sentences: one ends at ".", "!" or "?" (and closing quotes) followed by a space and a capital or an
+        opening quote; never after an abbreviation (Mr, Mrs, Dr, St...) or a single capital initial."""
+        out, start = [], 0
+        for m in re.finditer(r"""([.!?]+)["'”’)\]]*\s+(?=["'“‘(\[]*[A-Z])""", text):
+            word = re.search(r"([A-Za-z]+)$", text[start:m.start()])
+            if m.group(1) == "." and word and (word.group(1).lower() in cls.ABBREVIATIONS
+                                               or (len(word.group(1)) == 1 and word.group(1).isupper())):
+                continue
+            out.append(text[start:m.end()].strip())
+            start = m.end()
+        if text[start:].strip():
+            out.append(text[start:].strip())
+        return out
+
+    @classmethod
+    def _trim(cls, text: str, words: tuple[int, int]) -> str:
+        """`text` cut at a sentence end to at most `words[1]` words, whole sentences from the end first; "" when no whole
+        sentence can go, or what is left is under the lower bound. The caller checks the cut again (figure labels kept)."""
+        text = " ".join(str(text or "").split())
+        parts = cls._cut_sentences(text)
+        while len(parts) > 1 and _words(" ".join(parts)) > words[1]:
+            parts.pop()
+        cut = " ".join(parts).strip()
+        return cut if cut != text and words[0] <= _words(cut) <= words[1] else ""
 
     @staticmethod
     def _keeping(check: Callable[[str], str] | None, first: str) -> Callable[[str], str]:
@@ -2597,13 +3157,20 @@ class Illustrator:
         return kept
 
     def _fix(self, text: str, why: str, bi: int, anchor: str, source: str, words: tuple[int, int],
-             finished: frozenset[str] | None = None, check: Callable[[str], str] | None = None) -> str | None:
+             finished: frozenset[str] | None = None, check: Callable[[str], str] | None = None,
+             corrupt: list | None = None) -> str | None:
         """The last try on a text that failed twice on a name: the names are replaced by a role ("the figure") and the text
-        is checked again. None when it still fails, or failed for another reason."""
+        is checked again. None when it still fails, or failed for another reason, or when a name stands where a role word would
+        not read well (`_Names.safe_strip`): nothing spliced is ever filed, and such a try is noted in `corrupt`."""
         for _ in range(8):
             if not why.startswith("name in the text"):
                 return None
-            text = self.names[bi].strip(text)
+            safe = self.names[bi].safe_strip(text)
+            if safe is None:
+                if corrupt is not None:
+                    corrupt.append(text)
+                return None
+            text = safe
             got, why = self._vet(text, bi, anchor, source, words, finished, check)
             if got is not None:
                 return got
@@ -2643,7 +3210,10 @@ class Illustrator:
         for k, t in enumerate(texts, 1):
             got, why = self._vet(t, bi, anchor, source, COMIC_PANEL_WORDS, finished)
             if got is None and fix and why != "empty":
-                got = self._fix(t, why, bi, anchor, source, COMIC_PANEL_WORDS, finished)
+                bad: list[str] = []
+                got = self._fix(t, why, bi, anchor, source, COMIC_PANEL_WORDS, finished, corrupt=bad)
+                if got is None and bad:
+                    return None, "name strip would corrupt the prompt", f"panel {k}: "
             if got is None:
                 return None, why, f"panel {k}: "
             done.append(got)
@@ -2667,13 +3237,27 @@ class Illustrator:
             shown = " ".join(f"Panel {k}: {x.get('text') if isinstance(x, dict) else x}" for k, x in enumerate(raw, 1))
             out = self._complete(prompt + REWRITE.format(text=shown[:1800], why=where + why), COMIC_SCHEMA, COMIC_WRITER, model)
             body, why, where = self._vet_comic(out, n, bi, anchor, source, finished, check)
+            if body is None and why.startswith("too long"):
+                # only the length is wrong: ask once for a shorter page. The first draft is never name-stripped in its place
+                with self.lock:
+                    self.report.dropped["rewritten: shorter"] += 1
+                shown = " ".join(f"Panel {k}: {x.get('text') if isinstance(x, dict) else x}"
+                                 for k, x in enumerate(out.get("panels") if isinstance(out.get("panels"), list) else [], 1))
+                out = self._complete(prompt + REWRITE.format(
+                    text=shown[:1800], why=f"{where}too long; keep the same {n} panels and what each shows in fewer words"),
+                    COMIC_SCHEMA, COMIC_WRITER, model)
+                body, why, where = self._vet_comic(out, n, bi, anchor, source, finished, check)
+                if body is None and why.startswith("too long"):
+                    return None, why, out
             if body is None:
                 for out_ in [out] + tries:
-                    fixed, _, _ = self._vet_comic(out_, n, bi, anchor, source, finished, check, fix=True)
+                    fixed, fwhy, _ = self._vet_comic(out_, n, bi, anchor, source, finished, check, fix=True)
                     if fixed is not None:
                         with self.lock:
                             self.report.dropped["fixed: name replaced by a role"] += 1
                         return fixed, "", out_
+                    if fwhy == "name strip would corrupt the prompt":
+                        return None, fwhy, out_
         return body, why, out
 
     @staticmethod
@@ -3025,8 +3609,10 @@ class Illustrator:
                                   llm.image_price(self.portrait_provider, self.portrait_model, self.quality_for("portrait"),
                                                   "portrait")) if p]
             price = min(prices) if prices else self.last_cost
-            if self.check and not self.no_vision and price > 0:
-                price = price * (1 + FIX_RATE) + self._check_estimate() + FIX_RATE * self._verify_estimate()
+            if self._check_estimate() > 0 and price > 0:
+                rate = max(FIX_RATE if self.check and not self.no_vision else 0.0,
+                           FIDELITY_FIX_RATE if self.fidelity and not self.fidelity_blind else 0.0)
+                price = price * (1 + rate) + self._check_estimate() + rate * self._verify_estimate()
             if self.cap is not None and price > 0:
                 n = max(0, int((self.cap - self._spent() - self.reserved) / price + 1e-9))
                 room = n if room is None else min(room, n)
@@ -4149,11 +4735,28 @@ class Illustrator:
         ids = [x for e in (job.chapter or {}).get("events", []) if e.get("kind") != "minor" for x in e.get("entities", [])]
         return [x for x, _ in Counter(ids).most_common(4)]
 
-    @staticmethod
-    def _setting_place(job: Job, vis: dict) -> str | None:
-        """The place entity a scene happens at: its event's setting link (a plate's main moment's), when that place is in the
-        view at the anchor (`vis`, for the reader's `finished`); None for a setting with no link, or none."""
-        pid = ((job.event or {}).get("setting") or {}).get("place") if job.kind in ("plate", "event") else None
+    def _carried(self, bi: int) -> dict[str, str]:
+        """{event id: place id} for the events of book `bi` that take the place of an earlier event of the same scene
+        (`carry.carry_places`: same chapter, no scene break, no setting or other place of their own), worked out once per book.
+        Each entry reads only what stands at or before its event, so it is as safe to use for a picture at that event as the
+        event's own link. Empty without the book's EPUB."""
+        if bi not in self._carry:
+            b = self.books[bi]
+            out: dict[str, str] = {}
+            if b.epub is not None:
+                starts = [c.start for c in b.epub.chapters] or [c["lo"] for c in b.chapters]
+                out = carry.carry_places(b.doc, b.seq_of, b.epub.blocks, starts, carry.separators(b.epub))
+            self._carry[bi] = out
+        return self._carry[bi]
+
+    def _setting_place(self, job: Job, vis: dict) -> str | None:
+        """The place entity a scene happens at: its event's setting link (a plate's main moment's), else the place an earlier
+        event of the same scene linked (`_carried`), when that place is in the view at the anchor (`vis`, for the reader's
+        `finished`); None for a setting with no link and nothing carried, or none."""
+        ev = job.event or {}
+        pid = None
+        if job.kind in ("plate", "event"):
+            pid = (ev.get("setting") or {}).get("place") or (self._carried(job.bi).get(ev.get("id")) if ev.get("id") else None)
         return pid if pid in vis and vis[pid]["type"] == "place" else None
 
     @staticmethod
@@ -4184,7 +4787,7 @@ class Illustrator:
         The person asks for it on the Reader's sheet and reads the result before anything is drawn."""
         style = self._style(job.bi)
         refused = " ".join(str(text or "").split())
-        for tail in (LABEL_NOT_TEXT, COMIC_NO_TEXT if job.kind == "comic" else NO_TEXT, style):   # what code appended is not the writer's
+        for tail in (LABEL_NOT_TEXT, COMIC_NO_TEXT if job.kind == "comic" else NO_TEXT, *style_sentences(style)):   # what code appended is not the writer's
             if tail and refused.endswith(tail):
                 refused = refused[:-len(tail)].rstrip()
         refused = unframed(refused)
@@ -4449,7 +5052,8 @@ class Illustrator:
             body, why, out = self._write_comic(writer + extra, bi, anchor, check, len(job.panels), fin, labels, model)
         else:
             body, why, out = self._write_full(writer + extra, bi, anchor, check, words, SCENE_SCHEMA if scene else SCHEMA, fin,
-                                              system, labels, model, want)
+                                              system, labels, model, want, set(label_of[e] for e in pictured if e in label_of)
+                                              if scene and self.check_looks else None)
         if body is None:
             raise Dropped(_reason(why), why, self._say(why, bi, anchor, fin))
         body = self._framed(job.kind, body, frame)
@@ -4683,7 +5287,7 @@ class Illustrator:
     def _body_of(self, bi: int, rec: dict) -> str:
         """A stored portrait prompt as the writer wrote it: the no-text line, the style sentence and the frame taken off."""
         text = " ".join(str(rec.get("prompt") or "").split())
-        for tail in (LABEL_NOT_TEXT, NO_TEXT, self._style(bi)):
+        for tail in (LABEL_NOT_TEXT, NO_TEXT, *style_sentences(self._style(bi))):
             if tail and text.endswith(tail):
                 text = text[:-len(tail)].rstrip()
         return unframed(text)
@@ -4777,16 +5381,103 @@ class Illustrator:
     # ---- drawing faults
 
     def _check_estimate(self) -> float:
-        """What the cap reserves for one drawing-fault check: CHECK_TOKENS at the picker's price, else CHECK_FALLBACK."""
-        ref = model_ref(self.checker) or {}
-        price = check_price(ref.get("provider"), ref.get("model"))
+        """What the cap reserves for the checks of one picture: with `check`, one drawing-fault check (CHECK_TOKENS at the
+        picker's price, else CHECK_FALLBACK); with `fidelity`, two fidelity checks (`_fidelity_estimate`)."""
+        total = 0.0
+        if self.check and not self.no_vision:
+            ref = model_ref(self.checker) or {}
+            price = check_price(ref.get("provider"), ref.get("model"))
+            total += CHECK_FALLBACK if price is None else price
+        return total + (2 * self._fidelity_estimate() if self.fidelity and not self.fidelity_blind else 0.0)
+
+    def _fidelity_estimate(self) -> float:
+        """What the cap reserves for one fidelity check: FIDELITY_TOKENS at its model's price, else CHECK_FALLBACK."""
+        ref = model_ref(self.fidelity_checker) or {}
+        price = check_price(ref.get("provider"), ref.get("model"), FIDELITY_TOKENS)
         return CHECK_FALLBACK if price is None else price
 
     def _verify_estimate(self) -> float:
-        """What the cap reserves for one verification of a fix: VERIFY_TOKENS at the checker's price, else VERIFY_FALLBACK."""
-        ref = model_ref(self.checker) or {}
+        """What the cap reserves for one verification of a fix: VERIFY_TOKENS at the checker's price, else VERIFY_FALLBACK. With
+        `fidelity` the verifier is the fidelity checker (a strong model that sees pictures)."""
+        ref = model_ref(self.fidelity_checker if self.fidelity else self.checker) or {}
         price = verify_price(ref.get("provider"), ref.get("model"))
         return VERIFY_FALLBACK if price is None else price
+
+    def fidelity_material(self, job: Job, pr: Prompt) -> dict | None:
+        """What the fidelity check is given for a plate or event picture, built from the job's own book at the job's anchor and
+        never past it: {"moment" (the event's summary and its setting, else the chapter's recaps up to the anchor, with the
+        chapter's recaps so far after it), "passage" (the paragraphs the moment cites, at or before the anchor, at most
+        FIDELITY_PASSAGE_WORDS words), "names" (label to the name of each labelled figure, as the view at the anchor gives it)}.
+        None for any other kind. Only the check sees the names."""
+        if job.kind not in ("event", "plate"):
+            return None
+        b = self.books[job.bi]
+        anchor = job.anchor
+        at, upto = b.ord_of[anchor], b.seq_of[anchor]
+        ch = job.chapter or {}
+        ev = job.event
+        vis = {x["id"]: x for x in self.view(job.bi, anchor, self._finished(job.bi, job.finished))["entities"]}
+        if ev:
+            setting = (ev.get("setting") or {}).get("text")
+            moment = ev["summary"] + (f" (where: {setting})" if setting else "")
+            if not setting:     # the place the writer was given: one an earlier event of the same scene linked (`_carried`)
+                place = self._setting_place(job, vis)
+                if place:
+                    moment += f" (where: {vis[place]['name']})"
+        else:
+            moment = " ".join(r["text"] for r in ch.get("recaps", []) if b.ord_of[r["from"]] <= at)
+        recaps = [r for r in ch.get("recaps", []) if b.ord_of[r["from"]] <= at] if ev else []
+        so_far = " ".join(r["text"] for r in recaps)
+        cited = ev["evidence"] if ev else [a for e2 in ch.get("events", [])[:6] for a in e2["evidence"]]
+        passage, _ = self.passage(job.bi, [b.seq_of[a] for a in cited if a in b.seq_of and b.seq_of[a] <= upto], upto,
+                                  FIDELITY_PASSAGE_WORDS)
+        names = {f["label"]: vis[f["entity"]]["name"] for f in (pr.figures or []) if f.get("entity") in vis}
+        return {"moment": moment + (f" The chapter so far: {so_far}" if so_far else ""), "passage": passage, "names": names}
+
+    def _fidelity(self, job: Job, pr: Prompt, pic: images.Drawn, text: str, nb: int) -> tuple[list[dict], list[dict], float]:
+        """The fidelity check of a picture just drawn, run twice. Returns (the faults to file: the first run's, with a major
+        only when the second run also found a major of its kind; the faults the fix is given: those confirmed majors, at most
+        FIDELITY_MAX_FIXED; what both calls cost). Both runs unchecked, or a kind other than a scene or plate, give nothing. A
+        model that cannot see pictures stops this check for the run (`fidelity_blind`), and only this check. After a stop there is
+        no second call, so nothing is fixed."""
+        if job.kind not in ("event", "plate") or self.fidelity_blind:
+            return [], [], 0.0
+        mat = self.fidelity_material(job, pr)
+        runs, cost = [], 0.0
+        for _ in range(2):
+            if self.stop:       # a stop (or the cap) ends the pair: no second call, so no fix for what one run found
+                break
+            try:
+                c = check_fidelity(self.fidelity_checker, pic.data, pic.mime or "image/png", mat["moment"], mat["passage"], text,
+                                   mat["names"])
+            except llm.NoVision as e:
+                with self.lock:         # this model alone: the drawing-fault check goes on
+                    first = not self.fidelity_blind
+                    self.fidelity_blind = str(e)[:200] or "cannot see pictures"
+                    if first:
+                        self.report.checks["not checked against the passage: the model cannot see pictures"] += 1
+                if first:
+                    self.log(f"    pictures are not checked against the passage: {self.fidelity_blind}")
+                break
+            cost += c.cost
+            with self.lock:
+                if c.checked:
+                    self.report.fidelity_checked += 1
+                else:
+                    self.report.checks["not checked: check failed"] += 1
+            if not c.checked:
+                break
+            runs.append(self._nameless(c.faults, nb))
+        if len(runs) < 2:
+            return [], [], cost
+        send = confirmed_fidelity(runs[0], runs[1])
+        sent = {id(f) for f in send}
+        filed = [f for f in runs[0] if f["severity"] == "minor" or id(f) in sent]
+        with self.lock:
+            lost = sum(1 for f in runs[0] if f["severity"] == "major" and id(f) not in sent)
+            if lost:
+                self.report.checks["not fixed: fidelity fault found by one run only"] += lost
+        return filed, send, cost
 
     def _book_of(self, rec: dict) -> int:
         """The book whose set holds a record (by id), else the last book."""
@@ -5064,17 +5755,25 @@ class Illustrator:
         keeps the first picture ("not fixed: the fix changed nothing"), any other is filed, never checked again. Returns
         (the picture to file, what its record gains: `check` {faults, fixed, and `verified` after a verification}, and on a
         fix `fixes` and the cost of both calls). A clean or unchecked picture gains nothing."""
+        sent_text = text if text is not None else pr.text
+        fid_cost, fid_filed, fid_send = 0.0, [], []
         try:
             # the text the picture was drawn from, as sent and stored (with the described lines of the person's pictures)
-            c = self.check_picture(pic.data, pic.mime or "image/png", text if text is not None else pr.text, bi=job.bi)
+            c = self.check_picture(pic.data, pic.mime or "image/png", sent_text, bi=job.bi) if self.check else Check([], True)
+            # then, with `fidelity`, the picture against its moment (twice); what both runs find goes to the same fix
+            if self.fidelity and not self.fidelity_blind:
+                fid_filed, fid_send, fid_cost = self._fidelity(job, pr, pic, sent_text, job.bi)
         finally:
             self._unhold(held)
-        if not c.checked or not c.faults:
-            return pic, {}
-        info = {"faults": c.faults, "fixed": False}
-        major = [f for f in c.faults if f["severity"] == "major"]
+        priced = {"cost": round(pic.cost + fid_cost, 6)} if fid_cost else {}
+        if not c.faults and not fid_filed:
+            return pic, priced
+        if not c.checked and not fid_filed:
+            return pic, priced
+        info = {"faults": [*c.faults, *fid_filed], "fixed": False, **({"fidelity": {"runs": 2, "cost": round(fid_cost, 6)}} if fid_cost else {})}
+        major = [f for f in c.faults if f["severity"] == "major"] + fid_send
         if not major:
-            return pic, {"check": info}
+            return pic, {"check": info, **priced}
         image, prov, name = self.image_for(job.kind)
         # a table price is what the fix costs; a token-billed model (no table price) also bills the picture sent back as
         # input, so its fix is held at more than the picture cost
@@ -5083,16 +5782,18 @@ class Illustrator:
         if not self._hold(price + vprice):
             with self.lock:
                 self.report.checks["skipped: fix, cap reached"] += 1
-            return pic, {"check": info}
+            return pic, {"check": info, **priced}
         try:
             try:
-                fixed = self._draw_fix(image, pic.data, pic.mime or "image/png", major, "", pr.shape, quality,
+                # a fidelity fault is asked for as the state wanted ("fix"), as the probe did; the record keeps both
+                asked = [{**f, "what": f.get("fix") or f["what"]} if f["kind"] in FIDELITY_KINDS else f for f in major]
+                fixed = self._draw_fix(image, pic.data, pic.mime or "image/png", asked, "", pr.shape, quality,
                                        style=self._style(job.bi))
             except images.ImageRefused as e:
                 with self.lock:
                     self.report.fix_refused += 1
                     self.report.reasons.append({"target": job.target, "reason": f"fix refused ({e.reason[:160]})"})
-                return pic, {"check": info}
+                return pic, {"check": info, **priced}
             except llm.ProviderError as e:
                 billed = getattr(e, "sent", None) is not False and not (e.status and 400 <= e.status < 500)
                 with self.lock:
@@ -5102,7 +5803,7 @@ class Illustrator:
                     self.report.reasons.append({"target": job.target,
                                                 "reason": f"skipped: fix, provider error ({str(e)[:160]})"})
                     self._stop_if_over()
-                return pic, {"check": info}
+                return pic, {"check": info, **priced}
             with self.lock:
                 self.report.cost += fixed.cost     # what it was billed, whatever was held
                 self.last_cost = fixed.cost or self.last_cost
@@ -5110,11 +5811,11 @@ class Illustrator:
             self._unhold(price)
             price = 0.0
             verdict = self._verify((pic.data, pic.mime or "image/png"), (fixed.data, fixed.mime or "image/png"), major, "",
-                                   job.bi)
+                                   job.bi, checker=self.fidelity_checker if self.fidelity else None)
         finally:
             self._unhold(price + vprice)
         # the record's cost is everything spent on it, whichever picture is kept: both image calls and the verification
-        spent = round(pic.cost + fixed.cost + verdict.cost, 6)
+        spent = round(pic.cost + fixed.cost + verdict.cost + fid_cost, 6)
         if verdict.unchanged():
             with self.lock:
                 self.report.checks["not fixed: the fix changed nothing"] += 1
@@ -5146,7 +5847,7 @@ class Illustrator:
                 if len(got) >= MAX_REFERENCES:
                     break
                 if r.get("kind") in SETTING_KINDS and r.get("target") not in taken and (data := self.reference_bytes(j, r)):
-                    got.append((j, r, data))
+                    got.append((j, r, place_detail(data) if r["kind"] == "place" else data))
                     labels.append(None)
             return got, labels, figures
         return [(j, r, d) for j, r in pr.references if (d := self.reference_bytes(j, r))][:images.MAX_REFERENCES], None, None
@@ -5334,7 +6035,7 @@ class Illustrator:
         quality = self.quality_for(job.kind)
         price = llm.image_price(prov, name, quality, pr.shape) or 0.0
         softened = retried = False
-        held = self._check_estimate() if self.check and not self.no_vision else 0.0
+        held = self._check_estimate()
         # a portrait version is compared with the one before it (two pictures in, a verdict out) and may be drawn once more
         dheld = (price or self.last_cost) + 2 * self._verify_estimate() if self.drift_check and job.kind == "portrait" and job.change and takes and not self.no_vision else 0.0
         # the style's own picture, sent last with every drawing in this set; an image model that takes no pictures is not
@@ -5392,7 +6093,10 @@ class Illustrator:
                         else:
                             soft, _, soft_out = self._write_full(pr.writer + soften_request(refused, e.reason), bi, pr.anchor,
                                                                  pr.check, words, SCENE_SCHEMA if job.kind in SCENE_KINDS
-                                                                 else SCHEMA, fin_, system, labels, self.writer_for(job.kind))
+                                                                 else SCHEMA, fin_, system, labels, self.writer_for(job.kind),
+                                                                 refs={f["label"] for f in pr.figures or []
+                                                                       if f.get("portrait") is not False} & keep
+                                                                 if self.check_looks and pr.figures is not None else None)
                         if soft and pr.figures is not None:   # the quieter text's own clothes, never the refused one's
                             pr.figures = self._dressed(pr.figures, self._clothes_of(
                                 soft_out, soft, [f["label"] for f in pr.figures], bi, pr.anchor, pr.check, fin_, n_panels))
@@ -5447,7 +6151,7 @@ class Illustrator:
             with self.lock:
                 self.report.refs_left_out += left_out
         extra: dict = {}
-        if held or self.check:
+        if held or self.check or self.fidelity:
             try:
                 pic, extra = self._auto_check(job, pr, pic, quality, held, sent)
             except BaseException:

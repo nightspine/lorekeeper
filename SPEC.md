@@ -1,9 +1,10 @@
-# Lorekeeper Specification — v0.1.1 (draft)
+# Lorekeeper Specification — v0.1.3 (draft)
 
 Status: working draft, 2026-11-29. Everything here may change before 1.0.
 Revisions are listed in §12. The format version that documents carry
 (`"lorekeeper": "0.1"`) changes only when a valid document changes shape, so a
-revision that changes only how documents are read, as 0.1.1 does, keeps it.
+revision that changes only how documents are made, read or served, as 0.1.1,
+0.1.2 and 0.1.3 do, keeps it.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119.
 
@@ -201,6 +202,13 @@ which it becomes visible. Facets, relations, events and recaps also carry:
 Item `id`s (facets, relations, events, recaps) MUST be unique across the whole
 series, or within the index if it has no series. A `<book>.<entity>.<n>`
 pattern is RECOMMENDED.
+
+Ids are opaque, and a client MAY key its own state (notes, pictures, edits) on
+the ids of an entity, facet, relation, event or recap. A generator that rebuilds
+an index for the same edition (same `textHash`) SHOULD keep the id of each item
+it can tell is the same entity, facet, relation, event or recap as in the
+previous version, and MUST NOT give an id the previous version used to a
+different item.
 
 ### 4.2 Entities
 
@@ -489,11 +497,44 @@ A client MUST NOT:
 
 - display, prefetch into the UI, or search over invisible items;
 - reveal an item because of a partial or failed anchor match (§3.6 guarantees this when followed);
-- show counts, placeholders or ordering that disclose invisible items (e.g. "3 more facts about Snape").
+- show counts, placeholders or ordering that disclose invisible items (e.g. "3 more facts about Snape");
+- in what it shows beside the book (chapter lists, recaps, charts, picture captions, its own copies of the table of contents), name a chapter that starts after the position by its title. An **unread** chapter, one whose first block is after the block the reader is at, is named "Chapter N" with the number the book itself gives it, else "Section k" with its place among the story's sections (among all sections, for front and back matter), and never by its title, a self-naming one ("Prologue", "Part Two") included. A chapter with no known start counts as unread. A reading system's own table of contents, which belongs to the book, is not companion material.
 
 ### 7.5 Server-side gating
 
 A server MAY compute views (§8.4). Its output MUST equal the client algorithm's output.
+
+A server **knows** a reader's position when the request carries one, or when it
+holds one that this reader reported for this index. A position names a block of
+an edition the server holds (a locator of §3.8, or another form the server
+documents, such as the fraction of that edition's words before the reader), or
+says the reader has finished the book; it comes with the finished earlier books
+of §7.1. A position the request carries wins over a held one. A held position is
+only a hint for this rule: a server MUST NOT use it to move a reader.
+
+A server that knows a reader's position MUST NOT send, in any response other
+than the index document and the series manifest (§8.3), material that a client
+following §7.4 would not show at that position. In particular:
+
+- **Chapter names.** An unread chapter (§7.4) is sent under its unread name, in tables of contents, chapter lists, estimates, progress records and log lines alike. In a structured field (a row's title, the chapter a record names) the unread name always replaces the title. In free text the server did not write itself (a log line), every unread title of 3 or more characters is replaced wherever it appears as whole words, in any case; a shorter title cannot be told apart from ordinary words, so free text MAY keep it as written.
+- **Chapter counts.** No response states how many chapters the book has, or any count of chapters past the position: not a chart, a summary, a total, nor "Chapter 3 of 28". The one allowed shape that lists chapters past the position is a table of contents or chapter map: it MAY list every row, each with where it starts, its length, its number, whether it is part of the story, and its unread name, because a client needs those rows to map positions.
+- **Companion material gated by an anchor** of the index, such as the pictures of §11 question 8: an item is sent only when it is visible by §7.2, its `from` anchor compared by ordinal with the position's anchor *in the item's own book*; an item whose anchor is not an anchor of that book is never sent. Text that comes with a visible item and carries content from other books (a note on how it was made, written from an earlier book) is sent only when each of those books is finished; text that does not say which books it draws on counts as drawing on every earlier book. An item that is not sent leaves no trace: no identifier, caption, count, total or list entry discloses it (§7.4).
+
+The index document and the series manifest are sent whole, by design: a client
+that gates locally needs every item, and the reading position stays on the
+device (§8.3). Numbers that only summarise an index document (its counts of
+entities, facts and events, its coverage) are part of it and may be sent the
+same way. There are two exceptions, and they cover nothing else:
+
+- **Choosing chapters or paragraphs.** On a screen where a person chooses which chapters of a book to index or to illustrate (a first build, a rebuild, a pictures run), the responses that serve that choice MAY send, per chapter, what the person needs to choose: its full title, what would be indexed or drawn in it, and its price. In an editing tool where a person chooses the paragraph at which an item they write is revealed, the responses that serve that choice MAY send the paragraphs to choose from. Both hold even when a position is known, because the person is choosing, not reading. They still state no chapter count (above). The exception does not reach the progress or log of the run that follows, the item once written, nor any other screen.
+- **Stored files.** An administrative inventory of the files a server stores (sizes and counts of files per book, as in a settings page) MAY be sent without regard to the position, as long as it carries no index content and names no chapter.
+
+With no known position a server SHOULD send every chapter under its unread name.
+It MAY serve a companion item addressed by an identifier nobody can guess without
+having been sent it (such as a content hash), since only a response that knew a
+position could have disclosed it.
+
+Cases: [`conformance/server/`](conformance/server/) (§10).
 
 ### 7.6 Presentation guidance (informative)
 
@@ -501,7 +542,7 @@ A server MAY compute views (§8.4). Its output MUST equal the client algorithm's
 - Label merged series content with its book ("From *A Study in Scarlet*").
 - Offer a lookup that searches visible names and aliases only.
 - A family tree MAY be drawn from the visible kinship ties (§4.3) alone; it must not show a marriage, birth or parentage before its `from`, nor count families it does not draw.
-- A chart of where an entity comes up, per chapter, MAY be computed from the book's text (§11, question 3). It must count only the visible names of the entity (§7.2), count the current chapter only through the current block, and show no count, title or marker for a chapter after the position (the total number of chapters is the only thing it may say about them).
+- A chart of where an entity comes up, per chapter, MAY be computed from the book's text (§11, question 3). It must count only the visible names of the entity (§7.2), count the current chapter only through the current block, and show no count, title or marker for a chapter after the position, nor the book's total number of chapters, which would tell the reader how much is left (§7.5, chapter counts).
 
 ## 8. Protocol
 
@@ -830,6 +871,7 @@ Embedding changes `fileHash` but not `textHash`.
 - **Clients** conform if, for every case in [`conformance/`](conformance/), their view equals the expected view (JSON equality, array order significant).
 - **Servers** conform if their responses match `schema/api.schema.json`, and their views (if offered) pass the client cases.
 - **Registries** conform if their listings match `schema/listing.schema.json`, every `digest` equals the digest of the bytes served at its `href`, and, when `static`, they serve the paths of §8.7.
+- **Server-side gating.** [`conformance/server/`](conformance/server/) holds cases for §7.4 and §7.5: the name each chapter of a table of contents may be shown or sent under at a position, free text with unread titles replaced, which pictures of a companion set and which of their texts may be sent, and the columns of a mentions chart (§7.6). A client or server MUST pass the cases for each of these rules it applies; a server that knows reading positions applies every rule of §7.5.
 - **Locators.** [`conformance/locators/`](conformance/locators/) holds locator cases: an edition, an index, a locator, and the expected seq, whether it is approximate, and the expected `finished` and `inclusive` anchors. A client MUST pass every case for each locator form it supports. A server that accepts a locator form MUST pass the cases for that form.
 
 ## 11. Open questions
@@ -841,13 +883,32 @@ Embedding changes `fileHash` but not `textHash`.
 5. **Translations.** A translation is a different text; should it be a different work with linked entity ids?
 6. **Signatures.** Registries exist (§8.7) and record who vouches for each check, but nothing proves it: a listing, an attestation or a publisher name can be verified only by trusting the registry that serves it, and builder attestations only by repeating them. Signed indexes, signed attestations and publisher keys remain open.
 7. **Non-EPUB formats** (PDF, MOBI/KF8, CBZ): text models for these are undefined.
-8. **Illustrations.** The reference implementation can draw pictures for an index as a companion set kept outside the index document, each picture gated by an anchor of the index exactly as a facet or an event is; such sets are not part of 0.1, and whether to standardise them for clients stays open.
+8. **Illustrations.** The reference implementation can draw pictures for an index as a companion set kept outside the index document, each picture gated by an anchor of the index exactly as a facet or an event is, and a server that knows the reader's position sends only the visible ones (§7.5); such sets are not part of 0.1, and whether to standardise them for clients stays open.
 
 ## 12. Changes
 
 Revisions of this draft, newest first. The document format version stays
 `0.1` unless a revision says otherwise.
 
+- **0.1.3** (2026-11-29). Stable ids across rebuilds of the same edition
+  (§4.1): a generator that rebuilds an index for the same edition (same
+  `textHash`) SHOULD keep the id of each item it can tell is the same entity,
+  facet, relation, event or recap as in the previous version, and MUST NOT give
+  an id the previous version used to a different item. Documents, the schemas
+  and the `/v0` protocol are unchanged.
+- **0.1.2** (2026-11-29). Server-side gating (§7.5): a server that knows a
+  reader's position, from the request or held for that reader, sends nothing but
+  the index and the series manifest whole; every other response holds back what
+  a client would not show there, chapter titles past the position and pictures
+  of a companion set included, and no response states how many chapters the
+  book has (a table of contents may still list every row under its unread
+  name). §7.4 says how an unread chapter is named, and the mentions chart of
+  §7.6 no longer states the book's total number of chapters. Two exceptions: a
+  screen for choosing which chapters to index or illustrate (or, in an editing
+  tool, the paragraph a hand-written item is revealed at), and an inventory
+  of stored files that carries no index content.
+  Documents and the `/v0` protocol are unchanged. Conformance: new cases in
+  `conformance/server/`.
 - **0.1.1** (2026-11-29). The default set of finished books (§7.1) is now
   empty instead of every book before the current one, and an absent `finished`
   parameter of the view (§8.4) and entity lookup (§8.6) means the same. A
