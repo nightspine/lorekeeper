@@ -547,6 +547,55 @@ def cmd_portraits(args) -> int:
     return 0
 
 
+def cmd_backfill_settings(args) -> int:
+    """Give old indexes' events a setting (where they happen) with a cheap model, then link them to places."""
+    from . import backfill, epub, llm
+    paths = [Path(x) for x in args.index]
+    epubs = [Path(x) for x in args.epub or []]
+    if len(epubs) != len(paths):
+        print("error: pass one --epub per index, in the same order", file=sys.stderr)
+        return 2
+    model_id = args.model or (llm.PROVIDERS[args.provider]["cheap"] if args.provider in llm.PROVIDERS else None)
+    price = llm.model_price(args.provider, model_id) if model_id else None
+    data = Path(args.data)
+    model = None
+    for p, e in zip(paths, epubs):
+        try:
+            backfill.check_writable(p, data)
+        except backfill.Refused as ex:
+            print(f"error: {ex}", file=sys.stderr)
+            return 1
+    if not args.dry_run:
+        if args.cap is not None and price is None:
+            print(f"error: no known price for {model_id}, so --cap cannot be kept", file=sys.stderr)
+            return 2
+        model = _make_model(args, model_id)
+    total = 0.0
+    for p, e in zip(paths, epubs):
+        doc = json.loads(p.read_text())
+        book = epub.read(e)
+        if args.dry_run:
+            est = backfill.estimate(doc, book, price)
+            cost = f"about ${est['cost']:.3f}" if est["cost"] is not None else "price unknown"
+            print(f"{p.name}: {est['events']} events, {est['asked']} to ask in {est['batches']} calls "
+                  f"(plus their checks), about {est['tokens_in']:,} tokens in, {cost}. Nothing was called or written.")
+            continue
+        before = {str(x) for x in validate.check_index(doc) if x.level == "error"}
+        left = None if args.cap is None else args.cap - total
+        try:
+            res = backfill.backfill(doc, book, model, price=price, cap=left, log=lambda m: print(m, file=sys.stderr))
+            backfill.write(p, doc, res, before)
+        except ValueError as ex:
+            print(f"error: {ex}", file=sys.stderr)
+            return 1
+        total += res["cost"]
+        cost = f"${res['cost']:.4f}" if price else "price unknown"
+        print(f"{p.name}: {res['events']} events, {res['asked']} asked, {res['added']} settings added, places linked "
+              f"{res['linked_before']} -> {res['linked_after']}, cost {cost}" + (" (stopped at the cap)" if res["stopped"] else "")
+              + f"; original in {p.name}.bak")
+    return 0
+
+
 def cmd_arcs(args) -> int:
     """Write a short arc per entity per book from the index's own events (series reading order), in place."""
     import shutil
@@ -997,6 +1046,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--out", help="write the results to this directory instead of in place")
     s.add_argument("--backup", default="lorekeeper-data/backups", help="where originals are copied first")
     s.set_defaults(fn=cmd_portraits)
+
+    s = sub.add_parser("backfill-settings", help="give an index's events a setting (where they happen) with a cheap model and link them to places, no rebuild")
+    s.add_argument("index", nargs="+", help="index files, written in place (a .bak copy first)")
+    s.add_argument("--epub", action="append", required=True, help="each index's EPUB, in the same order")
+    _add_provider_args(s, "claude")
+    s.add_argument("--model", default=None, help="model name (default: the provider's cheap model)")
+    s.add_argument("--dry-run", action="store_true", help="print the plan and the estimate; call and write nothing")
+    s.add_argument("--cap", type=float, default=None, metavar="DOLLARS", help="stop before spending more than this")
+    s.add_argument("--data", default="lorekeeper-data", help="the server's data dir, to see whether a job is writing the index")
+    s.set_defaults(fn=cmd_backfill_settings)
 
     s = sub.add_parser("arcs", help="write a short arc per entity per book from the index's events (a cloud model)")
     s.add_argument("index", nargs="+", help="index files, in series reading order")
