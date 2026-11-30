@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { estimateText, money } = await import(join(here, "../../src/lorekeeper/web/static/js/artestimate.js"));
+const { estimateText, money, checkConfig, checkQuery } = await import(join(here, "../../src/lorekeeper/web/static/js/artestimate.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -35,6 +35,15 @@ test("the cap note follows the price shown", () => {
 });
 test("a max at or below the count is no range", () => {
   assert.equal(estimateText({ pictures: 8, price: 0.27, picturesMax: 3, priceMax: 0.1 }, 10), "About 8 pictures, about 27 cents.");
+});
+
+test("the Settings switches add only what is on", () => {
+  assert.deepEqual(checkConfig({}), {});
+  assert.deepEqual(checkConfig({ check: true }), { check: true });
+  assert.deepEqual(checkConfig({ check: false, fidelity: true }), { fidelity: true });
+  assert.deepEqual(checkQuery({ check: true, fidelity: true }), { check: "1", fidelity: "1" });
+  assert.deepEqual(checkQuery({ fidelity: true }), { fidelity: "1" });
+  assert.deepEqual(checkQuery({}), {});
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }

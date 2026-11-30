@@ -48,7 +48,7 @@ const LOOSE = "*words";
 /** The folder slug the server files a style's words under (art.style_slug), for telling one custom style from another. */
 const slugOf = (text) => String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "custom";
 export { estimateText, money } from "./artestimate.js";
-import { estimateText, money } from "./artestimate.js";
+import { estimateText, money, checkConfig, checkQuery } from "./artestimate.js";
 import { clothesAsked, clothesButton, clothesFault, clothesIn, clothesOf, dressedFigures, figureText, panelsOf } from "./artclothes.js";
 import { autoFixed, beforeSrc, cleanFaults, doubtful, fixBody, fixLines, MAX_FAULTS, NOTE_CHARS, panelBody, panelTextsOf, panelWish, PANEL_TEXT_CHARS, kindOf, severityOf, verdictLine, WHAT_CHARS } from "./artfix.js";
 
@@ -75,6 +75,8 @@ export function artDefaults() {
     portraitModel: typeof d.portraitModel === "string" && d.portraitModel ? d.portraitModel : null,
     // Check every new picture for drawing faults and fix it once when one is found (off unless chosen).
     check: d.check === true,
+    // Also compare each new scene with its passage and fix a clear mismatch (off unless chosen).
+    fidelity: d.fidelity === true,
     // After a book's first build, draw its own style previews (off unless turned on: they cost money for every book).
     previews: d.previews === true };
 }
@@ -1597,7 +1599,7 @@ export async function openPictureSheet(opts) {
       quality: st.quality, provider: st.provider.id, ...(st.model ? { model: st.model } : {}),
       portraitProvider: st.provider.id, ...(st.model ? { portraitModel: st.model } : {}),
       // the drawing-fault check: priced by the estimate and done by the run (both read it as a boolean)
-      ...(artDefaults().check ? { check: true } : {}) };
+      ...checkConfig(artDefaults()) };
   }
   let estGen = 0, estTimer = null;
   /** Ask the estimate for the choices and position now, unless it already answered for exactly those. */
@@ -1722,7 +1724,7 @@ export async function openPictureSheet(opts) {
         prompt: st.prompt, provider: st.provider.id, ...(st.model ? { model: st.model } : {}), ...(replacing ? { replaces } : {}),
         // a redraw sends its list even when empty, so pictures taken out here are not carried over from the old picture
         ...(userRefs.length || replacing ? { refs: userRefs } : {}),
-        ...(artDefaults().check ? { check: true } : {}), ...here() });
+        ...checkConfig(artDefaults()), ...here() });
       st.drawing = false;
       const rec = r?.record || r;
       const slug = !STYLE_LABEL[st.style] ? (typeof r?.slug === "string" && /^[a-z0-9-]{1,64}$/.test(r.slug) ? r.slug : folder()) : folder();
@@ -2081,7 +2083,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
       const pc = portraitImageChoice(provs || [], st.pProvider, st.pModel);
       r = await estimate?.({ style: slug(), level: st.level, portraits: st.cast, quality: st.quality, provider: st.provider.id, model: st.model,
         ...(pc ? { portraitProvider: pc.provider, ...(pc.model ? { portraitModel: pc.model } : {}) } : {}),
-        ...(listChapters ? { chapters: asked } : {}), ...(artDefaults().check ? { check: "1" } : {}) });
+        ...(listChapters ? { chapters: asked } : {}), ...checkQuery(artDefaults()) });
     } catch { r = null; }
     if (mine !== seq) return;
     // A level "none" answer has no chapter counts worth keeping; the list is hidden then and asked again on the way back.
@@ -2126,7 +2128,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
     runProviderChanged,
     config: () => (st.on && st.provider && slug() ? { style: slug(), level: st.level, portraits: st.cast === "none" ? false : st.cast, quality: st.quality,
       provider: st.provider.id, model: st.model || null, cap: st.cap, ...(listChapters && chapterParam() ? { chapters: chapterParam() } : {}), ...models(),
-      ...(artDefaults().check ? { check: true } : {}) } : null),
+      ...checkConfig(artDefaults()) } : null),
     refresh,
     reason,
     /** The chapter rows again (their names changed: "Show chapter titles"), in place. */
