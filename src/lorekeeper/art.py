@@ -139,8 +139,8 @@ MAX_VERSIONS = 3       # portraits per entity per book (first one and look chang
 MIN_GAP = 30           # blocks between two portraits of one entity
 MAIN_CAST_MIN = 3      # recurring cast: named by at least this many non-minor events of the book (no share of the book's events)
 RECURRING_MAX = 30     # recurring cast: at most this many characters per book, most named first
-LOOK_FIRST = "Their look is first described here."
-DRIFT_ENDS = "drop"    # a version still not the same person after one redraw: "drop" it (the previous portrait stays) or "keep" it
+DRIFT_CHECK = False    # compare a drawn portrait version with the one before it (a vision call, one redraw): off, the bench found it unreliable
+DRIFT_ENDS = "keep"    # with the check on, a version still not the same person after one redraw is kept ("keep") or dropped ("drop") (the previous stays)
 CASTS = ("main", "all")  # whose portraits a run draws: the main cast, or everyone with a part (the older rule)
 WORKERS = 3
 SCENE_WORDS = (35, 170)
@@ -1208,12 +1208,12 @@ DRIFT_RATE = 0.25            # the share of portrait versions the estimate expec
 FALLBACK_VERSION_CALLS = 0.003    # USD for a version's two small calls when the picker's price is unknown
 
 
-def version_calls_price(provider: str | None, model: str | None) -> float:
-    """USD of the two small calls a portrait version after the first makes (the look comparison, the same-person comparison
-    of two pictures), at the picker's price, else FALLBACK_VERSION_CALLS. The estimate adds it, and DRIFT_RATE of the
-    portrait's image price, to every such version."""
+def version_calls_price(provider: str | None, model: str | None, drift: bool | None = None) -> float:
+    """USD of the small calls a portrait version after the first makes at the picker's price, else FALLBACK_VERSION_CALLS: the
+    look comparison and, with the drift check on (`drift`, else DRIFT_CHECK), the same-person comparison of two pictures. The
+    estimate adds it, and with the check on DRIFT_RATE of the portrait's image price, to every such version."""
     one = check_price(provider, model, COMPARE_TOKENS)
-    two = check_price(provider, model, VERIFY_TOKENS)
+    two = check_price(provider, model, VERIFY_TOKENS) if (DRIFT_CHECK if drift is None else drift) else 0.0
     return FALLBACK_VERSION_CALLS if one is None or two is None else one + two
 
 
@@ -1718,6 +1718,7 @@ class Job:
     event: dict | None = None
     chapter: dict | None = None
     change: str = ""          # a portrait's reason for a new version (what changed), "" for the first
+    first_look: bool = False  # a portrait version planned where the entity's look is first described (never compared: it draws)
     shape: str = ""
     finished: frozenset[str] | None = None   # earlier book keys the reader finished (None: all, as a run)
     # the reader's frontier (book index, anchor ordinal) when the job was asked for at a position (`Illustrator.job` with `at`);
@@ -2167,7 +2168,7 @@ class Illustrator:
                  scene_chapters: set[int] | list[int] | None = None, series: dict | None = None, workers: int = WORKERS, log: Callable = print, progress: Callable | None = None,
                  pause: float = 1.0, cheap_text=None, portrait_text=None, portrait_image=None,
                  until: tuple[int, str | int] | None = None, finished: set[str] | frozenset[str] | list[str] | None = None,
-                 place_refs: bool = False, check: bool = False, checker=None, describer=None, drift: str = DRIFT_ENDS) -> None:
+                 place_refs: bool = False, check: bool = False, checker=None, describer=None, drift: str = DRIFT_ENDS, drift_check: bool = DRIFT_CHECK) -> None:
         """One model per responsibility. `text` writes the scene prompts (plates and event pictures); `portrait_text` (else
         `text`) the prompts of portraits, places and things; `cheap_text` (else `text`), the picker, makes the choosing calls:
         the chapter screening, the look index (which an on-demand entity job makes on a miss, to place its anchor) and the look
@@ -2201,6 +2202,7 @@ class Illustrator:
         self.check = check
         if drift not in ("drop", "keep"):
             raise ValueError("drift: 'drop' or 'keep'")
+        self.drift_check = drift_check  # off: no same-person call, no redraw (the look comparison stays on)
         self.drift_ends = drift        # a portrait version still not the same person after one redraw: dropped or kept
         self._compared: dict[tuple[str, str], bool] = {}     # (earlier body, new body) -> whether the look changed
         self.checker = checker if checker is not None else self.cheap
@@ -3307,7 +3309,7 @@ class Illustrator:
         b = self.books[bi]
         if self.entities is not None:      # the chosen entries, in index order, the main-cast rule aside
             return [e for e in b.doc["entities"] if e["id"] in self.entities and e["type"] in PORTRAIT_TYPES
-                    and self._profiles(bi, e["id"])]
+                    and self._has_text(bi, e["id"])]
         if self.portraits == "main":
             return [b.ents[x] for x in self.main_cast(bi)]
         named = Counter(x for e in b.doc.get("events", []) if e.get("kind") != "minor" for x in e.get("entities", []))
@@ -3362,6 +3364,7 @@ class Illustrator:
         # a change's reason is the item's own text (index content at its anchor, which the amended note may quote), never the
         # classifier's phrase
         changes = [(o, it["from"], it["text"]) for o, it in own if idx.get(it["id"], {}).get("change")]
+        look_at = None                  # where the look is first told, when a version is planned there
         if before:
             start = None
         elif profiled and (facets or looks or mine):     # an item in reach starts it even when every profile is past `until`
@@ -3370,7 +3373,8 @@ class Illustrator:
                 at = looks[0]["from"]
                 if b.ord_of[at] > b.ord_of[start]:
                     if b.seq_of[at] - b.seq_of[start] >= MIN_GAP:
-                        changes = sorted(changes + [(b.ord_of[at], at, LOOK_FIRST)], key=lambda t: t[0])  # the look told later
+                        look_at = at
+                        changes = sorted(changes + [(b.ord_of[at], at, looks[0]["text"])], key=lambda t: t[0])  # the look told later
                     else:
                         start = at       # told within MIN_GAP of the first appearance: one portrait, with the look
         else:
@@ -3386,7 +3390,7 @@ class Illustrator:
             else:
                 versions.append([a, why, a])
         shape = shape_for("portrait", e.get("type"))
-        return [Job("portrait", eid, bi, a, change=why, shape=shape) for a, why, _ in versions]
+        return [Job("portrait", eid, bi, a, change=why, shape=shape, first_look=a == look_at and bool(why)) for a, why, _ in versions]
 
     # ---- the look index: which of an entity's items describe its look, and which change it
 
@@ -4762,8 +4766,7 @@ class Illustrator:
         same2, _ = self._same_person(before, (again.data, again.mime or "image/png"), job.change, job.bi)
         if same2 is False:
             if self.drift_ends == "drop":
-                self._skip(job.bi, job.target, "dropped: version drifted", final=True, kind=job.kind, anchor=job.anchor,
-                           detail=what[:160])
+                self._skip(job.bi, job.target, "dropped: version drifted", final=True, kind=job.kind, anchor=job.anchor)
                 self.log(f"    portrait {job.target} drifted from the one before; not kept")
                 return None
             with self.lock:
@@ -5303,7 +5306,8 @@ class Illustrator:
                        detail=getattr(e, "detail", ""))
             self.log(f"    skipped {job.kind} {job.target}: {e}")
             return None
-        if job.kind == "portrait" and job.change and prompt is None and text is None and not self._look_changed(job, pr):
+        if job.kind == "portrait" and job.change and not job.first_look and prompt is None and text is None \
+                and not self._look_changed(job, pr):
             self._skip(bi, job.target, "skipped: look unchanged", final=True, kind=job.kind, anchor=job.anchor)
             self.log(f"    skipped portrait {job.target} at {job.anchor}: its look did not change")
             return None
@@ -5331,7 +5335,7 @@ class Illustrator:
         softened = retried = False
         held = self._check_estimate() if self.check and not self.no_vision else 0.0
         # a portrait version is compared with the one before it (two pictures in, a verdict out) and may be drawn once more
-        dheld = (price or self.last_cost) + 2 * self._verify_estimate() if job.kind == "portrait" and job.change and takes and not self.no_vision else 0.0
+        dheld = (price or self.last_cost) + 2 * self._verify_estimate() if self.drift_check and job.kind == "portrait" and job.change and takes and not self.no_vision else 0.0
         # the style's own picture, sent last with every drawing in this set; an image model that takes no pictures is not
         # sent it: its words are already in the prompt (the style sentence)
         sref = self.style_ref(bi) if takes else None

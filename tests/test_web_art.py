@@ -1571,7 +1571,7 @@ def test_the_estimate_gives_a_range_while_looks_are_unchecked(env):
     assert got["picturesMax"] == got["pictures"] + extra and got["plates"] + got["portraitsMax"] == got["picturesMax"]
     each = llm.image_price("gemini", GEMINI, "standard", "portrait")
     # every extra portrait is a version: its picture, its two small calls and the share drawn once more
-    more = each + art.version_calls_price("gemini", llm.PROVIDERS["gemini"]["cheap"]) + art.DRIFT_RATE * each
+    more = each + art.version_calls_price("gemini", llm.PROVIDERS["gemini"]["cheap"])     # the drift check is off
     assert got["priceMax"] == pytest.approx(got["price"] + extra * more, abs=1e-3)
     run_set(env, portraits="all")                                              # the run checks every entity's looks
     after = env.c.get("/api/art/estimate", params=q).json()

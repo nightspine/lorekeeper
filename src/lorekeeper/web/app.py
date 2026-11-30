@@ -2340,7 +2340,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if versions + extra_max and price is not None:
             cheap = jobs.text_choice("cheap")
             calls = artmod.version_calls_price(*(cheap or (None, None))[:2])
-            more = lambda n: n * (calls + artmod.DRIFT_RATE * (each[1] or 0))      # noqa: E731
+            more = lambda n: n * (calls + (artmod.DRIFT_RATE * (each[1] or 0) if artmod.DRIFT_CHECK else 0))      # noqa: E731
             price = round(price + more(versions), 4)
             price_max = None if price_max is None else round(price_max + more(versions + extra_max), 4)
         check_ = None

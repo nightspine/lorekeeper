@@ -542,7 +542,7 @@ def test_a_portrait_shows_from_the_first_appearance_and_the_look_first_described
     asked = [p for p in t.scenes() if drawing(p) == "Vesna"]
     assert len(asked) == 2 and not any(w in asked[0] for w in ("white hair", "hooked nose", "black shawl"))
     assert "a tall old woman with white hair" in asked[-1] and "a9" in mine[1]["sources"]
-    assert len(t.compared) == 1            # the second version was compared with the first
+    assert not t.compared                  # the version at the first look always draws: it is never compared
     # a paragraph that names her beside look words is not enough: it may describe someone else
     bk, d = vesna_doc()
     d["entities"][-1]["facets"].pop()
@@ -561,7 +561,8 @@ def test_a_first_portrait_is_planned_at_the_first_appearance_even_when_a_descrip
     bk, d = vesna_doc()
     il = art.Illustrator([art.Book(d, bk, Mem())], Text(), Image(), "ink", portraits={"vesna"}, log=lambda *_: None)
     il.classify(0, ["vesna"])
-    assert [(j.anchor, j.change) for j in il._versions(0, il.books[0].ents["vesna"])] == [("a2", ""), ("a9", art.LOOK_FIRST)]
+    assert [(j.anchor, j.change) for j in il._versions(0, il.books[0].ents["vesna"])] == [("a2", ""), ("a9", "Is a tall old woman with white hair.")]
+    assert [j.first_look for j in il._versions(0, il.books[0].ents["vesna"])] == [False, True]
 
 
 # ---- portraits round 2 (review-portraits.md): no look reaches a picture unless the text states it
@@ -3496,8 +3497,9 @@ class Seeing(Text):
     verification of a fix answers `verdict` (a dict, or a function of its prompt and the two pictures' bytes; by default
     every fault fixed and the picture changed), or fails (`vfail`); each costs `vcost`."""
 
-    def __init__(self, faults=(), fail=False, blind=False, cost=0.001, verdict=None, vfail=False, vcost=0.002, same=None, **kw):
+    def __init__(self, faults=(), fail=False, blind=False, cost=0.001, verdict=None, vfail=False, vcost=0.002, same=None, same_prompt=None, **kw):
         super().__init__(**kw)
+        self.same_prompt = same_prompt      # a function of the comparison's prompt, answering before `same`
         # `same`: the answer of the same-person comparison of a portrait version (a dict, or a function of the two pictures'
         # bytes; default: the same person), or "fail"
         self.same, self.sames = same, []
@@ -3513,6 +3515,8 @@ class Seeing(Text):
                 raise llm.NoVision("fake-picker cannot see pictures")
             if self.same == "fail":
                 raise RuntimeError("the picker is down")
+            if self.same_prompt:
+                return self.same_prompt(prompt)
             got = self.same(images[0][0], images[1][0]) if callable(self.same) else self.same
             return got or {"same": True, "differs": []}
         if system == art.VERIFY_FIX:
@@ -5301,6 +5305,7 @@ def test_a_runs_view_counts_every_earlier_book_though_gating_defaults_to_none():
 
 def oren_run(text_=None, image=None, **kw):
     bk, d = oren_with_a_lost_eye()
+    kw.setdefault("drift_check", True)
     kw.setdefault("portraits", {"oren"})
     return run(d, bk, text_=text_, image=image, level="none", **kw)
 
@@ -5357,12 +5362,12 @@ def test_a_version_that_drifted_is_redrawn_once_with_a_note_naming_what_differs(
 
 def test_a_version_still_drifted_is_dropped_and_the_previous_portrait_stays():
     eye = Seeing(same=drifted())
-    il, rep, sink, t, im = oren_run(eye)
+    il, rep, sink, t, im = oren_run(eye, drift="drop")
     assert [p["from"] for p in pics(sink)] == ["a3"] and len(im.calls) == 3
     assert rep.skipped["dropped: version drifted"] == 1 and rep.versions["redrawn: version drifted"] == 1
     assert any(s["reason"] == "dropped: version drifted" and s.get("final") for s in sink.m["skipped"])
     assert rep.cost == pytest.approx(0.15)                                                   # the drawn pictures are counted
-    il2, rep2, _, _, im2 = run(*oren_with_a_lost_eye()[::-1], sink, text_=Seeing(), portraits={"oren"}, level="none")
+    il2, rep2, _, _, im2 = run(*oren_with_a_lost_eye()[::-1], sink, text_=Seeing(), portraits={"oren"}, level="none", drift="drop")
     assert rep2.drawn == 0 and not im2.calls                                                 # not tried again
 
 
@@ -5406,3 +5411,30 @@ def test_a_portrait_of_an_earlier_book_is_not_drawn_again_without_a_change_and_i
     assert not [p for p in pics(s2) if p["target"] == "oren"]            # drawn in book one, nothing changed in book two
     if t.compared:
         assert rep.skipped["skipped: look unchanged"] >= 1
+
+
+def test_the_version_at_the_first_look_is_never_compared_and_drift_is_told_the_looks_own_text():
+    # a first portrait with no look, then (30+ blocks later) the look item: white hair. The version must draw, the look
+    # comparison must not run, and the same-person call is told the item's text as the change, so it cannot call it drift
+    bk, d = vesna_doc()
+    seen = []
+
+    def judge(prompt):
+        seen.append(prompt)
+        return {"same": True, "differs": []} if "white hair" in prompt else {"same": False, "differs": ["hair"]}
+    eye = Seeing(compare=False, same_prompt=judge)
+    il, rep, sink, t, im = run(d, bk, text_=eye, portraits={"vesna"}, level="none", drift_check=True)
+    assert [p["from"] for p in pics(sink)] == ["a2", "a9"] and not eye.compared and len(im.calls) == 2
+    assert len(seen) == 1 and "Is a tall old woman with white hair." in seen[0]
+    assert "first described here" not in seen[0] and not rep.versions and not rep.skipped
+    assert not any("hair" in str(r) for r in rep.reasons)           # the phrases are never in the report
+
+
+def test_the_drift_check_is_off_by_default_and_ends_in_keeping_when_on():
+    assert art.DRIFT_CHECK is False and art.DRIFT_ENDS == "keep"
+    eye = Seeing(same={"same": False, "differs": ["x"]})
+    il, rep, sink, t, im = oren_run(eye, drift_check=False)
+    assert [p["from"] for p in pics(sink)] == ["a3", "a10"] and not eye.sames and len(im.calls) == 2 and not rep.versions
+    assert len(eye.compared) == 1                                    # the look comparison stays on
+    il2, rep2, sink2, _, im2 = oren_run(Seeing(same={"same": False, "differs": ["x"]}))   # on, the default end: kept
+    assert [p["from"] for p in pics(sink2)] == ["a3", "a10"] and rep2.versions["kept: version drifted"] == 1
