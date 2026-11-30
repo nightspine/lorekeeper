@@ -202,6 +202,13 @@ Item `id`s (facets, relations, events, recaps) MUST be unique across the whole
 series, or within the index if it has no series. A `<book>.<entity>.<n>`
 pattern is RECOMMENDED.
 
+Ids are opaque, and a client MAY key its own state (notes, pictures, edits) on
+the ids of an entity, facet, relation, event or recap. A generator that rebuilds
+an index for the same edition (same `textHash`) SHOULD keep the id of each item
+it can tell is the same entity, facet, relation, event or recap as in the
+previous version, and MUST NOT give an id the previous version used to a
+different item.
+
 ### 4.2 Entities
 
 ```jsonc
