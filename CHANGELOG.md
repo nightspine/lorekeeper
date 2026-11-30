@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.42.0](https://github.com/nightspine/lorekeeper/compare/v0.41.0...v0.42.0) (2026-11-30)
+
+
+### Features
+
+* the duplicate review offers group entries whose names are one inside the other, never sure and never merged automatically ([#272](https://github.com/nightspine/lorekeeper/issues/272)) ([608fd24](https://github.com/nightspine/lorekeeper/commit/608fd2480ac83923f97ee8ab6d905a05a0955d4e))
+
+
+### Bug Fixes
+
+* a chapter picture in the Read tab stays when it is scrolled into view ([#274](https://github.com/nightspine/lorekeeper/issues/274)) ([d887fb3](https://github.com/nightspine/lorekeeper/commit/d887fb35b9d7d688fe86c4d59822e4d987d013b0))
+
 ## [0.41.0](https://github.com/nightspine/lorekeeper/compare/v0.40.0...v0.41.0) (2026-11-30)
 
 
