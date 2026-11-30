@@ -126,6 +126,10 @@ dialog.lightbox::backdrop { background: rgba(3, 5, 8, .86); backdrop-filter: blu
 .lb-caption { margin: 0; font: 600 var(--text-md)/1.4 var(--font-ui); }
 .lb-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .lb-acts:empty { display: none; }
+/* Delete stands apart from Fix and Redraw at the far end, as quiet text that turns rose only on hover or focus. */
+.lb-acts .lb-delete { margin-left: auto; color: var(--text-2); }
+.lb-acts .lb-delete:focus-visible { color: var(--rose); }
+@media (hover: hover) { .lb-acts .lb-delete:hover { color: var(--rose); background: var(--danger-soft); } }
 .lb-redraw { display: grid; gap: 8px; width: 100%; max-width: 560px; }
 .lb-redraw .btns { display: flex; gap: 8px; justify-content: flex-end; }
 .lb-choice .btns { flex-wrap: wrap; justify-content: flex-start; }
