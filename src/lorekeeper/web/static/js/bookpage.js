@@ -20,7 +20,7 @@ function removedRow(key, at) {
   let gone = false;
   async function load() {
     let list = [];
-    try { const r = await api.artRemoved(key, at); list = cleanRemoved(r?.items ?? r, key); } catch { list = []; }
+    try { const r = await api.artRemoved(key, at); list = cleanRemoved(r, key); } catch { list = []; }
     if (gone) return;
     paint(list);
   }

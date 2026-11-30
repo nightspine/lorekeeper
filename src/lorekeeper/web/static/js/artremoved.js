@@ -44,7 +44,9 @@ export function removedAgo(at, now = Date.now()) {
 export function cleanRemoved(list, key) {
   const base = `/api/library/${encodeURIComponent(key)}/art/removed/`;
   const out = [];
-  for (const x of Array.isArray(list) ? list : []) {
+  // the server answers {removed: [...]}; {items: [...]} and a bare array are accepted too
+  const rows = Array.isArray(list) ? list : Array.isArray(list?.removed) ? list.removed : Array.isArray(list?.items) ? list.items : [];
+  for (const x of rows) {
     if (!x || typeof x.entry !== "string" || !/^[0-9a-f]{6,64}$/.test(x.entry)) continue;
     const url = typeof x.url === "string" && x.url.startsWith(base) && !x.url.includes("..") ? x.url : null;
     const text = (v) => (typeof v === "string" ? v.slice(0, 200) : "");
