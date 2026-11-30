@@ -616,6 +616,14 @@ def cmd_conformance(args) -> int:
         ok, _, _ = conformance.check_locator(path)
         print(f"{'skip' if ok is None else 'ok  ' if ok else 'FAIL'} {name}")
         failed += ok is False
+    for path in conformance.server_cases(args.dir):
+        name = f"server/{path.name}"
+        if args.update:
+            print(f"{'updated' if conformance.regenerate_server(path) else 'skipped (no lorekeeper.shown)'} {name}")
+            continue
+        ok, _, _ = conformance.check_server(path)
+        print(f"{'skip' if ok is None else 'ok  ' if ok else 'FAIL'} {name}")
+        failed += ok is False
     return 1 if failed else 0
 
 

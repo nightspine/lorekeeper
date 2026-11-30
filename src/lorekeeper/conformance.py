@@ -96,3 +96,73 @@ def regenerate_locator(path: Path, root: Path | None = None) -> bool:
     case["expect"] = actual
     path.write_text(json.dumps(case, indent=2, ensure_ascii=False) + "\n")
     return True
+
+
+# ---- server-side gating cases (SPEC §7.5) ------------------------------------------------------
+#
+# `<dir>/server/*.json`, one rule per case (see conformance/server/README.md):
+#
+#   "chapter-names"   chapters (book order) + totalWords? + at  ->  the name each chapter may be sent under
+#   "masked-text"     chapters + totalWords? + at + texts       ->  the texts with unread titles replaced
+#   "art"             an art manifest, its book's anchor order, a position and finished books
+#                                                            ->  {pictures, prompts, world}
+#   "mentions-chart"  chapters + the blocks naming an entry + the position block  ->  {chapters, current}
+#
+# `at` is "all" (the book is finished), null (no known position) or {p?, seq?}. They run against `lorekeeper.shown`,
+# the server's port of js/chaptershown.js and js/artgate.js; js/ runs the same files (tests/js/run_conformance.mjs).
+
+def server_cases(directory: str | Path) -> list[Path]:
+    return sorted((Path(directory) / "server").glob("*.json"))
+
+
+def _server_compute(case: dict):
+    """What the server must send for the case, or None when `lorekeeper.shown` is not there yet."""
+    try:
+        from . import shown
+    except ImportError:
+        return None
+    rule = case["rule"]
+    if rule in ("chapter-names", "masked-text"):
+        chapters = shown.placed(case["chapters"], case.get("totalWords"))
+        if rule == "chapter-names":
+            return [shown.chapter_shown(c, case["at"]) for c in chapters]
+        return [shown.mask_titles(t, chapters, case["at"]) for t in case["texts"]]
+    if rule == "art":
+        ords = {a: i for i, a in enumerate(case["anchors"])}
+        whole = case["position"] == "all"
+        pos = len(ords) - 1 if whole else (-1 if case["position"]["anchor"] is None
+                                           else ords.get(case["position"]["anchor"], -1))
+        book, finished, earlier = case.get("book"), case.get("finished") or [], case.get("earlier") or []
+        manifest = case["manifest"]
+        visible = shown.visible_art(manifest, ords, pos, whole)
+        prompts = [r for r in visible if not shown.unfinished_sources(
+            r.get("inherits"), book=book, finished=finished, earlier=earlier, fallback=bool(earlier))]
+        world = shown.visible_world(manifest.get("world"), ords=ords, position=pos, book=book,
+                                    finished=finished, earlier=earlier)
+        return {"pictures": [r["id"] for r in visible], "prompts": [r["id"] for r in prompts],
+                "world": world is not None}
+    if rule == "mentions-chart":
+        return shown.mentions_chart(case["chapters"], case["mentions"], case["seq"])
+    raise ValueError(f"unknown rule {rule!r}")
+
+
+def check_server(path: Path) -> tuple[bool | None, object, object]:
+    """(ok, expected, actual); ok is None when the server module is missing."""
+    case = json.loads(path.read_text())
+    actual = _server_compute(case)
+    if actual is None:
+        return None, case["expect"], None
+    if case["rule"] == "mentions-chart" and isinstance(actual, dict):
+        actual = {"chapters": actual.get("chapters"), "current": actual.get("current"),
+                  **({"total": actual["total"]} if "total" in actual else {})}
+    return actual == case["expect"], case["expect"], actual
+
+
+def regenerate_server(path: Path) -> bool:
+    case = json.loads(path.read_text())
+    actual = _server_compute(case)
+    if actual is None:
+        return False
+    case["expect"] = actual
+    path.write_text(json.dumps(case, indent=2, ensure_ascii=False) + "\n")
+    return True

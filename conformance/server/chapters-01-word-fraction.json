@@ -1,0 +1,84 @@
+{
+  "description": "Inside the fourth section (30% of the words read): it and every section before it keep their titles; each later one is Chapter N by the book's own number, else Section k by its place.",
+  "rule": "chapter-names",
+  "chapters": [
+    {
+      "title": "Contents",
+      "start": 0,
+      "words": 50,
+      "story": false,
+      "number": null
+    },
+    {
+      "title": "Prologue: The Road",
+      "start": 2,
+      "words": 100,
+      "story": true,
+      "number": null
+    },
+    {
+      "title": "Chapter I. A Scandal",
+      "start": 5,
+      "words": 100,
+      "story": true,
+      "number": 1
+    },
+    {
+      "title": "Pondicherry Lodge",
+      "start": 9,
+      "words": 100,
+      "story": true,
+      "number": 2
+    },
+    {
+      "title": "Mina Harker's Journal",
+      "start": 14,
+      "words": 100,
+      "story": true,
+      "number": 3
+    },
+    {
+      "title": "Interlude",
+      "start": 20,
+      "words": 100,
+      "story": true,
+      "number": null
+    },
+    {
+      "title": "Part Two",
+      "start": 24,
+      "words": 100,
+      "story": true,
+      "number": null
+    },
+    {
+      "title": "Jonathan Small",
+      "start": 25,
+      "words": 200,
+      "story": true,
+      "number": 4
+    },
+    {
+      "title": "Transcriber's Notes",
+      "start": 40,
+      "words": 150,
+      "story": false,
+      "number": null
+    }
+  ],
+  "totalWords": 1000,
+  "at": {
+    "p": 0.3
+  },
+  "expect": [
+    "Contents",
+    "Prologue: The Road",
+    "Chapter I. A Scandal",
+    "Pondicherry Lodge",
+    "Chapter 3",
+    "Section 5",
+    "Section 6",
+    "Chapter 4",
+    "Section 9"
+  ]
+}
