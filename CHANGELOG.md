@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.2](https://github.com/nightspine/lorekeeper/compare/v0.39.1...v0.39.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* the server accepts a reading position with any number of decimals, so pictures and chapter maps show at every position ([#258](https://github.com/nightspine/lorekeeper/issues/258)) ([4f9dddc](https://github.com/nightspine/lorekeeper/commit/4f9dddcce5e5c011a6e6ac1a8f95bdb17be2e48b))
+
 ## [0.39.1](https://github.com/nightspine/lorekeeper/compare/v0.39.0...v0.39.1) (2026-11-30)
 
 
