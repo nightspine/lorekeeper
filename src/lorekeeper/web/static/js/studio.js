@@ -606,6 +606,14 @@ export function mountStudio(root) {
       return clear(mainCol, loadError("open the run", e, () => monitor(jobId)));
     }
     if (disposed) return;
+    // "I've read this book" (per book, in this browser): the server then sends the run's chapter names and totals whole.
+    // Without it a run shows unread chapters by number, so ask again once the flag is known.
+    let readIt = false;
+    try { readIt = localStorage.getItem(`lk-reveal-${job.book_id}`) === "1"; } catch {}
+    if (readIt) {
+      try { job = await api.job(jobId, { all: true }); } catch { /* the masked record stands */ }
+      if (disposed) return;
+    }
 
     const m = { status: job.status, chunks: 0, wordsTotal: 0, wordsDone: 0, current: null, phase: null, stats: {},
       chunkTimes: [], feed: [], recap: null, summary: null, logs: [],
@@ -637,7 +645,7 @@ export function mountStudio(root) {
     // Chapter titles in the log and the progress line: a chapter past where the person is (their Reading list position
     // for this book, else nothing read) by its number only until they say they have read the book (chaptershown.js).
     // Until the book's chapters are known nothing of the log is shown.
-    let chs = null, reach = null, built = false;
+    let chs = null, reach = null, built = false, restart = null;
     // Withheld entirely (null) while the chapter list is unknown or empty (chaptershown.js maskRunText).
     const mask = (t) => (revealed || t == null ? t : maskRunText(t, chs, reach, tidyTitle));
     Promise.all([api.books().catch(() => null), api.catalogShared().catch(() => null)]).then(([books, cat]) => {
@@ -650,9 +658,11 @@ export function mountStudio(root) {
       schedule();
     });
     function setRevealed(on) {
+      const was = revealed;
       revealed = on;
       try { on ? localStorage.setItem(revealKey, "1") : localStorage.removeItem(revealKey); } catch {}
       if (built) { paintLog(true); schedule(); }
+      if (built && was !== on && on !== readIt) restart?.();   // the log and totals come again, whole or by number
       el.shield.style.display = on ? "none" : "";
       el.feed.style.display = el.recapCard.style.display = on ? "" : "none";
       clear(el.foundHead, h("h3", "Discoveries"), on
@@ -931,12 +941,12 @@ export function mountStudio(root) {
     // Replay history silently, then go live. EventSource reconnects on its own and the server replays the whole log;
     // `handle` skips every event it has already folded (by `n`), so a reconnect never counts anything twice.
     let live = false;
-    const source = new EventSource(`/api/jobs/${jobId}/events`);
+    const source = new EventSource(api.jobEventsUrl(jobId, { all: readIt }));
     source.onmessage = (msg) => handle(JSON.parse(msg.data));
     // The event log can't express "the server restarted mid-run", so the job record is authoritative.
     const sync = async () => {
       try {
-        const j = await api.job(jobId);
+        const j = await api.job(jobId, { all: readIt });
         if (j.status !== m.status) {
           m.status = j.status;
           // Only a failed run shows an error: an older server's "failed for a missing key" now loads as stopped.
@@ -953,6 +963,7 @@ export function mountStudio(root) {
       if (++ticks % 5 === 0) sync();
     }, 1000);
     ctx.cleanup.push(() => { source.close(); clearInterval(ticker); });
+    restart = () => { source.close(); clearInterval(ticker); monitor(jobId); };
     m.status = job.status;
     paint();
   }

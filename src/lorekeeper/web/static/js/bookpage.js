@@ -174,7 +174,7 @@ export function mountBook(root) {
     let start = null, sending = false;
     const err = h("p.hint.field-error", { role: "alert" });
     const form = picturesForm({ always: true, idPrefix: "bk-art", chapters: true, chapterName,
-      titlesControl: titlesToggle(b.localId, () => form.renameChapters()), book: d.key, bookStyle: loadBookStyle(d.key).then((x) => x?.style || null), estimate: (q) => api.artEstimate({ key: d.key, ...q }),
+      titlesControl: titlesToggle(b.localId, () => form.renameChapters()), book: d.key, bookStyle: loadBookStyle(d.key).then((x) => x?.style || null), estimate: (q) => api.artEstimate({ key: d.key, build: 1, ...q }),
       onChange: () => { if (start && !sending) { start.disabled = off(); err.textContent = ""; } } });
     // Off until the image providers are known and there is one, and while the choices draw nothing.
     const off = () => Boolean(form.reason() || !form.ready());

@@ -212,7 +212,7 @@ export function mountReader(root) {
     forgetMentions();   // an edit or merge reloads the index: counts made for the old one may name what is now hidden
     s.series = null; s.seriesDocs = new Map();
     s.bookKeys = new Map([[bkKey(preview ? null : s.doc.series?.book || null), key]]);
-    s.art.sets = new Map(); s.art.styles = []; s.art.memo = null; s.art.canDraw = false; s.art.loadedBooks = null;
+    s.art.sets = new Map(); s.art.styles = []; s.art.memo = null; s.art.canDraw = false; s.art.loadedBooks = null; s.art.sig = null; s.art.fetchedP = null;
     // The book's picture style: where its new pictures start (the Picture style sheet sets it). Not for a community preview.
     s.art.bookStyle = null; s.art.styleSheet?.close(true); s.art.styleSheet = null;
     if (!preview) loadBookStyle(key).then((x) => { if (!disposed && s.key === key) { s.art.bookStyle = x; s.art.hasBookStyle = Boolean(x); paintArtControl(); } });
@@ -234,7 +234,10 @@ export function mountReader(root) {
     // seq hints are only valid for the edition the index was built from.
     const hashes = (s.doc.editions || []).filter((e) => e.builtFrom).map((e) => e.textHash);
     const findEdition = async () => {
-      for (const hsh of hashes) { const ed = await api.edition(hsh); if (ed) return { ed, hsh }; }
+      // The server names chapters past the position by number only, so it is told where the reader is (best guess before the sync).
+      const seedP = keepPosition ? s.p : readingList().find((e) => e.key === key)?.p ?? s.p;
+      s.titlesAt = { p: seedP, reached: -1 };
+      for (const hsh of hashes) { const ed = await api.edition(hsh, { at: { p: seedP, finished: seedP >= 0.9999 ? ["all"] : [] }, indexKey: key }); if (ed) return { ed, hsh }; }
       return { ed: null, hsh: null };
     };
     const [sibDocs, found] = await Promise.all([Promise.all(siblingReqs.map(([, p]) => p)), findEdition()]);
@@ -248,6 +251,7 @@ export function mountReader(root) {
     const edition = found.ed;
     s.hash = found.hsh;
     s.map = new PositionMap(s.doc, edition);
+    if (s.titlesAt) s.titlesAt.reached = reachedCount(s.titlesAt.p);
     // Another book of the series: the position last set for it, else its start.
     if (!keepPosition) s.p = readingList().find((e) => e.key === key)?.p ?? 0;
     s.prevIds = null; s.prevP = null; s.fresh = new Set();
@@ -625,8 +629,54 @@ export function mountReader(root) {
     document.getElementById(`tab-${s.tab}`)?.focus({ preventScroll: true });
   }
 
+  // ---- what the server is told about the position -------------------------------------------------
+  // The server holds back pictures and chapter names past the position it knows (SPEC 7.5): it is sent with the requests
+  // that carry them and, as a hint only, reported with PUT .../reading once a move settles. The screen still gates by
+  // itself; this only changes what travels. "all" = the person has finished this book.
+  const WHOLE = { p: 1, finished: ["all"] };   // an earlier book the reader has finished: whole
+  function serverAt() {
+    const all = s.p >= 0.9999 || (s.sync?.on && s.sync.finished === true);
+    return { p: all ? 1 : s.p, finished: [...(all ? ["all"] : []), ...(finishedSet() || [])] };
+  }
+  const reachedCount = (p) => (s.map?.exact ? (s.map.chapters || []).filter((c) => s.map.blockStart(c.start) <= p + 1e-12).length : 0);
+  let serverTimer, lastTold = "";
+  /** After a move has settled: report the position (so picture files and the next requests are gated by it), then ask again
+   *  for the pictures and chapter names the new position reaches. A move back asks too, so what was held back drops out. */
+  function tellServer() {
+    clearTimeout(serverTimer);
+    if (disposed || preview || !s.key || !s.map) return;
+    serverTimer = setTimeout(async () => {
+      if (disposed || !s.key || !s.map) return;
+      const key = s.key, at = serverAt(), sent = `${key}|${at.p.toFixed(5)}|${at.finished.join(",")}`;
+      if (sent !== lastTold) { lastTold = sent; await api.putReading(key, at).catch(() => {}); }
+      if (disposed || s.key !== key) return;
+      if (s.art.fetchedP != null && Math.abs(at.p - s.art.fetchedP) > 1e-9) loadPictures(() => false, { movedOnly: true });
+      const n = reachedCount(at.p);
+      if (s.titlesAt && n > s.titlesAt.reached) { s.titlesAt.reached = n; retitle(at); }
+    }, 500);
+  }
+  /** More chapters are reached than the chapter map was fetched with: fetch it again and put the titles in place. */
+  async function retitle(at) {
+    const key = s.key;
+    let ed = null;
+    try { ed = s.hash ? await api.edition(s.hash, { at, indexKey: key }) : null; } catch {}
+    if (disposed || s.key !== key || !s.map) return;
+    let changed = false;
+    if (Array.isArray(ed?.chapters)) {
+      for (const c of ed.chapters) {
+        const m = s.map.chapters.find((x) => x.start === c.start);
+        if (m && typeof c.title === "string" && m.title !== c.title) { m.title = c.title; changed = true; }
+      }
+    }
+    await loadToc(key, () => disposed || s.key !== key);
+    if (!changed) return;
+    s.stepMemo = null; s.numMemo = null; s.placedMemo = null; s.art.memo = null;
+    paint();
+  }
+
   let urlTimer;
   function saveUrl() {
+    tellServer();
     clearTimeout(urlTimer);
     if (disposed) return;   // a page that is gone never writes the address or the Reading list
     urlTimer = setTimeout(() => {
@@ -1024,9 +1074,8 @@ export function mountReader(root) {
     if (!s.map?.exact) return;
     let list = null;
     try {
-      const res = await fetch(`/api/library/${encodeURIComponent(key)}/read/toc`, { headers: { "X-Lorekeeper": "1" } });
-      if (!res.ok) return;
-      const j = await res.json();
+      const j = await api.readToc(key, serverAt());
+      if (!j) return;
       const raw = Array.isArray(j) ? j : j?.chapters;
       if (!Array.isArray(raw) || !raw.length) return;
       list = raw.filter((c) => c && Number.isInteger(c.n) && Number.isInteger(c.firstSeq) && Number.isInteger(c.lastSeq) && c.lastSeq >= c.firstSeq)
@@ -2276,7 +2325,7 @@ export function mountReader(root) {
   /** The books whose pictures may show: this one, and the finished earlier ones. */
   const pictureBooks = () => (s.series ? [s.book, ...(finishedSet() || [])] : [null]);
   /** The art sets of the books that may show, fetched in the chosen style. Runs after every load and style change. */
-  async function loadPictures(stale = () => false) {
+  async function loadPictures(stale = () => false, { movedOnly = false } = {}) {
     const mine = (s.art.loadSeq = (s.art.loadSeq || 0) + 1);
     s.art.loadedBooks = pictureBooks().map(bkKey).join(",");
     const gone = () => stale() || disposed || mine !== s.art.loadSeq;
@@ -2292,7 +2341,9 @@ export function mountReader(root) {
       s.art.hasProvider = list.length > 0;
       if (decide()) repaintPictures();
     });
-    const first = await loadArt(s.key, s.art.style);
+    const at = serverAt();
+    s.art.fetchedP = at.p;
+    const first = await loadArt(s.key, s.art.style, at);
     if (gone()) return;
     s.art.styles = first?.styles || [];
     const slugs = s.art.styles.map((x) => x.slug);
@@ -2302,7 +2353,7 @@ export function mountReader(root) {
     // Every book's set is asked at once (a series used to wait for each in turn).
     const wanted = pictureBooks().map((book) => ({ book, key: s.bookKeys.get(bkKey(book)) || (book == null || book === s.book ? s.key : null) }))
       .filter((w) => w.key && want);
-    const loaded = await Promise.all(wanted.map((w) => (w.key === s.key && first?.slug === want ? first : loadArt(w.key, want))));
+    const loaded = await Promise.all(wanted.map((w) => (w.key === s.key && first?.slug === want ? first : loadArt(w.key, want, w.key === s.key ? at : WHOLE))));
     if (gone()) return;
     for (const [i, { book, key }] of wanted.entries()) {
       const got = loaded[i];
@@ -2311,6 +2362,11 @@ export function mountReader(root) {
       // The art set must be for this index's own edition: its anchors are the ones its pictures are compared against.
       if (got && got.manifest && hashes.has(got.manifest.textHash)) sets.set(bkKey(book), { ...got, key, slug: want });
     }
+    // A refetch made only because the position moved on repaints nothing when the server added nothing.
+    const sig = JSON.stringify([want, s.art.styles.map((x) => `${x.slug}:${x.pictures}`), [...sets].map(([bk, x]) => [bk, (x.manifest.pictures || []).map((p) => p.id), x.manifest.world?.text ?? null, Object.keys(x.screened || {})])]);
+    const same = movedOnly && s.art.sig === sig && s.art.sets.size === sets.size;
+    s.art.sig = sig;
+    if (same) { decide(); return; }
     s.art.sets = sets;
     s.art.slug = want;
     s.art.fresh = null;
@@ -2321,7 +2377,7 @@ export function mountReader(root) {
     // key is the server's, so ask it which chapters' screenings are fresh now (the estimate reports that, with no model call).
     const own = sets.get(bkKey(s.series ? s.book : null));
     if (own && want && Object.keys(own.screened || {}).length) {
-      api.artEstimate({ key: s.key, style: want }).then((r) => {
+      api.artEstimate({ key: s.key, style: want, p: at.p, finished: at.finished }).then((r) => {
         if (gone() || !Array.isArray(r?.chapters)) return;
         s.art.fresh = new Set(r.chapters.filter((c) => c && c.screened === true && typeof c.title === "string").map((c) => c.title));
         repaintPictures();

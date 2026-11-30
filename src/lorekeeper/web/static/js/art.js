@@ -95,11 +95,14 @@ const cache = new Map();   // `${key}\n${style}` → { at, promise } of { manife
 const FRESH_MS = 30000;   // a run may add pictures meanwhile: an answer older than this is asked for again
 /** The art set of an index in one style (the server's default style when none is asked). Null without an art set, on an
  *  older server, or when the request fails: pictures are an extra, never a reason for the Reader to fail. */
-export function loadArt(key, style = null) {
-  const k = `${key}\n${style || ""}`;
+export function loadArt(key, style = null, at = null) {
+  // The server holds back what lies past the position it is told (`at` = { p, finished }), so a manifest is kept per position.
+  const base = `${key}\n${style || ""}`;
+  const k = `${base}\n${at && at.p != null ? `${at.p}|${(at.finished || []).join(",")}` : ""}`;
   const hit = cache.get(k);
   if (!hit || Date.now() - hit.at > FRESH_MS) {
-    const promise = api.art(key, style).then((r) => (r && typeof r === "object" ? normalise(r) : null)).catch(() => null);
+    for (const old of [...cache.keys()]) if (old !== k && old.startsWith(`${base}\n`)) cache.delete(old);
+    const promise = api.art(key, style, at).then((r) => (r && typeof r === "object" ? normalise(r) : null)).catch(() => null);
     cache.set(k, { at: Date.now(), promise });
   }
   return cache.get(k).promise;
