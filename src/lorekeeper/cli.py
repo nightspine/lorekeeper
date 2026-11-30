@@ -98,14 +98,36 @@ def cmd_validate(args) -> int:
             issues += [validate.Issue(i.level, f"{p}: {i.where}", i.message)
                        for i in validate.check_index(ix)]
     if args.epub:
-        if len(indexes) != 1 and not args.series:
-            print("--epub needs exactly one index (or --series, where it is the last index's book)", file=sys.stderr)
-            return 2
-        book = epub.read(args.epub)
-        prior = validate.series_prior(_load(args.series), indexes, len(indexes) - 1) if args.series else None
-        where = f"{args.index[-1]}: " if len(indexes) > 1 else ""
-        issues += [validate.Issue(i.level, f"{where}{i.where}", i.message)
-                   for i in validate.check_against_book(indexes[-1], book.blocks, book.chapters, prior)]
+        series = _load(args.series) if args.series else None
+        if len(args.epub) == 1:
+            # One book: the only index's, or with --series the last index's (the book being read).
+            if len(indexes) != 1 and not series:
+                print("--epub needs one book per index, or one book for the only index (or, with --series, "
+                      "for the last index)", file=sys.stderr)
+                return 2
+            books = {len(indexes) - 1: epub.read(args.epub[0])}
+        else:
+            # One book per index, given in any order: each is matched to its index by the edition the index was
+            # built from (`builtFrom` textHash), so the order of the flags never decides what is "earlier".
+            books = {}
+            for path in args.epub:
+                book = epub.read(path)
+                th = text.text_hash(b.words for b in book.blocks)
+                k = next((n for n, ix in enumerate(indexes) if n not in books and any(
+                    e.get("builtFrom") and e.get("textHash") == th for e in ix.get("editions", []))), None)
+                if k is None:
+                    print(f"{path}: this book is not the edition any of the given indexes was built from "
+                          f"(or two --epub files are the same book)", file=sys.stderr)
+                    return 2
+                books[k] = book
+        for k, book in sorted(books.items()):
+            # The books before this one in the series' own order, those given: read before this one begins.
+            prior = validate.series_prior(series, indexes, k) if series else None
+            before = [books[n].blocks for n in range(len(indexes))
+                      if n in books and n != k and prior and any(indexes[n] is q for q in prior)]
+            where = f"{args.index[k]}: " if len(indexes) > 1 else ""
+            issues += [validate.Issue(i.level, f"{where}{i.where}", i.message)
+                       for i in validate.check_against_book(indexes[k], book.blocks, book.chapters, prior, before)]
     for i in issues:
         print(i)
     errors = sum(1 for i in issues if i.level == "error")
@@ -330,6 +352,9 @@ def cmd_web(args) -> int:
         print("warning: sign-in is off; anyone who can reach this port can use the app", file=sys.stderr)
     app = create_app(Path(args.data), libs, epubs, args.ollama_url, allowed_hosts=allowed, api_token=token,
                      auth=auth_on, initial_password=os.environ.get("LOREKEEPER_ADMIN_PASSWORD") or None)
+    from .web import resize
+    if resize.problem() is not None:
+        print(f"warning: {resize.WARNING}", file=sys.stderr)
     from .web.protocol import api_token as active_token
     if active_token(token):
         print("API token required for /v0")
@@ -866,8 +891,10 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("validate", help="validate index files")
     s.add_argument("index", nargs="+")
     s.add_argument("--series")
-    s.add_argument("--epub", help="also check anchors, quotes and names against this book (with --series: the last "
-                   "index's book, the indexes before it exempting the names they already list)")
+    s.add_argument("--epub", action="append",
+                   help="also check anchors, quotes, names and early text against this book (with --series: the last "
+                   "index's book, the indexes before it exempting the names they already list); or give one --epub "
+                   "per index, in the same order, to check each against its own book")
     s.set_defaults(fn=cmd_validate)
 
     s = sub.add_parser("share", help="turn an index into one share bundle for a registry (scrubbed, with book checks)")
@@ -913,7 +940,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--order")
     s.add_argument("--book")
     s.add_argument("--anchor")
-    s.add_argument("--finished", help="comma-separated book keys (default: earlier books in order)")
+    s.add_argument("--finished", help="comma-separated book keys (default: none; earlier books count only when named)")
     s.set_defaults(fn=cmd_view)
 
     s = sub.add_parser("locate", help="map a reader's locator (block, CFI, XPointer, spine+word/progress) to a block and the current anchor")

@@ -12,7 +12,7 @@ const NAME_KINDS = ["primary", "alias", "title", "nickname", "descriptive"];
 const BASIS_HELP = "Stated: the text says it outright. Inferred: a careful reader would conclude it.";
 
 /**
- * ctx: { key(), hash(), chapters(), seqAt(), docs(), view(), book(), reload() }
+ * ctx: { key(), hash(), chapters(), seqAt(), docs(), view(), book(), reload(), chapterName(c)? }
  *   key      the library key of the index being read
  *   hash     the text hash of the edition on disk (paragraphs are fetched by it)
  *   chapters the edition's chapters [{ n, title, start }]
@@ -98,9 +98,11 @@ export function createEditor(ctx) {
     for (const c of ctx.chapters() || []) if (c.start <= seq) ch = c; else break;
     return ch;
   }
+  /** A chapter after the reader's position is named by its number only (ctx.chapterName, chaptershown.js). */
+  const nameOf = (c) => (!c ? "" : ctx.chapterName ? ctx.chapterName(c) : c.title);
   function whereLabel(seq) {
     const ch = chapterOf(seq);
-    return ch ? `${ch.title}, paragraph ${seq - ch.start + 1}` : `paragraph ${seq + 1}`;
+    return ch ? `${nameOf(ch)}, paragraph ${seq - ch.start + 1}` : `paragraph ${seq + 1}`;
   }
   const clip = (t, n = 90) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
 
@@ -121,7 +123,7 @@ export function createEditor(ctx) {
       const later = h("button.btn.small", { type: "button" }, "Later", icon("chevron"));
       const chapSel = h("select.select.para-chapter", { "aria-label": "Jump to a chapter" },
         h("option", { value: "" }, "Jump to a chapter…"),
-        (ctx.chapters() || []).map((c) => h("option", { value: String(c.start) }, c.title)));
+        (ctx.chapters() || []).map((c) => h("option", { value: String(c.start) }, nameOf(c))));
       chapSel.addEventListener("change", () => { if (chapSel.value !== "") { center = +chapSel.value; chosen = center; fill(); } chapSel.value = ""; });
       earlier.addEventListener("click", () => { center = Math.max(0, center - 8); fill(); });
       later.addEventListener("click", () => { center = total == null ? center + 8 : Math.min(total - 1, center + 8); fill(); });
@@ -137,11 +139,12 @@ export function createEditor(ctx) {
         total = r.total;
         earlier.disabled = center <= 0;
         later.disabled = center >= total - 1;
-        where.textContent = r.chapter ? r.chapter.title : "Before the first chapter";
+        const rc = r.chapter ? (Number.isInteger(r.chapter.start) ? chapterOf(r.chapter.start) : null) || chapterOf(center) : null;
+        where.textContent = r.chapter ? (rc ? nameOf(rc) : "A chapter") : "Before the first chapter";
         clear(list, r.blocks.map((b) => {
           const ch = chapterOf(b.seq);   // numbered within its own chapter, so the previous chapter's tail doesn't go negative
           const row = h(`button.para-row${b.eligible ? "" : ".dim"}`, { type: "button", role: "option", "aria-pressed": String(b.seq === chosen), "aria-selected": String(b.seq === chosen),
-            title: ch && r.chapter && ch.start !== r.chapter.start ? ch.title : null,
+            title: ch && r.chapter && ch.start !== r.chapter.start ? nameOf(ch) : null,
             on: { click: () => { chosen = b.seq; for (const x of list.children) { x.setAttribute("aria-pressed", String(x === row)); x.setAttribute("aria-selected", String(x === row)); } } } },
             h("span.para-n.num", String(b.seq - (ch ? ch.start : 0) + 1)),
             h("span.para-text", clip(b.text, 300),

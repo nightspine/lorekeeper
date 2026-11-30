@@ -69,10 +69,10 @@
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme"><span data-icon="sun"></span></button>
     </header>
     <main id="main" tabindex="-1"></main>
-    <!-- Phone only: Library, the open book, Runs, Settings. -->
+    <!-- Phone only: Library, Reading (the open or last-read book), Runs, Settings. Always four. -->
     <nav class="tabbar" id="tabbar" aria-label="App">
       <a href="#/library" data-route="library"><span data-icon="library"></span><span>Library</span></a>
-      <a href="#/library" id="tab-book" data-route="reader" hidden><span data-icon="book-open"></span><span class="tab-book-title">Reading</span></a>
+      <a href="#/library" id="tab-book" data-route="reader"><span data-icon="book-open"></span><span class="tab-book-title">Reading</span></a>
       <a href="#/studio" data-route="studio"><span data-icon="pulse"></span><span>Runs</span><span class="tab-busy" id="tab-busy" hidden></span></a>
       <a href="#/settings" data-route="settings"><span data-icon="settings"></span><span>Settings</span></a>
     </nav>

@@ -197,8 +197,8 @@ export function createAsk(ctx) {
     if (off) {
       clear(unavailable, info.reason === "ollama-busy"
         ? h("p", "The local model is busy building an index. Try again when the run finishes.")
-        : h("p", "Ask needs a model to write the answers. Add a key under ", h("a", { href: "#/settings/cloud" }, "Cloud models in Settings"),
-          ", or start Ollama on this computer."));
+        : h("p", "Ask needs a model to write the answers. Add a key under ", h("a", { href: "#/settings/cloud" }, "Cloud models"),
+          " in Settings, or start Ollama under ", h("a", { href: "#/settings/local" }, "Local models"), "."));
     } else clear(unavailable);
     paintSource();
     paintVia();

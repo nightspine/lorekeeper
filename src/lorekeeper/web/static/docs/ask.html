@@ -7,6 +7,8 @@
 <meta name="description" content="Ask a question about the book you are reading and get an answer written from the index, the book's own text or both, up to where you are.">
 <link rel="stylesheet" href="../css/base.css">
 <link rel="stylesheet" href="docs.css">
+<script>try { const t = localStorage.getItem("lk-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}</script>
+<script src="docs-menu.js" defer></script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23070A0F'/%3E%3Cpath d='M9 8h9a5 5 0 0 1 5 5v11H14a5 5 0 0 1-5-5z' fill='none' stroke='%235CE1D6' stroke-width='2.2' stroke-linejoin='round'/%3E%3Cpath d='M13 13h6M13 17h4' stroke='%235CE1D6' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -14,7 +16,7 @@
 <div class="docs">
 <nav class="docs-nav" aria-label="Documentation">
 <a class="docs-brand" href="../">Lorekeeper<span>Back to Lorekeeper</span></a>
-<ul><li class="group" role="presentation">Start</li><li><a href="index.html">Overview</a></li><li><a href="reader.html">Reading a book</a></li><li><a href="ask.html" aria-current="page">Ask about a book</a></li><li><a href="pictures.html">Pictures</a></li><li class="group" role="presentation">Build</li><li><a href="reader-apps.html">Reader app guide</a></li><li><a href="protocol.html">Protocol reference</a></li><li><a href="format.html">Index format</a></li><li><a href="locators.html">Locators</a></li><li><a href="community.html">Community indexes</a></li><li><a href="share.html">Share an index</a></li><li class="group" role="presentation">Run</li><li><a href="self-hosting.html">Self-hosting</a></li><li><a href="conformance.html">Conformance</a></li><li class="group" role="presentation">Reference</li><li><a href="spec.html">Specification</a></li></ul>
+<details class="docs-menu" open><summary>All pages</summary><ul><li class="group" role="presentation">Start</li><li><a href="index.html">Overview</a></li><li><a href="reader.html">Reading a book</a></li><li><a href="ask.html" aria-current="page">Ask about a book</a></li><li><a href="pictures.html">Pictures</a></li><li class="group" role="presentation">Build</li><li><a href="reader-apps.html">Reader app guide</a></li><li><a href="protocol.html">Protocol reference</a></li><li><a href="format.html">Index format</a></li><li><a href="locators.html">Locators</a></li><li><a href="community.html">Community indexes</a></li><li><a href="share.html">Share an index</a></li><li class="group" role="presentation">Run</li><li><a href="self-hosting.html">Self-hosting</a></li><li><a href="conformance.html">Conformance</a></li><li class="group" role="presentation">Reference</li><li><a href="spec.html">Specification</a></li></ul></details>
 </nav>
 <main class="docs-main " id="main">
 <h1>Ask about a book</h1>
@@ -82,7 +84,7 @@
 <p>These lists are not sent with Ollama. Ollama still makes a small pick over names only when a question names nobody and none of its words match an entry. Book only makes none of these calls, with any model: its prompt has passages of the book and no entries.</p>
 
 <h2 id="model">Which model answers</h2>
-<p>The same choice of model the duplicate check uses: the cheap model of the first configured cloud provider (Claude first), else Ollama with the default model. The Ask tab is hidden only when no model is set up. While the local model is busy with a build, the tab stays and says so. No setting changed for this feature.</p>
+<p>The same choice of model the duplicate check uses: the cheap model of the first configured cloud provider (Claude first), else Ollama with the default model. With no model set up the tab stays, says that Ask needs one and links to Settings (Cloud models and Local models); nothing can be sent until one is. In a community preview the tab is hidden. While the local model is busy with a build, the tab stays and says so. No setting changed for this feature.</p>
 <p>The server limits each question to 120 seconds on Ollama and on the OpenAI-compatible providers. Claude's client keeps its own default limit, which is longer.</p>
 
 <h2 id="cost">What it costs</h2>

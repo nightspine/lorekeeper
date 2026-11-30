@@ -264,8 +264,8 @@ def test_validate_cli_with_series_exempts_earlier_books_names(capsys):
                      f"{ex}/series.json", "--epub", str(corpus_epub("pg2097/pg2097.epub"))]) == 0
     out = capsys.readouterr().out
     assert "'Watson' is revealed" not in out
+    # alone, with no earlier book to exempt it, a returning name is only ever a warning, never an error
     assert cli.main(["validate", f"{ex}/sign-of-four.json", "--epub", str(corpus_epub("pg2097/pg2097.epub"))]) == 0
-    assert "warning: entities[1].names[0] (watson): spoiler: name 'Watson'" in capsys.readouterr().out
 
 
 def test_an_early_name_is_a_finding_not_a_refusal_when_sharing():

@@ -1,5 +1,5 @@
 import { api, hooks, safeNext } from "./api.js";
-import { announce, clear, fmtInt, h, hydrateIcons, icon } from "./dom.js";
+import { announce, clear, fmtInt, h, hydrateIcons, icon, toast } from "./dom.js";
 import { keepReading, onReading, readingLine, readingList as recentReading } from "./reading.js";
 import { mountStudio, mountBuild } from "./studio.js";
 import { mountReader } from "./reader.js";
@@ -65,15 +65,15 @@ function paintReading() {
   }));
   // The phone tab bar offers the book open now, else the one read last.
   const book = list.find((e) => e.key === open) || list[0];
-  tabBook.hidden = !book;
-  if (book) {
-    tabBook.href = book.hash;
-    tabBook.setAttribute("aria-label", `${book.title}, ${readingLine(book)}`);
-  }
+  // Always shown, so the four icons never move; with no book read yet it opens the books that are ready to read.
+  tabBook.href = book ? book.hash : "#/library?show=ready";
+  if (book) tabBook.setAttribute("aria-label", `${book.title}, ${readingLine(book)}`);
+  else tabBook.removeAttribute("aria-label");
   paintTitle();
 }
 onReading(paintReading);
 
+tabBook.addEventListener("click", () => { if (!recentReading().length) toast("Pick a book to start reading."); });
 const appbarTitle = document.getElementById("appbar-title");
 let pageTitle = "Lorekeeper";
 let titleOverride = null;
@@ -279,7 +279,11 @@ function render() {
     location.replace("#/login" + (next ? "?next=" + encodeURIComponent(next) : ""));
     return;
   }
-  if (signedIn() && state.session.auth && mustChange() && route !== "password") { location.replace("#/password"); return; }
+  if (signedIn() && state.session.auth && mustChange() && route !== "password") {
+    const next = safeNext(location.hash);   // keep where the person was going; the page validates it again
+    location.replace("#/password" + (next ? "?next=" + encodeURIComponent(next) : ""));
+    return;
+  }
   if (signedIn() && route === "login") { location.replace("#/library"); return; }
   if (route === "password" && !state.session.user) { location.replace(state.session.auth ? "#/login" : "#/library"); return; }
   // Old links to the configure screen now open the build page.
@@ -289,6 +293,8 @@ function render() {
     return;
   }
   // The Reader is opened from the Library with a book; without one, show the books that can be read.
+  if (!Object.hasOwn(VIEWS, route)) {   // an unknown address: the Library, without a history entry for the bad one
+    location.replace("#/library"); return; }
   if (route === "reader" && !params.get("i")) { location.replace("#/library?show=ready"); return; }
   const section = { book: "library", series: "library", reader: "library", build: "library", preview: "library", login: "", password: "" }[route] ?? route;
   // Dialogs and drawers belong to the page that opened them.
@@ -298,9 +304,10 @@ function render() {
   main.replaceChildren();
   // Pages may put their own actions in the phone app bar (the Reader's overflow menu); each page starts with it empty.
   document.getElementById("appbar-slot").replaceChildren();
-  main.dataset.route = route in VIEWS ? route : "library";
+  main.dataset.route = Object.hasOwn(VIEWS, route) ? route : "library";
   const [mount, title] = VIEWS[route] || VIEWS.library;
   pageTitle = title;
+  titleOverride = null;   // a page names itself again after it mounts
   paintReading();
   unmount = mount(main) || null;
   document.title = `${title} · Lorekeeper`;

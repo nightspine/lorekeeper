@@ -18,7 +18,7 @@ function cmp(a, b) {
  * @param {{book: string|null, anchor: string|null}} position
  * @param {object|null} series  series manifest
  * @param {string|null} order   reading order name (default: series.defaultOrder)
- * @param {string[]|null} finished  finished book keys (default: books before position.book)
+ * @param {string[]|null} finished  finished book keys (default: none, SPEC §7.1)
  */
 export function view(indexes, position, series = null, order = null, finished = null) {
   let readingOrder, current;
@@ -31,7 +31,7 @@ export function view(indexes, position, series = null, order = null, finished = 
     current = position.book;
     if (!readingOrder.includes(current)) throw new Error(`book ${current} is not in the reading order`);
   }
-  let done = new Set(finished ?? readingOrder.slice(0, readingOrder.indexOf(current)));
+  let done = new Set(finished ?? []);
   done.delete(current);
   const rank = new Map(readingOrder.map((k, i) => [k, i]));
 
