@@ -251,15 +251,38 @@ def in_opening(il, scene: dict, is_story: Callable[[str, int], bool]) -> bool:
     return _story_chapter(b, story, kind, target, s) is not None
 
 
+def chapter_start(il, kind: str | None, target, anchor) -> int | None:
+    """The first block of the chapter a moment is of (book `il.books[-1]`'s plan): a plate's chapter by its plan title, an
+    event's by its anchor's block; None when neither is known."""
+    b = il.books[-1]
+    if kind == "plate" and isinstance(target, str):
+        c = next((c for c in b.chapters if c["title"] == target), None)
+    else:
+        c = b.chapter_of(anchor) if anchor in b.seq_of else None
+    return c["lo"] if c else None
+
+
+def chapter_reached(il, kind: str | None, target, anchor, reach: int | None) -> bool:
+    """Whether the chapter a moment is of starts at or before block `reach` (the block the reader is in, finished mode):
+    the chapter being read and every earlier one. A chapter past it is unread, and nothing of it (its title, a plate's
+    target, a moment's summary) goes to that reader. `reach` None: no position, every chapter counts as reached here
+    (the opening is offered as before)."""
+    if reach is None:
+        return True
+    lo = chapter_start(il, kind, target, anchor)
+    return lo is not None and lo <= reach
+
+
 def moments(il, is_story: Callable[[str, int], bool], upto: str | None = None,
-            keep: frozenset[str] = frozenset()) -> list[dict]:
+            keep: frozenset[str] = frozenset(), reach: int | None = None) -> list[dict]:
     """The moments a person may choose for the previews: the opening's (`opening`, always offered, the default among them)
     and, for a reader at anchor `upto` (an anchor id of the book, finished mode; None: the opening only), every later
     drawable moment reached there (`Illustrator.scene_moments`), each checked again here: its anchor's ordinal at or before
     `upto`'s, whatever the pipeline returned. A later event that a plate listed here shows (its main moment) is not listed
     twice, unless it is in `keep` (`keeps`: the scene asked for or stored). Same dicts as `opening`, `opening` False for a
-    later one."""
-    out = opening(il, is_story)
+    later one. With `reach` (the block the reader is in) an opening moment of a chapter that starts after it is left out:
+    a reader in Chapter I is never offered Chapter II's title or moments (`chapter_reached`)."""
+    out = [m for m in opening(il, is_story) if chapter_reached(il, m["kind"], m["target"], m["anchor"], reach)]
     b = il.books[-1]
     if upto is None or upto not in b.ord_of:
         return out
@@ -284,7 +307,7 @@ def moments(il, is_story: Callable[[str, int], bool], upto: str | None = None,
             at = next((i for i, c in enumerate(story) if c["title"] == target), None)
         else:
             at = next((i for i, c in enumerate(story) if c["lo"] <= s <= c["hi"]), None)
-        if at is None:
+        if at is None or not chapter_reached(il, kind, target, anchor, reach):
             continue
         seen.add((kind, target))
         later.append({"kind": kind, "target": target, "chapter": _field(m, "chapter") or story[at]["title"],

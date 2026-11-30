@@ -161,3 +161,6 @@ table.data.subt { width: auto; min-width: 520px; margin-bottom: 10px; }
 /* The Styles grid keeps to the width of the label / value rows above it (.set-rows). */
 .pic-styles { max-width: 860px; margin: 10px 0 var(--space-4); }
 #sec-pictures .set-val .select { width: auto; min-width: 200px; max-width: 100%; }
+
+/* A per-book figure that covers only the index says so when pictures have no price. */
+.provs .pp-note { display: block; max-width: 16ch; margin-left: auto; white-space: normal; font-size: var(--text-xs); line-height: 1.35; }
