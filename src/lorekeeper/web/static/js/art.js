@@ -51,6 +51,7 @@ const LOOSE = "*words";
 const slugOf = (text) => String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "custom";
 export { estimateText, money } from "./artestimate.js";
 import { estimateText, money, checkConfig, checkQuery } from "./artestimate.js";
+import { cleanPortraitsFirst, drewLine, portraitsLine, portraitsPriceOf, totalPrice } from "./artportraits.js";
 import { clothesAsked, clothesButton, clothesFault, clothesIn, clothesOf, dressedFigures, figureText, panelsOf } from "./artclothes.js";
 import { autoFixed, beforeSrc, cleanFaults, doubtful, fixBody, fixLines, MAX_FAULTS, NOTE_CHARS, panelBody, panelTextsOf, panelWish, PANEL_TEXT_CHARS, kindOf, severityOf, verdictLine, WHAT_CHARS } from "./artfix.js";
 
@@ -1205,6 +1206,7 @@ export async function openPictureSheet(opts) {
     mode: "now",   // "now": one portrait at the position; "through": the entry's portraits through the book so far, as a run
     est: null,     // through: { ask, r, error } the estimate for the choices and position in `ask` (a JSON key)
     writer: null,   // the text model that writes the prompt ({ provider, model }); null: the server's default, the strong tier
+    owed: [], owedPrice: null, declined: false,   // the portraits a scene draws first (the reply's portraitsFirst and its price), and whether they were declined
   };
   // A style saved on this server (built-in or custom) is chosen by its slug; anything else is an art set's own custom
   // style (or an older default typed as words), drawn from its words as before.
@@ -1221,6 +1223,18 @@ export async function openPictureSheet(opts) {
   st.quality = fitQuality(st.provider, st.model, st.quality);
   // The style as sent to the server (a known slug, or the person's words), and the folder slug pictures are filed under:
   // a known style is its own slug, a custom one only what the server answered (never a folder made from raw text here).
+  // A scene's portraits drawn first use the Settings portrait image model when it is set and can draw (else the scene's own);
+  // `portraitsFirst: false` is sent only once the person declined them. Entity pictures owe none, so they send neither.
+  const scenePortraits = ENTITY_KINDS.has(st.kind) ? null : portraitImageChoice(provs, d.portraitProvider, d.portraitModel);
+  const portraitAsk = () => ({
+    ...(scenePortraits ? { portraitProvider: scenePortraits.provider, portraitModel: scenePortraits.model } : {}),
+    ...(st.declined ? { portraitsFirst: false } : {}) });
+  /** The portraits' reply parts, kept while they are declined (the line then says what is left out). */
+  const takePortraits = (r) => {
+    const list = cleanPortraitsFirst(r.portraitsFirst);
+    if (st.declined && !list.length) return;
+    st.owed = list; st.owedPrice = portraitsPriceOf(r.portraitsPrice);
+  };
   const styleText = () => (st.style === LOOSE ? st.custom.trim() : st.style);
   const folder = () => (st.style === LOOSE ? st.slug : st.style);
   /** The style sentence of the choice now: from the reply's table, else a saved style's own words (a custom style saved
@@ -1247,9 +1261,10 @@ export async function openPictureSheet(opts) {
   const through = Boolean(opts.through) && opts.kind === "portrait" && !(typeof opts.replaces === "string" && opts.replaces);
   const startBtn = h("button.btn.primary", { type: "button", disabled: true, hidden: true }, icon("sparkle"), "Start");
   const footNote = h("span.art-price.num", { role: "status" });
+  const portraitsNote = h("p.art-portraits.hint", { role: "status", hidden: true });
   const replaces = typeof opts.replaces === "string" && ID_RE.test(opts.replaces) ? opts.replaces : null;
   const sh = sheet({ title: isFace ? `Draw ${opts.title || "their"}${opts.title ? "'s" : ""} face` : `${replaces ? "Redraw" : opts.kind === "comic" ? "Make a comic" : "Draw a picture"}${opts.title ? `: ${opts.title}` : ""}`, className: "art-sheet", content: body,
-    footer: h("div.art-foot", footNote, drawBtn, startBtn),
+    footer: h("div.art-foot", h("div.art-foot-text", footNote, portraitsNote), drawBtn, startBtn),
     // Always closable: a prompt in flight is abandoned; a drawing already sent is not (the server files it either way), and
     // when it lands its toast, with Undo for a redraw, shows where the sheet was opened from. An edited prompt is asked about first.
     beforeClose: () => {
@@ -1361,7 +1376,7 @@ export async function openPictureSheet(opts) {
     st.faceAt = faceAskKey(here());
     try {
       const r = await api.artPrompt(opts.key, { kind: st.kind, target: st.target, style: asked.style, shape: asked.shape,
-        quality: asked.quality, provider: asked.provider, ...(asked.model ? { model: asked.model } : {}), ...(writer ? { writer } : {}), ...here() }, ctrl.signal);
+        quality: asked.quality, provider: asked.provider, ...(asked.model ? { model: asked.model } : {}), ...(writer ? { writer } : {}), ...portraitAsk(), ...here() }, ctrl.signal);
       if (mine !== gen || st.closed) return;
       if (!reachedNow(r)) { st.busy = false; ctrl = null; moved(retried); return; }
       st.parts = promptParts(r);
@@ -1378,6 +1393,7 @@ export async function openPictureSheet(opts) {
       st.figures = cleanFigures(r.figures);
       st.panels = cleanPanels(r.panels);
       st.price = typeof r.price === "number" ? r.price : null;
+      takePortraits(r);
       st.anchor = typeof r.anchor === "string" && (!isFace || faceFiled(r)) ? r.anchor : null;
       rememberFace(r);
       st.asked = asked;
@@ -1416,7 +1432,7 @@ export async function openPictureSheet(opts) {
     const writer = isFace ? null : textChoice(writers, st.writer);
     try {
       const r = await api.artSoften(opts.key, { kind: st.kind, target: st.target, style: asked.style, shape: asked.shape,
-        quality: asked.quality, provider: asked.provider, ...(asked.model ? { model: asked.model } : {}), ...(writer ? { writer } : {}), text, reason, ...here() }, ctrl.signal);
+        quality: asked.quality, provider: asked.provider, ...(asked.model ? { model: asked.model } : {}), ...(writer ? { writer } : {}), text, reason, ...portraitAsk(), ...here() }, ctrl.signal);
       if (mine !== gen || st.closed) return;
       if (!reachedNow(r)) { st.busy = false; ctrl = null; moved(false); return; }
       const parts = promptParts(r);
@@ -1436,6 +1452,7 @@ export async function openPictureSheet(opts) {
       st.figures = cleanFigures(r.figures);
       if (Array.isArray(r.panels)) st.panels = cleanPanels(r.panels);
       if (typeof r.price === "number") st.price = r.price;
+      if (r.portraitsFirst !== undefined) takePortraits(r);
       if (typeof r.anchor === "string" && (!isFace || faceFiled(r))) st.anchor = r.anchor;
       rememberFace(r);
       st.asked = asked; st.promptStyle = asked.style;
@@ -1725,10 +1742,29 @@ export async function openPictureSheet(opts) {
     const held = planned > lo ? ` ${planned - lo} more ${planned - lo === 1 ? "is" : "are"} already drawn.` : "";
     return { text: `${lo} ${noun(lo)}, ${money(r.price)}.${held}`, ok: true };
   }
+  /** The line under the price for the portraits a scene draws first, with its choice to skip them. Returns whether they are
+   *  drawn (`on`) and the total for them (`total(scene)`, null when unknown). */
+  function paintPortraits(list) {
+    const a = st.asked;
+    const matches = a && a.quality === st.quality && a.provider === st.provider.id && a.model === st.model && a.shape === st.shape;
+    const price = matches ? st.owedPrice : null;
+    const on = list.length > 0 && !st.declined;
+    clear(portraitsNote);
+    portraitsNote.hidden = !list.length;
+    if (list.length) {
+      const text = portraitsLine({ list, price, declined: st.declined, name: opts.figureName ? (e) => opts.figureName(e) : undefined });
+      const toggle = () => { st.declined = !st.declined; const edited = st.prompt !== st.written;
+        // the prompt was written for the choice before: an unedited one is written again, an edited one is left as typed
+        if (!edited && st.parts) write(); else paintFoot(); };
+      portraitsNote.append(text, " ", h("button.btn.quiet.art-portraits-btn", { type: "button", on: { click: toggle } }, st.declined ? "Draw them first" : "Don't draw them"));
+    }
+    return { on, total: (scene) => (on ? totalPrice(scene, price, list.length) : scene) };
+  }
   function paintFoot() {
     drawBtn.hidden = st.mode === "through";
     startBtn.hidden = st.mode !== "through";
     if (st.mode === "through") {
+      portraitsNote.hidden = true;
       const ask = throughAsk();
       const stale = st.est?.ask !== JSON.stringify(ask);
       // A count made for other choices or another position is never shown as this one's.
@@ -1747,11 +1783,14 @@ export async function openPictureSheet(opts) {
     const ok = (st.prompt.trim().length > 0 || (isFace && st.ready)) && Boolean(styleText()) && !st.busy && !uploading && !stale;
     drawBtn.disabled = !ok;
     const pr = price();
+    // The portraits drawn first: their price counts only when the prompt was asked for the choices on screen, as the scene's does.
+    const owed = st.busy || uploading ? [] : st.owed;
+    const portrait = paintPortraits(owed);
     // Without the image table the price is the prompt route's, for the choices it was asked with; other choices say so
     // rather than show a number for the wrong quality or provider.
     const asked = st.asked && st.asked.quality === st.quality && st.asked.provider === st.provider.id && st.asked.model === st.model && st.asked.shape === st.shape;
     footNote.textContent = st.busy ? "" : uploading ? "Uploading your pictures…" : stale ? "Write the prompt again for this style first."
-      : pr != null ? `${money(pr)[0].toUpperCase()}${money(pr).slice(1)} for this picture`
+      : pr != null ? `${money(portrait.total(pr))[0].toUpperCase()}${money(portrait.total(pr)).slice(1)} for this picture${portrait.on ? " and its portraits" : ""}`
         : imagePrice(st.provider, st.quality, st.shape, st.model) === undefined && st.asked && !asked ? "Price unknown for these choices" : "Price unknown";
   }
 
@@ -1804,7 +1843,7 @@ export async function openPictureSheet(opts) {
         ...(isFace ? (st.softened ? { softened: true } : {}) : { prompt: st.prompt }), provider: st.provider.id, ...(st.model ? { model: st.model } : {}), ...(replacing ? { replaces } : {}),
         // a redraw sends its list even when empty, so pictures taken out here are not carried over from the old picture
         ...(userRefs.length || replacing ? { refs: userRefs } : {}),
-        ...checkConfig(artDefaults()), ...here() });
+        ...checkConfig(artDefaults()), ...portraitAsk(), ...here() });
       st.drawing = false;
       const rec = r?.record || r;
       const slug = !STYLE_LABEL[st.style] ? (typeof r?.slug === "string" && /^[a-z0-9-]{1,64}$/.test(r.slug) ? r.slug : folder()) : folder();
@@ -1841,12 +1880,14 @@ export async function openPictureSheet(opts) {
       const where = doneWhere(rec?.kind || st.kind);   // a picture that is not a plate says where it lives
       clear(body, h("div.art-done", src ? artImg(src, opts.title, "art-done-img", { eager: true, sizes: "(max-width: 640px) 100vw, 560px", px: 560 }) : null,
         h("p", where ? where : src ? added : `${added} It shows where it belongs in the book.`),
+        drewLine(r?.portraitsDrawn) ? h("p.art-drew-portraits", drewLine(r.portraitsDrawn)) : null,
         autoFixed(rec) ? h("p.hint.art-fixed", "Redrawn: the first try had a drawing fault.") : null,
         leftOutLine(r?.refsLeftOut ?? rec?.refsLeftOut) ? h("p.hint.art-left-out", leftOutLine(r?.refsLeftOut ?? rec?.refsLeftOut)) : null,
         // a picture tied to a figure the text drawn no longer used went to the whole scene: said once
         fallbackDoneLine(userRefs, rec?.appliesFallback ?? r?.appliesFallback, st.kind) ? h("p.hint.art-applies-fallback", fallbackDoneLine(userRefs, rec?.appliesFallback ?? r?.appliesFallback, st.kind)) : null,
         h("div.btns", h("button.btn.primary", { type: "button", on: { click: () => sh.close(true) } }, "Done"))));
-      drawBtn.hidden = true; footNote.textContent = typeof rec?.cost === "number" && rec.cost > 0 ? `Cost ${money(rec.cost).replace(/^about /, "")}` : "";
+      drawBtn.hidden = true; portraitsNote.hidden = true;
+      footNote.textContent = typeof rec?.cost === "number" && rec.cost > 0 ? `Cost ${money(rec.cost).replace(/^about /, "")}` : "";
       // A redraw took the old picture out of the set: Undo puts it back (and takes the new one out).
       // The toast is offered again where the sheet was opened from once it closes, until it is used.
       if (undoRedraw) toast("Picture redrawn", "ok", { host: sh.toasts, action: { label: "Undo", run: () => undoRedraw?.() } });
