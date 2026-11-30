@@ -4409,7 +4409,8 @@ class Illustrator:
 
         The first face's facts: the `face` sentences that are not `late`, from items of the first book whose `from` is at or
         before the end of the chapter of the entity's first appearance. When there are none, the first later chapter of that book
-        that has any: its sentences only, the face filed at the earliest anchor of those items. A book with none at all gives no
+        that has any: its sentences only. A face is filed at the latest anchor among the items its facts come from, never before
+        the entity's first appearance, so no fact shows before its own paragraph (it shows from there in every later position and book). A book with none at all gives no
         face (facts []), and the next book is tried the same way, its face filed there. Nothing else, from any book. A later book B gets a
         face only when a stated age (`stated_age`) in the same kind of sentences of B (`face`, not `late`, from items of B up to
         the end of the chapter of the entity's first appearance in B) differs by AGE_GAP years or more from the latest stated
@@ -4435,6 +4436,14 @@ class Illustrator:
             return [r for r in table if r["text"] not in blank and {x for x in r["refs"] if x.startswith(bk)} & face
                     and not {x for x in r["refs"] if x.startswith(bk)} & late]
 
+        def filed(k: int, rows: list[dict]) -> str:
+            """The anchor a face is filed at: the latest among the anchors of the items its facts come from in book k, and
+            never before the character's own first appearance there: no fact shows before its own paragraph."""
+            b = self.books[k]
+            cands = [self._appears(k, eid)] + [min((a for j, a in r["froms"] if j == k), key=b.seq_of.__getitem__)
+                                               for r in rows if any(j == k for j, _ in r["froms"])]
+            return max(cands, key=b.seq_of.__getitem__)
+
         def opening(k: int) -> tuple[list[dict], str] | None:
             """The facts of the first face of book k and the anchor it is filed at: the picked sentences up to the end of the
             entity's first-appearance chapter (filed at its first appearance) or, when there are none, those of the first later
@@ -4443,7 +4452,7 @@ class Illustrator:
             rows = chosen(k)
             got = [r for r in rows if self._by_chapter_end(k, eid, r)]
             if got:
-                return got, self._appears(k, eid)
+                return got, filed(k, got)
             lo = b.seq_of[self._appears(k, eid)]
             later = sorted(((b.seq_of[a], a, r) for r in rows for j, a in r["froms"] if j == k and b.seq_of[a] > lo), key=lambda t: t[0])
             if not later:
@@ -4453,7 +4462,7 @@ class Illustrator:
             uniq: dict[str, dict] = {}
             for _, _, r in hits:
                 uniq.setdefault(r["text"], r)
-            return list(uniq.values()), hits[0][1]
+            return list(uniq.values()), filed(k, list(uniq.values()))
         chain, prev, start = [], [], f
         for k in range(f, len(self.books)):
             if eid not in self.books[k].ents:
@@ -4476,8 +4485,9 @@ class Illustrator:
                 continue
             # a story transformation never changes the face: only the sentences that state the new age are added
             seen = {x["text"] for x in prev}
-            new = prev + [self._fact(r) for a, r in aged if a == now and r["text"] not in seen]
-            chain.append({"bi": k, "anchor": self._appears(k, eid), "facts": new})
+            added = [r for a, r in aged if a == now and r["text"] not in seen]
+            new = prev + [self._fact(r) for r in added]
+            chain.append({"bi": k, "anchor": filed(k, added), "facts": new})
             prev = new
         return chain
 

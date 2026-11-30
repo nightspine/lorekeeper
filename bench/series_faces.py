@@ -71,8 +71,8 @@ def run(a: argparse.Namespace, text, picker, writer, image) -> int:
             else:
                 why = "; ".join(x["reason"] for x in il.report.reasons[-1:]) if rec is None else ""
             book = il.books[c["bi"]].doc["work"]["title"]
-            item = {"entity": eid, "name": _name(il, eid), "book": book, "bookIndex": c["bi"], "anchor": c["anchor"],
-                    "facts": [f["text"] for f in c["facts"] or []], "prompt": rec["prompt"] if rec else None,
+            item = {"entity": eid, "name": _name(il, eid), "book": book, "bookIndex": c["bi"], "anchor": rec["from"] if rec else c["anchor"],
+                    "facts": [f["text"] for f in (rec["faceFacts"] if rec else c["facts"] or [])], "prompt": rec["prompt"] if rec else None,
                     "cost": rec["cost"] if rec else 0.0, "file": None if not rec else (books[c["bi"]].sink.dir.relative_to(out) / rec["file"]).as_posix(),
                     **({"skipped": why} if not rec else {})}
             report.append(item)

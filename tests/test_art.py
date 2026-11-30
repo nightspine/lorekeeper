@@ -6044,11 +6044,11 @@ def test_a_face_is_filed_at_the_series_first_appearance_whatever_book_the_job_wa
     il = art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort()), Image(), "ink", portraits=None,
                          faces="cast", workers=1, log=lambda *_: None, pause=0)
     first = il.job("face", "oren")
-    assert first.kind == "face" and first.bi == 0 and first.anchor == "a1"        # Oren's first appearance, in the first book
+    assert first.kind == "face" and first.bi == 0 and first.anchor == "a3"        # his one fact is told at a3 (he appears at a1)
     later = il.job("face", "oren", bi=1, at="b2.a5")
-    assert (later.bi, later.anchor) == (0, "a1")           # the reader of book 2: the first book's face still
+    assert (later.bi, later.anchor) == (0, "a3")           # the reader of book 2: the first book's face still
     rec = il.draw(later)
-    assert rec["kind"] == "face" and rec["from"] == "a1" and rec["sources"] == ["a1"] and rec["inherits"] == [] and "partial" not in rec
+    assert rec["kind"] == "face" and rec["from"] == "a3" and rec["sources"] == ["a3"] and rec["inherits"] == [] and "partial" not in rec
     assert rec["notes"] == art.NOTE_VERSION and rec["shape"] == "portrait" and rec["faceFacts"] and il.man[1]["pictures"] == []
     with pytest.raises(art.NotVisible):
         il.job("face", "stranger", bi=0, at="a2")           # the Stranger first appears at a6
@@ -6098,7 +6098,7 @@ def two_books(first, second):
 def test_a_second_face_only_comes_from_a_stated_age_three_years_apart_and_adds_only_the_age_sentences():
     ages = ["Mira is aged nineteen with dark hair."]
     chain = two_books(ages, ["Mira is aged twenty-three.", "Mira has golden hair."]).face_plan("mira", make=True)
-    assert [(c["bi"], c["anchor"]) for c in chain] == [(0, "a0"), (1, "b2.a0")]
+    assert [(c["bi"], c["anchor"]) for c in chain] == [(0, "a1"), (1, "b2.a2")]    # each at the paragraph of its latest fact
     # a transformation never changes the face: the new age is added, the golden hair is not
     assert [f["text"] for f in chain[1]["facts"]] == ["Mira is aged nineteen with dark hair.", "Mira is aged twenty-three."]
     # two years apart: one face; a plain description of another look, an age-less book, a late age sentence: one face
@@ -6119,10 +6119,10 @@ def test_a_second_face_sends_the_first_face_as_its_only_reference_and_says_it_is
     first = il.draw(il.job("face", "mira"))
     assert im.calls[0]["references"] == [] and im.calls[0]["note"] == ""
     second = il.draw(il.job("face", "mira", bi=1, at="b2.a5"))
-    assert second["from"] == "b2.a0" and second["references"] == [first["id"]]
+    assert second["from"] == "b2.a3" and second["references"] == [first["id"]]
     assert im.calls[1]["references"] == [il.books[0].b.sink.files[first["file"]]] and art.SAME_FACE in im.calls[1]["note"]
-    assert il.job("face", "mira", bi=1, at="b2.a0").anchor == "b2.a0"
-    assert il.job("face", "mira", bi=1, at="b2.a0").anchor == "b2.a0" and il.job("face", "mira", bi=0).anchor == "a0"
+    assert il.job("face", "mira", bi=1, at="b2.a0").anchor == "a1"      # before the second face's paragraph: the first still shows
+    assert il.job("face", "mira", bi=1, at="b2.a3").anchor == "b2.a3" and il.job("face", "mira", bi=0).anchor == "a1"
     assert il.job("face", "mira", bi=1).facts[-1]["text"] == "Mira is aged forty."
 
 
@@ -6315,7 +6315,7 @@ def test_the_series_faces_bench_draws_faces_from_the_index_alone_and_writes_the_
     assert bench.run(a, t, t, t, im) == 0
     rep = json.loads((tmp_path / "out" / "report.json").read_text())
     mira = [f for f in rep["faces"] if f["entity"] == "mira"]
-    assert [(f["bookIndex"], f["anchor"]) for f in mira] == [(0, "a0"), (1, "b2.a0")]
+    assert [(f["bookIndex"], f["anchor"]) for f in mira] == [(0, "a1"), (1, "b2.a3")]
     assert mira[1]["facts"][-1] == "Mira is aged forty." and mira[0]["prompt"].startswith(art.FACE_FRAME)
     assert all((tmp_path / "out" / f["file"]).is_file() and f["cost"] == 0.04 for f in mira)
     oren = [f for f in rep["faces"] if f["entity"] == "oren"]
@@ -6335,12 +6335,12 @@ def test_a_character_first_described_in_a_later_chapter_gets_that_chapters_facts
         facet("mira", 2, "a8", "Mira has grey eyes."), facet("mira", 4, "a10", "Mira is aged twenty.")]
     il = face_il(d, bk)
     chain = il.face_plan("mira", make=True)
-    assert len(chain) == 1 and chain[0]["bi"] == 0 and chain[0]["anchor"] == "a8"      # her first appearance is a0: the face shows from a8
+    assert len(chain) == 1 and chain[0]["bi"] == 0 and chain[0]["anchor"] == "a10"      # her first appearance is a0; the latest of its facts is told at a10
     assert [f["text"] for f in chain[0]["facts"]] == ["Mira has grey eyes.", "Mira has pale skin.", "Mira is aged twenty."]
     job = il.job("face", "mira")
-    assert job.anchor == "a8" and il.draw(job)["from"] == "a8"
+    assert job.anchor == "a10" and il.draw(job)["from"] == "a10"
     with pytest.raises(art.NotVisible):
-        il.job("face", "mira", bi=0, at="a5")
+        il.job("face", "mira", bi=0, at="a9")
 
 
 def test_with_nothing_in_the_whole_first_book_the_next_book_is_tried_and_with_nothing_anywhere_there_is_no_face():
@@ -6351,9 +6351,9 @@ def test_with_nothing_in_the_whole_first_book_the_next_book_is_tried_and_with_no
                                  portraits=None, faces="cast", workers=1, log=lambda *_: None, pause=0)
     il = mk()
     chain = il.face_plan("mira", make=True)
-    assert [(c["bi"], c["anchor"]) for c in chain] == [(1, "b2.a0")] and [f["text"] for f in chain[0]["facts"]] == ["Mira has grey eyes."]
+    assert [(c["bi"], c["anchor"]) for c in chain] == [(1, "b2.a3")] and [f["text"] for f in chain[0]["facts"]] == ["Mira has grey eyes."]
     rec = il.draw(il.job("face", "mira"))
-    assert rec["from"] == "b2.a0" and il.man[0]["pictures"] == [] and il.man[1]["pictures"][0]["id"] == rec["id"]
+    assert rec["from"] == "b2.a3" and il.man[0]["pictures"] == [] and il.man[1]["pictures"][0]["id"] == rec["id"]
     next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 9, "b2.a3", "Mira walks to the well.", "b2")]
     il = mk()
     assert [c["facts"] for c in il.face_plan("mira", make=True)] == [[]]
@@ -6397,3 +6397,15 @@ def test_a_writer_that_finds_no_visible_trait_skips_the_face_and_moves_on_to_the
     il2 = face_il(d, bk, t2, im2)
     il2.face_plan("mira", make=True)
     assert il2.draw(il2.job("face", "mira")) is None and not im2.calls and il2.report.skipped["skipped: no face described"] == 1
+
+
+def test_a_face_is_filed_at_the_latest_anchor_of_its_facts_and_never_before_the_characters_first_appearance():
+    bk = book(("One", CH1), ("Two", CH2))
+    d = face_doc(bk)
+    next(e for e in d["entities"] if e["id"] == "mira")["facets"] = [
+        facet("mira", 1, "a3", "Mira has dark hair."), facet("mira", 2, "a1", "Mira has brown eyes.")]
+    assert face_il(d, bk).face_plan("mira", make=True)[0]["anchor"] == "a3"
+    oren = next(e for e in d["entities"] if e["id"] == "oren")
+    oren["from"] = oren["names"][0]["from"] = "a4"
+    oren["facets"] = [facet("oren", 1, "a2", "Oren has white hair.")]
+    assert face_il(d, bk).face_plan("oren", make=True)[0]["anchor"] == "a4"
