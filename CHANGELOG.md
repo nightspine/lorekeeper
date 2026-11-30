@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.38.1](https://github.com/nightspine/lorekeeper/compare/v0.38.0...v0.38.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* Nano Banana Pro is sent figures as ordinals, so it stops drawing label letters ([#245](https://github.com/nightspine/lorekeeper/issues/245)) ([0c5aa64](https://github.com/nightspine/lorekeeper/commit/0c5aa64950545e276ba4d84aaba4842736511fcb))
+* one person's names stay on that person, a relative's title is never theirs, and the book's credits are not cast ([#246](https://github.com/nightspine/lorekeeper/issues/246)) ([fb4d9a7](https://github.com/nightspine/lorekeeper/commit/fb4d9a7aa496f4ec090688cf88d7b763cb12fee8))
+
 ## [0.38.0](https://github.com/nightspine/lorekeeper/compare/v0.37.0...v0.38.0) (2026-11-30)
 
 
