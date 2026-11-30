@@ -2339,8 +2339,15 @@ class Generator:
             near = [self.book.blocks[q].raw for q in range(max(start, seq - 1), end)]
             # Any sentence read so far that names the two apart settles it, not only the cited paragraph's.
             said = [b.raw for b in self.book.blocks[start:end] if name in b.raw] if merge._titles(name) else []
+            # A titled surname beside the entry's own full name with that surname ("Mrs. Westenra" for "Lucy
+            # Westenra"): wherever the book, read so far, uses it for someone's relative ("her mother Mrs.
+            # Westenra"), even in an earlier part and with none of the entry's names in that sentence, it is
+            # a relative's (`merge.relatives_titled`; an entry holding no such full name is judged as before).
+            own_names = [n["value"] for n in e["names"]]
+            if name in merge.relatives_titled([*own_names, name]):
+                near = near + [b.raw for b in self.book.blocks[:end] if name in b.raw]
             if names_a_relative(name, near + [f["text"] for f in e.get("facets", [])]) or \
-                    names_two_people(name, [n["value"] for n in e["names"]], said):
+                    names_two_people(name, own_names, said):
                 # The checker passed "Mrs. Westenra" for Lucy, whose own notes call her "daughter of Mrs. Westenra".
                 self.stats["dropped: name of a relative"] += 1
                 return

@@ -1435,3 +1435,43 @@ def test_a_resumed_name_is_never_slid_onto_a_relative_sentence(tmp_path):
     g._guard_names()
     got = {n["value"]: g.seq_of[n["from"]] for n in g.entities["arthur"]["names"]}
     assert got["Lord Godalming"] == g.snap_forward(7) and g.entities["arthur"]["from"] == g.anchor(3)
+
+
+# ---- another person's name is never an alias (QA-010, QA-011) ---------------------------------------------------
+
+WESTENRA_CH1 = ["Lucy Westenra wrote that she was well and that the sea air had done her good.",             # seq 1
+                "Her mother Mrs. Westenra is not strong, and the doctor has asked that she be spared.",       # seq 2
+                "Nobody at the house had slept well for two nights and the doctor looked grey and tired.",    # seq 3
+                "The weather at the coast was fine and the two girls walked out every single day.",           # seq 4
+                "The evening came down over the harbour and the lamps were lit along the whole quay."]        # seq 5
+WESTENRA_CH2 = ["In the morning Mrs. Westenra came down to breakfast and asked for the post at once.",       # seq 7
+                "The post was late and the girls were sent down to the village to see about it."]           # seq 8
+
+
+def _westenra(tmp_path, llm):
+    return _harker(tmp_path, llm, ch1=WESTENRA_CH1, ch2=WESTENRA_CH2)
+
+
+def test_a_mothers_titled_name_is_not_an_alias_when_the_book_called_her_the_mothers_elsewhere(tmp_path):
+    # The claim cites the paragraph that only says "Mrs. Westenra"; the book called her Lucy's mother two
+    # paragraphs earlier. The entry holds a full name with that surname, so the title is a relative's.
+    new = [{"name": "Lucy Westenra", "type": "person", "p": 1, "desc": "", "desc_p": 1}]
+    claim = [{"id": "Lucy Westenra", "name": "Mrs. Westenra", "p": 2}]
+    g = _westenra(tmp_path, NameScript(new=new, names=[]))
+    g.process(generate.Chunk(0, 0, 5))                 # chapter one: Lucy, and "her mother Mrs. Westenra"
+    g.llm.names = claim
+    g.process(generate.Chunk(1, 6, 8))                 # a later part cites a paragraph that only says "Mrs. Westenra"
+    assert [n["value"] for n in g.entities["lucy-westenra"]["names"]] == ["Lucy Westenra"]
+    assert g.stats["dropped: name of a relative"] == 1
+
+
+def test_a_titled_surname_is_kept_when_the_book_never_calls_it_a_relatives(tmp_path):
+    ch1 = ["Lucy Westenra wrote that she was well and that the sea air had done her good.",
+           "Nobody at the house had slept well for two nights and the doctor looked grey and tired."]
+    ch2 = ["In the morning Miss Westenra came down to breakfast and asked for the post at once."]
+    path = make_epub(tmp_path / "w.epub", ch1=ch1, ch2=ch2)
+    new = [{"name": "Lucy Westenra", "type": "person", "p": 1, "desc": "", "desc_p": 1}]
+    claim = [{"id": "Lucy Westenra", "name": "Miss Westenra", "p": 4}]
+    g = generate.Generator(epub.read(path), NameScript(new=new, names=claim), generate.Options(verify=False), path, lambda m: None)
+    g.process(generate.Chunk(0, 0, 4))
+    assert {n["value"] for n in g.entities["lucy-westenra"]["names"]} == {"Lucy Westenra", "Miss Westenra"}
