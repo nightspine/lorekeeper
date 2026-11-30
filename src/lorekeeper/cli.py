@@ -564,14 +564,22 @@ def cmd_repair_identity(args) -> int:
         print("dry run: nothing written")
         return 1 if failed else 0
     if results:
+        import hashlib
         backup = Path(args.backup) / time.strftime("%Y%m%d-%H%M%S")
+        # one backup per file, named after its full path, so two indexes with one file name never share a slot
+        slots = {path: backup / f"{hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:8]}-{path.name}"
+                 for path, _ in results}
+        taken = [str(x) for x in slots.values() if x.exists()]
+        if taken:
+            print(f"refusing to overwrite a backup: {', '.join(taken)}", file=sys.stderr)
+            return 2
         backup.mkdir(parents=True, exist_ok=True)
         for path, res in results:
-            shutil.copy2(path, backup / path.name)
+            shutil.copy2(path, slots[path])
             tmp = path.with_suffix(".tmp")
             tmp.write_text(_dump(res.doc))
             tmp.replace(path)
-        print(f"wrote {len(results)} file(s); originals in {backup}")
+        print(f"wrote {len(results)} file(s); originals in {backup} (named <hash of the path>-<file>)")
     else:
         print("nothing to write")
     return 1 if failed else 0

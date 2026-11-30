@@ -40,6 +40,10 @@ from .epub import Block, Book
 VOICE = re.compile(r"^(introduction|author[’']?s note|foreword|preface|afterword)", re.I)
 
 
+DEDICATION_WORDS = 15
+DEDICATION_OPENERS = ("to", "for", "dedicated")
+
+
 def _toc(chapters) -> list[tuple[str, int]]:
     return sorted(((c["title"], c["start"]) if isinstance(c, dict) else (c.title, c.start) for c in chapters or []),
                   key=lambda t: t[1])
@@ -60,6 +64,10 @@ def front_blocks(blocks: list[Block], chapters=None) -> set[int]:
     first = next((s for t, s in toc if chapters_mod.classify(t or "") in ("chapter", "divider")),
                  n if toc else next((b.seq for b in blocks if len(b.words) > validate.PROSE_WORDS), n))
     out: set[int] = set()
+    # a dedication: a short block before the first story chapter that opens "To ...", "For ..." or "Dedicated ...",
+    # whichever spine document it sits in
+    out.update(b.seq for b in blocks[:min(first, n)] if b.words and len(b.words) <= DEDICATION_WORDS
+               and b.words[0] in DEDICATION_OPENERS)
     start0 = toc[0][1] if toc else first
     out.update(range(0, min(start0, first, n)))
     for k, (title, start) in enumerate(toc):
@@ -79,6 +87,20 @@ def story_uses(blocks: list[Block], chapters=None, front: set[int] | None = None
     return validate.counts_as_use(blocks, chapters) - (front_blocks(blocks, chapters) if front is None else front)
 
 
+def _used(names: list[list[str]], blocks: list[Block], seqs: set[int]) -> list[bool]:
+    """For each name (its words), whether a block in `seqs` uses it: as a run of words, or, for a name of six letters
+    or more, with its spacing and hyphens ignored ("Hommy-Beg" written "HOMMY BEG" or "Hommybeg")."""
+    found = validate.first_use_of(names, blocks, seqs)
+    out = []
+    for nw in names:
+        hit = found.get(tuple(nw)) is not None
+        sq = "".join(nw)
+        if not hit and len(sq) >= 6:
+            hit = any(b.seq in seqs and sq in "".join(b.words) for b in blocks)
+        out.append(hit)
+    return out
+
+
 def credits_only(entity: dict, blocks: list[Block], chapters=None, anchors: list[dict] | None = None,
                  front: set[int] | None = None, story: set[int] | None = None) -> bool:
     """True when the entity is the book's credits, not a character or a thing in the story: some name of it is used
@@ -91,11 +113,9 @@ def credits_only(entity: dict, blocks: list[Block], chapters=None, anchors: list
     names = [w for w in names if w]
     if not names:
         return False
-    in_story = validate.first_use_of(names, blocks, story)
-    if any(v is not None for v in in_story.values()):
+    if any(_used(names, blocks, story)):
         return False
-    in_front = validate.first_use_of(names, blocks, front)
-    if not any(v is not None for v in in_front.values()):
+    if not any(_used(names, blocks, front)):
         return False
     if anchors is not None:
         where = anchor_mod.resolve(anchors, blocks)
@@ -176,7 +196,7 @@ def _earliest(names: list[dict], o: dict[str, int]) -> dict:
     return min(names, key=lambda n: o.get(n["from"], 0))
 
 
-def _split_groups(ent: dict, o: dict[str, int]) -> tuple[list[str], list[list[dict]], list[dict]]:
+def _split_groups(ent: dict, o: dict[str, int], doc: dict | None = None) -> tuple[list[str], list[list[dict]], list[dict]]:
     """For an entry with `merge.two_people` conflicts: (stay, [other people's name lists], undecided names).
     Each full personal name in a conflict starts a group; the group of the entry's earliest name stays. A name
     joins the one group whose identifying words hold its core; a name fitting none or several is undecided and
@@ -203,11 +223,20 @@ def _split_groups(ent: dict, o: dict[str, int]) -> tuple[list[str], list[list[di
         fits = [i for i, w in enumerate(words) if core and core <= w]
         if len(fits) == 1:
             groups[fits[0]].append(n)
-    # the entry's own person: the group that its id is made from, else the one whose name is revealed first
-    idwords = set(re.split(r"[^a-z0-9]+", ent["id"].lower()))
-    home = min(range(len(groups)), key=lambda i: (
-        not any(text.words(m["value"]) and set(text.words(m["value"])) & idwords for m in groups[i]),
-        min(o.get(m["from"], 0) for m in groups[i])))
+    # The group that keeps the entry's id, in order: the identifying words the id is made of (titles, particles and
+    # initials of the id ignored: "mr-holmwood" is "holmwood"); the group of the entry's display name; the group
+    # most of the entry's facets name. A tie never goes to the earlier anchor.
+    idwords = {w for w in re.split(r"[^a-z0-9]+", ent["id"].lower())
+               if len(w) > 1 and w not in merge.HONORIFICS and w not in merge.PARTICLES}
+    shown = merge.rank_names([n["value"] for n in names], merge.word_counts([doc]) if doc else {})[0]
+
+    def score(i: int):
+        g = groups[i]
+        return (-len(words[i] & idwords),
+                not any(m["value"] == shown for m in g),
+                -sum(1 for f in ent.get("facets", []) if _name_hits(f["text"], [m["value"] for m in g])),
+                i)
+    home = min(range(len(groups)), key=score)
     placed = {id(m) for g in groups for m in g}
     undecided = [n for n in names if id(n) not in placed]
     others = [g for i, g in enumerate(groups) if i != home]
@@ -345,9 +374,25 @@ def second_person_blocks(name: str, own: list[str], blocks: list[Block], uses: s
 
 # ---- the repair -----------------------------------------------------------------------------------------------
 
-def _errors(doc: dict, book: Book, prior: list[dict] | None) -> set[str]:
-    """The errors by message alone: a split moves items, so their position in a list says nothing."""
-    return {e.split(": ", 2)[-1] if e.startswith("error: ") else e for e in repair._errors(doc, book, prior)}
+def _issues(doc: dict, book: Book, prior: list[dict] | None) -> set[str]:
+    """Every issue (errors and warnings) as its full string, with list positions replaced by ids so that adding or
+    removing an entry does not make an old issue look new."""
+    def key(m):
+        kind, i = m.group(1), int(m.group(2))
+        items = doc.get(kind, [])
+        return f"{kind}[{items[i]['id']}]" if i < len(items) else m.group(0)
+    out = set()
+    for iss in validate.check_index(doc, prior) + validate.check_against_book(doc, book.blocks, book.chapters, prior):
+        where = re.sub(r"\b(entities|relations|events|recaps)\[(\d+)\]", key, iss.where)
+        m = re.match(r"entities\[([^\]]+)\]\.facets\[(\d+)\]", where)
+        if m:
+            ent = next((e for e in doc["entities"] if e["id"] == m.group(1)), None)
+            j = int(m.group(2))
+            if ent and j < len(ent.get("facets", [])):
+                where = f"facet[{ent['facets'][j]['id']}]"      # by id alone: a facet may change owner
+        where = re.sub(r"^entities\[[^\]]+\]\.names\[\d+\].*$", "a name", where)   # the message names it; it may change owner
+        out.add(f"{iss.level}: {where}: {iss.message}")
+    return out
 
 
 def repair_identity(index: dict, book: Book, prior: list[dict] | None = None) -> Result:
@@ -358,7 +403,7 @@ def repair_identity(index: dict, book: Book, prior: list[dict] | None = None) ->
         res.problems.append("a series book: give the series and the earlier books' indexes")
         return res
     blocks, chapters = book.blocks, book.chapters
-    before = _errors(index, book, prior)
+    before = _issues(index, book, prior)
     prior_ids = {e["id"] for p in prior or [] for e in p.get("entities", [])}
     front = front_blocks(blocks, chapters)
     story = story_uses(blocks, chapters, front)
@@ -407,7 +452,7 @@ def repair_identity(index: dict, book: Book, prior: list[dict] | None = None) ->
         if e["type"] != "person" or e["id"] in prior_ids or not merge.two_people([n["value"] for n in e["names"]]):
             continue
         o = _ords(doc)
-        stay, others, undecided = _split_groups(e, o)
+        stay, others, undecided = _split_groups(e, o, doc)
         step = Step("split", e["id"], [])
         done = 0
         stay_values = [n["value"] for n in stay]
@@ -483,7 +528,7 @@ def repair_identity(index: dict, book: Book, prior: list[dict] | None = None) ->
     if res.changed:
         # entity `from`, facets, ties and events never come before what they need: only ever later
         repair._propagate(doc, prior or [], {}, repair.Result(doc))
-        after = _errors(doc, book, prior)
+        after = _issues(doc, book, prior)
         new = sorted(after - before)
         if new:
             res.problems += new

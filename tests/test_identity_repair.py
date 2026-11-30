@@ -124,7 +124,7 @@ def test_a_person_in_the_dedication_and_the_story_is_cast():
 def test_a_preface_in_the_storys_voice_is_not_front_matter():
     book = make_book()
     chapters = [epub.Chapter("Preface", 0), epub.Chapter("Chapter I", 3), epub.Chapter("Chapter II", 8)]
-    assert ir.front_blocks(book.blocks, chapters) == set()
+    assert ir.front_blocks(book.blocks, chapters) == {1}          # only the dedication-shaped block
 
 
 def test_credits_removed_with_their_ties_and_mentions():
@@ -209,6 +209,9 @@ def test_ids_and_texts_survive_anchors_never_move_earlier_and_a_second_run_chang
         {f["id"]: f["from"] for e in res.doc["entities"] for f in e["facets"]}
     od = {a["id"]: i for i, a in enumerate(doc["anchors"])}
     assert all(o[after[k]] >= od[before[k]] for k in after)
+    # nothing folds in this book, so no entity's own `from` moves earlier either
+    efrom = {e["id"]: e["from"] for e in doc["entities"]}
+    assert all(o[e["from"]] >= od[efrom[e["id"]]] for e in res.doc["entities"] if e["id"] in efrom)
     assert validate.check_index(res.doc, []) == []
     again = ir.repair_identity(res.doc, book, [])
     assert again.ok and not again.changed and again.doc == res.doc
@@ -239,6 +242,16 @@ def test_a_name_that_exists_as_its_own_entry_folds_into_it():
     assert "quincey-morris" not in {e["id"] for e in res.doc["entities"]}
     assert {n["value"] for n in by_id(res.doc, "q")["names"]} >= {"Quincey Morris", "Quincey", "Morris"}
     assert by_id(res.doc, "q")["from"] == "a4"
+    # the one allowed move earlier: an entry's own `from`, when names fold into an existing entry, to the earliest of
+    # its names (the name was already on the old entry). No facet, tie or event moves earlier.
+    od = {a["id"]: i for i, a in enumerate(doc["anchors"])}
+    q = by_id(res.doc, "q")
+    assert q["from"] == min((n["from"] for n in q["names"]), key=od.get)
+    old = {x["id"]: x["from"] for k in ("relations", "events") for x in doc[k]} | \
+        {f["id"]: f["from"] for e in doc["entities"] for f in e["facets"]}
+    new = {x["id"]: x["from"] for k in ("relations", "events") for x in res.doc[k]} | \
+        {f["id"]: f["from"] for e in res.doc["entities"] for f in e["facets"]}
+    assert all(od[new[k]] >= od[old[k]] for k in new)
 
 
 def test_cli_dry_run_writes_nothing_and_write_makes_a_backup(tmp_path, monkeypatch, capsys):
@@ -255,7 +268,8 @@ def test_cli_dry_run_writes_nothing_and_write_makes_a_backup(tmp_path, monkeypat
     done = json.loads(path.read_text())
     assert "quincey-morris" in ids(done)
     [backup] = list((tmp_path / "bk").iterdir())
-    assert json.loads((backup / path.name).read_text()) == doc
+    [saved] = list(backup.iterdir())
+    assert saved.name.endswith("-" + path.name) and json.loads(saved.read_text()) == doc
     capsys.readouterr()
     assert cli.main([*argv, "--write"]) == 0
     assert "nothing to write" in capsys.readouterr().out
@@ -303,3 +317,92 @@ def test_one_block_beside_the_entry_is_not_enough_to_move_a_title():
     res = ir.repair_identity(doc, book, [])
     assert {n["value"] for n in by_id(res.doc, "lucy")["names"]} == {"Lucy Westenra", "Mrs. Westenra"}
     assert any(s.kind == "left" and "not enough" in s.text() for s in res.steps)
+
+
+def test_the_merged_shape_keeps_the_id_with_the_person_it_is_named_for():
+    """`mr-holmwood` holding Quincey's names, his the earliest: Arthur keeps the id, Quincey is split off."""
+    book = make_book()
+    doc = make_index(book)
+    arthur = by_id(doc, "arthur")
+    arthur["id"] = "mr-holmwood"
+    arthur["names"] = [nm("Mr. Quincey P. Morris", "a4"), nm("Mr. Holmwood", "a4", "primary"), nm("Holmwood", "a5"),
+                       nm("Arthur", "a5"), nm("Arthur Holmwood", "a6"), nm("Quincey Morris", "a5"), nm("Morris", "a10")]
+    arthur["from"] = "a4"
+    for r in doc["relations"]:
+        if r["src"] == "arthur":
+            r["src"] = "mr-holmwood"
+    for e in doc["events"]:
+        e["entities"] = ["mr-holmwood" if x == "arthur" else x for x in e["entities"]]
+    assert validate.check_index(doc, []) == []
+    res = ir.repair_identity(doc, book, [])
+    assert res.ok, res.problems
+    keep = by_id(res.doc, "mr-holmwood")
+    assert {n["value"] for n in keep["names"]} == {"Mr. Holmwood", "Holmwood", "Arthur", "Arthur Holmwood"}
+    assert {n["value"] for n in by_id(res.doc, "quincey-morris")["names"]} >= {"Mr. Quincey P. Morris", "Quincey Morris"}
+
+
+def test_a_dedication_is_found_by_its_shape_in_any_spine_document():
+    book = make_book()
+    blocks = list(book.blocks)
+    blocks[1] = epub.Block(1, 5, text.words("TO MY DEAR FRIEND HOMMY-BEG"), "TO MY DEAR FRIEND HOMMY-BEG")
+    book = epub.Book(blocks=blocks, chapters=book.chapters)
+    assert 1 in ir.front_blocks(book.blocks, book.chapters)
+    e = {"id": "h", "type": "person", "names": [nm("Hommybeg", "a1")], "facets": []}
+    assert ir.credits_only(e, book.blocks, book.chapters)       # spelt without the hyphen in the entry
+
+
+def test_a_block_that_only_looks_like_a_dedication_in_the_story_is_story():
+    book = make_book()
+    assert 4 not in ir.front_blocks(book.blocks, book.chapters)
+    assert ir.front_blocks(book.blocks, book.chapters).isdisjoint({4, 5, 6, 7, 9, 10})
+
+
+def test_the_gate_compares_whole_issues_and_ignores_list_positions():
+    book = make_book()
+    doc = make_index(book)
+    before = ir._issues(doc, book, [])
+    shifted = copy.deepcopy(doc)
+    shifted["entities"].insert(0, {"id": "zed", "type": "person", "from": "a4",
+                                   "names": [nm("Zed Zero", "a4", "primary")], "facets": []})
+    # an unused name is only a warning for the new entry; every old issue keeps its string
+    assert before <= ir._issues(shifted, book, [])
+    assert any("Zed Zero" in i for i in ir._issues(shifted, book, []) - before)
+
+
+def test_a_repair_that_adds_an_issue_is_not_kept(monkeypatch):
+    book = make_book()
+    doc = make_index(book)
+    real = ir._issues
+    calls = []
+
+    def fake(d, b, p):
+        calls.append(1)
+        return real(d, b, p) | ({"error: x: made by the repair"} if len(calls) > 1 else set())
+    monkeypatch.setattr(ir, "_issues", fake)
+    res = ir.repair_identity(doc, book, [])
+    assert not res.ok and "made by the repair" in res.problems[0]
+
+
+def test_two_indexes_with_one_file_name_get_two_backups_and_never_overwrite(tmp_path, monkeypatch, capsys):
+    book = make_book()
+    doc = make_index(book)
+    a, b = tmp_path / "a" / "x.lore.json", tmp_path / "b" / "x.lore.json"
+    for p in (a, b):
+        p.parent.mkdir()
+        p.write_text(json.dumps(doc))
+    monkeypatch.setattr(epub, "read", lambda p: book)
+    argv = ["repair-identity", str(a), str(b), "--epub", "x.epub", "x.epub", "--backup", str(tmp_path / "bk"), "--write"]
+    assert cli.main(argv) == 0
+    [stamp] = list((tmp_path / "bk").iterdir())
+    saved = sorted(x.name for x in stamp.iterdir())
+    assert len(saved) == 2 and len(set(saved)) == 2 and all(n.endswith("-x.lore.json") for n in saved)
+    assert all(json.loads(x.read_text()) == doc for x in stamp.iterdir())
+
+
+@pytest.mark.parametrize("name", ["pg345/pg345.epub"])
+def test_real_dracula_dedication_is_credits_and_the_note_is_story(name):
+    book = epub.read(str(corpus_epub(name)))
+    front = ir.front_blocks(book.blocks, book.chapters)
+    assert 10 in front and 39 not in front                     # "TO MY DEAR FRIEND HOMMY-BEG"; "How these papers..."
+    hommy = {"id": "h", "type": "person", "names": [nm("Hommybeg", "x"), nm("Hommy-Beg", "x")], "facets": []}
+    assert ir.credits_only(hommy, book.blocks, book.chapters)
