@@ -283,16 +283,23 @@ def test_a_name_used_only_for_a_relative_is_reported_and_left():
     assert res.relative_only == [("arthur", "Lord Godalming", 1)]
 
 
-def test_place_trusts_where_an_anchor_resolves_over_its_seq_hint():
+def test_place_orders_by_seq_hint_and_repair_refuses_an_index_it_would_make_worse():
+    """Round 2: an anchor that cannot be found (hint 150, no such fingerprint) sits before one that resolves; placing by
+    where anchors resolve would slide a new anchor past it and reveal its facet earlier. Hints order the insert, which
+    leaves the index's problems where they were, so the repair refuses it rather than write a worse copy."""
     from lorekeeper import anchors as anchors_mod
     book = make_book()
-    wrong = {"id": "liar", "fp": book.blocks[9].fingerprint, "seq": 8}      # hint says 8, it resolves at 9
-    anchors = [anchor(book, 5), wrong]
+    doc = make_index(book)
+    doc["anchors"].insert(1, {"id": "lost", "fp": "0" * 16, "seq": 150})       # unresolved, hint out of order
+    doc["entities"][0]["facets"][0].update({"from": "lost", "evidence": ["a5"]})  # a facet that hangs on it
+    fresh = copy.deepcopy(doc)
+    anchors = doc["anchors"]
     resolved = anchors_mod.resolve(anchors, book.blocks)
-    assert resolved["liar"] == 9
+    assert resolved["lost"] is None
     aid, created = anchors_mod.place(anchors, book.blocks, book.chapters, 8, resolved)
-    assert created and aid != "liar"                                       # not reused for block 8
-    assert [a["id"] for a in anchors] == ["a5", aid, "liar"]               # ordered by where they resolve
-    assert anchors_mod.place(anchors, book.blocks, book.chapters, 9, resolved | {aid: 8}) == ("liar", False)
+    assert created and [a["id"] for a in anchors].index(aid) < [a["id"] for a in anchors].index("lost")
+    res = repair.repair(fresh, book, [])
+    assert not res.ok and res.problems                                           # refused: nothing to write
     # without `resolved` (the editor) the hint is all there is
+    wrong = {"id": "liar", "fp": book.blocks[9].fingerprint, "seq": 8}
     assert anchors_mod.place([dict(wrong)], book.blocks, book.chapters, 8) == ("liar", False)
