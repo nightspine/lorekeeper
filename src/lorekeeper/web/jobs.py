@@ -1316,6 +1316,9 @@ class JobManager:
         elif got.get("applied") or got.get("skipped"):
             gone = f", {got['skipped']} no longer apply" if got.get("skipped") else ""
             self._emit(job, {"type": "log", "line": f"your edits: {got.get('applied', 0)} applied again{gone}"})
+        if got.get("held"):
+            n = got["held"]
+            self._emit(job, {"type": "log", "line": f"your edits: {n} merge{'s' if n != 1 else ''} not replayed: the book links them later"})
         return got
 
     def _previous(self, job: Job) -> dict | None:

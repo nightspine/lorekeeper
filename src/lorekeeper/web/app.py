@@ -52,7 +52,7 @@ from . import styles as stylesmod
 from .catalog import Catalog, series_num, story_chapters
 from .community import KEEP, Community, CommunityError
 from .editor import EditError, Editor, WordingError
-from .identity import BadMerge, Identity
+from .identity import BadMerge, HiddenIdentity, Identity
 from .jobs import (MAX_UPLOAD_BYTES, SIDE_KINDS, BookStore, JobManager, MissingKey, art_config, chapter_choice, describe, entity_run, is_story,
                    previews_config, run_limits, text_choice_config)
 from .reading import Readings
@@ -4874,6 +4874,9 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if not pairs:
             raise HTTPException(400, "nothing to merge")
         try:
+            if body.get("reveal") is not None:
+                # A hidden identity, joined only from the paragraph where the book reveals it.
+                return editor.merge(key, pairs, reveal=body["reveal"], manual=body.get("manual") is True)
             if body.get("manual") is True:
                 return editor.merge(key, pairs)    # the person's own pick: the manual checks apply (every merge is recorded)
             return identity.merge(key, pairs)   # a panel or suggestion merge: recorded too
@@ -4883,6 +4886,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             raise HTTPException(403, str(e)) from e
         except BadMerge as e:
             raise HTTPException(400, str(e)) from e
+        except HiddenIdentity as e:
+            return JSONResponse({"detail": str(e), "code": e.code}, status_code=409)
         except (RuntimeError, ValueError) as e:
             raise HTTPException(409, str(e)) from e
 

@@ -17,7 +17,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .. import epub, merge, validate
+from .. import epub, joins, merge, validate
 
 # Pairs merged without asking: the names alone tell a reader they are one (the same name, or a
 # fuller form of it), and a model reading both entries and the book's text agrees. A looser link is
@@ -43,6 +43,18 @@ class BadMerge(ValueError):
     """A hand merge that asks for something impossible (a name neither entry has)."""
 
 
+HIDDEN = "The book keeps it hidden that these are one until later. Give the paragraph where it is revealed."
+
+
+class HiddenIdentity(RuntimeError):
+    """A merge that would join a hidden identity before the book reveals it (HTTP 409): the judge marked the pair
+    hidden, or the merge would make an entry show two names before the text links them (`joins`)."""
+
+    def __init__(self, message: str = HIDDEN, code: str = "hidden-identity") -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class Identity:
     def __init__(self, data_dir: Path, library, catalog, jobs, checker=lambda: None, judge_checker=None) -> None:
         self.dir = data_dir / "merges"
@@ -50,6 +62,8 @@ class Identity:
         self.checker = checker            # () → a model for proposing pairs (reads the whole cast), or None
         self.judge_checker = judge_checker or checker   # () → the model that judges pairs (few, short, so a strong one)
         self.recorder = None              # the editor's: called with every merge so a rebuild can redo it
+        self.reader = epub.read           # path → epub.Book (the editor hands over the app's cache)
+        self._texts: dict[tuple, joins.Text] = {}   # a few books' word indexes, for the join check
         self._lock = threading.Lock()
         self._checking: dict[str, str] = {}   # group id → model name while a check runs
         self._check_error: dict[str, str] = {}
@@ -109,6 +123,19 @@ class Identity:
             return {}
         return st.get("verdicts", {}).get(gid, {})
 
+    def hidden(self, gid: str) -> dict[str, bool]:
+        """Pairs ("keep|drop") the judge found the book keeps hidden at first (a disguise, a later reveal)."""
+        st = self.catalog.state()
+        return st.get("hidden", {}).get(gid, {}) if st.get("judgeVersion") == merge.JUDGE_VERSION else {}
+
+    def _is_hidden(self, gid: str, a: str, b: str) -> bool:
+        h = self.hidden(gid)
+        return bool(h.get(f"{a}|{b}") or h.get(f"{b}|{a}"))
+
+    def revealed(self, gid: str) -> set[frozenset]:
+        """Pairs merged from a reveal (`merge` with `place`): kept apart before it, so never suggested again."""
+        return {frozenset(p[:2]) for p in self.catalog.state().get("revealed", {}).get(gid, [])}
+
     def _book_loader(self):
         """A function from an index document to its parsed EPUB (None when it isn't on disk), caching
         each book for the lifetime of the function."""
@@ -122,7 +149,7 @@ class Identity:
                 if th not in cache:
                     path = self.library.edition_path(th)
                     try:
-                        cache[th] = epub.read(path) if path else None
+                        cache[th] = self.reader(path) if path else None
                     except Exception:   # noqa: BLE001 - judge without the text rather than not at all
                         cache[th] = None
                 if cache[th] is not None:
@@ -169,6 +196,12 @@ class Identity:
                               "keepNames": [n["value"] for n in alive[q["keep"]]["names"]],
                               "dropNames": [n["value"] for n in alive[q["drop"]]["names"]], "ranked": []})
         verdicts = self.verdicts(gid)
+        revealed = self.revealed(gid)
+        # A pair merged from a reveal is done; a pair the book keeps hidden at first (a disguise, a later reveal) never
+        # reaches the reading view at all: listing it, or the judge's reason, would tell a reader the secret. People
+        # still see such pairs through `lorekeeper audit-joins` and the 409 a merge of one answers.
+        pairs = [p for p in pairs if frozenset((p["keep"], p["drop"])) not in revealed
+                 and not self._is_hidden(gid, p["keep"], p["drop"])]
         for p in pairs:
             v = verdicts.get(f"{p['keep']}|{p['drop']}")
             p["verdict"] = v
@@ -279,15 +312,16 @@ class Identity:
         docs = [it["doc"] for it in items]
         verdicts = self.verdicts(gid)
         because = self.catalog.state().get("because", {}).get(gid, {})
-        hidden = self.catalog.state().get("hidden", {}).get(gid, {})   # the book conceals the link at first
+        hidden = self.hidden(gid)   # the book conceals the link at first
+        revealed = self.revealed(gid)
         cands = self._candidates(gid, items)
         ents = merge._entities(docs)
         alive = set(ents)
         seen = {frozenset((p["keep"], p["drop"])) for p in cands}
-        pool = [(p, p["reason"]) for p in cands]
+        pool = [(p, p["reason"]) for p in cands if frozenset((p["keep"], p["drop"])) not in revealed]
         for q in self._proposals(gid, docs) or []:
             if frozenset((q["keep"], q["drop"])) not in seen and q["keep"] in alive and q["drop"] in alive \
-                    and frozenset((q["keep"], q["drop"])) not in self.distinct(gid):
+                    and frozenset((q["keep"], q["drop"])) not in self.distinct(gid) | revealed:
                 pool.append(({"keep": q["keep"], "drop": q["drop"], "sure": False}, "described alike"))
         # Entries linked by pairs judged the same form a cluster. A cluster is merged only if no pair
         # among its members was judged otherwise, and any two members that no suggestion links don't
@@ -300,7 +334,7 @@ class Identity:
             edges.add(frozenset((p["keep"], p["drop"])))
             if p["sure"] and rsn != "described alike":   # a group that all match one another is folded into one entry
                 stars.setdefault(p["keep"], []).append(p["drop"])
-            if verdicts.get(k) == "same" and not hidden.get(k) \
+            if verdicts.get(k) == "same" and not hidden.get(k) and not hidden.get(f"{p['drop']}|{p['keep']}") \
                     and auto_ok(rsn, ents[p["keep"]]["names"], ents[p["drop"]]["names"]) \
                     and not (ents[p["keep"]]["type"] == "person"
                          and merge.caution_kind(ents[p["keep"]]["names"], ents[p["drop"]]["names"]) == "two-people"):
@@ -341,12 +375,20 @@ class Identity:
         return self.merge(key, pairs, auto=True, because=why) if pairs else {"merged": 0}
 
     def merge(self, key: str, pairs: list[tuple[str, str, str | None]], auto: bool = False,
-              because: dict[str, str] | None = None, manual: bool = False, record=None) -> dict:
+              because: dict[str, str] | None = None, manual: bool = False, record=None, place=None) -> dict:
         """Apply merges (keep, drop, display name or None) in order to every generated index of the
         group, as one undoable step. A `manual` merge (the person picked the pair) takes the pair out of
         "not the same" in the same step (undo puts it back), must name one of the two entries' names, and
         and every merge (manual or not) is handed to `record(docs, changed, entry, done, names, chosen)`, by
-        default the editor's `recorder`, so it can outlive a rebuild."""
+        default the editor's `recorder`, so it can outlive a rebuild.
+
+        A hidden identity is never joined early. A pair the judge marked hidden is refused (`HiddenIdentity`), and so
+        is a pair whose fold would make an entry show two names before the book's text links them (`joins`, checked
+        in each changed index whose book is on disk, for the merged entry only; an automatic merge skips such pairs
+        instead). Both give way to a reveal: `place(items, docs)` (the editor's, for one pair) returns
+        `({doc position: None or anchor id}, changed positions, record)`, where None leaves a book before the reveal
+        untouched and an anchor links the two entries in the reveal book from there (`merge.link`); later books are
+        folded. The pair is then remembered in `revealed` so it is not suggested again (undo forgets it)."""
         with self._lock:
             gid, items, docs = self._writable(key)
             ents: dict[str, list[str]] = {}   # every name an entry has in any book of the group
@@ -368,6 +410,13 @@ class Identity:
             chosen: dict[str, str] = {}
             gone: list[list[str]] = []                      # "not the same" pairs this merge removes
             dist = {frozenset(p) for p in self.catalog.state().get("distinct", {}).get(gid, [])} if manual else set()
+            reveal, reveal_rec, skipped = None, None, []
+            if place is not None:
+                if len(pairs) != 1:
+                    raise BadMerge("a merge with a reveal takes one pair")
+                reveal, placed, reveal_rec = place(items, docs)
+                changed |= set(placed)
+            checker = None if place is not None else self._join_checker(items, docs, hand=not auto)
             for keep, drop, name in pairs:
                 if manual and name and keep in ents and drop in ents and \
                         name.casefold() not in {n.casefold() for n in ents[keep] + ents[drop]}:
@@ -376,31 +425,55 @@ class Identity:
                 keep, drop = live(keep), live(drop)
                 if keep == drop or keep not in ents or drop not in ents:
                     continue
-                changed |= set(merge.merge(docs, keep, drop, name, counts))
-                into[drop] = keep
+                if place is None and (self._is_hidden(gid, keep, drop) or (len(was) == 2 and self._is_hidden(gid, *was))):
+                    if auto:
+                        skipped.append((keep, drop))
+                        continue
+                    raise HiddenIdentity()
+                if checker is not None:
+                    trial = copy.deepcopy(docs)
+                    hit = checker(trial, keep, drop, sorted(merge.merge(trial, keep, drop, name, counts)))
+                    if hit:
+                        if auto:
+                            skipped.append((keep, drop))
+                            continue
+                        raise HiddenIdentity(f"{HIDDEN} ({hit.line()})", code="early-join")
+                changed |= set(merge.merge(docs, keep, drop, name, counts, reveal,
+                                           shown=reveal_rec["shown"] if reveal_rec is not None else None))
+                if reveal is None:      # after a reveal both ids live on (the earlier books keep the dropped one)
+                    into[drop] = keep
                 done.append((keep, drop))
                 if was in dist:      # only a pair that really merged leaves "not the same"
                     gone.append(sorted(was))
                 if name:
                     chosen[keep] = name
-            if not changed:
-                return {"merged": 0, "files": 0}
+            if not changed or not done:
+                return {"merged": 0, "files": 0, **({"skipped": len(skipped)} if skipped else {})}
             entry = self._commit(gid, items, docs, changed, {
                 "keepNames": [ents[k][0] if ents[k] else k for k, _ in done],
                 "dropNames": [ents[d][0] if ents[d] else d for _, d in done], "auto": auto,
                 "pairs": [[k, d] for k, d in done],     # ids, so pictures drawn for a dropped id find the kept one
                 **({"manual": True} if manual else {}), **({"undistinct": gone} if gone else {}),
+                **({"reveal": reveal_rec} if reveal_rec is not None else {}),
                 **({"because": {k: v for k, v in because.items() if tuple(k.split("|")) in set(done)}} if because else {})})
             if gone:
                 def drop_pairs(st):
                     lst = st.setdefault("distinct", {}).setdefault(gid, [])
                     st["distinct"][gid] = [p for p in lst if sorted(p) not in gone]
                 self.catalog.update_state(drop_pairs)
+            if reveal_rec is not None:
+                pair = [*done[0], reveal_rec.get("book")]
+                self.catalog.update_state(lambda st: st.setdefault("revealed", {}).setdefault(gid, []).append(pair))
             record = record or self.recorder      # every merge outlives a rebuild, not just a hand one
             if record is not None:
-                record(docs, changed, entry, done, names, chosen)
+                if reveal_rec is not None:
+                    record(docs, changed, entry, done, names, chosen, reveal={**reveal_rec, "linked": sorted(
+                        i for i, a in (reveal or {}).items() if a is not None)})
+                else:
+                    record(docs, changed, entry, done, names, chosen)
             for i in sorted(changed):
-                self._fix_state(items[i]["path"], done)
+                if i not in (reveal or {}):     # a book before or at the reveal keeps the dropped id
+                    self._fix_state(items[i]["path"], done)
             if proposals is not None:
                 moved, seen = [], set()
                 for q in proposals:
@@ -410,7 +483,89 @@ class Identity:
                         moved.append({"keep": k, "drop": d})
                 sig = self._cast_sig(docs)
                 self.catalog.update_state(lambda st: st.setdefault("proposals", {}).__setitem__(gid, {"sig": sig, "pairs": moved}))
-            return {"merged": len(done), "files": len(changed), "undo": entry["id"], **({"undistinct": True} if gone else {})}
+            return {"merged": len(done), "files": len(changed), "undo": entry["id"], **({"undistinct": True} if gone else {}),
+                    **({"skipped": len(skipped)} if skipped else {}), **({"revealed": True} if reveal_rec is not None else {})}
+
+    def _text(self, book) -> joins.Text:
+        k = (str(getattr(book, "path", id(book))), len(book.blocks))
+        if k not in self._texts:
+            if len(self._texts) >= 6:
+                self._texts.pop(next(iter(self._texts)))
+            self._texts[k] = joins.Text(book.blocks)
+        return self._texts[k]
+
+    @staticmethod
+    def _names_of(doc: dict, eid: str) -> set[str]:
+        return {n["value"].casefold() for e in doc.get("entities", []) if e["id"] == eid for n in e.get("names", [])}
+
+    def _spanning_join(self, trial: dict, old: dict, keep: str, drop: str, book, before: list, hand: bool):
+        """The first early join of the merged entry in `trial` (the index after folding `drop` into `keep`) that spans
+        the two entries as `old` held them. A name group the text never uses (even with its words in any order) is
+        judged unknown: it blocks an automatic merge and is let through for a hand merge (the person decided)."""
+        kn, dn = self._names_of(old, keep), self._names_of(old, drop)
+        if not kn and not dn:
+            return None
+        for jn in joins.early_joins(trial, book.blocks, entities={keep}, book=self._text(book), before=before):
+            both = {n.casefold() for n in [*jn.names_a, *jn.names_b]}
+            if not both <= kn and not both <= dn and not (jn.unused and hand):
+                return jn
+        return None
+
+    def _join_checker(self, items: list[dict], docs: list[dict], hand: bool = True):
+        """A function `(trial docs, keep, drop, changed positions) → joins.Join | None`: the first early join the
+        fold of `drop` into `keep` made in an index whose book is on disk (`joins.early_joins` for the merged entry,
+        earlier series books' text counting as read), that neither entry showed alone before it. None when no
+        index of the group has its book here (nothing can be checked)."""
+        load = self._book_loader()
+        books = [load(d) for d in docs]
+        if not any(b is not None for b in books):
+            return None
+
+        def check(trial: list[dict], keep: str, drop: str, changed: list[int]):
+            for j in changed:
+                if books[j] is None:
+                    continue
+                jn = self._spanning_join(trial[j], docs[j], keep, drop, books[j], self._before(docs, books, j), hand)
+                if jn:
+                    return jn
+            return None
+        return check
+
+    def _before(self, docs: list[dict], books: list, j: int) -> list:
+        """Word indexes of the books before `docs[j]`'s book in the group (read before this one begins)."""
+        bk = [(d.get("series") or {}).get("book") for d in docs]
+        first: dict = {}
+        for i, b in enumerate(bk):
+            first.setdefault(b, i)
+        seen, out = set(), []
+        for i, b in enumerate(books):
+            if b is not None and bk[j] is not None and first[bk[i]] < first[bk[j]] and id(b) not in seen:
+                seen.add(id(b))
+                out.append(self._text(b))
+        return out
+
+    def replay_held(self, path: Path, doc: dict, keep: str, drop: str, name: str | None, ids=()) -> bool:
+        """Should a rebuild NOT redo a recorded merge (no reveal) of `drop` into `keep` in `doc` (the fresh index at
+        `path`)? Yes when the judge marked the pair hidden (`ids`: the recorded ids, checked too), or when the fold
+        would make an early join (as a hand merge: a name the text never uses is let through). The record stays, so
+        a person can redo it with a reveal."""
+        key = next((k for k, it in self.library.scan().items() if Path(it["path"]) == Path(path)), None)
+        docs, gid = [doc], None
+        if key is not None:
+            gid, items = self.group(key)
+            docs = [doc if Path(it["path"]) == Path(path) else it["doc"] for it in items]
+        elif (doc.get("series") or {}).get("id"):
+            gid = f"series:{doc['series']['id']}"
+        if gid and (self._is_hidden(gid, keep, drop) or (len(ids) == 2 and self._is_hidden(gid, *ids))):
+            return True
+        load = self._book_loader()
+        books = [load(d) for d in docs]
+        j = next(i for i, d in enumerate(docs) if d is doc)
+        if books[j] is None:
+            return False
+        trial = copy.deepcopy(doc)
+        merge.merge([trial], keep, drop, name)
+        return self._spanning_join(trial, doc, keep, drop, books[j], self._before(docs, books, j), hand=True) is not None
 
     def tidy_names(self, key: str) -> dict:
         """Give every entity with more than one name its best display name (merge.rank_names): the
@@ -445,9 +600,17 @@ class Identity:
 
     def _commit(self, gid: str, items: list[dict], docs: list[dict], changed: set[int], meta: dict) -> dict:
         """Validate, snapshot the files for undo, then write. Nothing is written if a file would break."""
+        bk = [(d.get("series") or {}).get("book") for d in docs]
+        first: dict = {}
+        for j, b in enumerate(bk):
+            first.setdefault(b, j)
         for i in changed:
-            before = {str(e) for e in validate.check_index(json.loads(items[i]["path"].read_text())) if e.level == "error"}
-            errs = [e for e in validate.check_index(docs[i]) if e.level == "error" and str(e) not in before]
+            # A series book is checked against one index of each earlier book (the group's first of it), so a
+            # reference to an entity of this book before it is revealed stays an error rather than a warning.
+            prior = [docs[first[b]] for b in dict.fromkeys(bk) if bk[i] is not None and b is not None
+                     and first[b] < first[bk[i]]] if bk[i] is not None else None
+            before = {str(e) for e in validate.check_index(json.loads(items[i]["path"].read_text()), prior) if e.level == "error"}
+            errs = [e for e in validate.check_index(docs[i], prior) if e.level == "error" and str(e) not in before]
             if errs:   # only what this change itself would break
                 raise ValueError(f"this would make {items[i]['path'].name} invalid: {errs[0]}")
         entry = {"id": uuid.uuid4().hex[:12], "group": gid, "at": time.time(), **meta,
@@ -601,6 +764,13 @@ class Identity:
                 if state.exists():
                     shutil.copy2(state, p.with_name(p.name + ".state"))
             shutil.rmtree(snap)
+            if entry.get("reveal") and entry.get("pairs"):
+                k_, d_ = entry["pairs"][0]
+
+                def unreveal(st):
+                    lst = st.setdefault("revealed", {}).setdefault(gid, [])
+                    st["revealed"][gid] = [p for p in lst if frozenset(p[:2]) != frozenset((k_, d_))]
+                self.catalog.update_state(unreveal)
             back = entry.get("undistinct")
             if back:    # a hand merge had taken these pairs out of "not the same"
                 def put_back(st):
