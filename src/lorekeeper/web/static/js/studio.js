@@ -928,7 +928,8 @@ export function mountStudio(root) {
       schedule();
     }
 
-    // Replay history silently, then go live. EventSource reconnects on its own with Last-Event-ID.
+    // Replay history silently, then go live. EventSource reconnects on its own and the server replays the whole log;
+    // `handle` skips every event it has already folded (by `n`), so a reconnect never counts anything twice.
     let live = false;
     const source = new EventSource(`/api/jobs/${jobId}/events`);
     source.onmessage = (msg) => handle(JSON.parse(msg.data));
