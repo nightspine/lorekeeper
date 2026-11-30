@@ -22,3 +22,8 @@ export function estimateText(r, cap) {
   if (!range) return `About ${n} picture${n === 1 ? "" : "s"}, ${money(price)}${stops}.`;
   return `${n} to ${max} pictures, ${known ? `up to ${money(price)}` : "price unknown"}${stops}. Characters whose look changes get more than one portrait.`;
 }
+
+/** What the Settings switches add to a job config or a draw body: only what is on (missing means off on the server). */
+export const checkConfig = (d) => ({ ...(d.check ? { check: true } : {}), ...(d.fidelity ? { fidelity: true } : {}) });
+/** The same for the estimate's query string. */
+export const checkQuery = (d) => ({ ...(d.check ? { check: "1" } : {}), ...(d.fidelity ? { fidelity: "1" } : {}) });
