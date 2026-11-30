@@ -1,0 +1,84 @@
+{
+  "description": "Where an entry comes up, read through block 12 (in the second story chapter): one column per story chapter up to the one being read, counted only through the current block, and nothing for any later chapter: no row, no title, no total of the book's chapters.",
+  "rule": "mentions-chart",
+  "chapters": [
+    {
+      "title": "Contents",
+      "start": 0,
+      "story": false,
+      "number": null
+    },
+    {
+      "title": "Chapter I. The Letter",
+      "start": 2,
+      "story": true,
+      "number": 1
+    },
+    {
+      "title": "The Ship",
+      "start": 10,
+      "story": true,
+      "number": 2
+    },
+    {
+      "title": "Interlude",
+      "start": 20,
+      "story": false,
+      "number": null
+    },
+    {
+      "title": "Mina Harker's Journal",
+      "start": 24,
+      "story": true,
+      "number": 3
+    },
+    {
+      "title": "The Last Night",
+      "start": 33,
+      "story": true,
+      "number": 4
+    },
+    {
+      "title": "Afterword",
+      "start": 45,
+      "story": false,
+      "number": null
+    }
+  ],
+  "mentions": [
+    3,
+    4,
+    11,
+    15,
+    15,
+    21,
+    22,
+    25,
+    30,
+    34,
+    40,
+    46
+  ],
+  "seq": 12,
+  "expect": {
+    "chapters": [
+      {
+        "n": 1,
+        "title": "Chapter I. The Letter",
+        "number": 1,
+        "count": 2
+      },
+      {
+        "n": 2,
+        "title": "The Ship",
+        "number": 2,
+        "count": 1
+      }
+    ],
+    "current": {
+      "n": 2,
+      "number": 2,
+      "count": 1
+    }
+  }
+}

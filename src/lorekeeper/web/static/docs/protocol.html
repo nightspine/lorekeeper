@@ -62,6 +62,7 @@ curl &quot;http://localhost:8765/v0/lookup?isbn=978-0-14-043787-2&quot;</code></
 <h2 id="index">Fetch an index</h2>
 <div class="route"><span class="method">GET</span><code>/v0/indexes/{id}</code></div>
 <p>Returns the index document, which is the file as stored (<a href="format.html">index format</a>). The path parameter <code>id</code> is the <code>id</code> from lookup. Cache it by ETag and gate locally.</p>
+<p class="note">The index and the series manifest (and, in the web app, the series metadata of <code>GET /api/catalog</code>) are sent whole on purpose, with every recap title, because a client that gates locally needs every item and keeps the reader's position to itself. The web app's own <code>/api</code> routes are different: they hold back what lies past a reader's position when they know it (<a href="self-hosting.html#holds-back">what the server holds back</a>). <code>/v0</code> serves no pictures, so that rule changes nothing here.</p>
 <pre><code>curl -i -H &#x27;If-None-Match: &quot;sha256:1c87e7bc...fe74a51&quot;&#x27; http://localhost:8765/v0/indexes/examples--sherlock-holmes--study-in-scarlet
 HTTP/1.1 304 Not Modified</code></pre>
 <p>Errors: <code>401</code>, <code>404</code> when there is no such index.</p>

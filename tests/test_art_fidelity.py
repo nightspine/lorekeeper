@@ -209,7 +209,7 @@ def test_the_sheets_draw_checks_against_the_passage_only_when_asked(env, fid):
 
 def test_the_estimate_adds_the_fidelity_check_when_asked(env, fid):
     env.key()
-    q = {"key": KEY, "style": "ink", "level": "main"}
+    q = {"key": KEY, "style": "ink", "level": "main", "p": "1"}
     plain = env.c.get("/api/art/estimate", params=q).json()
     assert "fidelity" not in plain
     got = env.c.get("/api/art/estimate", params={**q, "fidelity": "true"}).json()
@@ -217,7 +217,7 @@ def test_the_estimate_adds_the_fidelity_check_when_asked(env, fid):
     scene = llm.image_price("gemini", got["model"], "standard", "landscape")
     extra = plain["plates"] * (2 * one + art.FIDELITY_FIX_RATE * got["fidelity"]["verify"]) + art.FIDELITY_FIX_RATE * plain["plates"] * scene
     assert got["fidelity"]["each"] == pytest.approx(one) and got["fidelity"]["fixRate"] == art.FIDELITY_FIX_RATE
-    assert got["price"] == pytest.approx(plain["price"] + extra, abs=1e-3) and got["pictures"] == plain["pictures"]
+    assert plain["plates"] > 0 and got["price"] == pytest.approx(plain["price"] + extra, abs=1e-3) and got["pictures"] == plain["pictures"]
 
 
 def test_a_run_with_fidelity_checks_every_scene(env, fid):
@@ -293,13 +293,14 @@ def test_a_blind_picker_does_not_stop_the_fidelity_check():
 
 def test_the_estimate_counts_one_fix_per_picture_when_both_checks_are_on(env, fid, monkeypatch):
     env.key()
-    q = {"key": KEY, "style": "ink", "level": "main"}
+    q = {"key": KEY, "style": "ink", "level": "main", "p": "1"}
     monkeypatch.setattr(jobs_mod.JobManager, "text_choice", lambda self, tier="cheap", jp=None: ("claude", "claude-haiku-5-5"))
     both = env.c.get("/api/art/estimate", params={**q, "check": "true", "fidelity": "true"}).json()
     only = env.c.get("/api/art/estimate", params={**q, "check": "true"}).json()
     scene = llm.image_price("gemini", both["model"], "standard", "landscape")
     extra_rate = max(0.0, art.FIDELITY_FIX_RATE - art.FIX_RATE)
     n = only["plates"]
+    assert n > 0
     expect = n * (2 * both["fidelity"]["each"] + extra_rate * both["fidelity"]["verify"]) + extra_rate * n * scene
     assert both["price"] - only["price"] == pytest.approx(expect, abs=1e-3)
     assert both["price"] - only["price"] < n * (2 * both["fidelity"]["each"] + art.FIDELITY_FIX_RATE * (both["fidelity"]["verify"] + scene))
@@ -318,3 +319,20 @@ def test_a_recap_anchored_on_the_next_chapters_second_block_never_reaches_an_ear
     assert "SENTINEL" not in mat["moment"] and "SENTINEL" not in mat["passage"]
     job = il.job("event", "e5")          # chapter Two: the recap of One is not its own chapter so far either
     assert "SENTINEL" not in il.fidelity_material(job, il.make_prompt(job))["moment"]
+
+
+def test_the_check_is_given_the_place_the_writer_was_given_when_it_is_carried():
+    il, _ = fresh()
+    il._carry[0] = {"e5": "mill"}                       # an earlier event of the scene linked the mill (`_carried`)
+    job = il.job("event", "e5")
+    pr = il.make_prompt(job)
+    assert 'name="the mill"' in il.text.prompts[-1] and "<setting_entry" in il.text.prompts[-1]    # what the writer got
+    assert il.fidelity_material(job, pr)["moment"].count("(where: the mill)") == 1
+    il._carry[0] = {}
+    job = il.job("event", "e5")
+    assert "(where:" not in il.fidelity_material(job, il.make_prompt(job))["moment"]               # nothing carried, nothing added
+    ev = dict(job.event, setting={"text": "by the well"})                                          # its own setting is used as before
+    il._carry[0] = {"e5": "mill"}
+    from dataclasses import replace
+    mat = il.fidelity_material(replace(job, event=ev), pr)
+    assert "(where: by the well)" in mat["moment"] and "the mill" not in mat["moment"]
