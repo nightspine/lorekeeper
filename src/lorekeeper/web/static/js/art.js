@@ -484,7 +484,8 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
     clear(acts, it.canEdit ? [
       fixable(it) ? h("button.btn.quiet.lb-fix-btn", { type: "button", on: { click: () => fix(it) } }, icon("sparkle"), "Fix") : null,
       it.canRedraw === false ? null : h("button.btn.quiet", { type: "button", on: { click: () => redraw(it) } }, icon("refresh"), "Redraw"),
-      h("button.btn.quiet.danger", { type: "button", on: { click: () => remove(it) } }, icon("trash"), "Delete"),
+      // Delete is quiet and set apart at the far end of the row: the danger colour only on hover or focus. It still asks first.
+      h("button.btn.quiet.lb-delete", { type: "button", on: { click: () => remove(it) } }, "Delete"),
     ] : null);
   }
   /** Where the reader is, for the check and the fix: { p, finished } (p only for a picture of the book being read). */
