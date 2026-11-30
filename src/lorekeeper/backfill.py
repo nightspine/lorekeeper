@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import anchors as anchors_mod
-from . import carry, generate, text, validate
+from . import carry, generate, merge, text, validate
 from .generate import Candidate, Generator
 
 SCENE_WORDS = 600          # words of the scene sent before the event's cited paragraph
@@ -132,22 +132,23 @@ def _prior_entities(prior) -> list[dict]:
     return [e for d in prior or [] for e in d.get("entities", [])]
 
 
-def offered(doc: dict, at_ord: int, kind: str, prior=None, exclude=()) -> list[tuple[str, list[str]]]:
+def offered(doc: dict, at_ord: int, kind: str | None, prior=None, exclude=(), other_than: bool = False) -> list[tuple[str, list[str]]]:
     """(id, names) of the entities of type `kind` visible at anchor ordinal `at_ord` of this index: the entity's own
     `from` and each name's `from` at or before it (what `gating.view` shows one index there), plus every name of an
-    earlier book's entity of that type. A place revealed later is never offered."""
+    earlier book's entity of that type. A place revealed later is never offered. `other_than` turns `kind` round: every
+    visible entity that is NOT of that type (what `match_place` takes as `others`)."""
     ords = _ords(doc)
     top = len(ords) + 1
     out, seen = [], set()
     for e in doc.get("entities", []):
-        if e["type"] != kind or e["id"] in exclude or ords.get(e["from"], top) > at_ord:
+        if (e["type"] == kind) == other_than or e["id"] in exclude or ords.get(e["from"], top) > at_ord:
             continue
         names = [n["value"] for n in e["names"] if ords.get(n["from"], top) <= at_ord]
         if names:
             out.append((e["id"], names))
             seen.add(e["id"])
     for e in _prior_entities(prior):
-        if e["type"] == kind and e["id"] not in seen and e["id"] not in exclude:
+        if (e["type"] == kind) != other_than and e["id"] not in seen and e["id"] not in exclude:
             out.append((e["id"], [n["value"] for n in e["names"]]))
             seen.add(e["id"])
     return out
@@ -247,15 +248,17 @@ def _generator(book) -> Generator:
 
 
 def _verdict(checker, passage: str, claim: str):
-    """(verdict, later) for one claim over `passage`; verdict None when the reply cannot be read."""
+    """(verdict, later, moment) for one claim over `passage`; verdict None when the reply cannot be read; `moment` when
+    the checker lists it as one action, not a lasting state."""
     v = checker.complete(generate.SYSTEM, generate.VERIFY.format(recap="(none)", claims=f"s0: {claim}", bridge_note="",
                                                                  chapters="(none)"), generate.VERIFY_SCHEMA, prefix=passage)
     vs = v.get("verdicts") if isinstance(v, dict) else None
     if not isinstance(vs, list):
-        return None, False
+        return None, False, False
     mine = [x for x in vs if isinstance(x, dict) and str(x.get("id", "")).strip() == "s0"]
     later = any(isinstance(r, dict) and str(r.get("id", "")).strip() == "s0" for r in (v.get("later") or []))
-    return (mine[0].get("verdict") if mine else ""), later
+    moment = any(str(x).strip() == "s0" for x in (v.get("moments") or []))
+    return (mine[0].get("verdict") if mine else ""), later, moment
 
 
 def _spent(model):
@@ -308,7 +311,7 @@ def backfill(doc: dict, book, model, *, checker=None, price: tuple | None = None
             g.stats["dropped: setting names a word the book hasn't used"] += 1
             continue
         if check:
-            verdict, later = _verdict(checker, passage, CLAIM.format(n=local[it["cited"]], place=c.text))
+            verdict, later, _ = _verdict(checker, passage, CLAIM.format(n=local[it["cited"]], place=c.text))
             out["calls"] += 1
             if verdict is None:
                 g.stats["dropped: not checked"] += 1
@@ -320,6 +323,12 @@ def backfill(doc: dict, book, model, *, checker=None, price: tuple | None = None
                 g.stats["dropped: setting shown only after its event"] += 1
                 continue
         setting = {"text": c.text}
+        if place is not None:       # an offered id stands only when the checked words name that place
+            names = next(ns for i, ns in it["places"] if i == place)
+            others = [n for _, ns in offered(doc, it["ord"], "place", prior, other_than=True) for n in ns]
+            if generate.match_place(c.text, [(place, names)], others) != place:
+                g.stats["kept: place id not named by the words"] += 1
+                place = None
         if place is None:
             place = _match(doc, it, c.text, prior)
         if place:
@@ -341,7 +350,7 @@ def _match(doc: dict, it: dict, setting: str, prior) -> str | None:
     ords = _ords(doc)
     at = it["ord"] if "ord" in it else ords[it["event"]["from"]]
     seen = [(i, ns) for i, ns in offered(doc, at, "place", prior)]
-    others = [n for _, ns in offered(doc, at, "person", prior) + offered(doc, at, "group", prior) for n in ns]
+    others = [n for _, ns in offered(doc, at, "place", prior, other_than=True) for n in ns]   # every visible non-place, as relink
     return generate.match_place(setting, seen, others)
 
 
@@ -366,15 +375,30 @@ def _forms(names: list[str]) -> list[re.Pattern]:
     return [re.compile(r"(?<!\w)" + re.escape(n.strip()) + r"(?!\w)") for n in names if len(n.strip()) >= 3]
 
 
+def _spread(n: int) -> list[int]:
+    """0..n-1 in an order that visits evenly spread places first (van der Corput), so a budget filled in this order
+    keeps the paragraphs spread over the book."""
+    def rev(i: int) -> float:
+        f, x, d = 0.0, i, 0.5
+        while x:
+            f += (x & 1) * d
+            x >>= 1
+            d /= 2
+        return f
+    return sorted(range(n), key=lambda i: (rev(i), i))
+
+
 def _sample(book, hits: list[int]) -> list[int]:
+    """The first and last paragraph, then paragraphs spread over the rest, until PERSON_WORDS is filled."""
     if sum(len(book.blocks[s].words) for s in hits) <= PERSON_WORDS:
         return hits
     keep = [hits[0], hits[-1]]
     budget = PERSON_WORDS - sum(len(book.blocks[s].words) for s in keep)
-    for s in hits[1:-1:max(1, len(hits) // 12)]:
-        w = len(book.blocks[s].words)
-        if budget - w >= 0:
-            keep.append(s)
+    mid = hits[1:-1]
+    for i in _spread(len(mid)):
+        w = len(book.blocks[mid[i]].words)
+        if w <= budget:
+            keep.append(mid[i])
             budget -= w
     return sorted(set(keep))
 
@@ -401,7 +425,8 @@ def plan_groups(doc: dict, book, prior=None) -> list[dict]:
         forms = [n["value"] for n in e["names"]]
         for n in list(forms):
             for w in n.split():
-                if len(w) > 2 and w[:1].isupper() and owner.get(w) == {e["id"]} and w not in forms:
+                if (len(w) > 2 and w[:1].isupper() and owner.get(w) == {e["id"]} and w not in forms
+                        and merge._plain(w).casefold().strip(".") not in merge.HONORIFICS):   # "The", "Mr.", "Lord" name no one
                     forms.append(w)
         pats = _forms(forms)
         mine = [(i, ns) for i, ns in groups if i != e["id"] and frozenset((e["id"], i)) not in tied]
@@ -508,7 +533,11 @@ def backfill_groups(doc: dict, book, model, *, checker=None, price: tuple | None
                 continue
             grp = ents[t["group"]]
             o = max(ords[anchor], ords.get(me["from"], 0), ords.get(grp["from"], 0) if grp["id"] in own else 0)
-            verdict, later = _verdict(checker, passage, f'(relation, cited at paragraph {t["para"]}) '
+            if cap is not None and spent() + _cost(_tok(PERSON_WORDS + CHECK_WORDS + OVERHEAD_WORDS), CHECK_OUT_TOKENS, price) > cap:
+                out["stopped"] = True
+                log(f"cap ${cap:.2f} reached: stopping before the next check")
+                break
+            verdict, later, moment = _verdict(checker, passage, f'(relation, cited at paragraph {t["para"]}) '
                                       f'{me["names"][0]["value"]} {CLAIM_ROLE[role]} {grp["names"][0]["value"]} (labelled "{label}")')
             out["calls"] += 1
             if verdict is None:
@@ -520,11 +549,16 @@ def backfill_groups(doc: dict, book, model, *, checker=None, price: tuple | None
             if later:
                 stats["dropped: tie shown only after its paragraph"] += 1
                 continue
+            if moment:
+                stats["dropped: an action, not a tie"] += 1
+                continue
             top += 1
             doc.setdefault("relations", []).append({"id": f"{prefix}.{top}", "src": it["eid"], "dst": t["group"], "label": ROLE_LABEL[role],
                                                      "from": doc["anchors"][o]["id"], "basis": "stated", "evidence": [anchor]})
             tied.add(pair)
             out["added"] += 1
+        if out["stopped"]:
+            break
     out["dropped"] = dict(stats)
     out.update({"changed": json.dumps(doc, sort_keys=True) != snapshot, "cost": spent()})
     out["report"] = {"people asked": out["asked"], "ties added": out["added"], "cost": out["cost"]}

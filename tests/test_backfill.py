@@ -298,9 +298,9 @@ def test_a_wrong_edition_is_refused_and_an_unchanged_index_is_not_written(indexe
 class Groups(Where):
     """Answers the group ask with scripted ties per person's first name; the check supports a tie unless its label is in `unsupported`."""
 
-    def __init__(self, ties, unsupported=(), later=False, unsure=False):
+    def __init__(self, ties, unsupported=(), later=False, unsure=False, moments=False):
         super().__init__({}, unsupported=unsupported, later=later)
-        self.ties, self.unsure = ties, unsure
+        self.ties, self.unsure, self.moments = ties, unsure, moments
 
     def complete(self, system, prompt, schema, prefix=None):
         self.calls.append(prompt)
@@ -311,7 +311,8 @@ class Groups(Where):
             self.checks.append((prompt, prefix))
             lines = [l for l in prompt.splitlines() if l.startswith("s0:")]
             return {"verdicts": [{"id": "s0", "verdict": "unsupported" if any(u in l for u in self.unsupported) else "unsure" if self.unsure else "supported", "because": "x"} for l in lines],
-                    "later": [{"id": "s0", "p": 2} for _ in lines] if self.later else [], "moments": []}
+                    "later": [{"id": "s0", "p": 2} for _ in lines] if self.later else [],
+                    "moments": ["s0" for _ in lines] if self.moments else []}
         self.asks.append((prompt, prefix))
         who = re.search(r"^Person or creature: (.*)$", prompt, re.M).group(1)
         ans = next((v for k, v in self.ties.items() if who.startswith(k)), [])
@@ -454,3 +455,72 @@ def test_an_earlier_books_place_and_group_are_offered_with_prior(indexed):
     it = next(i for i in backfill.plan(doc, book, prior) if i["event"]["from"] == "toc01.para01")
     assert ("harbour", ["the harbour"]) in it["places"]
     assert any(g == "guild" for i in backfill.plan_groups(doc, book, prior) for g, _ in i["groups"])
+
+
+def test_the_match_fallback_sees_every_visible_non_place(indexed):
+    path, ix, bp, tmp = indexed
+    doc, book = json.loads(path.read_text()), epub.read(bp)
+    doc["entities"] += [{"id": "hall", "type": "place", "from": "toc01.para01", "names": [{"value": "Hall", "kind": "primary", "from": "toc01.para01"}], "facets": []},
+                        {"id": "mirrors", "type": "object", "from": "toc01.para01", "names": [{"value": "Hall of Mirrors", "kind": "primary", "from": "toc01.para01"}], "facets": []}]
+    it = next(i for i in backfill.plan(doc, book) if i["event"]["from"] == "toc01.para01")
+    assert backfill._match(doc, it, "Hall of Mirrors", None) is None            # the thing owns that name, not the place Hall
+    assert backfill._match(doc, it, "the Hall", None) == "hall"
+
+
+def test_an_offered_id_stands_only_when_the_checked_words_name_that_place(indexed):
+    path, ix, bp, tmp = indexed
+    doc, book = json.loads(path.read_text()), epub.read(bp)
+    doc["entities"].append({"id": "village", "type": "place", "from": "toc01.para01",
+                            "names": [{"value": "the village", "kind": "primary", "from": "toc01.para01"}], "facets": []})
+    res = backfill.backfill(doc, book, Where({"lighthouse": ("the lighthouse", "village")}, lenient=True))
+    st = _event(doc, "Alice arrives at the lighthouse.")["setting"]
+    assert st == {"text": "the lighthouse", "place": "lighthouse"}              # the words win: linked by match_place
+    assert res["linked_new"] == 1
+    d2 = json.loads(path.read_text())
+    backfill.backfill(d2, book, Where({"lighthouse": ("by the sea", "lighthouse")}, lenient=True))
+    assert "place" not in _event(d2, "Alice arrives at the lighthouse.")["setting"]   # words that name no place: no link
+
+
+def test_titles_and_articles_are_not_one_word_names(tmp_path):
+    bp = make_epub(tmp_path / "h.epub", ch1=["Mr. Watson greeted The Holmes at the door of the house on the hill.",
+                                              "Holmes said nothing to Mr. Watson about the visitor that day.",
+                                              "Later Mr. Smith left the house on the hill without a word to anyone at all."])
+    ent = lambda i, t, n: {"id": i, "type": t, "from": "a", "names": [{"value": n, "kind": "primary", "from": "a"}], "facets": []}  # noqa: E731
+    doc = {"entities": [ent("holmes", "person", "Mr. The Holmes"), ent("watson", "person", "Dr. Watson"), ent("g", "group", "the Yard")],
+           "relations": []}
+    items = {i["eid"]: i for i in backfill.plan_groups(doc, epub.read(bp))}
+    assert items["holmes"]["names"] == ["Mr. The Holmes", "Holmes"] and items["watson"]["names"] == ["Dr. Watson", "Watson"]
+    assert len(items["holmes"]["seqs"]) == 2 and len(items["watson"]["seqs"]) == 2       # "Mr." and "The" alone name no one
+
+
+def test_the_sample_fills_the_word_budget_and_keeps_first_and_last():
+    class B:
+        def __init__(self, n):
+            self.blocks = [type("X", (), {"words": ["w"] * 50})() for _ in range(n)]
+    book = B(200)
+    got = backfill._sample(book, list(range(200)))
+    assert len(got) * 50 <= backfill.PERSON_WORDS and len(got) * 50 > backfill.PERSON_WORDS - 50
+    assert 0 in got and 199 in got and got == sorted(got)
+    assert max(b - a for a, b in zip(got, got[1:])) < 60                  # spread over the book, not a cluster
+
+
+def test_the_group_cap_is_checked_before_every_check(with_group):
+    path, doc, bp, tmp = with_group
+    ties = {"Ezra Pike": [lambda p: {"group": "keepers", "para": _para(p, "quiet"), "label": "x"} for _ in range(3)]}
+    ties["Ezra Pike"][1:] = [lambda p: {"group": "keepers", "para": _para(p, "quiet") , "label": "y"}] * 2
+    cheap = (0.0, 0.0)
+    model = Groups(ties)
+    price = (1.0, 1.0)
+    one_check = backfill._cost(backfill._tok(backfill.PERSON_WORDS + backfill.CHECK_WORDS + backfill.OVERHEAD_WORDS), backfill.CHECK_OUT_TOKENS, price)
+    ask = backfill._cost(backfill._tok(2000), backfill.OUT_TOKENS, price)
+    model.usage.cost_usd = 0.0
+    res = backfill.backfill_groups(doc, epub.read(bp), model, price=price, cap=0.0001)
+    assert res["stopped"] and model.checks == []
+    assert one_check > 0 and ask > 0 and cheap == (0.0, 0.0)
+
+
+def test_a_tie_the_checker_calls_a_moment_is_dropped(with_group):
+    path, doc, bp, tmp = with_group
+    ties = {"Ezra Pike": [lambda pre: {"group": "keepers", "para": _para(pre, "quiet"), "label": "member of"}]}
+    res = backfill.backfill_groups(doc, epub.read(bp), Groups(ties, moments=True))
+    assert res["added"] == 0 and res["dropped"]["dropped: an action, not a tie"] == 1
