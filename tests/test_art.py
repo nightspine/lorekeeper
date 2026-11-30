@@ -6365,3 +6365,35 @@ def test_the_face_prompts_ask_for_physical_traits_only_and_a_calm_neutral_expres
     assert "scar or mark only where it is part of how" in art.FACE_FACTS and "build of the neck and shoulders" in art.FACE_FACTS
     assert "Physical features only" in art.FACE_WRITER and "always calm and neutral" in art.FACE_WRITER
     assert "calm, neutral expression" in art.FACE_FRAME
+
+
+def test_the_picker_is_told_a_look_that_is_unknown_never_counts_and_the_writer_may_say_there_is_no_trait():
+    assert "never counts" in art.FACE_FACTS and "unknown" in art.FACE_FACTS
+    assert '"none": true' in art.FACE_WRITER and art.FACE_SCHEMA["properties"]["none"] == {"type": "boolean"}
+
+
+def test_a_writer_that_finds_no_visible_trait_skips_the_face_and_moves_on_to_the_next_chapter_that_describes_them():
+    bk = book(("One", CH1), ("Two", CH2))
+    d = face_doc(bk)
+    next(e for e in d["entities"] if e["id"] == "mira")["facets"] = [
+        facet("mira", 1, "a1", "Mira has hair of an unknown colour."), facet("mira", 2, "a8", "Mira has grey eyes.")]
+
+    class NoTrait(Text):
+        def complete(self, system, prompt, schema, prefix=None):
+            if system == art.FACE_WRITER and "unknown colour" in prompt:
+                return {"text": "", "none": True}
+            return super().complete(system, prompt, schema, prefix)
+    t, im = NoTrait(faces=face_sort()), Image()
+    il = face_il(d, bk, t, im)
+    assert [f["text"] for f in il.face_plan("mira", make=True)[0]["facts"]] == ["Mira has hair of an unknown colour."]
+    rec = il.draw(il.job("face", "mira"))
+    assert rec["from"] == "a8" and [f["text"] for f in rec["faceFacts"]] == ["Mira has grey eyes."] and len(im.calls) == 1
+    assert il.man[0]["faceNone"]["mira"] == ["Mira has hair of an unknown colour."]
+    again = face_il(d, bk, NoTrait(faces=face_sort()), Image(), sink=il.books[0].b.sink)       # remembered: no more writer call for it
+    assert again.face_plan("mira")[0]["anchor"] == "a8"
+    # nothing else to move on to: the face is skipped, and nothing is drawn
+    next(e for e in d["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 1, "a1", "Mira has hair of an unknown colour.")]
+    t2, im2 = NoTrait(faces=face_sort()), Image()
+    il2 = face_il(d, bk, t2, im2)
+    il2.face_plan("mira", make=True)
+    assert il2.draw(il2.job("face", "mira")) is None and not im2.calls and il2.report.skipped["skipped: no face described"] == 1

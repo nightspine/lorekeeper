@@ -235,6 +235,8 @@ Use ONLY the passage, the notes and the index content you are given. Never use o
 Describe things as a careful reader understands them at this point: no hindsight, no hints about what comes later."""
 
 SCHEMA = {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}
+# a face writer may say the facts state no visible trait ("none": true, empty text): no generic face is drawn
+FACE_SCHEMA = {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "none": {"type": "boolean"}}}
 # what a scene's writer says each labelled figure wears ("figure": its letter; a comic's may name the panels it holds for)
 CLOTHES_ITEM = {"type": "object", "required": ["figure", "text"],
                 "properties": {"figure": {"type": "string"}, "text": {"type": "string"}}}
@@ -298,7 +300,8 @@ sentences, each marked with the book it comes from. Answer two questions with th
 the skin, a scar or mark only where it is part of how {name} is first described, the build of the neck and shoulders, or the
 age they look. A sentence that states some of this among other things counts for the part that does. Do not count manner,
 smile, expression, temperament, voice, role, rank, clothing, gear, build below the shoulders, history, ties, what they do,
-think, say or own, or how someone else looks.
+think, say or own, or how someone else looks. A sentence that says how {name} looks is unknown, not given, not described or
+not yet seen ("his appearance is unknown") never counts.
 "late": of those, which are news when they are told, not how {name} has always looked: a new scar, a lost eye, a disguise
 dropped, an identity revealed, a body or face that changed.
 Each answer is a list of numbers, in order; leave a list empty when none fits. Always answer both lists.
@@ -442,6 +445,7 @@ FACE_WRITER = WRITER.replace(_SCENE_FORM, (
 - The material is a list of statements about how the figure looks. Use only what they state. Where they are silent, say less ("a man", "a woman"): never a hair, eye or skin colour, an age, a build or a mark that they do not state.
 - The framing, the pose, the calm expression and the plain clothing and background are fixed and put around your text by code. Never state framing, pose, where they look or how they stand or sit.
 - Describe only the face and what shows of the head, neck and shoulders: face, apparent age, skin, hair, eyes, the build of the face and neck, and a lasting mark of the face only when the statements give it as part of how the face looks. Clothing is plain and neutral: never armour, uniform, insignia, jewellery, gear, or anything held or carried, even where the statements mention them.
+- When the statements state no visible physical trait of the figure, or say that how they look is unknown, not given or not described, draw nothing generic: return "none": true and an empty "text".
 - Physical features only: never manner, temperament, character, voice or role traits ("cruel", "kind", "proud", "sly"). The expression is always calm and neutral, whatever the statements say of a smile or a bearing.
 - No wound, injury, battle damage, action, gesture, event or other figure. No setting, objects or surroundings.
 - Their people, caste or role stays ("a tidewarden", "of the Ashen caste"), with what that looks like as the statements give it.
@@ -4424,9 +4428,11 @@ class Illustrator:
         face, late = set(picks["face"]), set(picks["late"])
         table = self._face_table(eid)
 
+        blank = set(self.man[f].get("faceNone", {}).get(eid, []))      # sentences the writer said state no visible trait
+
         def chosen(k: int) -> list[dict]:
             bk = self._bkey(k) + "/"
-            return [r for r in table if {x for x in r["refs"] if x.startswith(bk)} & face
+            return [r for r in table if r["text"] not in blank and {x for x in r["refs"] if x.startswith(bk)} & face
                     and not {x for x in r["refs"] if x.startswith(bk)} & late]
 
         def opening(k: int) -> tuple[list[dict], str] | None:
@@ -5507,16 +5513,32 @@ class Illustrator:
         (`job.facts`), the entity's type and the book's title and author: no passage, entry, event, surroundings or background
         note. The checks are a portrait's (`_vet`); the facts are the material. Written from the index only (no EPUB needed)."""
         bi, b = job.bi, self.books[job.bi]
-        anchor = job.anchor
-        if not job.facts:
-            raise Dropped("skipped: no face described")
         kind = TYPE_WORDS.get(b.ents[job.target]["type"], "person")
-        lines = "\n".join(f"- {f['text']}" for f in job.facts)
-        check = "\n".join(f["text"] for f in job.facts)
-        writer = (TASKS["face"] + "\n\n" + f'<entry_to_draw type="{kind}">\n{_esc(lines)}\n</entry_to_draw>\n' + self._book_tag(bi))
         system, words = self._form("face", "face")
         model = self.writer_for("face")
-        body, why, _ = self._write_full(writer + extra, bi, anchor, check, words, SCHEMA, None, system, None, model)
+        while True:
+            anchor = job.anchor
+            if not job.facts:
+                raise Dropped("skipped: no face described")
+            lines = "\n".join(f"- {f['text']}" for f in job.facts)
+            check = "\n".join(f["text"] for f in job.facts)
+            writer = (TASKS["face"] + "\n\n" + f'<entry_to_draw type="{kind}">\n{_esc(lines)}\n</entry_to_draw>\n' + self._book_tag(bi))
+            body, why, out = self._write_full(writer + extra, bi, anchor, check, words, FACE_SCHEMA, None, system, None, model)
+            if body is not None or out.get("none") is not True:
+                break
+            # the writer says the facts state no visible trait: no generic face. These sentences never count again, and the
+            # face moves on to the next chapter that describes the character (in this book; another book is found by the
+            # next plan), else it is skipped
+            with self.lock:
+                f = self._first_book(job.target)
+                seen = self.man[f].setdefault("faceNone", {}).setdefault(job.target, [])
+                seen += [f_["text"] for f_ in job.facts if f_["text"] not in seen]
+                self._dirty.add(f)
+                self._save(f)
+            nxt = None if extra else self.face_plan(job.target, make=False)
+            if not nxt or nxt[0]["bi"] != bi or not nxt[0]["facts"] or nxt[0]["facts"] == job.facts:
+                raise Dropped("skipped: no face described")
+            job.anchor, job.facts = nxt[0]["anchor"], nxt[0]["facts"]
         if body is None:
             raise Dropped(_reason(why), why, self._say(why, bi, anchor, None))
         body = self._framed("face", body, "face")
