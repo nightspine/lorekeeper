@@ -33,17 +33,29 @@ class Mapper:
         from the merge journal and the edits; `locate(doc)` gives each anchor id's block in the book (None when it
         cannot be placed), or is None when the book file is not here."""
         self.doc = doc
-        self.siblings = [s for s in siblings if s is not doc]
-        self.into = {drop: keep for keep, drop in merged}
+        self._sib, self._merged = siblings, merged     # lists, or functions that make them when first needed
         self.locate = locate
         self.ents = {e["id"]: e for e in doc.get("entities", [])}
         self.anchors = doc.get("anchors", [])
+        self.ord = {a["id"]: i for i, a in enumerate(self.anchors)}
         self.events = {e["id"]: e.get("from") for e in doc.get("events", []) if isinstance(e, dict) and "id" in e}
         self.ids = {a["id"] for a in self.anchors}
         self._ent: dict[str, str | None] = {}
         self._anc: dict[str, str | None] = {}
         self._locs: dict[int, dict] = {}
         self._mine: list[float] | None = None
+
+    @property
+    def siblings(self) -> list[dict]:
+        if callable(self._sib):
+            self._sib = self._sib()
+        return [s for s in self._sib if s is not self.doc]
+
+    @property
+    def into(self) -> dict[str, str]:
+        if callable(self._merged):
+            self._merged = self._merged()
+        return {drop: keep for keep, drop in self._merged}
 
     # ---- entities
 
@@ -147,12 +159,31 @@ class Mapper:
             if to is not None:
                 out = {**out, "from": to}
                 stored["from"] = rec["from"]
+        # An entity picture is never served from before its entry: the later of its moment and the entry's own `from`
+        # (an entry of this index is revealed there), so a position between the two shows neither.
+        if rec.get("kind") in ENTITY_KINDS and out.get("target") in self.ents:
+            at, floor = self.ord.get(out.get("from")), self.ord.get(self.ents[out["target"]].get("from"))
+            if at is not None and floor is not None and at < floor:
+                stored.setdefault("from", rec["from"])
+                out = {**out, "from": self.ents[out["target"]]["from"]}
         # Event ids are counters: another version's event of the same id is usually a different event. An event picture
-        # is of this index's event only when that event has the same `from`; else its target is withheld (hidden).
-        if rec.get("kind") == "event" and isinstance(rec.get("target"), str) and rec["target"] in self.events:
-            if self.events[rec["target"]] != out.get("from"):
+        # is of this index's event only when its STORED `from` is an anchor here and is that event's `from`; else its
+        # target is withheld (hidden), whatever a missing anchor snaps to.
+        if rec.get("kind") == "event" and isinstance(rec.get("target"), str):
+            if not (rec["target"] in self.events and rec.get("from") in self.ord
+                    and self.events[rec["target"]] == rec["from"]):
                 stored["target"] = rec["target"]
                 out = {**out, "target": None}
+        # A comic's panels are event ids: one stays only when this index's event of that id is at or before the comic's
+        # moment and in the same chapter (the anchor id's toc part); else it goes, with the texts that go with panels.
+        if rec.get("kind") == "comic" and isinstance(rec.get("panels"), list) and rec["panels"]:
+            keep = [x for x in rec["panels"] if self._panel_ok(x, out.get("from"))]
+            if keep != rec["panels"]:
+                stored["panels"] = rec["panels"]
+                out = {**out, "panels": keep}
+                if "panelTexts" in out:
+                    stored["panelTexts"] = rec["panelTexts"]
+                    out = {k: v for k, v in out.items() if k != "panelTexts"}
         if isinstance(rec.get("figures"), list):
             figs, changed = [], False
             for f in rec["figures"]:
@@ -168,6 +199,14 @@ class Mapper:
         if stored:
             out = {**out, "stored": stored}
         return out
+
+    def _panel_ok(self, eid, at) -> bool:
+        ef = self.events.get(eid) if isinstance(eid, str) else None
+        if ef not in self.ord or at not in self.ord:
+            return False
+        # the chapter is the anchor id's toc part ("toc28.para68"); an id with none (a hand-made index) has no chapter to compare
+        same = "." not in ef or "." not in at or ef.split(".")[0] == at.split(".")[0]
+        return self.ord[ef] <= self.ord[at] and same
 
     def mapped(self, rec: dict) -> bool:
         return isinstance(rec.get("stored"), dict) and bool(rec["stored"])

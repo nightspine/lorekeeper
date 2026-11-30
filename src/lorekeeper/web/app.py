@@ -1565,21 +1565,26 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         once per request: the sibling versions, the merges made (journal and edits) and the anchors' blocks."""
         if "mapper" not in ctx:
             key = ctx["item"]["key"]
-            sib = [it["doc"] for k, it in library.scan().items()
-                   if k != key and it["doc"].get("kind") == "index" and artstore.text_hash(it["doc"]) == ctx["hash"]]
-            merged: list[tuple[str, str]] = []
-            try:
-                gid, _ = identity.group(key)
-                for e in identity._journal(gid):
-                    merged += [(p[0], p[1]) for p in e.get("pairs") or [] if isinstance(p, list) and len(p) == 2
-                               and all(isinstance(x, str) for x in p)]
-            except Exception:
-                pass
-            for d in [ctx["doc"], *sib]:
-                for e in editor.edits_for(d):
-                    o = e.get("op") or {}
-                    if o.get("op") == "merge" and isinstance(o.get("keep"), str) and isinstance(o.get("drop"), str):
-                        merged.append((o["keep"], o["drop"]))
+
+            def sib():
+                return [it["doc"] for k, it in library.scan().items()
+                        if k != key and it["doc"].get("kind") == "index" and artstore.text_hash(it["doc"]) == ctx["hash"]]
+
+            def merged():
+                out: list[tuple[str, str]] = []
+                try:
+                    gid, _ = identity.group(key)
+                    for e in identity._journal(gid):
+                        out += [(p[0], p[1]) for p in e.get("pairs") or [] if isinstance(p, list) and len(p) == 2
+                                and all(isinstance(x, str) for x in p)]
+                except Exception:
+                    pass
+                for d in [ctx["doc"], *sib()]:
+                    for e in editor.edits_for(d):
+                        o = e.get("op") or {}
+                        if o.get("op") == "merge" and isinstance(o.get("keep"), str) and isinstance(o.get("drop"), str):
+                            out.append((o["keep"], o["drop"]))
+                return out
             book_path = library.edition_path(ctx["hash"])
 
             def locate(doc: dict):
@@ -1590,15 +1595,16 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     def art_read(ctx: dict, rec: dict) -> dict:
         """A stored record as this index reads it: entity target, figures and `from` of another version mapped in, the
         stored values under `stored` (`artmap`). A record that fits is returned as it is, with no library scan."""
-        doc_ids = ctx.get("ids")
-        if doc_ids is None:
-            doc_ids = ctx["ids"] = ({e["id"] for e in ctx["doc"].get("entities", [])},
-                                    {a["id"] for a in ctx["doc"].get("anchors", [])})
-        ents, anchors_ = doc_ids
-        if rec.get("kind") == "event":      # a counter id: it must be this index's event with the same moment
+        if "ids" not in ctx:
+            ords = {a["id"]: i for i, a in enumerate(ctx["doc"].get("anchors", []))}
+            ctx["ids"] = ({e["id"]: ords.get(e.get("from")) for e in ctx["doc"].get("entities", [])}, ords)
+        ents, ords = ctx["ids"]
+        if rec.get("kind") in ("event", "comic"):    # ids that are counters: checked against this index's own events
             return art_mapper(ctx).record(rec)
-        fits = ((rec.get("kind") not in artmap.ENTITY_KINDS or rec.get("target") in ents)
-                and rec.get("from") in anchors_
+        at = ords.get(rec.get("from"))
+        fits = (at is not None
+                and (rec.get("kind") not in artmap.ENTITY_KINDS
+                     or (rec.get("target") in ents and (ents[rec["target"]] is None or at >= ents[rec["target"]])))
                 and not any(isinstance(f, dict) and f.get("entity") not in ents for f in rec.get("figures") or []))
         return rec if fits else art_mapper(ctx).record(rec)
 

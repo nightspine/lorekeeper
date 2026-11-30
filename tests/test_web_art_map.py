@@ -133,30 +133,75 @@ def test_a_mapped_anchor_after_the_position_is_not_shown(env):
     assert env.c.put(f"/api/library/{KEY}/art/{r['id']}/refs", json={"refs": [], "p": mapped}).status_code == 200
 
 
-def test_a_mapped_entity_not_revealed_yet_is_not_shown(env):
+def test_an_entity_picture_is_never_served_from_before_its_entry(env):
+    """The Reader admits a picture whose `from` is reached, so the served `from` is the later of the picture's moment and
+    the entry's own: at a position between the two the picture is not visible (the Reader's ordinal rule)."""
     m, amap, emap, path = drawn_against_old(env)
-    entity_of = {e["id"]: e for e in env.doc["entities"]}
-    ords = {a["id"]: i for i, a in enumerate(env.doc["anchors"])}
     r = next(p for p in m["pictures"] if p["kind"] == "portrait")
-    mapped = served(env)[r["id"]]
-    ent = entity_of[mapped["target"]]
-    # the picture's own moment is reached, the entry it maps to is not: the same gate the Reader applies (from per entry)
-    mapped_at = ords[mapped["from"]]
-    if ords[ent["from"]] <= 0:
-        pytest.skip("entity is present from the first anchor")
-    assert ords[ent["from"]] <= mapped_at or True
-    # push the entity's own first appearance after the picture's anchor by editing the index
     doc = json.loads(env.index.read_text())
-    late = env.doc["anchors"][-1]["id"]
+    anchors = [a["id"] for a in doc["anchors"]]
+    ent_id = served(env)[r["id"]]["target"]
+    late = anchors[-2]
     for x in doc["entities"]:
-        if x["id"] == ent["id"]:
+        if x["id"] == ent_id:
             x["from"] = late
             for n in x["names"]:
                 n["from"] = late
     env.index.write_text(json.dumps(doc))
-    p_ = env.doc["anchors"][mapped_at]["id"]
-    res = env.c.put(f"/api/library/{KEY}/art/{r['id']}/refs", json={"refs": [], "p": p_})
-    assert res.status_code == 422 and res.json()["code"] == "not-visible"
+    got = served(env)[r["id"]]
+    assert anchors.index(got["from"]) >= anchors.index(late)
+    for pos in anchors[:anchors.index(late)]:          # every position before the entry: not visible
+        assert anchors.index(got["from"]) > anchors.index(pos)
+    assert got["stored"]["from"] and anchors.index(amap_back(amap, r["from"])) < anchors.index(late)
+
+
+def amap_back(amap, old):
+    return next(k for k, v in amap.items() if v == old)
+
+
+def test_a_missing_anchor_that_snaps_onto_a_reused_event_id_stays_hidden():
+    doc = {"entities": [], "anchors": [{"id": "a10", "fp": "x"}, {"id": "a20", "fp": "y"}],
+           "events": [{"id": "ev.5", "from": "a20"}]}
+    sib = {"entities": [], "anchors": [{"id": "old", "fp": "q"}], "events": []}
+    mapper = artmap.Mapper(doc, [sib], locate=lambda d: {"a10": 10, "a20": 20} if d is doc else {"old": 15})
+    got = mapper.record({"kind": "event", "target": "ev.5", "from": "old", "id": "p1"})
+    assert got["from"] == "a20" and got["target"] is None and got["stored"]["target"] == "ev.5"
+    same = {"kind": "event", "target": "ev.5", "from": "a20", "id": "p1"}
+    assert mapper.record(same) == same
+
+
+def test_a_comic_panel_stays_only_for_an_event_before_it_in_the_same_chapter():
+    doc = {"entities": [], "anchors": [{"id": f"toc1.para{i}", "fp": str(i)} for i in (1, 2, 3)]
+           + [{"id": "toc2.para1", "fp": "z"}],
+           "events": [{"id": "e1", "from": "toc1.para1"}, {"id": "e2", "from": "toc1.para3"},
+                      {"id": "e3", "from": "toc2.para1"}]}
+    mapper = artmap.Mapper(doc, [])
+    rec = {"kind": "comic", "id": "c", "from": "toc1.para2", "panels": ["e1", "e2", "e3", "gone"],
+           "panelTexts": ["a", "b", "c", "d"]}
+    got = mapper.record(rec)
+    assert got["panels"] == ["e1"] and "panelTexts" not in got and got["stored"]["panels"] == rec["panels"]
+    ok = {**rec, "panels": ["e1"], "panelTexts": ["a"]}
+    assert mapper.record(ok) == ok
+
+
+def test_a_merge_in_a_real_journal_entry_maps_through_the_art_route(env):
+    m, amap, emap, path = drawn_against_old(env)
+    sib = json.loads((env.index.parent / "mill-old.json").read_text())
+    for e in sib["entities"]:
+        if e["id"] == "old-mira":
+            e["id"] = "old-gone"
+            e["names"] = [{"value": "Zzyzx", "kind": "primary", "from": e["from"]}]
+    (env.index.parent / "mill-old.json").write_text(json.dumps(sib))
+    for r in m["pictures"]:
+        if r.get("target") == "old-mira":
+            r["target"] = "old-gone"
+    path.write_text(json.dumps(m))
+    target = next(r for r in m["pictures"] if r.get("target") == "old-gone")
+    assert served(env)[target["id"]]["target"] == "old-gone"          # the name says nothing
+    entry = env.data / "merges" / "abc123abc123"
+    entry.mkdir(parents=True)
+    (entry / "entry.json").write_text(json.dumps({"id": "abc123abc123", "group": KEY, "at": 1.0, "pairs": [["mira", "old-gone"]]}))
+    assert served(env)[target["id"]]["target"] == "mira"
 
 
 def test_redraw_of_a_mapped_record_draws_for_the_mapped_target_and_keeps_the_stored_one_for_undo(env):
