@@ -2007,6 +2007,19 @@ class Report:
         return out
 
 
+# Closed-class words that end a noun phrase: a role word put in after one of them stands alone ("beside the figure"), so it is
+# never read as the head of "the old ... the figure".
+FUNCTION_WORDS = ("of", "in", "on", "at", "by", "to", "with", "from", "for", "into", "onto", "over", "under", "near", "beside",
+                  "behind", "before", "after", "between", "among", "toward", "towards", "against", "and", "or", "but", "while",
+                  "as", "than", "that", "who", "whom", "which", "where", "when", "is", "are", "was", "were", "has", "have",
+                  "had", "sees", "faces", "holds", "watches", "hands", "gives", "takes", "stands", "beyond", "past", "through",
+                  "across", "along", "around", "above", "below", "behind", "inside", "outside", "like", "unlike", "upon")
+
+
+# A word before a full stop that does not end a sentence ("Dr. Seward"); a single capital initial or a dotted one ("U.S.") too.
+ABBREVIATIONS = frozenset(("mr", "mrs", "ms", "dr", "st", "mt", "jr", "sr", "prof", "capt", "col", "gen", "lt", "rev"))
+
+
 class _Names:
     """The names a prompt may not use, and the one tokenizer `find` and `strip` share, so they never disagree: `strip`
     replaces exactly the spans `find`'s scan (`_spans`) reports.
@@ -2157,6 +2170,79 @@ class _Names:
         new = "".join(out) + text[last:]
         new = re.sub(r"(?:\b(?:of|from|in|for|to|with|at|among)\s+)?\x00", "", new)   # "a knight", not "a knight of"
         return " ".join(new.split())
+
+    # The last resort for a text that still names someone: a name is replaced only where the replacement is known to read
+    # well (a positive rule, no guessing which words are adjectives); anywhere else the strip is refused (None) and the
+    # picture is dropped. `strip` above is for notes and styles and is unchanged.
+    _SAFE_AFTER = ("beside", "with", "behind", "near", "toward", "towards", "to", "at", "from", "of", "by", "for", "on", "upon",
+                   "before", "after", "against", "around", "between", "among", "over", "under", "past", "like")
+    _SENTENCE_END = re.compile(r"""(?:^|[.!?])["'“‘”’)\]]*\s*["'“‘]*$""")
+
+    @classmethod
+    def _opens_sentence(cls, before: str) -> bool:
+        """`before` ends where a sentence ends: nothing, or ".", "!" or "?" (and closing quotes), but a "." after an
+        abbreviation, an initial, a dotted abbreviation ("U.S.") or a number ("No. 5.") is not one. A figure label's own
+        stop ("Figure A.") is."""
+        if not cls._SENTENCE_END.search(before):
+            return False
+        b = before.rstrip().rstrip("\"'“‘”’)]").rstrip()
+        if not b.endswith(".") or re.search(r"(?i)\bfigure [A-F]\.$", b):
+            return True
+        tok = (re.search(r"(\S+)\.$", b) or re.search(r"()", b)).group(1).lstrip("\"'“‘(")
+        return not ("." in tok or tok.isdigit() or tok.lower() in ABBREVIATIONS or (len(tok) == 1 and tok.isupper()))
+    _AFTER_PREP = re.compile(r"(?i)(?:^|[\s(\"'“‘,;:])(?:" + "|".join(_SAFE_AFTER) + r")\s+$")
+    _LABEL_COMMA = re.compile(r"(?i)\bfigure [A-F]\s*,\s*$")
+    _LABEL_PAREN = re.compile(r"(?i)\bfigure [A-F]\s*\(\s*$")
+
+    def safe_strip(self, text: str) -> str | None:
+        """The text with every name replaced by a role word, or None when any name stands where that would not read well.
+        Safe places: the start of a sentence ("The figure waits"), right after a closed set of prepositions ("beside the
+        figure"), and a figure label's appositive ("Figure B, Oren, a physician" is "Figure B, a physician"; "Figure B (Oren)"
+        is "Figure B"). A possessive keeps its 's. Anything else (after an article, adjective, verb, comma or "and", a plural,
+        a group, a name in a hyphenated word, a label's name with nothing after it) is None."""
+        out, last = [], 0
+        for s, e, group in self._spans(text):
+            if group or (" " not in text[s:e] and "-" not in text[s:e] and not self._exact(text[s:e])):
+                return None                                  # a group's name, or a plural ("the two Minas")
+            pos = re.match(r"['’][sS](?![^\W_])", text[e:]) or (re.match(r"['’](?![^\W_])", text[e:]) if text[e - 1] in "sS" else None)
+            end = e + (len(pos.group(0)) if pos else 0)
+            if text[s - 1:s] == "-" or text[end:end + 1] == "-":
+                return None
+            pre = self._BEFORE.search(text[last:s]).group(0)
+            start = s - len(pre)
+            before, rest = text[:start], text[end:]
+            if self._opens_sentence(before):
+                put = "The figure" + ("'s" if pos else "")
+                out.append(text[last:start] + put)
+            elif self._AFTER_PREP.search(before):
+                put = "the figure" + ("'s" if pos else "")
+                out.append(text[last:start] + put)
+            elif not pos and self._LABEL_COMMA.search(before) and re.match(r"\s*,\s*\S", rest):
+                out.append(text[last:start])                 # "Figure B, Oren, a physician": the label says who
+                end += len(re.match(r"\s*,\s*", rest).group(0))
+            elif not pos and self._LABEL_PAREN.search(before) and re.match(r"\s*\)", rest):
+                out.append(re.sub(r"\s*\(\s*$", "", text[last:start]))
+                end += len(re.match(r"\s*\)", rest).group(0))
+            else:
+                return None
+            last = end
+        new = " ".join(("".join(out) + text[last:]).split())
+        return None if self.find(new) or self.spliced(new) else new
+
+    def _exact(self, run: str) -> bool:
+        """A one-word span is a name as written, not a plural of one (`_word` also accepts "Bellonas" for "Bellona")."""
+        run = self._apos(self._base(run))
+        return any(self._same(run, hit[0]) for table in (self.tokens, self.alone) if (hit := table.get(run.lower())))
+
+    _SPLICED = re.compile(r"(?i)\bfigure [A-F](?:\s*[,(:]\s*|\s+)the (?:figure|people)\b|\bthe (?:figure|people)\s+the (?:figure|people)\b"
+                          r"|\b(?:the|a|an|his|her|their|its)\s+(?:(?!(?:" + "|".join(FUNCTION_WORDS) + r")\b)[a-z][\w'-]*\s+){1,3}the (?:figure|people)\b"
+                          r"|(?:^|\s)['’]s\b")
+
+    @classmethod
+    def spliced(cls, text: str) -> bool:
+        """The text still reads like a name replaced badly: a role word beside a figure label or doubled after an article and
+        plain words, or a possessive hanging with nothing before it. The last guard after `safe_strip`."""
+        return bool(cls._SPLICED.search(text))
 
     @staticmethod
     def _capital(text: str, at: int) -> bool:
@@ -2809,15 +2895,74 @@ class Illustrator:
             out = self._complete(prompt + REWRITE.format(text=str(out.get("text", ""))[:900], why=missing(why, miss, lk)), schema,
                                  system, model)
             got, why = self._vet(out.get("text"), bi, anchor, source, words, finished, again)
+            if got is None and why == "too long":
+                # a rewrite that only runs long is the best text there is: cut it by code at a sentence end, else ask once
+                # more for the same content shorter; never the earlier draft with its name stripped
+                long_ = str(out.get("text") or "")
+                cut = self._trim(long_, words)
+                kept = self._keeping(check, long_)          # the cut may not lose a figure label the rewrite used
+                got, why = self._vet(cut, bi, anchor, source, words, finished, kept) if cut else (None, why)
+                if got is not None:
+                    with self.lock:
+                        self.report.dropped["fixed: long rewrite trimmed"] += 1
+                else:
+                    with self.lock:
+                        self.report.dropped["rewritten: shorter"] += 1
+                    out = self._complete(prompt + REWRITE.format(
+                        text=long_[:900], why=f"too long: {_words(long_)} words, at most {words[1]}; keep the same content and "
+                        f"every figure label in fewer words"), schema, system, model)
+                    got, why = self._vet(out.get("text"), bi, anchor, source, words, finished, again)
+                    if got is None and why == "too long":        # still long: the cut of this one, before anything else
+                        long_ = str(out.get("text") or "")
+                        cut = self._trim(long_, words)
+                        got, why = self._vet(cut, bi, anchor, source, words, finished, self._keeping(check, long_)) \
+                            if cut else (None, why)
+                        if got is not None:
+                            with self.lock:
+                                self.report.dropped["fixed: long rewrite trimmed"] += 1
+                if got is not None:
+                    return counted(got, out), "", out
             if got is None:
+                corrupt: list[str] = []
                 for (text_, why_, out_), check_ in zip([(str(out.get("text") or ""), why, out)] + tries, (again, check)):
-                    fixed = self._fix(text_, why_, bi, anchor, source, words, finished, check_)
+                    fixed = self._fix(text_, why_, bi, anchor, source, words, finished, check_, corrupt)
                     if fixed is not None:
                         with self.lock:
                             self.report.dropped["fixed: name replaced by a role"] += 1
                         return counted(fixed, out_), "", out_
+                if corrupt:          # the caller files it as "dropped: name strip would corrupt the prompt"
+                    return None, "name strip would corrupt the prompt", out
             got = counted(got, out)
         return got, why, out
+
+    ABBREVIATIONS = ABBREVIATIONS
+
+    @classmethod
+    def _cut_sentences(cls, text: str) -> list[str]:
+        """The text cut into sentences: one ends at ".", "!" or "?" (and closing quotes) followed by a space and a capital or an
+        opening quote; never after an abbreviation (Mr, Mrs, Dr, St...) or a single capital initial."""
+        out, start = [], 0
+        for m in re.finditer(r"""([.!?]+)["'”’)\]]*\s+(?=["'“‘(\[]*[A-Z])""", text):
+            word = re.search(r"([A-Za-z]+)$", text[start:m.start()])
+            if m.group(1) == "." and word and (word.group(1).lower() in cls.ABBREVIATIONS
+                                               or (len(word.group(1)) == 1 and word.group(1).isupper())):
+                continue
+            out.append(text[start:m.end()].strip())
+            start = m.end()
+        if text[start:].strip():
+            out.append(text[start:].strip())
+        return out
+
+    @classmethod
+    def _trim(cls, text: str, words: tuple[int, int]) -> str:
+        """`text` cut at a sentence end to at most `words[1]` words, whole sentences from the end first; "" when no whole
+        sentence can go, or what is left is under the lower bound. The caller checks the cut again (figure labels kept)."""
+        text = " ".join(str(text or "").split())
+        parts = cls._cut_sentences(text)
+        while len(parts) > 1 and _words(" ".join(parts)) > words[1]:
+            parts.pop()
+        cut = " ".join(parts).strip()
+        return cut if cut != text and words[0] <= _words(cut) <= words[1] else ""
 
     @staticmethod
     def _keeping(check: Callable[[str], str] | None, first: str) -> Callable[[str], str]:
@@ -2835,13 +2980,20 @@ class Illustrator:
         return kept
 
     def _fix(self, text: str, why: str, bi: int, anchor: str, source: str, words: tuple[int, int],
-             finished: frozenset[str] | None = None, check: Callable[[str], str] | None = None) -> str | None:
+             finished: frozenset[str] | None = None, check: Callable[[str], str] | None = None,
+             corrupt: list | None = None) -> str | None:
         """The last try on a text that failed twice on a name: the names are replaced by a role ("the figure") and the text
-        is checked again. None when it still fails, or failed for another reason."""
+        is checked again. None when it still fails, or failed for another reason, or when a name stands where a role word would
+        not read well (`_Names.safe_strip`): nothing spliced is ever filed, and such a try is noted in `corrupt`."""
         for _ in range(8):
             if not why.startswith("name in the text"):
                 return None
-            text = self.names[bi].strip(text)
+            safe = self.names[bi].safe_strip(text)
+            if safe is None:
+                if corrupt is not None:
+                    corrupt.append(text)
+                return None
+            text = safe
             got, why = self._vet(text, bi, anchor, source, words, finished, check)
             if got is not None:
                 return got
@@ -2881,7 +3033,10 @@ class Illustrator:
         for k, t in enumerate(texts, 1):
             got, why = self._vet(t, bi, anchor, source, COMIC_PANEL_WORDS, finished)
             if got is None and fix and why != "empty":
-                got = self._fix(t, why, bi, anchor, source, COMIC_PANEL_WORDS, finished)
+                bad: list[str] = []
+                got = self._fix(t, why, bi, anchor, source, COMIC_PANEL_WORDS, finished, corrupt=bad)
+                if got is None and bad:
+                    return None, "name strip would corrupt the prompt", f"panel {k}: "
             if got is None:
                 return None, why, f"panel {k}: "
             done.append(got)
@@ -2905,13 +3060,27 @@ class Illustrator:
             shown = " ".join(f"Panel {k}: {x.get('text') if isinstance(x, dict) else x}" for k, x in enumerate(raw, 1))
             out = self._complete(prompt + REWRITE.format(text=shown[:1800], why=where + why), COMIC_SCHEMA, COMIC_WRITER, model)
             body, why, where = self._vet_comic(out, n, bi, anchor, source, finished, check)
+            if body is None and why.startswith("too long"):
+                # only the length is wrong: ask once for a shorter page. The first draft is never name-stripped in its place
+                with self.lock:
+                    self.report.dropped["rewritten: shorter"] += 1
+                shown = " ".join(f"Panel {k}: {x.get('text') if isinstance(x, dict) else x}"
+                                 for k, x in enumerate(out.get("panels") if isinstance(out.get("panels"), list) else [], 1))
+                out = self._complete(prompt + REWRITE.format(
+                    text=shown[:1800], why=f"{where}too long; keep the same {n} panels and what each shows in fewer words"),
+                    COMIC_SCHEMA, COMIC_WRITER, model)
+                body, why, where = self._vet_comic(out, n, bi, anchor, source, finished, check)
+                if body is None and why.startswith("too long"):
+                    return None, why, out
             if body is None:
                 for out_ in [out] + tries:
-                    fixed, _, _ = self._vet_comic(out_, n, bi, anchor, source, finished, check, fix=True)
+                    fixed, fwhy, _ = self._vet_comic(out_, n, bi, anchor, source, finished, check, fix=True)
                     if fixed is not None:
                         with self.lock:
                             self.report.dropped["fixed: name replaced by a role"] += 1
                         return fixed, "", out_
+                    if fwhy == "name strip would corrupt the prompt":
+                        return None, fwhy, out_
         return body, why, out
 
     @staticmethod
