@@ -16,7 +16,7 @@ import { setAppbarTitle } from "./app.js";
 import { clear, describe, h, icon, scrollPageBy, sheet, tidyTitle, typeTag } from "./dom.js";
 import { ALWAYS, WITH_TOGGLE, litForms, litSpans, matcher } from "./readnames.js";
 import { artImg, SIZES as ART_SIZES } from "./art.js";
-import { END, figureAspect, figureMode, figureSpot, inlineMoments, noteReveals } from "./keymoments.js";
+import { END, figureAspect, figureMode, figureSpot, inlineMoments, noteReveals, positionAt } from "./keymoments.js";
 import { escapeGoesBack } from "./wayback.js";
 
 const PREFS_KEY = "lk-read-prefs";
@@ -369,20 +369,10 @@ export function createReading(ctx) {
     else openAt(seq);
     paintBar();
   }
-  /** The position when block `seq` is at the top: just inside that block, a millionth of the book in (at most half the
-   *  block), never at its very start. The block's start is the previous block's end, and the server is sent the position
-   *  rounded down to 6 decimals, which would put it back before that block's anchors: the server would hold back a picture
-   *  the view here already shows (the event, then a placeholder in its place). Nothing in the top block counts as read:
-   *  its anchors are revealed at its end. */
+  /** The position when block `seq` is at the top: just inside it, never across Book Orbit's line (keymoments.positionAt). */
   function readP(seq) {
     const m = map();
-    if (seq >= totalBlocks()) return 1;
-    if (seq <= 0) return 0;
-    const a = m.blockStart(seq), b = m.blockEnd(seq);
-    const r = Math.min(a + 1e-6, a + (b - a) / 2);
-    // Never across the spoiler line (Book Orbit's position is a block's start): reaching that block must not ask.
-    const line = ctx.line();
-    return line != null && a <= line + 1e-9 && r > line + 1e-9 ? a : r;
+    return positionAt(seq, totalBlocks(), m.blockStart(seq), m.blockEnd(seq), ctx.line());
   }
   /** The exact block the reader was at, so reopening (whose address rounds the position) finds the same paragraph. */
   function rememberAt(seq) {
@@ -872,8 +862,9 @@ export function createReading(ctx) {
     relight();
     const seq = startSeq();
     st.topSeq = seq; st.myP = ctx.p();
-    // The remembered block, when the address rounded the position into the block before it: the position is put at that
-    // block's start quietly (not a move by hand, so a Book Orbit sync still applies).
+    // The remembered block, when the address rounded the position into the block before it: the position is put just
+    // inside that block (readP: a millionth in, or its start at Book Orbit's line) quietly, not a move by hand, so a Book
+    // Orbit sync still applies.
     const exact = seq < totalBlocks() ? readP(seq) : 1;
     const line = ctx.line();
     if (map().seqAt(ctx.p()) !== seq && seq < totalBlocks() && Math.abs(exact - ctx.p()) < 0.0011 && (line == null || exact <= line + 1e-9)) { st.myP = exact; queueMicrotask(() => { const l = ctx.line(); if (st.active && st.myP === exact && (l == null || exact <= l + 1e-9)) ctx.settle(exact); }); }

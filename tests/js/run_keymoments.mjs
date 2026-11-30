@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { END, KEY_CAP, KEY_GAP_BLOCKS, figureAspect, figureMode, figureSpot, inlineMoments, keyMoments, noteReveals } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
+const { END, KEY_CAP, KEY_GAP_BLOCKS, figureAspect, figureMode, figureSpot, inlineMoments, keyMoments, noteReveals, positionAt } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -185,6 +185,40 @@ test("noteReveals: moving back forgets an event; seen again after a jump it is n
   assert.equal(log.get("b"), false);
   // No previous paint: never marked.
   assert.equal(noteReveals(new Map(), [b], { reading: true, fromSeq: null }).get("b"), false);
+});
+
+test("positionAt: just inside the top block, a millionth in and at most half of it", () => {
+  // Block 5 of 10, from 0.3 to 0.4 of the book: a millionth in.
+  const p = positionAt(5, 10, 0.3, 0.4);
+  assert.ok(p > 0.3 && p < 0.4, String(p));
+  assert.ok(Math.abs(p - (0.3 + 1e-6)) < 1e-12, String(p));
+  // Rounded down to 6 decimals as the server is sent it, it is still inside the block, never back at the block before.
+  assert.ok(Math.floor(p * 1e6 + 1e-7) / 1e6 >= 0.3, String(p));
+  // A tiny block (a millionth of the book): half of it.
+  const tiny = positionAt(5, 10, 0.3, 0.3 + 1e-6);
+  assert.ok(Math.abs(tiny - (0.3 + 5e-7)) < 1e-15, String(tiny));
+  assert.ok(tiny < 0.3 + 1e-6);
+});
+
+test("positionAt: 0 at the first block, 1 only past the last", () => {
+  assert.equal(positionAt(0, 10, 0, 0.1), 0);
+  assert.equal(positionAt(-1, 10, 0, 0.1), 0);
+  assert.equal(positionAt(10, 10, 1, Infinity), 1);
+  assert.equal(positionAt(11, 10, 1, Infinity), 1);
+  const last = positionAt(9, 10, 0.9, 1);
+  assert.ok(last > 0.9 && last < 1, String(last));
+});
+
+test("positionAt: the block's start when stepping in would cross the spoiler line", () => {
+  // Book Orbit's line is this block's start: the block's start, so reaching the synced paragraph does not ask.
+  assert.equal(positionAt(5, 10, 0.3, 0.4, 0.3), 0.3);
+  // The line further on: a millionth in, as without a line.
+  assert.ok(Math.abs(positionAt(5, 10, 0.3, 0.4, 0.35) - (0.3 + 1e-6)) < 1e-12);
+  // The line before the block (already past it, by an allowed move): unchanged, never pulled back.
+  assert.ok(Math.abs(positionAt(5, 10, 0.3, 0.4, 0.2) - (0.3 + 1e-6)) < 1e-12);
+  // No line, or a line that is not a number.
+  assert.ok(positionAt(5, 10, 0.3, 0.4, null) > 0.3);
+  assert.ok(positionAt(5, 10, 0.3, 0.4, undefined) > 0.3);
 });
 
 test("figureAspect: the record's own size, else its shape, else landscape", () => {

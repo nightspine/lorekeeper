@@ -127,6 +127,23 @@ export function noteReveals(log, events, { reading = false, fromSeq = null } = {
   return log;
 }
 
+/**
+ * The Read tab's position when block `seq` is at the top (finished mode: the block itself is not read).
+ * seq: the top block; total: the number of blocks; start, end: the block's start and end as fractions of the book;
+ * line: the spoiler line a move may not pass without asking (Book Orbit's position, a block's start), or null.
+ * Just inside the block, a millionth of the book in and at most half the block, never at its very start: the start is the
+ * previous block's end, and the server is sent the position rounded down to 6 decimals, which would put it back before
+ * that block's anchors, so the server would hold back a picture the view here already shows. Nothing in the block counts
+ * as read: its anchors are revealed at its end. 0 at the first block, 1 only past the last, and the block's start when
+ * the step in would cross the spoiler line (reaching the line's own block must not ask).
+ */
+export function positionAt(seq, total, start, end, line = null) {
+  if (seq >= total) return 1;
+  if (seq <= 0) return 0;
+  const r = Math.min(start + 1e-6, start + (end - start) / 2);
+  return finite(line) && start <= line + 1e-9 && r > line + 1e-9 ? start : r;
+}
+
 const SHAPES = { landscape: [16, 9], portrait: [3, 4], square: [1, 1] };
 /** A picture record's box as "w / h" for CSS aspect-ratio: its own width and height, else its shape's, else landscape. */
 export function figureAspect(rec) {
