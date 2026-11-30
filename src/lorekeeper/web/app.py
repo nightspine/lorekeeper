@@ -2109,7 +2109,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                                   cheap_text=picker or (jobs.cheap_model(None) if text_needed else None),
                                   portrait_text=text_model, portrait_image=portrait_image or image, check=check, checker=checker,
                                   fidelity=fidelity and fidelity_checker is not None, fidelity_checker=fidelity_checker,
-                                  **({"faces": faces} if faces else {}), **extra), image, slug_
+                                  **extra), image, slug_
 
     def entity_choice(ctx: dict, cfg: dict) -> tuple[dict, list[str]]:
         """Check a checked art config's entries, position and finished books against the index, as the reader stands:

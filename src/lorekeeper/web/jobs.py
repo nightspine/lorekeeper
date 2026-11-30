@@ -289,7 +289,7 @@ def art_config(raw) -> dict:
     faces = raw.get("faces", False)     # the cast's faces: "cast", "all" or false (missing: none)
     if faces is True or faces is None:
         faces = "cast" if faces is True else False
-    if faces is not False and faces not in artmod.FACE_CASTS:
+    if faces is not False and faces not in ("cast", "all"):
         raise ValueError("faces must be \"cast\", \"all\" or false.")
     if faces and entities:
         raise ValueError("An entry's pictures through the book can't also draw the cast's faces.")
@@ -1045,7 +1045,6 @@ class JobManager:
                     # hook (picture-model-choices): an entity run draws portraits only; once there is a portrait writer and a
                     # portrait image model, they are the ones to use here
                     il = box["il"] = artmod.Illustrator(books, text_model, image, style, **{"portraits": cfg["portraits"], **extra},
-                                                        faces=cfg["faces"] or None,
                                                         scene_chapters=cfg["chapters"], quality=cfg["quality"],
                                                         cap=cfg["cap"], log=log, progress=progress, cheap_text=picker,
                                                         portrait_text=portrait_text, portrait_image=portrait_image,
