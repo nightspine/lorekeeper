@@ -526,29 +526,31 @@ def canonicalize(indexes: list[dict], eid: str, name: str | None = None, counts:
 
 def shown_at(ix: dict, eid: str, anchor: str | None = None) -> str | None:
     """The name an index shows for an entity at `anchor` (SPEC §4.2: the latest visible primary, else the earliest
-    visible name); with no name visible there, its earliest name. None when the index lacks the entity."""
+    visible name; at the end of the book when `anchor` is None). None when the index lacks the entity or none of its
+    names is visible there yet."""
     ords = {a["id"]: n for n, a in enumerate(ix.get("anchors", []))}
     at = ords.get(anchor, len(ords)) if anchor is not None else len(ords)
     for e in ix.get("entities", []):
         if e["id"] != eid or not e.get("names"):
             continue
-        names = sorted(e["names"], key=lambda n: ords.get(n["from"], 0))
-        seen = [n for n in names if ords.get(n["from"], 0) <= at]
+        seen = sorted((n for n in e["names"] if ords.get(n["from"], 0) <= at), key=lambda n: ords.get(n["from"], 0))
         prim = [n for n in seen if n.get("kind") == "primary"]
-        return (prim[-1] if prim else (seen or names)[0])["value"]
+        return (prim[-1] if prim else seen[0])["value"] if seen else None
     return None
 
 
-def reveal_names(indexes: list[dict], keep: str, drop: str, reveal: dict[int, str | None]) -> dict[str, str]:
-    """Each entity's name as the reveal book shows it at the reveal anchor; for one the reveal book lacks, as the last
-    earlier book (an index the reveal leaves untouched) shows it. Never a name from a later book."""
+def reveal_names(indexes: list[dict], keep: str, drop: str, reveal: dict[int, str | None],
+                 earlier: list[int] = ()) -> dict[str, str]:
+    """The name each entity takes in the reveal book: the name the reveal book itself shows at the reveal anchor (one
+    whose own anchor is at or before it); when it shows none there, the name at the end of the latest book of
+    `earlier` (positions of the books earlier than the reveal book in every reading order, in reading order) that holds
+    it; else none, and that side gets no alias. Never a name of a later book, or of one that is later in any order."""
     at = [(i, a) for i, a in sorted(reveal.items()) if a is not None]
     out = {}
     for x in (keep, drop):
         name = next((v for i, a in at if (v := shown_at(indexes[i], x, a)) is not None), None)
         if name is None:
-            name = next((v for i in sorted(reveal, reverse=True) if reveal[i] is None
-                         if (v := shown_at(indexes[i], x)) is not None), None)
+            name = next((v for i in reversed(list(earlier)) if (v := shown_at(indexes[i], x)) is not None), None)
         if name is not None:
             out[x] = name
     return out
@@ -586,7 +588,7 @@ def merge(indexes: list[dict], keep: str, drop: str, name: str | None = None,
     it); positions not in it are folded as without a reveal (books after)."""
     reveal = reveal or {}
     if reveal and shown is None:
-        shown = reveal_names(indexes, keep, drop, reveal)
+        shown = reveal_names(indexes, keep, drop, reveal)   # no earlier books named: the reveal book's own names only
     changed = []
     for i, ix in enumerate(indexes):
         if i in reveal:

@@ -438,7 +438,8 @@ class Identity:
                             skipped.append((keep, drop))
                             continue
                         raise HiddenIdentity(f"{HIDDEN} ({hit.line()})", code="early-join")
-                changed |= set(merge.merge(docs, keep, drop, name, counts, reveal))
+                changed |= set(merge.merge(docs, keep, drop, name, counts, reveal,
+                                           shown=reveal_rec["shown"] if reveal_rec is not None else None))
                 if reveal is None:      # after a reveal both ids live on (the earlier books keep the dropped one)
                     into[drop] = keep
                 done.append((keep, drop))

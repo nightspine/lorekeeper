@@ -379,6 +379,12 @@ class Editor:
                     return first[b] > first[bk[r]]
                 both = [o for o in orders if b in o and bk[r] in o]
                 return bool(both) and all(o.index(b) > o.index(bk[r]) for o in both)
+
+            def before(b) -> bool:
+                if not orders:
+                    return first[b] < first[bk[r]]
+                both = [o for o in orders if b in o and bk[r] in o]
+                return bool(both) and all(o.index(b) < o.index(bk[r]) for o in both)
             for j, d in enumerate(docs):
                 if bk[j] == bk[r]:
                     if j == r or (th and self._edition(d) == th):
@@ -393,7 +399,9 @@ class Editor:
                 elif not after(bk[j]):
                     out[j] = None
             keep, drop = pairs[0][0], pairs[0][1]
-            shown = merge.reveal_names(docs, keep, drop, out)
+            # The names the reveal book takes: its own at the reveal anchor, else one of a book earlier in every order.
+            earlier = [j for j in range(len(docs)) if bk[j] != bk[r] and bk[j] is not None and before(bk[j])]
+            shown = merge.reveal_names(docs, keep, drop, out, earlier)
             fp = next(a["fp"] for a in docs[r]["anchors"] if a["id"] == out[r])
             return out, changed, {"book": bk[r], "key": reveal["book"], "seq": reveal["seq"], "fp": fp,
                                   "anchor": out[r], "shown": shown}
@@ -617,10 +625,14 @@ class Editor:
         if display and _norm(display) not in {_norm(n["value"]) for n in moved}:
             raise EditError("the name to show must be one of the names that move")
         here = {e["id"] for e in ctx.doc.get("entities", [])}
-        elsewhere = {e["id"]: e["type"] for j, d in enumerate(ctx.docs) if j != ctx.i for e in d.get("entities", [])}
+        elsewhere: dict[str, set] = {}       # every type each id has in the other indexes of the group
+        for j, d in enumerate(ctx.docs):
+            if j != ctx.i:
+                for e in d.get("entities", []):
+                    elsewhere.setdefault(e["id"], set()).add(e["type"])
 
         def free(x: str) -> bool:
-            return x not in here and elsewhere.get(x, ent["type"]) == ent["type"]
+            return x not in here and elsewhere.get(x, {ent["type"]}) == {ent["type"]}
         if op.get("id") is not None:
             nid = str(op["id"]).strip()
             if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,127}", nid):

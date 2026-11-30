@@ -606,3 +606,55 @@ def test_a_reveal_replay_whose_paragraph_is_gone_is_skipped(seen_identity, clien
     before = p2.read_bytes()
     assert ed.reapply(p2) == {"applied": 0, "skipped": 1}
     assert p2.read_bytes() == before
+
+
+def test_a_reveal_never_takes_a_name_from_a_book_later_in_any_order(seen_identity, client, saga, tmp_path):
+    """Tobin is absent from the reveal book; book three (later in publication, earlier in the chronological order)
+    calls him "the Iron Teacher". Book three is left alone, and Ashen in book two gains book one's "Tobin Hale" only
+    if book one is earlier in every order: here it is."""
+    books, [(p1, k1), (p2, k2), (p3, k3)] = saga
+    _series(tmp_path, ["one", "two", "three"], chronological=["one", "three", "two"])
+    _write(tmp_path, "two", books[1], [person("ashen", [("Ashen", POS["two"][0])])])
+    _write(tmp_path, "three", books[2], [person("ashen", [("Ashen", POS["three"][0])]),
+                                         person("tobin", [("the Iron Teacher", POS["three"][1])])])
+    _judge(seen_identity[0], k1)
+    r = client.post(f"/api/library/{k2}/merge", json={"pairs": [{"keep": "ashen", "drop": "tobin"}], "reveal": {"book": k2, "seq": 9}})
+    assert r.status_code == 200, r.text
+    assert [v for v, _ in _names(p2, "ashen")] == ["Ashen", "Tobin Hale"]
+    assert "the Iron Teacher" not in p2.read_text()
+    # Without book one's name either (book one lacks Tobin), nothing is added to Ashen at all.
+    seen_identity[0].undo(k2, r.json()["undo"])
+    _write(tmp_path, "one", books[0], [person("ashen", [("Ashen", POS["one"][0])])])
+    _write(tmp_path, "two", books[1], [person("ashen", [("Ashen", POS["two"][0])]), person("tobin", [("Tobin Hale", 10)])])
+    r = client.post(f"/api/library/{k2}/merge", json={"pairs": [{"keep": "ashen", "drop": "tobin"}], "reveal": {"book": k2, "seq": 9}})
+    assert r.status_code == 200, r.text
+    # Tobin's only name in book two comes after the reveal paragraph: Ashen is not given it ahead of its own anchor.
+    assert [v for v, _ in _names(p2, "ashen")] == ["Ashen"]
+    assert "the Iron Teacher" not in p2.read_text()
+
+
+def test_merge_reveal_names_reads_only_the_reveal_anchor_and_earlier_books():
+    ix = _book("two", [_ent("ares", ["Ares"], "a1"), _ent("fitch", ["Fitchner"], "a3")])
+    later = _book("three", [_ent("fitch", ["Lord Fitchner"], "a1")])
+    early = _book("one", [_ent("fitch", ["Fitchner of Old"], "a1")])
+    assert merge.reveal_names([early, ix, later], "ares", "fitch", {0: None, 1: "a2", 2: None}) == {"ares": "Ares"}
+    assert merge.reveal_names([early, ix, later], "ares", "fitch", {0: None, 1: "a2", 2: None}, earlier=[0]) == {
+        "ares": "Ares", "fitch": "Fitchner of Old"}
+    assert merge.reveal_names([early, ix, later], "ares", "fitch", {1: "a3"}) == {"ares": "Ares", "fitch": "Fitchner"}
+
+
+def test_split_entity_id_must_have_one_type_across_the_group(seen_identity, client, tmp_path):
+    d = tmp_path / "data" / "indexes"
+    mk = lambda name, ents: {**_index(ents), "id": f"s.{name}", "series": {"id": "s", "book": name}}  # noqa: E731
+    two = mk("two", [_ent("ares", ["Ares", "Ex"], "a1")])
+    two["entities"][0]["names"][1]["from"] = "a2"
+    (d / "one.lore.json").write_text(json.dumps(mk("one", [{**_ent("ex", ["Ex Hall"], "a1"), "type": "place"}])))
+    (d / "two.lore.json").write_text(json.dumps(two))
+    (d / "three.lore.json").write_text(json.dumps(mk("three", [_ent("ex", ["Ex"], "a1")])))
+    _series(tmp_path, ["one", "two", "three"])
+    seen_identity[0]._tried.add("series:s")
+    # "ex" is a place in book one and a person in book three: not free for a person.
+    r = client.post("/api/library/generated--two.lore/edits", json={"op": "split-entity", "entity": "ares", "names": [1], "id": "ex"})
+    assert r.status_code == 400 and "taken" in r.json()["detail"]
+    r = client.post("/api/library/generated--two.lore/edits", json={"op": "split-entity", "entity": "ares", "names": [1]})
+    assert r.status_code == 200 and r.json()["id"] == "ex-2", r.text
