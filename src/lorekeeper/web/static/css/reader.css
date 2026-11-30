@@ -304,10 +304,13 @@ details.history .fact-list { padding-bottom: var(--space-3); }
 .dup-row { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--edge); border-radius: var(--radius-m); background: var(--pane); box-shadow: none; }
 .dup-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) 12px; font-size: var(--text-md); }
 .dup-arrow { color: var(--text-3); }
-.dup-sure, .dup-check { gap: 8px; padding: 0; min-height: 0; border: 0; background: transparent; color: var(--text-2); font-size: var(--text-sm); }
-.dup-sure::before, .dup-check::before { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; }
+.dup-sure, .dup-check, .dup-hidden { gap: 8px; padding: 0; min-height: 0; border: 0; background: transparent; color: var(--text-2); font-size: var(--text-sm); }
+.dup-sure::before, .dup-check::before, .dup-hidden::before { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; }
 .dup-sure::before { background: var(--beacon); }
 .dup-check::before { background: var(--ember); }
+.dup-hidden::before { background: var(--rose); }
+.dup-why { margin-top: var(--space-1); }
+.dup-why summary { cursor: pointer; color: var(--text-2); }
 .dup-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 .dup-side { display: grid; gap: 6px; align-content: start; padding: 0; border: 0; border-radius: 0; background: none; }
 .dup-side .type-tag { justify-self: start; }
