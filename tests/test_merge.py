@@ -494,7 +494,8 @@ def test_possessive_is_not_an_alias(tmp_path):
 
 
 def test_name_claim_shows_what_is_known(tmp_path):
-    llm = NamesScript([{"id": "seward", "name": "Ron Weasley", "p": 8}], reject=["Ron Weasley"])
+    # (A second full name, "Ron Weasley", never reaches the checker: it is another person's, `merge.two_people`.)
+    llm = NamesScript([{"id": "seward", "name": "Ron", "p": 8}], reject=["Ron"])
     g = _gen(tmp_path, llm, verify=True)
     _put(g, "seward", ["Dr. John Seward"], 3, ["Runs an asylum."])
     g.process(_chunk())
@@ -569,5 +570,15 @@ def test_two_titled_surnames_with_different_titles_are_the_relative_kind():
         # (a man's and a woman's title never match at all, see `extends`)
         assert [p["sure"] for p in ps] == [False] and ps[0]["cautionKind"] == "relative", (a, b)
     ix = _index([_ent("x", ["Mrs. Morstan"], "a1"), _ent("y", ["Mrs. Morstan"], "a2")])
+    ps = merge.candidates([ix])
+    assert [p["sure"] for p in ps] == [True] and "caution" not in ps[0]
+
+
+def test_spellings_of_one_title_are_one_title():
+    for a, b in (("dr", "doctor"), ("st", "saint"), ("prof", "professor"), ("capt", "captain"), ("mme", "madame")):
+        assert merge.same_title(a, b), (a, b)
+    for a, b in (("mr", "mrs"), ("miss", "mrs"), ("captain", "major"), ("lord", "lady"), ("mr", "sir")):
+        assert not merge.same_title(a, b), (a, b)
+    ix = _index([_ent("x", ["Dr. Seward"], "a1"), _ent("y", ["Doctor Seward"], "a2")])
     ps = merge.candidates([ix])
     assert [p["sure"] for p in ps] == [True] and "caution" not in ps[0]

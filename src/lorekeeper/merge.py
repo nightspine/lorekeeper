@@ -215,6 +215,28 @@ def two_people(names: list[str]) -> list[tuple[str, str]]:
     return out
 
 
+def same_title(a: str, b: str) -> bool:
+    """Two spellings of one title ("dr"/"doctor", "st"/"saint", "prof"/"professor", "capt"/"captain",
+    "mme"/"madame"), read from the words themselves: the shorter is the start of the longer (three letters or
+    more) or its letters in order from the same first to the same last letter. "mr" and "mrs" end differently, so
+    they stay two. The longer must be in `HONORIFICS`."""
+    if a == b:
+        return True
+    short, long_ = sorted((a, b), key=len)
+    if long_ not in HONORIFICS:   # the written-out form is the title; the short one is its abbreviation
+        return False
+    if len(short) >= 3 and long_.startswith(short):
+        return True
+    if short[0] != long_[0] or short[-1] != long_[-1]:
+        return False
+    rest = iter(long_)
+    return all(c in rest for c in short)
+
+
+def _same_titles(x: list[str], y: list[str]) -> bool:
+    return len(x) == len(y) and all(same_title(a, b) for a, b in zip(x, y))
+
+
 CAUTION_TWO = "an entry holds the names of two different people"
 CAUTION_RELATIVE = "a titled surname beside another entry's full name with that surname: it may be a relative"
 
@@ -244,7 +266,7 @@ def caution_kind(names_a: list[str], names_b: list[str]) -> str | None:
     for x in names_a:
         for y in names_b:
             if _titles(x) and _titles(y) and len(core(x)) == 1 and core(x) == core(y) and core(x)[0] not in full \
-                    and not _possessive(x) and not _possessive(y) and _titles(x) != _titles(y):
+                    and not _possessive(x) and not _possessive(y) and not _same_titles(_titles(x), _titles(y)):
                 return "relative"
     return None
 

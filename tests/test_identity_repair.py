@@ -430,3 +430,12 @@ def test_a_to_block_in_a_section_titled_as_a_dedication_is_one_even_beside_long_
     book = epub.Book(blocks=blocks, chapters=[epub.Chapter("Dedication", 0), epub.Chapter("Chapter I", 3),
                                               epub.Chapter("Chapter II", 8)])
     assert 1 in ir.front_blocks(book.blocks, book.chapters)
+
+
+def test_repair_identity_takes_every_prior_when_the_flag_is_repeated(monkeypatch):
+    from lorekeeper import cli
+    seen = []
+    monkeypatch.setattr(cli, "cmd_repair_identity", lambda args: seen.append(args.prior) or 0)
+    cli.main(["repair-identity", "c.json", "--epub", "c.epub", "--prior", "a.json", "--prior", "b.json"])
+    cli.main(["repair-identity", "c.json", "--epub", "c.epub", "--prior", "a.json", "b.json"])
+    assert seen == [["a.json", "b.json"], ["a.json", "b.json"]]
