@@ -194,6 +194,22 @@ export const api = {
   /** One chapter of the book's own text for the reading view, by `chapter` (n of the chapter map) or by the `seq` of a block in it. */
   readChapter: (key, { chapter = null, seq = null, at = null } = {}) =>
     request("GET", `/api/library/${encodeURIComponent(key)}/read?${new URLSearchParams([chapter != null ? ["chapter", String(chapter)] : ["seq", String(seq)], ...atPairs(at)])}`),
+  /** The EPUB this index was built from, as a Blob, for the Book view (404 `no-book-file` when it is not here). */
+  bookFile: async (key) => {
+    const res = await fetch(`/api/library/${encodeURIComponent(key)}/book.epub`);
+    if (!res.ok) {
+      let detail = res.statusText, code = "";
+      try { const j = await res.json(); detail = j.detail || detail; code = j.code || ""; } catch {}
+      if (res.status === 401) redirectToLogin();
+      const err = new Error(detail);
+      err.status = res.status;
+      err.code = code;
+      throw err;
+    }
+    return res.blob();
+  },
+  /** The EPUB's spine with the seqs each item holds: {items: [{spineChild, href, linear, first, count}], blocks}. */
+  bookSpine: (key) => request("GET", `/api/library/${encodeURIComponent(key)}/book/spine`),
   /** Start an empty index for a library book, to write by hand. */
   handmade: (catalogKey, license = null) => request("POST", `/api/catalog/books/${encodeURIComponent(catalogKey)}/handmade`, license ? { license } : {}),
   /** Book Orbit's reading position for this index. A 404 means an older server: treated as "not synced", no message. */
