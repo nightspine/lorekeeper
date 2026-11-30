@@ -2972,13 +2972,12 @@ def place_sink(d, *extra):
     return sink
 
 
-def test_place_and_thing_pictures_are_no_reference_when_the_flag_is_off():
+def test_place_and_thing_pictures_are_no_reference_by_default():
     bk, d = place_doc()
     sink = place_sink(d)
     im = Image()
-    il = art.Illustrator([art.Book(d, bk, sink)], Text(), im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0,
-                         place_refs=False)
-    assert il.place_refs is False
+    il = art.Illustrator([art.Book(d, bk, sink)], Text(), im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
+    assert il.place_refs is False                      # the default
     job = il.job("event", "e6", at="a11")
     pr = il.make_prompt(job)
     assert [r["id"] for _, r in pr.references] == ["pmira001", "pstra001"]
@@ -2990,8 +2989,9 @@ def test_with_place_refs_the_place_then_the_things_take_the_slots_after_the_figu
     bk, d = place_doc()
     sink = place_sink(d)
     im = Image()
-    il = art.Illustrator([art.Book(d, bk, sink)], Text(), im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
-    assert il.place_refs is True                       # the default
+    il = art.Illustrator([art.Book(d, bk, sink)], Text(), im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0,
+                         place_refs=True)
+    assert il.place_refs is True
     job = il.job("event", "e6", at="a11")
     pr = il.make_prompt(job)
     assert pr.figures == [{"label": "A", "entity": "mira"}, {"label": "B", "entity": "stranger"}]      # figures unchanged
@@ -5333,12 +5333,13 @@ def bk_ord(il, anchor):
     return il.books[0].ord_of[anchor]
 
 
-def test_a_place_picture_from_after_the_scene_is_never_sent_by_default():
+def test_with_place_refs_a_place_picture_from_after_the_scene_is_never_sent():
     bk, d = place_doc()
     sink = place_sink(d)
     sink.m["pictures"].append(pic("pmill009", "mill", "a10", kind="place"))      # drawn from after the scene's moment
     sink.files["pmill009.png"] = b"late mill"
-    il = art.Illustrator([art.Book(d, bk, sink)], Text(), Image(), "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
+    il = art.Illustrator([art.Book(d, bk, sink)], Text(), Image(), "ink", portraits="all", workers=1, log=lambda *_: None, pause=0,
+                         place_refs=True)
     pr = il.make_prompt(il.job("event", "e6", at="a11"))
     ids = [r["id"] for _, r in pr.references]
     assert "pmill001" in ids and "pmill009" not in ids
