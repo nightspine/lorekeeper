@@ -2927,11 +2927,12 @@ def place_sink(d, *extra):
     return sink
 
 
-def test_place_and_thing_pictures_are_no_reference_unless_the_flag_is_on():
+def test_place_and_thing_pictures_are_no_reference_when_the_flag_is_off():
     bk, d = place_doc()
     sink = place_sink(d)
     im = Image()
-    il = art.Illustrator([art.Book(d, bk, sink)], Text(), im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
+    il = art.Illustrator([art.Book(d, bk, sink)], Text(), im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0,
+                         place_refs=False)
     assert il.place_refs is False
     job = il.job("event", "e6", at="a11")
     pr = il.make_prompt(job)
@@ -2944,8 +2945,8 @@ def test_with_place_refs_the_place_then_the_things_take_the_slots_after_the_figu
     bk, d = place_doc()
     sink = place_sink(d)
     im = Image()
-    il = art.Illustrator([art.Book(d, bk, sink)], Text(), im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0,
-                         place_refs=True)
+    il = art.Illustrator([art.Book(d, bk, sink)], Text(), im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
+    assert il.place_refs is True                       # the default
     job = il.job("event", "e6", at="a11")
     pr = il.make_prompt(job)
     assert pr.figures == [{"label": "A", "entity": "mira"}, {"label": "B", "entity": "stranger"}]      # figures unchanged
@@ -2958,6 +2959,7 @@ def test_with_place_refs_the_place_then_the_things_take_the_slots_after_the_figu
         "Reference picture 1 is figure A.", "Reference picture 2 is figure B.", art.FIGURE_NOTE,
         art.PLACE_NOTE.format(n=3), art.THING_NOTE.format(n=4, name="the silver coin"), art.CHEST_UP])
     assert "never its framing, viewpoint or composition" in call["note"] and "never its size or placement" in call["note"]
+    assert "nothing of any people or objects shown in it" in call["note"]       # the guard: the look of the place only
     assert call["note"] not in call["prompt"]
     assert rec["references"] == ["pmira001", "pstra001", "pmill001", "pcoin001"]
     assert rec["figures"] == [{"label": "A", "entity": "mira", "ref": "pmira001"},
@@ -5251,3 +5253,33 @@ def test_a_runs_view_counts_every_earlier_book_though_gating_defaults_to_none():
     assert only_b1 <= run
     assert not only_b1 & {e["id"] for e in il.view(1, first, frozenset())["entities"]}
     assert run == {e["id"] for e in il.view(1, first, frozenset({"b1"}))["entities"]}
+
+
+def test_a_place_drawn_at_an_anchor_is_written_from_what_is_visible_there_and_shows_from_it():
+    bk, d = place_doc()
+    for at, want, gone in (("a5", MILL_THEN, "travellers"), ("a11", MILL_NOW, "")):
+        t = Text(picks=lambda s: True)
+        il = art.Illustrator([art.Book(d, bk, Mem())], t, Image(), "ink", portraits="all", workers=1, log=lambda *_: None,
+                             pause=0)
+        job = il.job("place", "mill", at=at, looks="off")
+        il.make_prompt(job)
+        w = writer_calls(t)[-1]
+        assert want in tag(w, "entry_to_draw")
+        if gone:
+            assert gone not in w and MILL_NOW not in w                  # the later profile never reaches an earlier place
+        assert bk_ord(il, job.anchor) <= bk_ord(il, at)
+
+
+def bk_ord(il, anchor):
+    return il.books[0].ord_of[anchor]
+
+
+def test_a_place_picture_from_after_the_scene_is_never_sent_by_default():
+    bk, d = place_doc()
+    sink = place_sink(d)
+    sink.m["pictures"].append(pic("pmill009", "mill", "a10", kind="place"))      # drawn from after the scene's moment
+    sink.files["pmill009.png"] = b"late mill"
+    il = art.Illustrator([art.Book(d, bk, sink)], Text(), Image(), "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
+    pr = il.make_prompt(il.job("event", "e6", at="a11"))
+    ids = [r["id"] for _, r in pr.references]
+    assert "pmill001" in ids and "pmill009" not in ids
