@@ -524,13 +524,34 @@ def canonicalize(indexes: list[dict], eid: str, name: str | None = None, counts:
     return name
 
 
-def display_name(indexes: list[dict], eid: str) -> str | None:
-    """The name the entity shows as in the last index that holds it: its primary, else its first name."""
-    for ix in reversed(indexes):
-        for e in ix.get("entities", []):
-            if e["id"] == eid and e.get("names"):
-                return next((n["value"] for n in e["names"] if n.get("kind") == "primary"), e["names"][0]["value"])
+def shown_at(ix: dict, eid: str, anchor: str | None = None) -> str | None:
+    """The name an index shows for an entity at `anchor` (SPEC §4.2: the latest visible primary, else the earliest
+    visible name); with no name visible there, its earliest name. None when the index lacks the entity."""
+    ords = {a["id"]: n for n, a in enumerate(ix.get("anchors", []))}
+    at = ords.get(anchor, len(ords)) if anchor is not None else len(ords)
+    for e in ix.get("entities", []):
+        if e["id"] != eid or not e.get("names"):
+            continue
+        names = sorted(e["names"], key=lambda n: ords.get(n["from"], 0))
+        seen = [n for n in names if ords.get(n["from"], 0) <= at]
+        prim = [n for n in seen if n.get("kind") == "primary"]
+        return (prim[-1] if prim else (seen or names)[0])["value"]
     return None
+
+
+def reveal_names(indexes: list[dict], keep: str, drop: str, reveal: dict[int, str | None]) -> dict[str, str]:
+    """Each entity's name as the reveal book shows it at the reveal anchor; for one the reveal book lacks, as the last
+    earlier book (an index the reveal leaves untouched) shows it. Never a name from a later book."""
+    at = [(i, a) for i, a in sorted(reveal.items()) if a is not None]
+    out = {}
+    for x in (keep, drop):
+        name = next((v for i, a in at if (v := shown_at(indexes[i], x, a)) is not None), None)
+        if name is None:
+            name = next((v for i in sorted(reveal, reverse=True) if reveal[i] is None
+                         if (v := shown_at(indexes[i], x)) is not None), None)
+        if name is not None:
+            out[x] = name
+    return out
 
 
 def link(ix: dict, a: str, b: str, anchor: str, shown: dict[str, str]) -> bool:
@@ -555,7 +576,8 @@ def link(ix: dict, a: str, b: str, anchor: str, shown: dict[str, str]) -> bool:
 
 
 def merge(indexes: list[dict], keep: str, drop: str, name: str | None = None,
-          counts: dict[str, int] | None = None, reveal: dict[int, str | None] | None = None) -> list[int]:
+          counts: dict[str, int] | None = None, reveal: dict[int, str | None] | None = None,
+          shown: dict[str, str] | None = None) -> list[int]:
     """Fold entity `drop` into `keep` in every index that mentions it, then give the result one
     display name (`name`, or the best-ranked). Returns the positions of the changed indexes.
 
@@ -563,7 +585,8 @@ def merge(indexes: list[dict], keep: str, drop: str, name: str | None = None,
     untouched (a book before the one that reveals it), an anchor id `link`s the two there (the book that reveals
     it); positions not in it are folded as without a reveal (books after)."""
     reveal = reveal or {}
-    shown = {x: display_name(indexes, x) for x in (keep, drop)} if reveal else {}
+    if reveal and shown is None:
+        shown = reveal_names(indexes, keep, drop, reveal)
     changed = []
     for i, ix in enumerate(indexes):
         if i in reveal:

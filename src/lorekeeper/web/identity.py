@@ -416,7 +416,7 @@ class Identity:
                     raise BadMerge("a merge with a reveal takes one pair")
                 reveal, placed, reveal_rec = place(items, docs)
                 changed |= set(placed)
-            checker = None if place is not None else self._join_checker(items, docs)
+            checker = None if place is not None else self._join_checker(items, docs, hand=not auto)
             for keep, drop, name in pairs:
                 if manual and name and keep in ents and drop in ents and \
                         name.casefold() not in {n.casefold() for n in ents[keep] + ents[drop]}:
@@ -493,7 +493,24 @@ class Identity:
             self._texts[k] = joins.Text(book.blocks)
         return self._texts[k]
 
-    def _join_checker(self, items: list[dict], docs: list[dict]):
+    @staticmethod
+    def _names_of(doc: dict, eid: str) -> set[str]:
+        return {n["value"].casefold() for e in doc.get("entities", []) if e["id"] == eid for n in e.get("names", [])}
+
+    def _spanning_join(self, trial: dict, old: dict, keep: str, drop: str, book, before: list, hand: bool):
+        """The first early join of the merged entry in `trial` (the index after folding `drop` into `keep`) that spans
+        the two entries as `old` held them. A name group the text never uses (even with its words in any order) is
+        judged unknown: it blocks an automatic merge and is let through for a hand merge (the person decided)."""
+        kn, dn = self._names_of(old, keep), self._names_of(old, drop)
+        if not kn and not dn:
+            return None
+        for jn in joins.early_joins(trial, book.blocks, entities={keep}, book=self._text(book), before=before):
+            both = {n.casefold() for n in [*jn.names_a, *jn.names_b]}
+            if not both <= kn and not both <= dn and not (jn.unused and hand):
+                return jn
+        return None
+
+    def _join_checker(self, items: list[dict], docs: list[dict], hand: bool = True):
         """A function `(trial docs, keep, drop, changed positions) → joins.Join | None`: the first early join the
         fold of `drop` into `keep` made in an index whose book is on disk (`joins.early_joins` for the merged entry,
         earlier series books' text counting as read), that neither entry showed alone before it. None when no
@@ -502,33 +519,52 @@ class Identity:
         books = [load(d) for d in docs]
         if not any(b is not None for b in books):
             return None
-        bk = [(d.get("series") or {}).get("book") for d in docs]
-        first = {}
-        for j, b in enumerate(bk):
-            first.setdefault(b, j)
-
-        def names_of(doc: dict, eid: str) -> set[str]:
-            return {n["value"].casefold() for e in doc.get("entities", []) if e["id"] == eid for n in e.get("names", [])}
 
         def check(trial: list[dict], keep: str, drop: str, changed: list[int]):
             for j in changed:
-                book = books[j]
-                if book is None:
+                if books[j] is None:
                     continue
-                kn, dn = names_of(docs[j], keep), names_of(docs[j], drop)
-                if not kn and not dn:
-                    continue
-                seen, before = set(), []
-                for i, b in enumerate(books):     # the earlier series books' text: read before this one begins
-                    if b is not None and bk[j] is not None and first[bk[i]] < first[bk[j]] and id(b) not in seen:
-                        seen.add(id(b))
-                        before.append(self._text(b))
-                for jn in joins.early_joins(trial[j], book.blocks, entities={keep}, book=self._text(book), before=before):
-                    both = {n.casefold() for n in [*jn.names_a, *jn.names_b]}
-                    if not both <= kn and not both <= dn and not jn.unused:
-                        return jn
+                jn = self._spanning_join(trial[j], docs[j], keep, drop, books[j], self._before(docs, books, j), hand)
+                if jn:
+                    return jn
             return None
         return check
+
+    def _before(self, docs: list[dict], books: list, j: int) -> list:
+        """Word indexes of the books before `docs[j]`'s book in the group (read before this one begins)."""
+        bk = [(d.get("series") or {}).get("book") for d in docs]
+        first: dict = {}
+        for i, b in enumerate(bk):
+            first.setdefault(b, i)
+        seen, out = set(), []
+        for i, b in enumerate(books):
+            if b is not None and bk[j] is not None and first[bk[i]] < first[bk[j]] and id(b) not in seen:
+                seen.add(id(b))
+                out.append(self._text(b))
+        return out
+
+    def replay_held(self, path: Path, doc: dict, keep: str, drop: str, name: str | None, ids=()) -> bool:
+        """Should a rebuild NOT redo a recorded merge (no reveal) of `drop` into `keep` in `doc` (the fresh index at
+        `path`)? Yes when the judge marked the pair hidden (`ids`: the recorded ids, checked too), or when the fold
+        would make an early join (as a hand merge: a name the text never uses is let through). The record stays, so
+        a person can redo it with a reveal."""
+        key = next((k for k, it in self.library.scan().items() if Path(it["path"]) == Path(path)), None)
+        docs, gid = [doc], None
+        if key is not None:
+            gid, items = self.group(key)
+            docs = [doc if Path(it["path"]) == Path(path) else it["doc"] for it in items]
+        elif (doc.get("series") or {}).get("id"):
+            gid = f"series:{doc['series']['id']}"
+        if gid and (self._is_hidden(gid, keep, drop) or (len(ids) == 2 and self._is_hidden(gid, *ids))):
+            return True
+        load = self._book_loader()
+        books = [load(d) for d in docs]
+        j = next(i for i, d in enumerate(docs) if d is doc)
+        if books[j] is None:
+            return False
+        trial = copy.deepcopy(doc)
+        merge.merge([trial], keep, drop, name)
+        return self._spanning_join(trial, doc, keep, drop, books[j], self._before(docs, books, j), hand=True) is not None
 
     def tidy_names(self, key: str) -> dict:
         """Give every entity with more than one name its best display name (merge.rank_names): the
@@ -563,9 +599,17 @@ class Identity:
 
     def _commit(self, gid: str, items: list[dict], docs: list[dict], changed: set[int], meta: dict) -> dict:
         """Validate, snapshot the files for undo, then write. Nothing is written if a file would break."""
+        bk = [(d.get("series") or {}).get("book") for d in docs]
+        first: dict = {}
+        for j, b in enumerate(bk):
+            first.setdefault(b, j)
         for i in changed:
-            before = {str(e) for e in validate.check_index(json.loads(items[i]["path"].read_text())) if e.level == "error"}
-            errs = [e for e in validate.check_index(docs[i]) if e.level == "error" and str(e) not in before]
+            # A series book is checked against one index of each earlier book (the group's first of it), so a
+            # reference to an entity of this book before it is revealed stays an error rather than a warning.
+            prior = [docs[first[b]] for b in dict.fromkeys(bk) if bk[i] is not None and b is not None
+                     and first[b] < first[bk[i]]] if bk[i] is not None else None
+            before = {str(e) for e in validate.check_index(json.loads(items[i]["path"].read_text()), prior) if e.level == "error"}
+            errs = [e for e in validate.check_index(docs[i], prior) if e.level == "error" and str(e) not in before]
             if errs:   # only what this change itself would break
                 raise ValueError(f"this would make {items[i]['path'].name} invalid: {errs[0]}")
         entry = {"id": uuid.uuid4().hex[:12], "group": gid, "at": time.time(), **meta,

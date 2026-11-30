@@ -7,8 +7,10 @@ gives a hidden identity away. For every such entry this module splits its names 
 
 - P, where the entry first shows both: the later of the two groups' earliest name anchors, as a block of the book;
 - C, where the book first links them: the first paragraph holding a name of each group, or the first of two
-  neighbouring paragraphs holding one each ("..., Lazarus." / "I am Darrow."), so a name anchored on either of the
-  two is not an early join. Text of earlier series books counts as read: a link
+  paragraphs at most `WINDOW` apart holding one each ("..., Lazarus." / "I am Darrow."), so a name anchored on
+  either of them is not an early join. A name is used in a paragraph when every word of its core (`merge.core`, no
+  titles) is there, in any order ("Mercury Proctor" is used by "Proctor Mercury"). Links are transitive: groups A and
+  C are linked once A is linked to B and B to C, at the later of the two links ("Lazarus" / "Darrow" / "Reaper"). Text of earlier series books counts as read: a link
   found there is a link before this book begins.
 
 A pair with C after P, or with no C at all, is an early join. Used by `lorekeeper validate --epub` (warnings),
@@ -26,6 +28,8 @@ from . import merge, text
 from .epub import Block
 
 KINDS = ("person", "creature")
+INF = float("inf")
+WINDOW = 2          # paragraphs either side that still count as one passage linking two names
 
 
 @dataclass
@@ -89,25 +93,20 @@ class Text:
         self.total = total
 
     def hits(self, name: str) -> list[int]:
-        """Sorted seqs of the blocks whose words hold the name's words as a contiguous run."""
-        nw = tuple(text.words(name))
+        """Sorted seqs of the blocks holding every word of the name's core (titles left out), in any order."""
+        nw = tuple(sorted(set(merge.core(name) or text.words(name))))
         if not nw:
             return []
         if nw in self._hits:
             return self._hits[nw]
         cands = None
-        for w in set(nw):
+        for w in nw:
             s = self.where.get(w)
             if not s:
                 cands = set()
                 break
             cands = set(s) if cands is None else cands & set(s)
-        out = []
-        k = len(nw)
-        for seq in sorted(cands or ()):
-            ws = self.blocks[seq].words
-            if any(tuple(ws[i:i + k]) == nw for i in range(len(ws) - k + 1)):
-                out.append(seq)
+        out = sorted(cands or ())
         self._hits[nw] = out
         return out
 
@@ -122,18 +121,18 @@ class Text:
         return 100.0 * before / self.total
 
 
-def first_link(a: list[int], b: list[int]) -> int | None:
-    """The first block where a paragraph of `a` and one of `b` are the same or neighbours (the earlier of the two).
+def first_link(a: list[int], b: list[int], window: int = WINDOW) -> int | None:
+    """The first block where a paragraph of `a` and one of `b` are at most `window` apart (the earlier of the two).
     Both lists sorted."""
     best = None
     for x in a:
-        k = bisect_left(b, x - 1)
-        while k < len(b) and b[k] <= x + 1:
+        k = bisect_left(b, x - window)
+        while k < len(b) and b[k] <= x + window:
             c = min(x, b[k])
             if best is None or c < best:
                 best = c
             k += 1
-        if best is not None and x - 1 > best:
+        if best is not None and x - window > best:
             break
     return best
 
@@ -168,18 +167,35 @@ def early_joins(doc: dict, blocks: list[Block], earlier: list[list[Block]] = (),
         starts = [first(g) for g in groups]
         hits = [book.group_hits(g) for g in groups]
         early = [[t.group_hits(g) for t in before] for g in groups]
-        for i in range(len(groups)):
-            for j in range(i + 1, len(groups)):
+        n = len(groups)
+        # link[i][j]: the block from which the book has linked groups i and j, -1 when an earlier book already did,
+        # None when never; then closed under transitivity, a path linked at its latest link (minimax).
+        link: list[list[float]] = [[INF] * n for _ in range(n)]
+        for i in range(n):
+            link[i][i] = -1
+            for j in range(i + 1, n):
                 if any(first_link(early[i][k], early[j][k]) is not None for k in range(len(before))):
-                    continue                     # an earlier book already linked them
+                    c = -1
+                else:
+                    c = first_link(hits[i], hits[j])
+                link[i][j] = link[j][i] = INF if c is None else c
+        for k in range(n):
+            for i in range(n):
+                for j in range(n):
+                    via = max(link[i][k], link[k][j])
+                    if via < link[i][j]:
+                        link[i][j] = via
+        for i in range(n):
+            for j in range(i + 1, n):
                 p = max(starts[i], starts[j])
                 loc = eff[p] if p < len(eff) else anchor_mod.INFINITY
                 shown = len(blocks) if loc == anchor_mod.INFINITY else int(loc)
-                c = first_link(hits[i], hits[j])
-                if c is not None and c <= shown:
+                c = link[i][j]
+                if c <= shown:
                     continue
-                unused = [n for g, h, e in ((groups[i], hits[i], early[i]), (groups[j], hits[j], early[j]))
-                          if not h and not any(e) for n in g]
+                c = None if c == INF else int(c)
+                unused = [x for g, h, e in ((groups[i], hits[i], early[i]), (groups[j], hits[j], early[j]))
+                          if not h and not any(e) for x in g]
                 out.append(Join(ent["id"], _display(ent), groups[i], groups[j], anchors[p]["id"] if p < len(anchors) else "",
                                 shown, c, round(book.pct(shown), 1), round(book.pct(c), 1) if c is not None else None,
                                 unused))
