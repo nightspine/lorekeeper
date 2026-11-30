@@ -40,16 +40,32 @@ from .generate import is_scene_break
 
 VERSION = "0.1"
 
+# Each sentence names the medium first and, where a medium usually drifts into photographs, says what the picture is made of
+# (brushwork, line, paint); no camera, film or lens words, which pull toward a photograph (both providers' guides: name the
+# medium; camera terms are cues for a photograph's appearance). No artist, no subject.
 STYLES: dict[str, str] = {
-    "digital-art": "Digital art, clean detailed rendering, rich colour, soft cinematic lighting.",
-    "comic-strip": "Comic strip panel, bold ink outlines, flat colour, halftone shading.",
-    "anime": "Anime illustration, clean line art, expressive faces, soft cel shading.",
-    "realism": "Realistic painting, natural proportions, careful detail, natural light.",
-    "hand-drawn": "Hand-drawn illustration, loose pencil and pen lines, light washes of colour on paper.",
-    "oil-painting": "Oil painting, visible brushwork, deep colour, dramatic chiaroscuro.",
-    "epic-sci-fi": "Epic science-fiction concept art, vast scale, hard-surface detail, glowing light against dark.",
-    "watercolour": "Watercolour painting, translucent washes, soft edges, pale paper showing through.",
-    "ink": "Black ink drawing, fine cross-hatching, strong contrast, aged paper.",
+    "digital-art": "A digitally painted illustration with visible painterly brushwork, simplified forms, rich colour and softly modelled light, like a book illustration.",
+    "comic-strip": "A comic-book illustration drawn with bold black ink outlines, flat areas of colour and halftone dot shading.",
+    "anime": "An anime-style illustration drawn with clean line art, expressive faces and flat cel-shaded colour.",
+    "realism": "A realistic painting in oils, with natural proportions, careful detail, natural light and visible brushwork, painted rather than photographed.",
+    "hand-drawn": "A hand-drawn illustration in loose pencil and pen lines with light washes of colour, on paper.",
+    "oil-painting": "An oil painting with visible brushwork, deep colour and strong contrast of light and dark.",
+    "epic-sci-fi": "Epic science-fiction concept art, digitally painted, of vast scale, with hard-surface detail and glowing light against dark.",
+    "watercolour": "A watercolour painting with translucent washes, soft edges and pale paper showing through.",
+    "ink": "A black-and-white ink drawing with fine cross-hatching and strong contrast, on aged paper.",
+}
+# The built-in sentences sent before this wording, slug -> earlier sentences (oldest first). Stored prompts still end in them, so
+# every place that finds or cuts a style sentence in a stored prompt asks `style_sentences`, never STYLES alone.
+RETIRED_STYLES: dict[str, tuple[str, ...]] = {
+    "digital-art": ("Digital art, clean detailed rendering, rich colour, soft cinematic lighting.",),
+    "comic-strip": ("Comic strip panel, bold ink outlines, flat colour, halftone shading.",),
+    "anime": ("Anime illustration, clean line art, expressive faces, soft cel shading.",),
+    "realism": ("Realistic painting, natural proportions, careful detail, natural light.",),
+    "hand-drawn": ("Hand-drawn illustration, loose pencil and pen lines, light washes of colour on paper.",),
+    "oil-painting": ("Oil painting, visible brushwork, deep colour, dramatic chiaroscuro.",),
+    "epic-sci-fi": ("Epic science-fiction concept art, vast scale, hard-surface detail, glowing light against dark.",),
+    "watercolour": ("Watercolour painting, translucent washes, soft edges, pale paper showing through.",),
+    "ink": ("Black ink drawing, fine cross-hatching, strong contrast, aged paper.",),
 }
 # slug -> sentence of each style a person saved in the web app (`web/styles.py` keeps it in step with styles.json, a
 # deleted one included so its art sets still draw in its words); a style is passed around by its slug like a listed one
@@ -295,15 +311,22 @@ Return "text": the prompt."""
 # The crop is at mid-chest, so the arms, hands, waist, legs and feet are never in a portrait: a longer crop let the image model
 # draw the whole figure to fit the gear the text described, small in a tall frame. Scenes still draw the rest from their text
 # (CHEST_UP goes with a portrait used as a scene's reference).
-PORTRAIT_FRAME = ("Close portrait cropped at mid-chest: the head, neck, shoulders and upper chest fill the picture (for a "
+PORTRAIT_FRAME = ("A head-and-shoulders picture cropped at mid-chest: the head, neck, shoulders and upper chest fill the picture (for a "
                   "creature, its head and the top of its body), and the arms below the shoulders, the hands, the waist, the "
                   "legs and the feet are out of frame. The figure is turned three-quarters toward the viewer, at rest, looking "
                   "toward the viewer.")
 # ...and repeated at the end of the body, since a frame stated only at the start drifts once the text describes the figure
 PORTRAIT_CROP = "Nothing below mid-chest is shown."
+# the frame of portraits drawn until this change: the same crop, opened "Close portrait", a photograph's term that pulled a digital-art
+# set toward photographs; still recognised everywhere an older frame is (`unframed`, `reframed`, `OLDER_FRAMES`)
+PORTRAIT_FRAME_MID = ("Close portrait cropped at mid-chest: the head, neck, shoulders and upper chest fill the picture (for a "
+                      "creature, its head and the top of its body), and the arms below the shoulders, the hands, the waist, the "
+                      "legs and the feet are out of frame. The figure is turned three-quarters toward the viewer, at rest, looking "
+                      "toward the viewer.")
 # the frame of portraits drawn before the crop was fixed at mid-chest: a "same prompt" redraw swaps it (`reframed`)
 PORTRAIT_FRAME_OLD = ("Portrait, head and shoulders to half length, the figure turned three-quarters toward the viewer, at rest, "
                       "looking toward the viewer.")
+OLDER_FRAMES = (PORTRAIT_FRAME_MID, PORTRAIT_FRAME_OLD)
 PORTRAIT_WORDS = (25, 110)      # what the checks accept; the writer is asked for 40 to 90
 _SCENE_FORM = ("60 to 150 words, plain sentences in the present tense: the subject first, then the setting as far as the material "
                "gives it, then light and mood.")
@@ -669,7 +692,7 @@ def _panel_spans(prompt: str, style_text: str = "") -> list[tuple[int, int]] | N
         if s[:end].rstrip().endswith(part):
             end = len(s[:end].rstrip()) - len(part)
     tail = s[:end].rstrip()
-    for sentence in [x for x in (style_text, *STYLES.values(), *SAVED_STYLES.values()) if x]:
+    for sentence in [x for x in (style_text, *style_sentences()) if x]:
         if tail.endswith(sentence) and len(tail) - len(sentence) > starts[-1]:
             tail = tail[:-len(sentence)].rstrip()
             break
@@ -731,7 +754,7 @@ def unframed(text: str) -> str:
     text = " ".join(str(text or "").split())
     if m := _COMIC_FRAME_RX.match(text):
         return text[m.end():]
-    for frame in (PORTRAIT_FRAME, PORTRAIT_FRAME_OLD, CREATURE_FRAME, GROUP_FRAME):
+    for frame in (PORTRAIT_FRAME, *OLDER_FRAMES, CREATURE_FRAME, GROUP_FRAME):
         if text.startswith(frame):
             text = text[len(frame):].lstrip()
             break
@@ -743,29 +766,35 @@ def unframed(text: str) -> str:
 
 
 def reframed(kind: str, prompt: str, style: str = "", frame: str = "bust") -> str:
-    """A stored portrait prompt to draw again as it is ("same prompt"): one drawn with the older half-length frame
-    (PORTRAIT_FRAME_OLD) gets the mid-chest frame in its place and, when it lacks it, the crop line (PORTRAIT_CROP) at the
-    end of its body: before the style sentence (`style`, the set's) and the no-text line where the prompt still ends with
-    them, else before the no-text line, else at the very end. The old body is kept as written, even where it names hands
-    or gear. Anything else, the person's own words included, as given.
+    """A stored prompt to draw again as it is ("same prompt"), with code's own parts brought up to date; the body stays as
+    written, even where it names hands or gear, and a person's own words are as given. Two parts are code's:
 
-    `frame` (`frame_for` of the entity, "bust" by default): for a creature or a group, a prompt that carries either bust
-    frame anywhere (drawn before the frame followed the type; a redraw's note may come before it) gets that type's frame in
-    its place and its closing line in place of the crop line, or where the crop line would go; one with no bust frame (one
-    already framed by type, a person's own words) is as given."""
+    - the style sentence: a retired built-in sentence of `style` (the set's, a slug or its current sentence; `RETIRED_STYLES`)
+      is swapped for the current one, for every kind;
+    - a portrait's frame: one drawn with an older frame (PORTRAIT_FRAME_OLD, half length, or PORTRAIT_FRAME_MID, "Close
+      portrait") gets the current frame in its place and, when it lacks it, the crop line (PORTRAIT_CROP) at the end of its
+      body: before the style sentence and the no-text line where the prompt still ends with them, else before the no-text
+      line, else at the very end.
+
+    `frame` (`frame_for` of the entity, "bust" by default): for a creature or a group, a prompt that carries any bust frame
+    anywhere (drawn before the frame followed the type; a redraw's note may come before it) gets that type's frame in its
+    place and its closing line in place of the crop line, or where the crop line would go; one with no bust frame (one
+    already framed by type, a person's own words) keeps its frame."""
+    prompt = _retired_to_current(prompt, style) if style else prompt
     if frame in ("creature", "group"):
         head, close = FRAME_WORDS[frame]
-        # where it is: a redraw's note may come first ("Make it night. Close portrait cropped at mid-chest: ...")
-        old = next((f for f in (PORTRAIT_FRAME, PORTRAIT_FRAME_OLD) if f in prompt), None)
+        # where it is: a redraw's note may come first ("Make it night. A head-and-shoulders picture cropped at mid-chest: ...")
+        old = next((f for f in (PORTRAIT_FRAME, *OLDER_FRAMES) if f in prompt), None)
         if kind != "portrait" or old is None:
             return prompt
         text = prompt.replace(old, head, 1)
         if PORTRAIT_CROP in text:
             return text.replace(PORTRAIT_CROP, close, 1)
         return _closed(text, close, style)
-    if kind != "portrait" or not prompt.startswith(PORTRAIT_FRAME_OLD):
+    older = next((f for f in OLDER_FRAMES if prompt.startswith(f)), None)
+    if kind != "portrait" or older is None:
         return prompt
-    text = PORTRAIT_FRAME + prompt[len(PORTRAIT_FRAME_OLD):]
+    text = PORTRAIT_FRAME + prompt[len(older):]
     if PORTRAIT_CROP in text:
         return text
     return _closed(text, PORTRAIT_CROP, style)
@@ -1720,6 +1749,27 @@ class FileSink:
 
 def style_sentence(style: str) -> str:
     return STYLES.get(style) or SAVED_STYLES.get(style) or " ".join(style.split())
+
+
+def style_sentences(style: str | None = None) -> tuple[str, ...]:
+    """The sentences a stored prompt may end in for `style` (a slug or its current sentence): the current one, then the retired
+    built-in ones. With no style, every built-in's, current and retired, and every saved one's: what a cut looks for."""
+    if style is None:
+        return (*STYLES.values(), *(r for rs in RETIRED_STYLES.values() for r in rs), *SAVED_STYLES.values())
+    slug = style if style in STYLES else next((k for k, v in STYLES.items() if v == style), None)
+    cur = style_sentence(style)
+    return (cur, *RETIRED_STYLES.get(slug, ())) if slug else (cur,)
+
+
+def _retired_to_current(prompt: str, style: str) -> str:
+    """`prompt` with a retired built-in sentence of `style` (its current sentence or slug) swapped for the current one, where
+    the prompt carries it (the last place); as given otherwise."""
+    cur, *old = style_sentences(style)
+    for r in old:
+        if cur and r in prompt:
+            i = prompt.rindex(r)
+            return prompt[:i] + cur + prompt[i + len(r):]
+    return prompt
 
 
 # The one scene every style preview shows, so styles compare like for like: the Mad Tea-Party of Alice's Adventures in
@@ -4592,7 +4642,7 @@ class Illustrator:
         The person asks for it on the Reader's sheet and reads the result before anything is drawn."""
         style = self._style(job.bi)
         refused = " ".join(str(text or "").split())
-        for tail in (LABEL_NOT_TEXT, COMIC_NO_TEXT if job.kind == "comic" else NO_TEXT, style):   # what code appended is not the writer's
+        for tail in (LABEL_NOT_TEXT, COMIC_NO_TEXT if job.kind == "comic" else NO_TEXT, *style_sentences(style)):   # what code appended is not the writer's
             if tail and refused.endswith(tail):
                 refused = refused[:-len(tail)].rstrip()
         refused = unframed(refused)
@@ -5092,7 +5142,7 @@ class Illustrator:
     def _body_of(self, bi: int, rec: dict) -> str:
         """A stored portrait prompt as the writer wrote it: the no-text line, the style sentence and the frame taken off."""
         text = " ".join(str(rec.get("prompt") or "").split())
-        for tail in (LABEL_NOT_TEXT, NO_TEXT, self._style(bi)):
+        for tail in (LABEL_NOT_TEXT, NO_TEXT, *style_sentences(self._style(bi))):
             if tail and text.endswith(tail):
                 text = text[:-len(tail)].rstrip()
         return unframed(text)
