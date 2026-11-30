@@ -526,6 +526,67 @@ def cmd_repair_names(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_repair_identity(args) -> int:
+    """Split another person's names off an entry, move a relative's titled name out, remove the book's credits from
+    the cast (no model). Dry run unless --write."""
+    import shutil
+    import time
+
+    from . import identity_repair
+    paths = [Path(x) for x in args.index]
+    if len(args.epub) != len(paths):
+        print("give one --epub per index, in the same order", file=sys.stderr)
+        return 2
+    docs = [_load(str(p)) for p in paths]
+    priors = [_load(x) for x in args.prior or []]
+    series = _load(args.series) if args.series else None
+    results: list[tuple[Path, identity_repair.Result]] = []
+    failed = False
+    for i, (path, doc) in enumerate(zip(paths, docs)):
+        earlier = [*priors, *docs[:i]]
+        if series is not None:
+            prior = validate.series_prior(series, [*earlier, doc], len(earlier))
+        elif "series" in doc:
+            prior = earlier if earlier else None
+        else:
+            prior = []
+        book = epub.read(args.epub[i])
+        res = identity_repair.repair_identity(doc, book, prior)
+        print(f"{path}:")
+        for step in res.steps:
+            print(step.text())
+        if not res.ok:
+            failed = True
+            for p in res.problems:
+                print(f"  not repaired: {p}")
+        print(f"{path}: {res.summary()}{'' if res.ok else ' (not kept)'}")
+        if res.ok and res.changed:
+            results.append((path, res))
+    if not args.write:
+        print("dry run: nothing written")
+        return 1 if failed else 0
+    if results:
+        import hashlib
+        backup = Path(args.backup) / time.strftime("%Y%m%d-%H%M%S")
+        # one backup per file, named after its full path, so two indexes with one file name never share a slot
+        slots = {path: backup / f"{hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:8]}-{path.name}"
+                 for path, _ in results}
+        taken = [str(x) for x in slots.values() if x.exists()]
+        if taken:
+            print(f"refusing to overwrite a backup: {', '.join(taken)}", file=sys.stderr)
+            return 2
+        backup.mkdir(parents=True, exist_ok=True)
+        for path, res in results:
+            shutil.copy2(path, slots[path])
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(_dump(res.doc))
+            tmp.replace(path)
+        print(f"wrote {len(results)} file(s); originals in {backup} (named <hash of the path>-<file>)")
+    else:
+        print("nothing to write")
+    return 1 if failed else 0
+
+
 def cmd_ties(args) -> int:
     """Tag the kinship ties of existing indexes `family` and write their labels in the canonical form."""
     import shutil
@@ -1128,6 +1189,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--write", action="store_true", help="write the repaired indexes (originals copied to --backup first)")
     s.add_argument("--backup", default="lorekeeper-data/backups", help="where originals are copied first")
     s.set_defaults(fn=cmd_repair_names)
+
+    s = sub.add_parser("repair-identity", help="split another person's names off an entry, move a relative's titled "
+                       "name out, remove the book's credits from the cast (no model; a dry run unless --write)")
+    s.add_argument("index", nargs="+", help="index files (a series: in reading order)")
+    s.add_argument("--epub", nargs="+", required=True, help="the book of each index, in the same order")
+    s.add_argument("--series", help="the series manifest, for a series book")
+    s.add_argument("--prior", nargs="+", action="extend", help="indexes of earlier series books, in reading order (only read; repeatable)")
+    s.add_argument("--write", action="store_true", help="write the repaired indexes (originals copied to --backup first)")
+    s.add_argument("--backup", default="lorekeeper-data/backups", help="where originals are copied first")
+    s.set_defaults(fn=cmd_repair_identity)
 
     s = sub.add_parser("ties", help="tag kinship ties family and normalise their labels in existing indexes")
     s.add_argument("index", nargs="+")

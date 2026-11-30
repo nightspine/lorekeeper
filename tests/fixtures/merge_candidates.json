@@ -2,6 +2,8 @@
  "dracula": [],
  "sherlock": [
   {
+   "caution": "a titled surname beside another entry's full name with that surname: it may be a relative",
+   "cautionKind": "relative",
    "drop": "captain-morstan",
    "dropNames": [
     "Captain Morstan"
@@ -17,7 +19,7 @@
     "Captain Morstan"
    ],
    "reason": "shared alias",
-   "sure": true
+   "sure": false
   }
  ],
  "tricky": [
@@ -38,6 +40,8 @@
    "sure": true
   },
   {
+   "caution": "a titled surname beside another entry's full name with that surname: it may be a relative",
+   "cautionKind": "relative",
    "drop": "p-severus",
    "dropNames": [
     "Severus Snape"
@@ -51,9 +55,11 @@
     "Professor Snape"
    ],
    "reason": "fuller name",
-   "sure": true
+   "sure": false
   },
   {
+   "caution": "a titled surname beside another entry's full name with that surname: it may be a relative",
+   "cautionKind": "relative",
    "drop": "p-vernon",
    "dropNames": [
     "Vernon Dursley"
@@ -70,6 +76,8 @@
    "sure": false
   },
   {
+   "caution": "a titled surname beside another entry's full name with that surname: it may be a relative",
+   "cautionKind": "relative",
    "drop": "p-vernon",
    "dropNames": [
     "Vernon Dursley"

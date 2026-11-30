@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.38.1](https://github.com/nightspine/lorekeeper/compare/v0.38.0...v0.38.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* Nano Banana Pro is sent figures as ordinals, so it stops drawing label letters ([#245](https://github.com/nightspine/lorekeeper/issues/245)) ([0c5aa64](https://github.com/nightspine/lorekeeper/commit/0c5aa64950545e276ba4d84aaba4842736511fcb))
+* one person's names stay on that person, a relative's title is never theirs, and the book's credits are not cast ([#246](https://github.com/nightspine/lorekeeper/issues/246)) ([fb4d9a7](https://github.com/nightspine/lorekeeper/commit/fb4d9a7aa496f4ec090688cf88d7b763cb12fee8))
+
+## [0.38.0](https://github.com/nightspine/lorekeeper/compare/v0.37.0...v0.38.0) (2026-11-30)
+
+
+### Features
+
+* a rebuild of an edition keeps the previous version's ids for the same entities, events and items, and never gives an old id to something else ([#240](https://github.com/nightspine/lorekeeper/issues/240)) ([e966b9a](https://github.com/nightspine/lorekeeper/commit/e966b9a60e53b52c9ab49da72afd60fb19a5f070))
+* a scene's later events take the place an earlier event of the same scene linked, worked out when a picture is drawn ([#237](https://github.com/nightspine/lorekeeper/issues/237)) ([34dc83b](https://github.com/nightspine/lorekeeper/commit/34dc83b881d0b5c4996fe1811a42042d0c5623fb))
+* check a drawn scene against its passage, twice, and fix a fault both runs find (off by default) ([#243](https://github.com/nightspine/lorekeeper/issues/243)) ([8db7479](https://github.com/nightspine/lorekeeper/commit/8db7479e7bfd54095b2b73b4d06a2f5ccdd723d2))
+
+
+### Bug Fixes
+
+* a scene's place picture gives the place, not its framing or props ([#241](https://github.com/nightspine/lorekeeper/issues/241)) ([3d9cb53](https://github.com/nightspine/lorekeeper/commit/3d9cb537dec9507e0a366843f92dbcd177ad4dd8))
+
+
+### Documentation
+
+* SPEC 0.1.3, stable ids across rebuilds of an edition (§4.1, §12) ([#244](https://github.com/nightspine/lorekeeper/issues/244)) ([d7f9fdd](https://github.com/nightspine/lorekeeper/commit/d7f9fdd4b8002da8354db0da5e7a35cee1c8ea71))
+
 ## [0.37.0](https://github.com/nightspine/lorekeeper/compare/v0.36.0...v0.37.0) (2026-11-30)
 
 

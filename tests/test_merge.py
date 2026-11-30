@@ -494,7 +494,8 @@ def test_possessive_is_not_an_alias(tmp_path):
 
 
 def test_name_claim_shows_what_is_known(tmp_path):
-    llm = NamesScript([{"id": "seward", "name": "Ron Weasley", "p": 8}], reject=["Ron Weasley"])
+    # (A second full name, "Ron Weasley", never reaches the checker: it is another person's, `merge.two_people`.)
+    llm = NamesScript([{"id": "seward", "name": "Ron", "p": 8}], reject=["Ron"])
     g = _gen(tmp_path, llm, verify=True)
     _put(g, "seward", ["Dr. John Seward"], 3, ["Runs an asylum."])
     g.process(_chunk())
@@ -514,3 +515,78 @@ def test_merge_rewrites_an_event_setting_place():
                          "evidence": ["a3"], "setting": {"text": "Baker Street", "place": "baker-street"}}])
     merge.merge([ix], "baker-st", "baker-street")
     assert ix["events"][0]["setting"] == {"text": "Baker Street", "place": "baker-st"}
+
+
+def test_two_people_in_one_entry():
+    assert merge.two_people(["Arthur Holmwood", "Mr. Quincey P. Morris", "Quincey Morris", "Art"]) == \
+        [("Arthur Holmwood", "Mr. Quincey P. Morris"), ("Arthur Holmwood", "Quincey Morris")]
+    assert merge.two_people(["Arthur Holmwood", "Lord Godalming", "Mr. Holmwood", "Art"]) == []
+    assert merge.two_people(["Mina Murray", "Mina Harker", "Mrs. Harker"]) == []
+    assert merge.two_people(["Lucy Westenra", "Mrs. Westenra", "Lucy"]) == []
+    assert merge.two_people(["Quincey Morris", "Mr. Quincey P. Morris", "Mr. Morris"]) == []
+
+
+def test_candidates_never_trust_an_entry_holding_two_people():
+    ix = _index([_ent("arthur", ["Arthur Holmwood", "Mr. Quincey P. Morris", "Quincey Morris"], "a1"),
+                 _ent("mr-holmwood", ["Mr. Arthur Holmwood"], "a2")])
+    c = merge.candidates([ix])
+    assert c and all(not p["sure"] and p["caution"] for p in c)
+    clean = _index([_ent("a", ["Arthur Holmwood"], "a1"), _ent("b", ["Mr. Arthur Holmwood"], "a2")])
+    assert all(p["sure"] for p in merge.candidates([clean]))
+
+
+def test_a_relatives_title_is_never_the_display_name():
+    names = ["Mrs. Westenra", "Lucy Westenra"]
+    assert merge.rank_names(names, {"westenra": 9})[0] == "Lucy Westenra"
+    ix = _index([_ent("lucy", ["Lucy Westenra", "Mrs. Westenra"], "a1")])
+    for n in ix["entities"][0]["names"]:
+        n["kind"] = "primary"
+    assert merge.canonicalize([ix], "lucy") == "Lucy Westenra"
+    assert [n["value"] for n in ix["entities"][0]["names"] if n["kind"] == "primary"] == ["Lucy Westenra"]
+    assert merge.relatives_titled(["Mrs. Westenra", "Mr. Filch"]) == set()
+
+
+def test_a_titled_surname_beside_another_full_name_is_not_sure():
+    """Father and daughter: "Captain Morstan" fits "Mary Morstan" by name, but is as likely her relative."""
+    ix = _index([_ent("mary", ["Mary Morstan", "Miss Morstan"], "a1"), _ent("captain", ["Captain Morstan"], "a2"),
+                 _ent("dior", ["Dior"], "a1"), _ent("dior-l", ["Dior LaChance"], "a3")])
+    c = {(p["keep"], p["drop"]): p for p in merge.candidates([ix])}
+    assert c[("mary", "captain")]["sure"] is False and c[("mary", "captain")]["caution"]
+    assert c[("mary", "captain")]["cautionKind"] == "relative"
+    assert merge.caution_kind(["Arthur Holmwood", "Quincey Morris"], ["Art"]) == "two-people"
+    assert c[("dior", "dior-l")]["sure"] is True and "caution" not in c[("dior", "dior-l")]   # shape unchanged
+    # Different titles of one sex: the same question.
+    ix = _index([_ent("mary", ["Mary Morstan"], "a1"), _ent("mrs", ["Mrs. Morstan"], "a2")])
+    assert [p["sure"] for p in merge.candidates([ix])] == [False]
+    # A full name on both sides that agree is the same person.
+    ix = _index([_ent("a", ["Mary Morstan", "Miss Morstan"], "a1"), _ent("b", ["Mary Morstan"], "a2")])
+    assert all(p["sure"] for p in merge.candidates([ix]))
+
+
+def test_two_titled_surnames_with_different_titles_are_the_relative_kind():
+    for a, b in (("Miss Morstan", "Mrs. Morstan"), ("Captain Morstan", "Major Morstan")):
+        ix = _index([_ent("x", [a], "a1"), _ent("y", [b], "a2")])
+        ps = merge.candidates([ix])
+        # (a man's and a woman's title never match at all, see `extends`)
+        assert [p["sure"] for p in ps] == [False] and ps[0]["cautionKind"] == "relative", (a, b)
+    ix = _index([_ent("x", ["Mrs. Morstan"], "a1"), _ent("y", ["Mrs. Morstan"], "a2")])
+    ps = merge.candidates([ix])
+    assert [p["sure"] for p in ps] == [True] and "caution" not in ps[0]
+
+
+def test_spellings_of_one_title_are_one_title():
+    for a, b in (("dr", "doctor"), ("st", "saint"), ("prof", "professor"), ("capt", "captain"), ("mme", "madame")):
+        assert merge.same_title(a, b), (a, b)
+    for a, b in (("mr", "mrs"), ("miss", "mrs"), ("captain", "major"), ("lord", "lady"), ("mr", "sir")):
+        assert not merge.same_title(a, b), (a, b)
+    # letters that merely nest are not one title
+    for a, b in (("ms", "mistress"), ("mr", "master"), ("mr", "major"), ("st", "sergeant")):
+        assert not merge.same_title(a, b), (a, b)
+    for a, b in (("Dr. Seward", "Doctor Seward"), ("Prof. Seward", "Professor Seward"),
+                 ("Capt. Morstan", "Captain Morstan"), ("Mme. Defarge", "Madame Defarge")):
+        ix = _index([_ent("x", [a], "a1"), _ent("y", [b], "a2")])
+        ps = merge.candidates([ix])
+        assert [p["sure"] for p in ps] == [True] and "caution" not in ps[0], (a, b)
+    for a, b in (("Ms. Morstan", "Mrs. Morstan"), ("Miss Morstan", "Mistress Morstan"), ("Mr. Holmwood", "Master Holmwood"),
+                 ("Major Holmwood", "Mr. Holmwood")):
+        assert merge.caution_kind([a], [b]) != None or merge.candidates([_index([_ent("x", [a], "a1"), _ent("y", [b], "a2")])]) == [], (a, b)

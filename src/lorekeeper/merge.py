@@ -27,7 +27,8 @@ HONORIFICS = {"mr", "mrs", "miss", "ms", "dr", "doctor", "sir", "lady", "lord", 
               "prior", "king", "queen", "prince", "princess", "dame", "master", "mistress", "madame",
               "monsieur", "mademoiselle", "uncle", "aunt", "lieutenant", "general", "commander", "chevalier",
               "capitaine", "captaine", "marquis", "marquise", "viscount", "viscontessa", "baron", "baroness",
-              "duke", "duchess", "count", "countess", "emperor", "empress", "prioress", "seraph", "forgemaster"}
+              "duke", "duchess", "count", "countess", "emperor", "empress", "prioress", "seraph", "forgemaster",
+              "prof", "capt", "mme", "mlle", "col", "sgt", "lt", "gen"}   # the written abbreviations of the above
 
 
 POSSESSIVE = re.compile(r"\w['’]s\b")
@@ -188,6 +189,92 @@ def extends(a: str, b: str, person: bool = True, loose: bool = False) -> bool:
     return loose and len(short) < len(long_) and set(short) <= set(long_) and all(len(w) > 2 for w in short)
 
 
+def _full_personal(name: str) -> bool:
+    """A name that is a whole personal name: two or more core words, a proper name ("Arthur Holmwood",
+    "Mr. Quincey P. Morris"), not a titled surname ("Lord Godalming") or a bare given name."""
+    return len(core(name)) >= 2 and proper_name(name) and clean(name)
+
+
+def _identifying(name: str) -> set[str]:
+    return {w for w in core(name) if len(w) > 1 and _plain(w) not in PARTICLES}
+
+
+def two_people(names: list[str]) -> list[tuple[str, str]]:
+    """The pairs of names in one entry that name two different people: both are full personal names
+    (`_full_personal`) that share no core word and are not forms of one another (titles that say a man and
+    a woman included). "Arthur Holmwood" and "Quincey Morris" conflict; "Mina Murray" and "Mina Harker"
+    share a word, and "Lord Godalming" or "Mrs. Westenra" is a titled surname, which a person may gain
+    legitimately, so none of those do. A bare given name is never decided here, and the same last name on
+    two first names ("Jonathan Harker", "Mina Harker") is not caught either: the names alone cannot
+    say."""
+    full = [n for n in dict.fromkeys(names) if _full_personal(n)]
+    out = []
+    for i, a in enumerate(full):
+        for b in full[i + 1:]:
+            if not (_identifying(a) & _identifying(b)) and not extends(a, b) and not same_person_name(a, b):
+                out.append((a, b))
+    return out
+
+
+# A title's written abbreviations, each with the one title it stands for.
+TITLE_ABBREVIATIONS = {"dr": "doctor", "st": "saint", "prof": "professor", "capt": "captain", "mme": "madame",
+                       "mlle": "mademoiselle", "col": "colonel", "sgt": "sergeant", "lt": "lieutenant",
+                       "gen": "general"}
+
+
+def same_title(a: str, b: str) -> bool:
+    """Two spellings of one title: equal, or an abbreviation and the title it stands for
+    (`TITLE_ABBREVIATIONS`: "dr"/"doctor", "prof"/"professor"). Two different titles whose letters happen to
+    nest ("ms"/"mistress", "mr"/"master", "major"/"mr") are never one."""
+    return a == b or TITLE_ABBREVIATIONS.get(a) == b or TITLE_ABBREVIATIONS.get(b) == a
+
+
+def _same_titles(x: list[str], y: list[str]) -> bool:
+    return len(x) == len(y) and all(same_title(a, b) for a, b in zip(x, y))
+
+
+CAUTION_TWO = "an entry holds the names of two different people"
+CAUTION_RELATIVE = "a titled surname beside another entry's full name with that surname: it may be a relative"
+
+
+def caution_kind(names_a: list[str], names_b: list[str]) -> str | None:
+    """Why a pair that looks alike by name is not sure, or None.
+
+    "two-people": an entry holds the names of two people (`two_people`, over both entries' names together
+    too). No verdict clears it: the judge may rightly call the pair one person and the merge would still
+    carry another person's names.
+    "relative": a titled surname ("Captain Morstan") on one side with a full personal name of the other
+    that ends in the same surname and no such full name on its own side ("Mary Morstan"): a daughter or a
+    brother as often as the same person, so names alone never fold it; a judge's "same", which reads both
+    entries, may."""
+    if two_people(names_a) or two_people(names_b) or two_people([*names_a, *names_b]):
+        return "two-people"
+    for x, y in ((names_a, names_b), (names_b, names_a)):
+        mine = [core(n) for n in x if _full_personal(n)]
+        theirs = [core(n) for n in y if _full_personal(n)]
+        for n in x:
+            if _titles(n) and len(core(n)) == 1 and not _possessive(n) and not any(c[-1] == core(n)[0] for c in mine) \
+                    and any(c[-1] == core(n)[0] for c in theirs):
+                return "relative"
+    # Two titled surnames with different titles ("Miss Morstan" / "Mrs. Morstan", "Captain" / "Major"): as
+    # likely a father and a daughter, a pair of brothers or a wife and a husband's sister as one person.
+    full = {c[-1] for n in [*names_a, *names_b] if _full_personal(n) for c in (core(n),)}
+    for x in names_a:
+        for y in names_b:
+            if _titles(x) and _titles(y) and len(core(x)) == 1 and core(x) == core(y) and core(x)[0] not in full \
+                    and not _possessive(x) and not _possessive(y) and not _same_titles(_titles(x), _titles(y)):
+                return "relative"
+    return None
+
+
+CAUTIONS = {"two-people": CAUTION_TWO, "relative": CAUTION_RELATIVE}
+
+
+def caution(names_a: list[str], names_b: list[str]) -> str | None:
+    """The sentence for `caution_kind`, or None."""
+    return CAUTIONS.get(caution_kind(names_a, names_b))
+
+
 def reason(names_a: list[str], names_b: list[str]) -> str:
     """Why two entities look alike, for people deciding: "same name", "shared alias" or "fuller name"."""
     if core(names_a[0]) == core(names_b[0]) or same_words(core(names_a[0]), core(names_b[0])):
@@ -269,6 +356,9 @@ def candidates(indexes: list[dict], distinct: set[frozenset] = frozenset()) -> l
                                     "reason": reason(ents[x]["names"], ents[y]["names"]),
                                     "keepNames": ents[x]["names"], "dropNames": ents[y]["names"]})
     for p in out:
+        kind = caution_kind(ents[p["keep"]]["names"], ents[p["drop"]]["names"]) if ents[p["keep"]]["type"] == "person" else None
+        if kind:
+            p["sure"], p["caution"], p["cautionKind"] = False, CAUTIONS[kind], kind
         p["ranked"] = rank_names([*ents[p["keep"]]["names"], *ents[p["drop"]]["names"]], counts, surnames)
     return out
 
@@ -325,6 +415,15 @@ def clean(name: str) -> bool:
     return "(" not in name and not POSSESSIVE.search(name)
 
 
+def relatives_titled(names: list[str]) -> set[str]:
+    """Titled surnames ("Mrs. Westenra") among names that also hold a full personal name with that surname
+    ("Lucy Westenra"): a title and a surname only, which the book may use for a relative, so the entry
+    never takes one as its display name while a fuller name is there."""
+    full = [core(n) for n in names if _full_personal(n)]
+    return {n for n in names if _titles(n) and len(core(n)) == 1 and not _possessive(n)
+            and any(f[-1] == core(n)[0] and f[0] != core(n)[0] for f in full)}
+
+
 def rank_names(names: list[str], counts: dict[str, int], surnames: set[str] = frozenset()) -> list[str]:
     """Best display name first: the name a reader knows someone by, their actual name over any title.
 
@@ -341,6 +440,8 @@ def rank_names(names: list[str], counts: dict[str, int], surnames: set[str] = fr
             shared[w] = shared.get(w, 0) + 1
     key = max(shared, key=lambda w: (shared[w], counts.get(w, 0), len(w))) if shared else ""
 
+    relative = relatives_titled(list(cores))
+
     def score(n: str):
         c, words = cores[n], text.words(n)
         joined = f" {' '.join(words)} "
@@ -348,7 +449,7 @@ def rank_names(names: list[str], counts: dict[str, int], surnames: set[str] = fr
             or "," in n or "/" in n or any(_plain(w) in HONORIFICS for w in c)
         personal = len(c) > 1 and c[-1] in surnames
         titled = len(words) > len(c)
-        return (clean(n), not epithet, personal, key in c, not titled, bool(c) and c[0] == key, len(c), -len(n))
+        return (n not in relative, clean(n), not epithet, personal, key in c, not titled, bool(c) and c[0] == key, len(c), -len(n))
     return sorted(cores, key=score, reverse=True)
 
 

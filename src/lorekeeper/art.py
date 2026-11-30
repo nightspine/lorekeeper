@@ -564,6 +564,24 @@ def no_text_for(no_text: str, body: str) -> str:
     return no_text
 
 
+ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth")
+assert len(ORDINALS) == len(LABELS)
+
+
+def without_letters(text: str, drop_note: bool = True) -> str:
+    """`text` as an image model that draws labels as letters is sent it (`llm.image_draws_labels`): every figure label
+    ("figure A", "Figure B") becomes "the first figure", "The second figure" by its place in LABELS, so the figures stay
+    told apart and the reference note's "Reference picture 1 is the first figure" still says which is which, and, with
+    `drop_note`, LABEL_NOT_TEXT goes (there is no letter to forbid, and the line itself speaks of letters). A text with no
+    label is returned as it is. The stored prompt keeps its letters."""
+    def sub(m: re.Match) -> str:
+        before = text[:m.start()].rstrip(" \"“‘'(")
+        word = f"{ORDINALS[LABELS.index(m.group(1))]} figure"
+        return f"The {word}" if not before or before[-1] in ".!?" else f"the {word}"
+    out = FIGURE.sub(sub, text) if labels_in(text) else text
+    return out.replace(" " + LABEL_NOT_TEXT, "") if drop_note else out
+
+
 def with_label_note(prompt: str, kind: str = "plate") -> str:
     """A stored prompt to draw again as it is ("same prompt"): one that ends with its no-text line and labels a figure but
     lacks LABEL_NOT_TEXT (drawn before it existed) gets it after the no-text line, like `reframed`'s crop line; anything else,
@@ -5353,8 +5371,9 @@ class Illustrator:
             return pic
         what = "; ".join(differs) or "the face, hair colour, eye colour, skin, build and age"
         try:
-            again = image.draw(sent, shape=pr.shape, quality=quality, references=refs,
-                               note=(note + " " + DRIFT_KEEP.format(what=what)).strip())
+            letterless = llm.image_draws_labels(*self.image_for(job.kind)[1:]) and bool(labels_in(sent))
+            again = image.draw(without_letters(sent) if letterless else sent, shape=pr.shape, quality=quality, references=refs,
+                               note=((without_letters(note, False) if letterless else note) + " " + DRIFT_KEEP.format(what=what)).strip())
         except images.ImageRefused:
             return pic
         except llm.ProviderError as e:
@@ -5551,11 +5570,13 @@ class Illustrator:
         return v
 
     def _draw_fix(self, image, data: bytes, mime: str, faults: list[dict], note: str, shape: str, quality: str,
-                  text: str | None = None, style: str = "") -> images.Drawn:
+                  text: str | None = None, style: str = "", letterless: bool = False) -> images.Drawn:
         """One edit call: the picture as the only reference, `fix_prompt` (or `text`, a panel fix's own) as the prompt. A
         ProviderError is sent again once only when the request surely never reached the provider, as `draw` does;
         ImageRefused is raised."""
         text = fix_prompt(faults, note, style) if text is None else text
+        if letterless:      # an image model that draws labels as letters (llm.image_draws_labels) never sees "figure A"
+            text = without_letters(text)
         for attempt in (0, 1):
             try:
                 return image.draw(text, shape=shape, quality=quality, references=[(data, mime)])
@@ -5616,7 +5637,8 @@ class Illustrator:
         quality = llm.nearest_quality(prov, name, rec["quality"]) if rec.get("quality") in images.QUALITIES else self.quality_for(kind)
         shape = rec["shape"] if rec.get("shape") in images.SHAPES else SHAPE_OF[kind]
         old_mime = rec.get("mime") or "image/png"
-        pic = self._draw_fix(image, data, old_mime, faults, note, shape, quality, style=self._style(j))
+        pic = self._draw_fix(image, data, old_mime, faults, note, shape, quality, style=self._style(j),
+                             letterless=llm.image_draws_labels(prov, name))
         with self.lock:
             self.report.cost += pic.cost        # billed whatever the verdict
             self.last_cost = pic.cost or self.last_cost
@@ -5689,7 +5711,8 @@ class Illustrator:
         old_mime = rec.get("mime") or "image/png"
         grid = rec.get("grid") if isinstance(rec.get("grid"), list) and len(rec["grid"]) == n else comic_grid(data, n)
         pic = self._draw_fix(image, data, old_mime, faults, note, shape, quality,
-                             text=panel_fix_prompt(n, k, _where(grid, k), text, note, faults))
+                             text=panel_fix_prompt(n, k, _where(grid, k), text, note, faults),
+                             letterless=llm.image_draws_labels(prov, name))
         with self.lock:
             self.report.cost += pic.cost        # billed whatever the verdict
             self.last_cost = pic.cost or self.last_cost
@@ -5788,7 +5811,8 @@ class Illustrator:
                 # a fidelity fault is asked for as the state wanted ("fix"), as the probe did; the record keeps both
                 asked = [{**f, "what": f.get("fix") or f["what"]} if f["kind"] in FIDELITY_KINDS else f for f in major]
                 fixed = self._draw_fix(image, pic.data, pic.mime or "image/png", asked, "", pr.shape, quality,
-                                       style=self._style(job.bi))
+                                       style=self._style(job.bi),
+                                       letterless=llm.image_draws_labels(*self.image_for(job.kind)[1:]))
             except images.ImageRefused as e:
                 with self.lock:
                     self.report.fix_refused += 1
@@ -6065,9 +6089,11 @@ class Illustrator:
                 with self.lock:
                     self.report.skipped[f"stopped: {why}"] += 1
                 return None
+            letterless = llm.image_draws_labels(prov, name) and bool(labels_in(sent))
             try:
-                pic = image.draw(sent, shape=pr.shape, quality=quality, references=refs,
-                                      **({"note": note} if note else {}))
+                pic = image.draw(without_letters(sent) if letterless else sent, shape=pr.shape, quality=quality,
+                                 references=refs, **({"note": without_letters(note, False) if letterless else note}
+                                                     if note else {}))
             except images.ImageRefused as e:
                 self._release(amount)
                 if not soften:
@@ -6140,6 +6166,8 @@ class Illustrator:
             if pic is None:
                 return None
         base: dict = {"prompt": sent} if sent != pr.text else {}
+        if letterless:       # the stored prompt keeps its letters; the image model was sent ordinals
+            base["labelsAs"] = "ordinals"
         if left_out or not takes:          # the record lists the set pictures that were actually sent
             base["references"] = [self.ref_id(r) for _, r, _ in got]
         if sref:
