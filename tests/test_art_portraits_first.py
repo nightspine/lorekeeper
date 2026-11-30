@@ -1,0 +1,216 @@
+"""A scene drawn on demand first draws the portraits its recurring figures lack (`Illustrator.missing_portraits`,
+`Prompt.pending`, `draw`): the prompt is written as if they existed, nothing is drawn when it is written, `draw` draws them at
+their first appearance and sends each as its figure's reference, a portrait that fails never stops the scene, the cap decides
+how many fit, and a run or a person who declined draws none."""
+
+import copy
+
+import pytest
+
+from lorekeeper import art, llm
+from tests.test_art import CH1, CH2, Image, Mem, Text, base_doc, book, ent, event, portrait, pics  # noqa: F401
+
+
+class Priced(Image):
+    """An image model with a price in the table, so the cap can tell what fits."""
+    provider, name = "gemini", "gemini-nano-banana-2.1"
+
+
+def doc_with_oren():
+    """The base book with Oren in the scene of e6 and named by three events (so he is recurring, as Mira is)."""
+    bk = book(("One", CH1), ("Two", CH2))
+    d = copy.deepcopy(base_doc(bk))
+    for e in d["events"]:
+        if e["id"] == "e6":
+            e["entities"] = ["mira", "oren", "stranger"]
+    return bk, d
+
+
+def make(d=None, bk=None, image=None, text_=None, **kw):
+    """An Illustrator that has drawn nothing (portraits "main": the recurring cast)."""
+    if d is None:
+        bk, d = doc_with_oren()
+    il = art.Illustrator([art.Book(d, bk, Mem(), "none")], text_ or Text(), image or Image(), "ink", log=lambda *_: None,
+                         pause=0, workers=1, portraits=kw.pop("portraits", "main"), **kw)
+    return il
+
+
+def figures_of(pr):
+    return {f["entity"]: f for f in pr.figures}
+
+
+def test_the_recurring_figures_with_no_portrait_are_owed_and_the_prompt_says_they_have_one():
+    il = make()
+    job = il.job("event", "e6", at="a11", finished=set())
+    owed = il.missing_portraits(job, set())
+    assert {(j.kind, j.target, j.anchor) for j in owed} == {("portrait", "mira", "a4"), ("portrait", "oren", "a3")}
+    assert all(j.finished == job.finished and j.reach == job.reach for j in owed)
+    pr = il.make_prompt(job)
+    assert {p["entity"] for p in pr.pending} == {"mira", "oren"}
+    assert il.image.calls == [] and il.man[0]["pictures"] == []          # nothing is drawn when the prompt is written
+    # the writer was told both have a portrait; the Stranger (two events) has none
+    writer = il.text.scenes()[-1]
+    assert writer.count('portrait="yes"') == 2 and writer.count('portrait="no"') == 1
+    # the labels of the owed figures come before the one with no portrait coming
+    labels = {f["entity"]: f["label"] for f in pr.figures}
+    assert labels["stranger"] == "C" and "portrait" not in figures_of(pr)["mira"]
+    assert il.portraits_price([]) == 0.0 and il.portraits_price(pr.pending) is None      # the fake image model has no price
+
+
+def test_draw_draws_them_first_in_the_scenes_set_and_sends_each_for_its_label():
+    il = make()
+    job = il.job("event", "e6", at="a11", finished=set())
+    pr = il.make_prompt(job)
+    rec = il.draw(job, prompt=pr)
+    calls = il.image.calls
+    assert len(calls) == 3
+    assert all(c["prompt"].startswith(art.PORTRAIT_FRAME) for c in calls[:2]) and not calls[2]["prompt"].startswith(art.PORTRAIT_FRAME)
+    assert len(calls[2]["references"]) == 2
+    got = {r["target"]: r for r in il.man[0]["pictures"] if r["kind"] == "portrait"}
+    assert {k: v["from"] for k, v in got.items()} == {"mira": "a4", "oren": "a3"}
+    assert [r["target"] for r in il.first_drawn] == [r["target"] for r in il.man[0]["pictures"][:2]]
+    figs = {f["entity"]: f for f in rec["figures"]}
+    assert figs["mira"]["ref"] == got["mira"]["id"] and figs["oren"]["ref"] == got["oren"]["id"]
+    assert figs["stranger"]["ref"] is None
+    assert rec["kind"] == "event" and len(il.man[0]["pictures"]) == 3
+
+
+def test_a_figure_that_is_not_recurring_is_not_drawn_first():
+    bk, d = doc_with_oren()
+    il = make(d, bk)
+    job = il.job("event", "e6", at="a11", finished=set())
+    assert "stranger" not in {j.target for j in il.missing_portraits(job, set())}     # named by two events only
+    for e in d["events"]:       # three events: now it is
+        if "stranger" in e["entities"] or e["id"] == "e5":
+            e["entities"] = sorted(set(e["entities"]) | {"stranger"})
+    il = make(d, bk)
+    assert "stranger" in {j.target for j in il.missing_portraits(il.job("event", "e6", at="a11", finished=set()), set())}
+
+
+def test_a_figure_whose_first_appearance_is_past_the_scene_is_not_drawn():
+    bk, d = doc_with_oren()
+    # Oren's description comes after the scene: his first appearance is at a10, the scene (e6) is at a9
+    for e in d["entities"]:
+        if e["id"] == "oren":
+            e["facets"] = [portrait("oren", "a10", "The old miller, broad, with white hair, flour on his sleeves and an apron.")]
+    il = make(d, bk)
+    job = il.job("event", "e6", at="a11", finished=set())
+    assert [j.target for j in il.missing_portraits(job, set())] == ["mira"]
+    pr = il.make_prompt(job)
+    assert [p["entity"] for p in pr.pending] == ["mira"]
+    il.draw(job, prompt=pr)
+    assert [r["target"] for r in il.man[0]["pictures"] if r["kind"] == "portrait"] == ["mira"]
+
+
+def test_a_portrait_that_already_exists_is_reused_and_nothing_is_drawn_for_it():
+    il = make()
+    il.draw(il.job("portrait", "mira", at="a11", finished=set()))
+    n = len(il.image.calls)
+    job = il.job("event", "e6", at="a11", finished=set())
+    assert [j.target for j in il.missing_portraits(job, set())] == ["oren"]
+    rec = il.draw(job, prompt=il.make_prompt(job))
+    assert len(il.image.calls) == n + 2                    # Oren's portrait, then the scene
+    assert len([r for r in il.man[0]["pictures"] if r["target"] == "mira"]) == 1 and len(rec["figures"]) == 3
+
+
+def test_at_most_the_slots_the_references_leave_are_owed():
+    bk = book(("One", CH1), ("Two", CH2))
+    names = ["Mira", "Oren", "Gabriel", "Zephyr", "Anselm"]
+    ents = [ent(n.lower(), n, frm="a0", facets=[portrait(n.lower(), "a1", f"{n} is a person with dark hair and a grey coat, who lives by the mill.")])
+            for n in names]
+    evs = [event(i, 2 + i, f"All of them gather at the mill, round {i}.", [n.lower() for n in names]) for i in range(1, 5)]
+    d = base_doc(bk)
+    d.update(entities=ents, events=evs, relations=[])
+    il = make(d, bk)
+    job = il.job("event", "e2", at="a11", finished=set())
+    owed = il.missing_portraits(job, set())
+    assert len(owed) == art.MAX_REFERENCES == 4
+    # one figure already has a picture: three slots are left, and the fifth person has no reference either way
+    il.draw(il.job("portrait", "mira", at="a11", finished=set()))
+    assert len(il.missing_portraits(il.job("event", "e2", at="a11", finished=set()), set())) == 3
+
+
+def test_a_refused_portrait_does_not_stop_the_scene_and_is_counted():
+    # the scripted text for a portrait is the same for everyone: refuse the second portrait drawn (and its quieter rewrite)
+    il = make(image=Image(refuse=[lambda prompt, n: prompt.startswith(art.PORTRAIT_FRAME) and n in (2, 3)]))
+    job = il.job("event", "e6", at="a11", finished=set())
+    pr = il.make_prompt(job)
+    rec = il.draw(job, prompt=pr)
+    assert rec is not None and rec["kind"] == "event"
+    assert len(il.first_drawn) == 1
+    figs = {f["entity"]: f["ref"] for f in rec["figures"]}
+    assert sum(1 for k in ("mira", "oren") if figs[k]) == 1 and len(il.image.calls[-1]["references"]) == 1
+    assert any(k.startswith("skipped: portrait before scene") for k in il.report.skipped)
+    assert il.report.refused == 1
+
+
+def test_with_no_room_for_the_portraits_the_scene_is_drawn_alone():
+    price = llm.image_price("gemini", "gemini-nano-banana-2.1", "standard", "landscape")
+    assert price
+    il = make(image=Priced(), cap=price * 1.5)
+    job = il.job("event", "e6", at="a11", finished=set())
+    pr = il.make_prompt(job)
+    assert len(pr.pending) == 2
+    rec = il.draw(job, prompt=pr)
+    assert rec is not None and len(il.image.calls) == 1 and il.first_drawn == []
+    assert il.report.skipped["skipped: portrait before scene, no room"] == 2
+    assert all(f["ref"] is None for f in rec["figures"])
+    # room for one portrait and the scene: one portrait is drawn
+    il = make(image=Priced(), cap=price * 2.5)
+    job = il.job("event", "e6", at="a11", finished=set())
+    il.draw(job, prompt=il.make_prompt(job))
+    assert len(il.first_drawn) == 1 and len(il.image.calls) == 2
+
+
+def test_the_picture_limit_counts_the_portraits_too():
+    il = make(max_pictures=2)
+    job = il.job("event", "e6", at="a11", finished=set())
+    il.draw(job, prompt=il.make_prompt(job))
+    assert len(il.first_drawn) == 1 and len(il.image.calls) == 2
+
+
+def test_the_person_may_decline_the_portraits():
+    il = make()
+    job = il.job("event", "e6", at="a11", finished=set())
+    pr = il.make_prompt(job, portraits_first=False)
+    assert pr.pending == [] and il.text.scenes()[-1].count('portrait="yes"') == 0
+    il.draw(job, prompt=pr)
+    assert len(il.image.calls) == 1
+    # a prompt that owes portraits, drawn with them declined: the scene alone
+    il = make()
+    job = il.job("event", "e6", at="a11", finished=set())
+    pr = il.make_prompt(job)
+    il.draw(job, prompt=pr, portraits_first=False)
+    assert len(il.image.calls) == 1 and il.first_drawn == []
+
+
+def test_a_run_and_a_job_with_no_position_never_draw_portraits_first():
+    il = make()
+    job = il.job("event", "e6")                    # no reader's position: no reach
+    assert job.reach is None and il.missing_portraits(job, set()) == []
+    assert il.make_prompt(job).pending == []
+    # a run: its scenes carry no reach and its own planner draws the portraits
+    bk, d = doc_with_oren()
+    il = art.Illustrator([art.Book(d, bk, Mem(), "all")], Text(), Image(), "ink", log=lambda *_: None, pause=0, workers=1,
+                         portraits="main")
+    il.run()
+    assert all(r["from"] for r in il.man[0]["pictures"])
+    assert il.first_drawn == []
+    assert il.report.skipped.get("skipped: portrait before scene, no room") is None
+
+
+def test_a_portrait_is_never_owed_for_a_portrait_or_a_place():
+    il = make()
+    assert il.missing_portraits(il.job("portrait", "mira", at="a11", finished=set()), set()) == []
+    assert il.missing_portraits(il.job("place", "mill", at="a11", finished=set()), set()) == []
+
+
+def test_a_figure_the_text_no_longer_labels_is_not_drawn_first():
+    il = make()
+    job = il.job("event", "e6", at="a11", finished=set())
+    pr = il.make_prompt(job)
+    labelled = {f["label"]: f["entity"] for f in pr.figures}
+    gone = next(lab for lab, e in labelled.items() if e == "oren")
+    text = " ".join(pr.text.replace(f"Figure {gone} waits by the wall.", "").split())
+    il.draw(job, prompt=pr, text=text)
+    assert [r["target"] for r in il.first_drawn] == ["mira"]

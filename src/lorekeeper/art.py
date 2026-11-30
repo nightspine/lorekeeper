@@ -196,6 +196,10 @@ COMIC_WORDS = (120, 380)       # the panels together; the lower bound is at most
 ENTRY_CHARS = 6000
 OTHER_CHARS = 600
 MAX_ENTRIES = 6
+# what the estimate and the cap reserve for the writer call of one portrait drawn before a scene (tokens in, out), and the
+# price when the writer's is unknown
+PORTRAIT_PROMPT_TOKENS = (5000, 300)
+PORTRAIT_PROMPT_FALLBACK = 0.01
 ENTITY_WORDS = 900
 PASSAGE_WORDS = 600
 # A scene's <before_moment>: the paragraphs of the moment's chapter just before its passage, back to the chapter's start or a
@@ -2249,6 +2253,10 @@ class Prompt:
     # the text model that wrote it, {"provider", "model"} (None: not known, an older prompt or a model with no name)
     written_by: dict | None = None
     panels: list[str] | None = None   # a comic page's event ids, one per panel in panel order (None: not a comic)
+    # an on-demand scene's recurring figures that have no portrait yet, [{"entity", "anchor"}] in label order: the writer was
+    # told they have one (portrait="yes"), and `draw` draws each first, at its first appearance, as the scene's reference for
+    # its label. Empty: none (a run, a redraw, a portrait, or the person declined)
+    pending: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -2812,6 +2820,7 @@ class Illustrator:
         self.no_vision = ""            # why the picker cannot see pictures, once a call said so: no more checks this run
         self.portrait_text = portrait_text if portrait_text is not None else text
         self.portrait_image = portrait_image if portrait_image is not None else image
+        self.first_drawn: list[dict] = []   # the portraits `draw` drew before a scene (records), in order
         self.pick_on_demand = True     # a run turns it off: its prompts read the picks it made while planning, never wait on one
         if isinstance(portraits, (set, frozenset, list, tuple)):     # chosen entries only, the main-cast rule aside
             self.entities: frozenset[str] | None = frozenset(str(x) for x in portraits)
@@ -4827,18 +4836,90 @@ class Illustrator:
             deg[r["dst"]] += 1
         return deg
 
+    def missing_portraits(self, job: Job, finished: set[str] | frozenset[str] | None = None) -> list[Job]:
+        """The portraits an on-demand scene (an event, plate or comic job made for a reader at a position: `job.reach`) should
+        have drawn before it, no model call: for each person or creature among its labelled figures (the first MAX_ENTRIES)
+        that has no usable picture at or before the scene (this set, else a likeness), is one of this book's recurring
+        characters (`main_cast`) and has a first portrait planned (`_versions`) whose anchor is at or before both the
+        scene's and the reader's reach, and that was not finally skipped before. An Illustrator made with `portraits=None`
+        (no portraits wanted) gives none. At most the slots the figures with a picture
+        leave of MAX_REFERENCES, in label order (the order of `_labels`). A run's job (no reach), a portrait, place or thing
+        and a figure only an earlier book has give none."""
+        if job.kind not in SCENE_KINDS or job.reach is None or not self.pick_on_demand or self.portraits is None:
+            return []
+        fin = self._finished(job.bi, finished if finished is not None else job.finished)
+        view = self.view(job.bi, job.anchor, fin)
+        vis = {x["id"]: x for x in view["entities"]}
+        people = [x for x in self._figures(job) if x in vis and vis[x]["type"] in PORTRAIT_TYPES][:MAX_ENTRIES]
+        return self._missing(job, people, view, fin)
+
+    def _missing(self, job: Job, people: list[str], view: dict, fin: frozenset[str] | None) -> list[Job]:
+        """`missing_portraits` for the scene's labelled people (`people`, in entry order) in the view at its anchor."""
+        bi, b = job.bi, self.books[job.bi]
+        if job.reach is None or job.reach[0] < bi:
+            return []
+        pos = self._pos(bi, job.anchor)
+        found = [eid for eid, _ in self._pictured(people, pos, view, fin, limit=None)]
+        slots = MAX_REFERENCES - min(len(found), MAX_REFERENCES)
+        if slots <= 0:
+            return []
+        deg = self._ties(view)
+        order = {eid: n for n, eid in enumerate(dict.fromkeys(people))}
+        rest = sorted((eid for eid in order if eid not in found), key=lambda e: (-deg[e], order[e]))
+        limit = job.reach[1] if job.reach[0] == bi else None       # a later book is read whole
+        cast = set(self.main_cast(bi))
+        given_up = {(x["target"], x.get("from")) for x in self.man[bi]["skipped"] if x.get("kind") == "portrait" and x.get("final")}
+        out: list[Job] = []
+        for eid in rest:
+            if len(out) >= slots:
+                break
+            if eid not in cast or eid not in b.ents:
+                continue
+            first = self._versions(bi, b.ents[eid])
+            if not first:
+                continue
+            pj = first[0]
+            at = b.ord_of[pj.anchor]
+            if at > b.ord_of[job.anchor] or (limit is not None and at > limit) or (eid, pj.anchor) in given_up:
+                continue
+            pj.finished, pj.reach = job.finished, job.reach
+            out.append(pj)
+        return out
+
+    def portraits_price(self, jobs: Sequence[Job | dict]) -> float | None:
+        """USD for drawing the portraits of `jobs` (or pending entries) before a scene: each one's image at the portrait
+        image model and its level, plus one writer call at the portrait writer (PORTRAIT_PROMPT_TOKENS at its price, else
+        PORTRAIT_PROMPT_FALLBACK). None when the image price is unknown; 0 for none."""
+        if not jobs:
+            return 0.0
+        _, prov, name = self.image_for("portrait")
+        quality = self.quality_for("portrait")
+        ref = model_ref(self.writer_for("portrait")) or {}
+        writer = check_price(ref.get("provider"), ref.get("model"), PORTRAIT_PROMPT_TOKENS)
+        total = 0.0
+        for j in jobs:
+            eid = j["entity"] if isinstance(j, dict) else j.target
+            image = llm.image_price(prov, name, quality, shape_for("portrait", self._kind_of(eid)))
+            if image is None:
+                return None
+            total += image + (PORTRAIT_PROMPT_FALLBACK if writer is None else writer)
+        return round(total, 6)
+
     def _labels(self, figures: list[str], pos: tuple[int, int], view: dict, finished: frozenset[str] | None,
-                pictures: bool = True) -> tuple[dict[str, str], set[str]]:
+                pictures: bool = True, pending: Sequence[str] = ()) -> tuple[dict[str, str], set[str]]:
         """The figure label of each of a scene's people and creatures (`figures`, in entry order), and the entities among them
-        whose reference picture is sent: those with a picture first, in `_pictured`'s order (most tied first), then the
-        rest, most tied first, then in entry order. Only the first MAX_REFERENCES with a picture have it sent. `pictures`
-        False: no picture is looked for (a style preview), so none is sent."""
+        whose reference picture is sent: those with a picture first, in `_pictured`'s order (most tied first), then
+        `pending` (figures whose portrait is drawn before the scene: they will have one), then the rest, most tied first,
+        then in entry order. Only the first MAX_REFERENCES with a picture have it sent. `pictures` False: no picture is looked
+        for (a style preview), so none is sent."""
         found = [eid for eid, _ in self._pictured(figures, pos, view, finished, limit=None)] if pictures else []
         deg = self._ties(view)
         order = {eid: n for n, eid in enumerate(dict.fromkeys(figures))}
         rest = sorted((eid for eid in order if eid not in found), key=lambda e: (-deg[e], order[e]))
-        label_of = {eid: LABELS[n] for n, eid in enumerate((found + rest)[:len(LABELS)])}
-        return label_of, set(found[:MAX_REFERENCES])
+        ahead = [eid for eid in rest if eid in pending] if pictures else []
+        rest = [eid for eid in rest if eid not in ahead]
+        label_of = {eid: LABELS[n] for n, eid in enumerate((found + ahead + rest)[:len(LABELS)])}
+        return label_of, set(found[:MAX_REFERENCES]) | set(ahead)
 
     @staticmethod
     def ref_id(rec: dict) -> str | dict:
@@ -5206,7 +5287,7 @@ class Illustrator:
             head += f' figure="{figure}" portrait="{"yes" if portrait else "no"}"'
         return f"{head}>{_esc(desc)}</{tag}>"
 
-    def make_prompt(self, job: Job, finished: set[str] | frozenset[str] | None = None) -> Prompt:
+    def make_prompt(self, job: Job, finished: set[str] | frozenset[str] | None = None, portraits_first: bool = True) -> Prompt:
         """Write the prompt for one picture in one writer call (two with a rewrite) from what is visible at its anchor: the
         entry to draw or the moment, the paragraphs that describe it, the entries it involves, a portrait's usual settings,
         the book's title and author and the person's own background note. Code appends the style sentence and the no-text
@@ -5215,10 +5296,15 @@ class Illustrator:
         `finished` (else the job's): the earlier book keys the reader has finished, None for all of them (a run). Content of an
         earlier book outside it never reaches the material: not its entries, details or profiles (the view leaves them out),
         its background note or its pictures as references. `Prompt.inherits` lists the earlier books whose content the prompt
-        does use, and `partial` says it was written for a reader with fewer books."""
-        return self._make_prompt(job, finished)
+        does use, and `partial` says it was written for a reader with fewer books.
 
-    def soften(self, job: Job, text: str, reason: str = "", finished: set[str] | frozenset[str] | None = None) -> Prompt:
+        An on-demand scene (a job made for a reader's position) whose recurring figures have no portrait yet is written as if
+        they had one (`missing_portraits`; `Prompt.pending`): `draw` draws those portraits first. `portraits_first` False
+        writes it as before: those figures are described from the material."""
+        return self._make_prompt(job, finished, portraits_first=portraits_first)
+
+    def soften(self, job: Job, text: str, reason: str = "", finished: set[str] | frozenset[str] | None = None,
+               portraits_first: bool = True) -> Prompt:
         """A refused prompt written again so an image model will draw it: one writer call (two with the rewrite) on the same
         material as `make_prompt` for this job, with the refused `text` and the provider's `reason`, asking for a quieter
         picture of the same moment (SOFTEN). The same checks, gates and `finished` as `make_prompt`; raises the same errors.
@@ -5231,10 +5317,11 @@ class Illustrator:
         refused = unframed(refused)
         # the figures the refused text labelled keep their labels (and at least one of them must stay labelled)
         limit = SOFTEN_COMIC_CHARS if job.kind == "comic" else SOFTEN_TEXT_CHARS
-        return self._make_prompt(job, finished, soften_request(refused, reason, limit), set(labels_in(refused)))
+        return self._make_prompt(job, finished, soften_request(refused, reason, limit), set(labels_in(refused)),
+                                 portraits_first=portraits_first)
 
     def _make_prompt(self, job: Job, finished: set[str] | frozenset[str] | None, extra: str = "",
-                     keep: set[str] | None = None, pictures: bool = True) -> Prompt:
+                     keep: set[str] | None = None, pictures: bool = True, portraits_first: bool = True) -> Prompt:
         """`pictures` False (a style preview's body): no figure is marked as having a reference picture and none is
         attached."""
         if job.kind == "face":
@@ -5421,7 +5508,9 @@ class Illustrator:
         pictured: set[str] = set()
         if scene:
             people = [eid for eid in others[:MAX_ENTRIES] if eid in ids and vis[eid]["type"] in PORTRAIT_TYPES]
-            label_of, pictured = self._labels(people, self._pos(bi, anchor), view, fin, pictures)
+            # recurring figures with no portrait yet: written as if they had one; `draw` draws it first
+            owed = self._missing(job, people, view, fin) if pictures and portraits_first and self.portraits is not None else []
+            label_of, pictured = self._labels(people, self._pos(bi, anchor), view, fin, pictures, [j.target for j in owed])
             # what the figures wear and how they look just before the moment: the chapter's paragraphs before the passage
             # (a comic's first panel's), and the latest paragraph naming a labelled figure that no paragraph sent names
             figs = [(eid, self._visible_names(vis[eid])) for eid in sorted(label_of, key=label_of.get)]
@@ -5499,6 +5588,7 @@ class Illustrator:
         body = self._framed(job.kind, body, frame)
         no_text = no_text_for(COMIC_NO_TEXT if job.kind == "comic" else NO_TEXT, body)
         figures = None
+        pending: list[dict] = []
         if scene:                          # an entity's own picture always shows it
             entity_of = {lab: eid for eid, lab in label_of.items()}
             figures = [{"label": lab, "entity": entity_of[lab], **({} if entity_of[lab] in pictured else {"portrait": False})}
@@ -5506,6 +5596,7 @@ class Illustrator:
             figures = self._dressed(figures, self._clothes_of(out, body, list(entity_of), bi, anchor, check, fin,
                                                               len(job.panels) if job.kind == "comic" else 0))
             labelled = [f["entity"] for f in figures]
+            pending = [{"entity": j.target, "anchor": j.anchor} for j in owed if j.target in labelled]   # only a labelled one
             # the labelled figures first; a figure with a picture that the text does not label is not drawn (one with none,
             # the writer may have drawn unlabelled: `shows` decides)
             ids = labelled + [x for x in self._shown(out, ids, vis) if x not in labelled and x not in pictured]
@@ -5516,7 +5607,7 @@ class Illustrator:
         return Prompt(self._assemble(body, bi, style, no_text), body, anchor, job.shape or SHAPE_OF[job.kind], [], refs,
                       sorted((a for a in sources if a in b.ord_of), key=b.ord_of.get), writer, check,
                       sorted(inherits - {me}), fin is not None, world, milieu, NOTE_VERSION, body, style, no_text, list(ids),
-                      figures, model_ref(model), list(job.panels) if job.kind == "comic" else None)
+                      figures, model_ref(model), list(job.panels) if job.kind == "comic" else None, pending)
 
     def _make_face_prompt(self, job: Job, extra: str = "", pictures: bool = True) -> Prompt:
         """The prompt of a face: one writer call (two with a rewrite) on the portrait writer from the face facts alone
@@ -6463,7 +6554,7 @@ class Illustrator:
         return None
 
     def draw(self, job: Job, prompt: Prompt | None = None, text: str | None = None, soften: bool | None = None,
-             user_refs: Sequence[UserRef] = ()) -> dict | None:
+             user_refs: Sequence[UserRef] = (), portraits_first: bool = True) -> dict | None:
         """Draw one picture and file it; `text` replaces the written prompt (a person edited it). None when skipped, with the reason
         in the report. A refusal gets one quieter rewrite of the scene (`soften`, on unless `text` is given: a person's own prompt
         is never rewritten, and its refusal is raised as `images.ImageRefused`) and then a recorded skip. A provider error is sent
@@ -6476,7 +6567,10 @@ class Illustrator:
         trimmed for them is stored with `ref: None` and the record says how many were (`refsLeftOut`). An image model that
         takes no pictures (`llm.image_takes_references`) is sent none at all: the person's pictures are described in words
         (`describe_reference` on `describer`, once per picture) and added to the prompt, and the style picture is not sent
-        either, its words being in the style sentence. The record keeps them as `userRefs`."""
+        either, its words being in the style sentence. The record keeps them as `userRefs`.
+
+        `portraits_first`: a scene's prompt that owes portraits (`Prompt.pending`) has them drawn first (`_portraits_first`,
+        kept in `first_drawn`) and sent as the references of their labels; False draws the scene alone."""
         bi = job.bi
         if len(user_refs) > MAX_USER_REFS:
             raise ValueError(f"at most {MAX_USER_REFS} reference pictures of your own")
@@ -6501,6 +6595,8 @@ class Illustrator:
             self._skip(bi, job.target, "skipped: look unchanged", final=True, kind=job.kind, anchor=job.anchor)
             self.log(f"    skipped portrait {job.target} at {job.anchor}: its look did not change")
             return None
+        if portraits_first and job.kind in SCENE_KINDS and pr.pending:
+            self._portraits_first(job, pr, text)
         if text:
             # a portrait prompt of a creature or a group framed as a bust (an older record drawn again as it is, a prompt
             # written before the frame followed the type) takes its type's frame; the words between stay as written
@@ -6655,6 +6751,62 @@ class Illustrator:
         # the shas whose figure or value fell back to the whole picture: in the reply only (a copy), never filed, so the
         # set's record reads the same on every later read
         return {**rec, "appliesFallback": fell_back} if fell_back and rec is not None else rec
+
+    def _portraits_first(self, job: Job, pr: Prompt, text: str | None = None) -> None:
+        """Draw the portraits a scene's prompt owes (`Prompt.pending`) before the scene: each recurring figure the text still
+        labels that has no usable picture at the scene's moment yet, as an on-demand portrait at its first appearance, with
+        the writer and image model a portrait gets, for the same reader (`finished`, `partial`). Each is filed in the scene's
+        set (and kept in `first_drawn`), added to the prompt's references and so sent for its label. Checked before anything
+        is drawn: the picture limit and the cost cap must leave room for these portraits and the scene together, else only
+        as many as fit are drawn (none: the scene alone). A portrait that is not drawn (a refused or dropped prompt, a provider
+        error) leaves its figure without a reference, as before, and is counted "skipped: portrait before scene, <reason>"."""
+        bi = job.bi
+        if job.reach is None or not self.pick_on_demand:
+            return
+        fin = self._finished(bi, job.finished)
+        b = self.books[bi]
+        at = b.ord_of.get(pr.anchor, b.ord_of[job.anchor])
+        limit = job.reach[1] if job.reach[0] == bi else None
+        used = set(labels_in(text if text is not None else pr.text))
+        labelled = {f["entity"] for f in pr.figures or [] if f.get("label") in used}
+        todo: list[Job] = []
+        for p in pr.pending:
+            eid, a = p.get("entity"), p.get("anchor")
+            if eid not in labelled or a not in b.ord_of or b.ord_of[a] > at or (limit is not None and b.ord_of[a] > limit) \
+                    or self._picture(eid, self._pos(bi, pr.anchor), finished=fin):
+                continue
+            todo.append(Job("portrait", eid, bi, a, shape=shape_for("portrait", self._kind_of(eid)), finished=job.finished,
+                            reach=job.reach))
+        if not todo:
+            return
+        _, prov, name = self.image_for(job.kind)
+        scene = llm.image_price(prov, name, self.quality_for(job.kind), pr.shape or SHAPE_OF[job.kind]) or self.last_cost
+        fits: list[Job] = []
+        for pj in todo:
+            more = (self.portraits_price([pj]) or self.last_cost) + scene
+            with self.lock:
+                room = self.max_pictures is None or self.report.drawn + self.in_flight + len(fits) + 2 <= self.max_pictures
+                held = sum((self.portraits_price([x]) or self.last_cost) for x in fits)
+                ok = room and not self.stop and not self._over_cap(held + more)
+            if not ok:
+                break
+            fits.append(pj)
+        for pj in todo[len(fits):]:
+            with self.lock:
+                self.report.skipped["skipped: portrait before scene, no room"] += 1
+                self.report.reasons.append({"target": pj.target, "reason": "skipped: portrait before scene, no room"})
+        for pj in fits:
+            rec = self.draw(pj)
+            if rec is None:
+                why = (self.report.reasons[-1]["reason"] if self.report.reasons else "not drawn").split(" (")[0]
+                why = why.removeprefix("skipped: ").removeprefix("dropped: ")
+                with self.lock:
+                    self.report.skipped[f"skipped: portrait before scene, {why}"] += 1
+                continue
+            with self.lock:
+                self.first_drawn.append(rec)
+            pr.references.append((bi, rec))
+            pr.inherits = sorted(set(pr.inherits) | set(rec.get("inherits", [])))
 
     def _file(self, job: Job, pr: Prompt, pic: images.Drawn, got, figures, softened: bool, extra: dict) -> dict:
         """File a drawn picture: its record (with what the check added, `extra`), its bytes and the manifest."""

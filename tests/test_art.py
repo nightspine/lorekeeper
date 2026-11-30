@@ -4328,7 +4328,7 @@ def crowd(pictured=(), pictures_files=True, events=(), **text_kw):
         for r in sink.m["pictures"]:
             sink.files[r["file"]] = b"bytes of " + r["id"].encode()
     t, im = Text(**text_kw), Image()
-    il = art.Illustrator([art.Book(d, bk, sink)], t, im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
+    il = art.Illustrator([art.Book(d, bk, sink)], t, im, "ink", portraits=None, workers=1, log=lambda *_: None, pause=0)
     return il, t, im, sink
 
 

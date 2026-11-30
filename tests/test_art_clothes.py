@@ -75,7 +75,7 @@ class Dressing(Seeing):
 
 
 def il_for(d, bk, t=None, im=None, sink=None, **kw):
-    il = art.Illustrator([art.Book(d, bk, sink or Mem())], t or Dressing(), im or Image(), "ink", portraits="all",
+    il = art.Illustrator([art.Book(d, bk, sink or Mem())], t or Dressing(), im or Image(), "ink", portraits=None,
                          workers=1, log=lambda *_: None, pause=0, **kw)
     return il, il.text
 
