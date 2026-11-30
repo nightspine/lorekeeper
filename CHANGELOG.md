@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.35.0](https://github.com/nightspine/lorekeeper/compare/v0.34.0...v0.35.0) (2026-11-30)
+
+
+### Bug Fixes
+
+* 44px touch targets in the Reader on a phone, nothing covering the text, and a useful end of the book ([#219](https://github.com/nightspine/lorekeeper/issues/219)) ([7079e84](https://github.com/nightspine/lorekeeper/commit/7079e84d519aeb255110f5c39d15157fcacb2771))
+* a chapter after the reader's position shows its number only, never its title ([#214](https://github.com/nightspine/lorekeeper/issues/214)) ([35ee092](https://github.com/nightspine/lorekeeper/commit/35ee0925045938e39b0217723dae8a2b07ef0e88))
+* a clearer light theme, a centred phone sign-in, and docs that open on their text on a phone ([#215](https://github.com/nightspine/lorekeeper/issues/215)) ([4bcf750](https://github.com/nightspine/lorekeeper/commit/4bcf75043303ffbe098d5a981c1d01695f016752))
+* a run with a missing key stays stopped and says which key to add, with a link to Settings ([#204](https://github.com/nightspine/lorekeeper/issues/204)) ([5f3302c](https://github.com/nightspine/lorekeeper/commit/5f3302c3dbc50cdf4932b6136f176ece723598ce))
+* book style previews work for a book that already has a picture set, and say when they fail ([#205](https://github.com/nightspine/lorekeeper/issues/205)) ([cad1b6c](https://github.com/nightspine/lorekeeper/commit/cad1b6c8a497b0496a311be1e5fe015f944b9486))
+* docs follow the app theme and match the app, unknown addresses land somewhere, and Ask explains itself with no model ([#208](https://github.com/nightspine/lorekeeper/issues/208)) ([4515ce5](https://github.com/nightspine/lorekeeper/commit/4515ce5cd9967bafd29d4ebd8de46a246e466c83))
+* keep next through the first-run password change, add sign-out and reset hint there, name each show-password button, show the length rule, say 1 second ([#206](https://github.com/nightspine/lorekeeper/issues/206)) ([0a0a4ee](https://github.com/nightspine/lorekeeper/commit/0a0a4ee475a421407a2f720683779277559ac7aa))
+* library says when Book Orbit is only a saved catalog, keeps titles readable, tells builds and re-uploads apart, names the Ollama address and an unknown picture price, and centres wide screens ([#216](https://github.com/nightspine/lorekeeper/issues/216)) ([730c4b0](https://github.com/nightspine/lorekeeper/commit/730c4b0863a0034d4b3122a736ccf0355f300a0e))
+* no earlier series book counts as read until the reader says so (SPEC 0.1.1) ([#207](https://github.com/nightspine/lorekeeper/issues/207)) ([02d1929](https://github.com/nightspine/lorekeeper/commit/02d1929dd175c8b7c39b03d28fb2e24ddfdac5da))
+* phone book page versions, no draw without an image key, and a plainer Share check ([#211](https://github.com/nightspine/lorekeeper/issues/211)) ([13e2fc8](https://github.com/nightspine/lorekeeper/commit/13e2fc802847e79d2aeb5e5d5fc79a422805e893))
+* phone shell headings, a steady tab bar, palette focus and toasts that cover nothing ([#212](https://github.com/nightspine/lorekeeper/issues/212)) ([00a6265](https://github.com/nightspine/lorekeeper/commit/00a6265efbd81fe2b05c1eb3985816cfa5c584c4))
+* Runs shows whole-run totals, a start time per run, a clear not-found state, and section jumps on a phone ([#217](https://github.com/nightspine/lorekeeper/issues/217)) ([47f679f](https://github.com/nightspine/lorekeeper/commit/47f679fa5023253d111413e394fb456d67551df7))
+* say when pictures cannot be resized, and serve resized copies of style cards and reference pictures ([#209](https://github.com/nightspine/lorekeeper/issues/209)) ([f5a5d04](https://github.com/nightspine/lorekeeper/commit/f5a5d04c81929652ffa32d83d6f846980ba3e59c))
+* the Dracula example says nothing before the book does, and validate --epub checks every example against its text ([#213](https://github.com/nightspine/lorekeeper/issues/213)) ([4aeb3f3](https://github.com/nightspine/lorekeeper/commit/4aeb3f3d811b4b56d15432b360d5c445e280e2fe))
+* the Reader names the same chapter everywhere, counts what each tab shows, and never draws past the position in Where it comes up ([#218](https://github.com/nightspine/lorekeeper/issues/218)) ([cebca46](https://github.com/nightspine/lorekeeper/commit/cebca464970b97539219cd35ef410f9e747d233e))
+
+
+### Documentation
+
+* list previews/ and a book's style.json in the self-hosting data table ([#200](https://github.com/nightspine/lorekeeper/issues/200)) ([b2f2184](https://github.com/nightspine/lorekeeper/commit/b2f2184227a44d59d955b0b5a1bcffbd86646d83))
+
+
+### Miscellaneous Chores
+
+* release 0.35.0, since [#207](https://github.com/nightspine/lorekeeper/issues/207) changes the /v0 default for finished books ([#210](https://github.com/nightspine/lorekeeper/issues/210)) ([36c9918](https://github.com/nightspine/lorekeeper/commit/36c99185f33310a1ae9747cf42e9663fd2762d0a))
+
 ## [0.34.0](https://github.com/nightspine/lorekeeper/compare/v0.33.0...v0.34.0) (2026-11-29)
 
 
