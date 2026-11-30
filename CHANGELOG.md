@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.39.0](https://github.com/nightspine/lorekeeper/compare/v0.38.1...v0.39.0) (2026-11-30)
+
+
+### Features
+
+* backfill-settings reads each event's scene and links named places, and backfill-groups ties people to their stated groups ([#252](https://github.com/nightspine/lorekeeper/issues/252)) ([bdfd4dd](https://github.com/nightspine/lorekeeper/commit/bdfd4dd593bbfe95ad898c49d7e2af565790d6ed))
+
+
+### Bug Fixes
+
+* the bundled Dracula example no longer lists the book's credits as cast ([#250](https://github.com/nightspine/lorekeeper/issues/250)) ([b91d1bc](https://github.com/nightspine/lorekeeper/commit/b91d1bc695c4f16e5b45ab1f44726c1f115d8dfb))
+
 ## [0.38.1](https://github.com/nightspine/lorekeeper/compare/v0.38.0...v0.38.1) (2026-11-30)
 
 
