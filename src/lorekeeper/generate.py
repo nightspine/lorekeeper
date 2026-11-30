@@ -158,10 +158,22 @@ MAX_TIE_WORDS = 8   # a label longer than this is a sentence about the two, not 
 KIN_WORDS = TIE_WORDS + ("grandmother", "grandfather", "stepmother", "stepfather", "servant", "maid", "master")
 
 
-def names_a_relative(name: str, texts) -> bool:
+# Words for a spouse or partner: "his wife, Mrs. Harker" names the person herself under her married name, and
+# "Mrs. Harker's husband" is the same. With the children's words they never make a titled surname someone else's
+# in the extended check below ("his son, Mr. Holmwood" is the son), but "her mother Mrs. Westenra", "daughter of
+# Mrs. Westenra" and "Mrs. Westenra's daughter" still do.
+SPOUSE_WORDS = ("wife", "husband", "fiancé", "fiancée", "betrothed", "intended", "engaged", "married", "widow",
+                "widower", "bride", "groom", "lover")
+CHILD_WORDS = ("son", "daughter")
+
+
+def names_a_relative(name: str, texts, titled_here: bool = False) -> bool:
     """True when any of the texts uses `name` for a relative or companion of the subject ("her mother Mrs.
     Westenra", "daughter of Mrs. Westenra", "Mrs. Westenra's daughter"): that name belongs to another person.
     The patterns are `validate.kin_phrase`'s."""
+    if titled_here:   # a titled surname beside the entry's own full name: a spouse or child is the entry itself
+        kin = tuple(w for w in KIN_WORDS if w not in SPOUSE_WORDS)
+        return validate.kin_phrase(name, texts, kin, tuple(w for w in kin if w not in CHILD_WORDS))
     return validate.kin_phrase(name, texts, KIN_WORDS)
 
 
@@ -2436,13 +2448,14 @@ class Generator:
             # Westenra"), even in an earlier part and with none of the entry's names in that sentence, it is
             # a relative's (`merge.relatives_titled`; an entry holding no such full name is judged as before).
             own_names = [n["value"] for n in e["names"]]
-            if name in merge.relatives_titled([*own_names, name]):
+            titled_here = name in merge.relatives_titled([*own_names, name])
+            if titled_here:
                 near = near + [b.raw for b in self.book.blocks[:end] if name in b.raw]
             bare = len(text.words(name)) == 1 and not merge._titles(name)
             if bare and names_beside_own(name, own_names, near):
                 self.stats[ANOTHER_PERSON] += 1   # "Jack" beside "Arthur" in the cited paragraph
                 return
-            if names_a_relative(name, near + [f["text"] for f in e.get("facets", [])]) or \
+            if names_a_relative(name, near + [f["text"] for f in e.get("facets", [])], titled_here) or \
                     names_two_people(name, own_names, said):
                 # The checker passed "Mrs. Westenra" for Lucy, whose own notes call her "daughter of Mrs. Westenra".
                 self.stats["dropped: name of a relative"] += 1

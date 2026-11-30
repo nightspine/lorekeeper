@@ -359,12 +359,13 @@ _ABBREVIATIONS = {"mr", "mrs", "ms", "dr", "st", "hon", "prof", "rev", "capt", "
                   "mme", "mlle", "messrs", "esq", "no", "vol"}
 
 
-def kin_phrase(name: str, texts, kin=RELATIVE_WORDS) -> bool:
+def kin_phrase(name: str, texts, kin=RELATIVE_WORDS, kin_first=None) -> bool:
     """True when any of `texts` uses `name` in a kin phrase, for a relative or companion of someone ("her mother
     Mrs. Westenra", "daughter of Mrs. Westenra", "Mrs. Westenra's daughter"). `generate.names_a_relative` is this."""
     words = "|".join(sorted(kin, key=len, reverse=True))
+    first = "|".join(sorted(kin if kin_first is None else kin_first, key=len, reverse=True))   # "his <kin>, Name"
     n = re.escape(name)
-    pats = (rf"\b(?:her|his|their|its|my|your|our)\s+(?:{words})s?\s*,?\s+{n}(?![\w'’])",
+    pats = (rf"\b(?:her|his|their|its|my|your|our)\s+(?:{first})s?\s*,?\s+{n}(?![\w'’])",
             rf"\b(?:{words})s?\s+(?:of|to)\s+(?:the\s+late\s+)?{n}(?![\w'’])",
             rf"(?<![\w'’]){n}['’]s\s+(?:{words})\b")
     return any(re.search(p, t, re.I) for t in texts if t for p in pats)

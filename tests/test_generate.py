@@ -1477,6 +1477,34 @@ def test_a_titled_surname_is_kept_when_the_book_never_calls_it_a_relatives(tmp_p
     assert {n["value"] for n in g.entities["lucy-westenra"]["names"]} == {"Lucy Westenra", "Miss Westenra"}
 
 
+def _titled_everywhere(tmp_path, entry, intro, title, kind_text):
+    ch1 = [f"{entry} wrote that all was well and that the sea air had done good to everybody there.",
+           intro,
+           "Nobody at the house had slept well for two nights and the doctor looked grey and tired."]
+    ch2 = [kind_text]
+    path = make_epub(tmp_path / "t.epub", ch1=ch1, ch2=ch2)
+    new = [{"name": entry, "type": "person", "p": 1, "desc": "", "desc_p": 1}]
+    claim = [{"id": entry, "name": title, "p": 2}]
+    g = generate.Generator(epub.read(path), NameScript(new=new, names=claim), generate.Options(verify=False), path, lambda m: None)
+    g.process(generate.Chunk(0, 0, 3))
+    g.process(generate.Chunk(1, 4, 5))
+    return g
+
+
+def test_a_wifes_married_title_is_her_own_name_not_a_relatives(tmp_path):
+    # "his wife, Mrs. Harker" is Mina under her married name, wherever the book says it.
+    g = _titled_everywhere(tmp_path, "Mina Harker", "Jonathan smiled at the door. His wife, Mrs. Harker, was there beside him.",
+                           "Mrs. Harker", "Mrs. Harker came down to breakfast and asked for the post at once.")
+    assert {n["value"] for n in g.entities["mina-harker"]["names"]} == {"Mina Harker", "Mrs. Harker"}
+    assert g.stats["dropped: name of a relative"] == 0
+
+
+def test_a_sons_title_is_his_own_name_but_a_mothers_is_not(tmp_path):
+    g = _titled_everywhere(tmp_path, "Arthur Holmwood", "Lord Godalming was ill. His son, Mr. Holmwood, arrived before noon and sat with them.",
+                           "Mr. Holmwood", "Mr. Holmwood came down to breakfast and asked for the post at once.")
+    assert "Mr. Holmwood" in {n["value"] for n in g.entities["arthur-holmwood"]["names"]}
+
+
 QUINCEY_CH1 = ["Arthur Holmwood wrote that he was well and that the sea air had done him good.",              # seq 1
                "Mr. Quincey P. Morris came in from the road and sat down by the fire with the others.",      # seq 2
                "Nobody at the house had slept well for two nights and the doctor looked grey and tired."]     # seq 3

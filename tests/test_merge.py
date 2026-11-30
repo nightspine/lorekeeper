@@ -579,6 +579,14 @@ def test_spellings_of_one_title_are_one_title():
         assert merge.same_title(a, b), (a, b)
     for a, b in (("mr", "mrs"), ("miss", "mrs"), ("captain", "major"), ("lord", "lady"), ("mr", "sir")):
         assert not merge.same_title(a, b), (a, b)
-    ix = _index([_ent("x", ["Dr. Seward"], "a1"), _ent("y", ["Doctor Seward"], "a2")])
-    ps = merge.candidates([ix])
-    assert [p["sure"] for p in ps] == [True] and "caution" not in ps[0]
+    # letters that merely nest are not one title
+    for a, b in (("ms", "mistress"), ("mr", "master"), ("mr", "major"), ("st", "sergeant")):
+        assert not merge.same_title(a, b), (a, b)
+    for a, b in (("Dr. Seward", "Doctor Seward"), ("Prof. Seward", "Professor Seward"),
+                 ("Capt. Morstan", "Captain Morstan"), ("Mme. Defarge", "Madame Defarge")):
+        ix = _index([_ent("x", [a], "a1"), _ent("y", [b], "a2")])
+        ps = merge.candidates([ix])
+        assert [p["sure"] for p in ps] == [True] and "caution" not in ps[0], (a, b)
+    for a, b in (("Ms. Morstan", "Mrs. Morstan"), ("Miss Morstan", "Mistress Morstan"), ("Mr. Holmwood", "Master Holmwood"),
+                 ("Major Holmwood", "Mr. Holmwood")):
+        assert merge.caution_kind([a], [b]) != None or merge.candidates([_index([_ent("x", [a], "a1"), _ent("y", [b], "a2")])]) == [], (a, b)

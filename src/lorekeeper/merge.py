@@ -27,7 +27,8 @@ HONORIFICS = {"mr", "mrs", "miss", "ms", "dr", "doctor", "sir", "lady", "lord", 
               "prior", "king", "queen", "prince", "princess", "dame", "master", "mistress", "madame",
               "monsieur", "mademoiselle", "uncle", "aunt", "lieutenant", "general", "commander", "chevalier",
               "capitaine", "captaine", "marquis", "marquise", "viscount", "viscontessa", "baron", "baroness",
-              "duke", "duchess", "count", "countess", "emperor", "empress", "prioress", "seraph", "forgemaster"}
+              "duke", "duchess", "count", "countess", "emperor", "empress", "prioress", "seraph", "forgemaster",
+              "prof", "capt", "mme", "mlle", "col", "sgt", "lt", "gen"}   # the written abbreviations of the above
 
 
 POSSESSIVE = re.compile(r"\w['’]s\b")
@@ -215,22 +216,17 @@ def two_people(names: list[str]) -> list[tuple[str, str]]:
     return out
 
 
+# A title's written abbreviations, each with the one title it stands for.
+TITLE_ABBREVIATIONS = {"dr": "doctor", "st": "saint", "prof": "professor", "capt": "captain", "mme": "madame",
+                       "mlle": "mademoiselle", "col": "colonel", "sgt": "sergeant", "lt": "lieutenant",
+                       "gen": "general"}
+
+
 def same_title(a: str, b: str) -> bool:
-    """Two spellings of one title ("dr"/"doctor", "st"/"saint", "prof"/"professor", "capt"/"captain",
-    "mme"/"madame"), read from the words themselves: the shorter is the start of the longer (three letters or
-    more) or its letters in order from the same first to the same last letter. "mr" and "mrs" end differently, so
-    they stay two. The longer must be in `HONORIFICS`."""
-    if a == b:
-        return True
-    short, long_ = sorted((a, b), key=len)
-    if long_ not in HONORIFICS:   # the written-out form is the title; the short one is its abbreviation
-        return False
-    if len(short) >= 3 and long_.startswith(short):
-        return True
-    if short[0] != long_[0] or short[-1] != long_[-1]:
-        return False
-    rest = iter(long_)
-    return all(c in rest for c in short)
+    """Two spellings of one title: equal, or an abbreviation and the title it stands for
+    (`TITLE_ABBREVIATIONS`: "dr"/"doctor", "prof"/"professor"). Two different titles whose letters happen to
+    nest ("ms"/"mistress", "mr"/"master", "major"/"mr") are never one."""
+    return a == b or TITLE_ABBREVIATIONS.get(a) == b or TITLE_ABBREVIATIONS.get(b) == a
 
 
 def _same_titles(x: list[str], y: list[str]) -> bool:
