@@ -8,6 +8,7 @@ import { choiceSentence, composePrompt, promptParts, restyle, squash } from "./a
 import { cleanPanels, panelCaptions } from "./artgate.js";
 import { shapeFor } from "./artkind.js";
 import { confirmDialog } from "./build.js";
+import { doneWhere } from "./chapterpics.js";
 import { deleteMessage, deleteTitle, UNDO_LINGER } from "./artremoved.js";
 import { startStyle } from "./bookstyle.js";
 import { clear, foldList, h, icon, loading, sheet, showModalLocked, closeLocked, toast } from "./dom.js";
@@ -1760,8 +1761,9 @@ export async function openPictureSheet(opts) {
       // but the server decides the anchor; the Reader checks it as it checks every picture).
       const src = slug && opts.srcFor && (!opts.canShow || opts.canShow(rec)) ? opts.srcFor(rec, slug) : null;
       const added = replacing ? "Drawn. It takes the old picture's place in the art set." : "Drawn and added to the art set.";
+      const where = doneWhere(rec?.kind || st.kind);   // a picture that is not a plate says where it lives
       clear(body, h("div.art-done", src ? artImg(src, opts.title, "art-done-img", { eager: true, sizes: "(max-width: 640px) 100vw, 560px", px: 560 }) : null,
-        h("p", src ? added : `${added} It shows where it belongs in the book.`),
+        h("p", where ? where : src ? added : `${added} It shows where it belongs in the book.`),
         autoFixed(rec) ? h("p.hint.art-fixed", "Redrawn: the first try had a drawing fault.") : null,
         leftOutLine(r?.refsLeftOut ?? rec?.refsLeftOut) ? h("p.hint.art-left-out", leftOutLine(r?.refsLeftOut ?? rec?.refsLeftOut)) : null,
         // a picture tied to a figure the text drawn no longer used went to the whole scene: said once
