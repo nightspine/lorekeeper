@@ -1,10 +1,10 @@
-# Lorekeeper Specification — v0.1.3 (draft)
+# Lorekeeper Specification — v0.1.4 (draft)
 
-Status: working draft, 2026-11-29. Everything here may change before 1.0.
+Status: working draft, 2026-11-30. Everything here may change before 1.0.
 Revisions are listed in §12. The format version that documents carry
 (`"lorekeeper": "0.1"`) changes only when a valid document changes shape, so a
 revision that changes only how documents are made, read or served, as 0.1.1,
-0.1.2 and 0.1.3 do, keeps it.
+0.1.2, 0.1.3 and 0.1.4 do, keeps it.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119.
 
@@ -420,6 +420,18 @@ anchor**, including beliefs the book later overturns. It MUST NOT be worded
 with hindsight: no foreshadowing, no "seemingly", no "at first", no hint of
 importance that only later text reveals. Overturned beliefs are handled with
 `replaces` (§4.6).
+
+**Hidden identities.** When the book keeps it back that two names are one
+individual (a disguise, a cover name, a true name revealed later), the two MUST
+NOT be joined before the text links them: no name of one may appear on the
+other's entry, in any book of the series, at an anchor before the paragraph
+that reveals it. A tool that merges such entries joins them only from the
+reveal: books before the reveal book keep them apart, the reveal book keeps two
+entries that each take the other's name from the reveal anchor, and later books
+may hold one entry. A validator with the book text SHOULD warn about a person
+or creature entry that shows two names that are not forms of one another
+before any paragraph (or two neighbouring paragraphs) of the book, or of an
+earlier book of the series, holds a name of each.
 
 ### 6.3 Original wording
 
@@ -889,6 +901,13 @@ Embedding changes `fileHash` but not `textHash`.
 
 Revisions of this draft, newest first. The document format version stays
 `0.1` unless a revision says otherwise.
+
+- **0.1.4** (2026-11-30). Hidden identities (§6.2): two names the book keeps
+  apart until a reveal are never joined before it, in any book of the series; a
+  merge made from the reveal leaves earlier books alone and names each entry
+  with the other's name from the reveal anchor in the reveal book. A validator
+  with the book text should warn about an entry that shows two names before the
+  text links them. Documents, schemas and the `/v0` protocol are unchanged.
 
 - **0.1.3** (2026-11-29). Stable ids across rebuilds of the same edition
   (§4.1): a generator that rebuilds an index for the same edition (same

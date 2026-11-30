@@ -601,6 +601,9 @@ class Editor:
         while nid in taken:
             n += 1
             nid = f"{base}-{n}"
+        target = {"entity": eid, "names": [nm["value"] for nm in moved], "facets": [f["text"] for f in facets],
+                  "events": [ev["summary"] for ev in events],
+                  "relations": [[r["src"], r["dst"], r["label"]] for r in relations]}   # as they stood, to find again
         names = [dict(nm) for nm in moved]
         if display:
             for nm in names:
@@ -626,9 +629,7 @@ class Editor:
         ctx.changed.add(ctx.i)
         ctx.extra["id"] = nid
         what = f"Split {', '.join(nm['value'] for nm in moved)} off {ctx.names(eid)[0]}"
-        return what, {"entity": eid, "names": [nm["value"] for nm in moved], "facets": [f["text"] for f in facets],
-                      "events": [ev["summary"] for ev in events],
-                      "relations": [[r["src"], r["dst"], r["label"]] for r in relations]}
+        return what, target
 
     @staticmethod
     def _unlink_place(doc: dict, eid: str) -> bool:

@@ -439,7 +439,8 @@ class Identity:
                             continue
                         raise HiddenIdentity(f"{HIDDEN} ({hit.line()})", code="early-join")
                 changed |= set(merge.merge(docs, keep, drop, name, counts, reveal))
-                into[drop] = keep
+                if reveal is None:      # after a reveal both ids live on (the earlier books keep the dropped one)
+                    into[drop] = keep
                 done.append((keep, drop))
                 if was in dist:      # only a pair that really merged leaves "not the same"
                     gone.append(sorted(was))
