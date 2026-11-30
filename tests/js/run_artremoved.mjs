@@ -42,6 +42,11 @@ test("cleanRemoved keeps only the key's own file urls and at most 20", () => {
   assert.equal(out[1].url, null);
   assert.equal(cleanRemoved(Array(30).fill(ok), "k 1").length, 20);
   assert.deepEqual(cleanRemoved({}, "k"), []);
+  const url = "/api/library/k/art/removed/915571bcf510/file";
+  const one = { entry: "915571bcf510", url };
+  assert.equal(cleanRemoved({ removed: [one] }, "k").length, 1);   // the server's shape
+  assert.equal(cleanRemoved({ items: [one] }, "k").length, 1);
+  assert.equal(cleanRemoved([one], "k").length, 1);
 });
 test("removedCaption and linger", () => {
   assert.equal(removedCaption({ chapter: "Chapter 60: Dragon's Maw" }), "Chapter 60: Dragon's Maw");
