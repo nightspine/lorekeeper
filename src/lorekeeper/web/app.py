@@ -4353,7 +4353,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
 
     def removed_items(ctx: dict, key: str, request: Request, p, finished, only: str | None = None) -> list[dict]:
         found = []
-        for e, snap in identity.removed_pictures(key, ctx["hash"]):
+        for e, snap in identity.removed_pictures(key, ctx["hash"], limit=None):
             if only is not None and e["id"] != only:
                 continue
             a = e["art"]
@@ -4367,13 +4367,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             found.append((e, rec, f))
         if not found:
             return []
-        fin = art_finished(ctx, {"finished": None if finished is None else [k for k in finished.split(",") if k.strip()]})
-        out = {"pictures": [{**rec, "_entry": e["id"]} for e, rec, _ in found], "styles": [], "world": None}
-        out = gate_art(ctx, key, out, request, p, ",".join(fin) if finished is not None else None)
+        # as the art manifest reads a record (`picture_json`): mapped onto this index first, so an entity picture is never
+        # shown from before its entity's `from`; `finished` as the manifest takes it (`all` = this book is finished)
+        out = {"pictures": [{**art_read(ctx, rec), "_entry": e["id"]} for e, rec, _ in found], "styles": [], "world": None}
+        out = gate_art(ctx, key, out, request, p, finished)
         at = {e["id"]: e for e, _, _ in found}
         return [{"entry": r["_entry"], "at": at[r["_entry"]]["at"], "what": at[r["_entry"]].get("what"), "kind": r.get("kind"),
                  "target": r.get("target"), "chapter": r.get("chapter"), "style": at[r["_entry"]]["art"].get("style"),
-                 "url": f"/api/library/{key}/art/removed/{r['_entry']}/file"} for r in out["pictures"]]
+                 "url": f"/api/library/{key}/art/removed/{r['_entry']}/file"} for r in out["pictures"]][:20]       # the cap comes after the gate
 
     @app.get("/api/library/{key}/art/removed/{entry}/file")
     def art_removed_file(key: str, entry: str, request: Request, p: str | None = None, finished: str | None = None):
