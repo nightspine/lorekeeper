@@ -5470,3 +5470,87 @@ def test_the_drift_check_is_off_by_default_and_ends_in_keeping_when_on():
     assert len(eye.compared) == 1                                    # the look comparison stays on
     il2, rep2, sink2, _, im2 = oren_run(Seeing(same={"same": False, "differs": ["x"]}))   # on, the default end: kept
     assert [p["from"] for p in pics(sink2)] == ["a3", "a10"] and rep2.versions["kept: version drifted"] == 1
+
+# ---- a figure with a reference picture is not described by its looks (`reference_looks`)
+
+def test_reference_looks_finds_body_looks_of_the_labelled_figures_only_and_lets_clothes_sex_and_role_words_stand():
+    looks = art.reference_looks
+    both = {"A", "B"}
+    assert looks("Figure A, a dark-haired young man in a red coat, grips the rail.", both) == {"A": ["hair"]}
+    assert looks("Figure A has green eyes. Figure B has a scarred face and pale skin.", both) == {"A": ["eyes"], "B": ["face", "skin"]}
+    assert looks("Figure A, a small girl in a green cloak, runs. She is thin.", {"A"}) == {"A": ["age", "build"]}
+    assert looks("Figure A, a man of sixteen, kneels; figure B, a tall woman, waits.", both) == {"A": ["age"], "B": ["build"]}
+    # who they are, clothes, gear, a pose: no hit
+    for fine in ("Figure A, a young man in a red coat and tall boots, with a short sword and a wide hat, stands.",
+                 "Figure A, an old woman in a grey shawl, turns her face to the door and eyes the crowd, her eyes narrowed.",
+                 "Figure A, a soldier in dark armour, faced the gate."):
+        assert looks(fine, {"A"}) == {}, fine
+    # a figure with no reference, and text about no figure
+    assert looks("Figure B has red hair.", {"A"}) == {}
+    assert looks("A tall man with red hair stands in the rain.", {"A"}) == {}
+    # the text about a figure runs to the next label, so another figure's hair is the other's
+    assert looks("Figure A, in a cloak, nods at figure B, whose hair is white.", {"A"}) == {}
+    assert looks("Figure A, in a cloak, nods at figure B, whose hair is white.", {"B"}) == {"B": ["hair"]}
+    # a sentence with a pronoun and no label goes on about the figure before it
+    assert looks("Figure A, in a cloak, stands. He has white hair.", {"A"}) == {"A": ["hair"]}
+    assert looks("Figure A, in a cloak, stands. The room has white hair.", {"A"}) == {}
+
+
+def test_a_scene_text_describing_a_reference_figures_look_gets_one_rewrite_naming_it():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira", "Oren"], events=[event(8, 10, "Mira and Oren stand at the gate.", ["mira", "oren"])])
+    bad = f"{ROOM} Figure A, a dark-haired young woman in a blue coat, and figure B, a red-haired miller, stand at the gate."
+    good = f"{ROOM} Figure A, a young woman in a blue coat, and figure B, a red-haired miller, stand at the gate."
+    t.scene = lambda p: good if "It was rejected" in p else bad
+    pr = il.make_prompt(il.job("event", "e8", at="a11"))
+    ws = writer_calls(t)
+    assert len(ws) == 2 and "figure A has a reference picture that gives their hair: do not describe them" in ws[-1]
+    assert "figure B has" not in ws[-1].split("It was rejected")[1]     # figure B has no reference: its hair is the writer's
+    assert pr.body == good and il.report.dropped["rewritten: look words for a figure with a reference"] == 1
+    assert "kept: look words for a figure with a reference" not in il.report.dropped
+
+
+def test_a_clean_text_or_one_with_no_reference_figure_is_written_once():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira", "Oren"], events=[event(8, 10, "Mira and Oren stand at the gate.", ["mira", "oren"])])
+    t.scene = lambda p: f"{ROOM} Figure A, a young woman in a blue coat, and figure B, a red-haired miller in a smock, stand at the gate."
+    il.make_prompt(il.job("event", "e8", at="a11"))
+    assert len(writer_calls(t)) == 1 and not il.report.dropped
+    il2, t2, im2, sink2 = crowd(pictured=[], shows=["Mira"], events=[event(8, 10, "Mira stands at the gate.", ["mira"])])
+    t2.scene = lambda p: f"{ROOM} Figure A, a dark-haired young woman in a blue coat, stands at the gate."
+    il2.make_prompt(il2.job("event", "e8", at="a11"))
+    assert len(writer_calls(t2)) == 1 and not il2.report.dropped
+
+
+def test_a_rewrite_that_still_describes_the_look_is_kept_and_counted_never_dropped():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira"], events=[event(8, 10, "Mira stands at the gate.", ["mira"])])
+    bad = f"{ROOM} Figure A, a dark-haired young woman in a blue coat, stands at the gate."
+    again = f"{ROOM} Figure A, a young woman in a blue coat with grey eyes, stands at the gate."
+    t.scene = lambda p: again if "It was rejected" in p else bad
+    pr = il.make_prompt(il.job("event", "e8", at="a11"))
+    assert pr.body == again and len(writer_calls(t)) == 2
+    assert il.report.dropped["kept: look words for a figure with a reference"] == 1
+    assert "  1 x kept: look words for a figure with a reference" in il.report.lines()
+    # a rewrite that describes more figures than the first does not replace it
+    il, t, im, sink = crowd(pictured=["mira", "oren"], shows=["Mira", "Oren"], events=[event(8, 10, "Mira and Oren stand.", ["mira", "oren"])])
+    one = f"{ROOM} Figure A, a young woman with grey eyes, and figure B, a miller, stand at the gate."
+    two = f"{ROOM} Figure A, a young woman with grey eyes, and figure B, a miller with a thick beard, stand at the gate."
+    t.scene = lambda p: two if "It was rejected" in p else one
+    pr = il.make_prompt(il.job("event", "e8", at="a11"))
+    assert pr.body == one and il.report.dropped["kept: look words for a figure with a reference"] == 1
+
+
+def test_the_look_rewrite_keeps_every_label_and_the_name_strip_still_works_beside_it():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira", "Oren"], events=[event(8, 10, "Mira and Oren stand at the gate.", ["mira", "oren"])])
+    bad = f"{ROOM} Figure A, a dark-haired young woman, and figure B, a miller, stand at the gate."
+    lost = f"{ROOM} Figure A, a young woman, stands at the gate with a miller."
+    t.scene = lambda p: lost if "It was rejected" in p else bad
+    pr = il.make_prompt(il.job("event", "e8", at="a11"))
+    assert pr.body == bad and [f["label"] for f in pr.figures] == ["A", "B"]     # the rewrite lost figure B: the first stands
+    assert il.report.dropped["kept: look words for a figure with a reference"] == 1
+
+
+def test_the_look_check_is_off_for_a_bench_and_leaves_portraits_alone():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira"], events=[event(8, 10, "Mira stands at the gate.", ["mira"])])
+    il.check_looks = False
+    t.scene = lambda p: f"{ROOM} Figure A, a dark-haired young woman in a blue coat, stands at the gate."
+    il.make_prompt(il.job("event", "e8", at="a11"))
+    assert len(writer_calls(t)) == 1
