@@ -5946,3 +5946,19 @@ def test_a_model_that_does_not_draw_labels_is_sent_the_letters_as_before():
     pr = il.make_prompt(job)
     rec = il.draw(job, pr)
     assert im.calls[-1]["prompt"] == pr.text and "labelsAs" not in rec
+
+
+def test_a_fix_a_panel_fix_and_the_automatic_fix_send_a_labels_model_no_letters(monkeypatch):
+    monkeypatch.setattr(llm, "image_draws_labels", lambda p, m: True)
+    il, sink, im, rec = comic_page()
+    il.fix_panel(rec, 2, text="Figure A, a man, sits up in bed.", note="figure B keeps the lamp")
+    call = im.calls[-1]
+    assert not art.labels_in(call["prompt"]) and "The first figure, a man" in call["prompt"] or "the first figure" in call["prompt"]
+    assert "the second figure keeps the lamp" in call["prompt"].lower() or "second figure" in call["prompt"]
+    il.fix(rec, [{"what": "Figure A should be wearing: a dark coat.", "where": "figure A"}])
+    assert not art.labels_in(im.calls[-1]["prompt"]) and "first figure" in im.calls[-1]["prompt"]
+    # the direct edit call, as the automatic fix makes it
+    il._draw_fix(im, b"x", "image/png", [{"what": "an extra hand", "where": "figure C"}], "", "landscape", "standard", letterless=True)
+    assert "third figure" in im.calls[-1]["prompt"] and not art.labels_in(im.calls[-1]["prompt"])
+    il._draw_fix(im, b"x", "image/png", [{"what": "an extra hand", "where": "figure C"}], "", "landscape", "standard")
+    assert art.labels_in(im.calls[-1]["prompt"]) == ["C"]

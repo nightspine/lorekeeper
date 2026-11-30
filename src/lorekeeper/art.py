@@ -5371,8 +5371,9 @@ class Illustrator:
             return pic
         what = "; ".join(differs) or "the face, hair colour, eye colour, skin, build and age"
         try:
-            again = image.draw(sent, shape=pr.shape, quality=quality, references=refs,
-                               note=(note + " " + DRIFT_KEEP.format(what=what)).strip())
+            letterless = llm.image_draws_labels(*self.image_for(job.kind)[1:]) and bool(labels_in(sent))
+            again = image.draw(without_letters(sent) if letterless else sent, shape=pr.shape, quality=quality, references=refs,
+                               note=((without_letters(note, False) if letterless else note) + " " + DRIFT_KEEP.format(what=what)).strip())
         except images.ImageRefused:
             return pic
         except llm.ProviderError as e:
@@ -5569,11 +5570,13 @@ class Illustrator:
         return v
 
     def _draw_fix(self, image, data: bytes, mime: str, faults: list[dict], note: str, shape: str, quality: str,
-                  text: str | None = None, style: str = "") -> images.Drawn:
+                  text: str | None = None, style: str = "", letterless: bool = False) -> images.Drawn:
         """One edit call: the picture as the only reference, `fix_prompt` (or `text`, a panel fix's own) as the prompt. A
         ProviderError is sent again once only when the request surely never reached the provider, as `draw` does;
         ImageRefused is raised."""
         text = fix_prompt(faults, note, style) if text is None else text
+        if letterless:      # an image model that draws labels as letters (llm.image_draws_labels) never sees "figure A"
+            text = without_letters(text)
         for attempt in (0, 1):
             try:
                 return image.draw(text, shape=shape, quality=quality, references=[(data, mime)])
@@ -5634,7 +5637,8 @@ class Illustrator:
         quality = llm.nearest_quality(prov, name, rec["quality"]) if rec.get("quality") in images.QUALITIES else self.quality_for(kind)
         shape = rec["shape"] if rec.get("shape") in images.SHAPES else SHAPE_OF[kind]
         old_mime = rec.get("mime") or "image/png"
-        pic = self._draw_fix(image, data, old_mime, faults, note, shape, quality, style=self._style(j))
+        pic = self._draw_fix(image, data, old_mime, faults, note, shape, quality, style=self._style(j),
+                             letterless=llm.image_draws_labels(prov, name))
         with self.lock:
             self.report.cost += pic.cost        # billed whatever the verdict
             self.last_cost = pic.cost or self.last_cost
@@ -5707,7 +5711,8 @@ class Illustrator:
         old_mime = rec.get("mime") or "image/png"
         grid = rec.get("grid") if isinstance(rec.get("grid"), list) and len(rec["grid"]) == n else comic_grid(data, n)
         pic = self._draw_fix(image, data, old_mime, faults, note, shape, quality,
-                             text=panel_fix_prompt(n, k, _where(grid, k), text, note, faults))
+                             text=panel_fix_prompt(n, k, _where(grid, k), text, note, faults),
+                             letterless=llm.image_draws_labels(prov, name))
         with self.lock:
             self.report.cost += pic.cost        # billed whatever the verdict
             self.last_cost = pic.cost or self.last_cost
@@ -5806,7 +5811,8 @@ class Illustrator:
                 # a fidelity fault is asked for as the state wanted ("fix"), as the probe did; the record keeps both
                 asked = [{**f, "what": f.get("fix") or f["what"]} if f["kind"] in FIDELITY_KINDS else f for f in major]
                 fixed = self._draw_fix(image, pic.data, pic.mime or "image/png", asked, "", pr.shape, quality,
-                                       style=self._style(job.bi))
+                                       style=self._style(job.bi),
+                                       letterless=llm.image_draws_labels(*self.image_for(job.kind)[1:]))
             except images.ImageRefused as e:
                 with self.lock:
                     self.report.fix_refused += 1
