@@ -375,3 +375,22 @@ def test_a_repair_will_not_mint_an_anchor_past_the_last_one():
     doc["anchors"].append(anchor(book, 11))                              # an anchor after it: the mint at 8 is inside
     doc["coverage"]["through"] = "a11"
     assert repair.repair(doc, book, []).ok
+
+
+def test_the_ceiling_is_the_highest_seq_hint_not_where_a_hintless_anchor_resolves():
+    """Round 6: a5, a6 and a tail with no seq whose fingerprint is block 11; a first use at 8 is past every hint, which
+    would raise the highest hint (the Reader's scale with no edition file), so it is refused though 11 resolves further."""
+    book = make_book()
+    doc = make_index(book)
+    doc["anchors"] = [anchor(book, 5), anchor(book, 6), {"id": "tail", "fp": book.blocks[11].fingerprint}]
+    doc["coverage"]["through"] = "tail"
+    doc["relations"], doc["events"] = [], []
+    doc["entities"] = doc["entities"][:2]
+    doc["entities"][1]["facets"] = []
+    assert validate.check_index(doc, []) == []
+    res = repair.repair(doc, book, [])
+    assert not res.ok and not res.changed
+    assert res.problems == ["first use of 'Mrs. Harker' (seq 8) is past the index's last anchor"]
+    for a in doc["anchors"]:                                  # with no hint anywhere the resolved block is the ceiling
+        a.pop("seq", None)
+    assert repair.repair(doc, book, []).ok
