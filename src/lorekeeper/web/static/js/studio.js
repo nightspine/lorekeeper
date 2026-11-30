@@ -828,7 +828,8 @@ export function mountStudio(root) {
       // Drawing pictures: a count and the money spent on pictures, never what they show (that would reveal the book).
       const drawing = m.status === "running" && (m.phase === "art" || m.phase === "previews") && m.art;
       clear(el.where,
-        isSideJob(job) ? null : !m.chunks && m.status === "done" ? h("span", "All parts ", h("b.num", "done")) : h("span", "Part ", h("b.num", m.chunks ? `${Math.min(m.chunkTimes.length + (m.status === "running" ? 1 : 0), m.chunks)} / ${m.chunks}`
+        isSideJob(job) ? null : !m.chunks && m.status === "done" ? h("span", "All parts ", h("b.num", "done"))
+          : !m.chunks && ["stopped", "failed", "interrupted"].includes(m.status) ? h("span", "Parts ", h("b.num", "stopped part way")) : h("span", "Part ", h("b.num", m.chunks ? `${Math.min(m.chunkTimes.length + (m.status === "running" ? 1 : 0), m.chunks)} / ${m.chunks}`
           : m.chunkTimes.length || m.status === "running" ? String(m.chunkTimes.length + (m.status === "running" ? 1 : 0)) : "—")),
         m.art && (drawing || isSideJob(job) || m.status !== "running") ? h("span", drawing ? "Drawing pictures " : "Pictures ", h("b.num", m.art[1] > 0 ? `${m.art[0]} of ${m.art[1]}` : String(m.art[0])),
           m.art[2] ? [", ", h("b.num", `$${m.art[2].toFixed(m.art[2] < 1 ? 3 : 2)}`), " on pictures"] : null) : null,

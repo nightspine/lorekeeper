@@ -1405,7 +1405,7 @@ export async function openPictureSheet(opts) {
   const figuresBox = h("div.art-figures-box");
   function paintFigures() {
     // the reply's `ref` is the reference's URL (a string; `{url}` accepted too), only ever an /api/art/<hash>/<set>/<id> address
-    const pic = (f) => { const u = refParts(f.ref)?.url || null; const fa = opts.fileAt?.(); return u && fa ? withPosition(u, fa.at, fa.key) : u; };
+    const pic = (f) => { const u = refParts(f.ref)?.url || null; const fa = u ? opts.fileAt?.(/^\/api\/art\/([^/?#]+)\//.exec(u)?.[1] || "") : null; return u && fa ? withPosition(u, fa.at, fa.key) : u; };
     clear(figuresBox, figureLines(st.figures, { text: st.prompt, name: opts.figureName || undefined, thumb: pic }));
     // the reference pictures' "Applies to" choices follow the same figures: labels in the text now, names from the view
     if (refs) {

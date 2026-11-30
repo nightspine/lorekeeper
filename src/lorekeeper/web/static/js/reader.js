@@ -149,7 +149,7 @@ export function mountReader(root) {
   // Read: the book's own text, the position following the scroll (read.js). It is handed the Reader's state and moves.
   const canRead = () => !preview && Boolean(s.map?.exact && s.hash);
   const reading = createReading({
-    key: () => s.key, map: () => s.map, view: () => s.view, p: () => s.p, moveTo: (p) => moveTo(p), settle: (p) => setP(p, { quiet: true }), line: () => aheadLine(), at: () => serverAt(),
+    key: () => s.key, map: () => s.map, view: () => s.view, p: () => sendP(), moveTo: (p) => moveTo(p), settle: (p) => setP(p, { quiet: true }), line: () => aheadLine(), at: () => serverAt(),
     doc: () => s.doc, series: () => Boolean(s.series),
     priorDocs: () => (s.series ? (finishedSet() || []).map((b) => s.seriesDocs.get(b)).filter(Boolean) : []),
     entity: (id) => nameOf(id) || null,
@@ -303,8 +303,8 @@ export function mountReader(root) {
       syncEditAvailability(was);
       repaintDupes();   // only the notice, and only when it differs: the tabs (and a search being typed in) stay as they are
     });
-    if (!preview) await syncPosition(key, { reply: posReq, stale });
-    if (!stale()) liftBoot();   // the sync has answered (a position, finished, or not synced): ask at the position it settled
+    const synced = preview ? null : await syncPosition(key, { reply: posReq, stale });
+    if (!stale() && synced !== "parked") liftBoot();   // the sync has answered (a position, finished, or not synced): ask at the position it settled
     return !stale();
   }
 
@@ -365,10 +365,12 @@ export function mountReader(root) {
       setP(p, first ? (prev != null ? { prev } : { quiet: true }) : {});
       if (!first && !(finished && wasFinished)) announce(finished ? "Finished in Book Orbit" : "Position updated from Book Orbit");
       writeLast(p);
+      liftBoot();
     };
     // An edit form with typed text keeps the entry as it is: the synced position waits until the form is
     // saved, discarded or closed (applyPending), so the entry never shows what the position no longer reveals.
-    if (drawerDirty()) { pendingMove = { key, run: apply }; return; }
+    // A reply parked on a form with typed text: the cap becomes Book Orbit's position until it is applied or dropped.
+    if (drawerDirty()) { if (s.bootP != null) s.bootP = Math.min(s.bootP, p); pendingMove = { key, run: apply }; return "parked"; }
     apply();
   }
 
@@ -378,15 +380,16 @@ export function mountReader(root) {
   // Every deliberate change of what the view reveals (the position, the finished earlier books, the reading order,
   // the series book) goes through okToMove first; see the handoff for the list of call sites.
   let pendingMove = null, asking = null;
-  const dropPending = () => { pendingMove = null; };
+  // A parked Book Orbit reply that is dropped is answered (the person's own position stands): the load's cap ends with it.
+  const dropPending = () => { if (pendingMove) { pendingMove = null; liftBoot(); } };
   /** Resolves true when the change may go ahead (nothing typed, or the person discards it). A deliberate change
    *  also drops a waiting sync: the person has just said where they are. */
   function okToMove(message = "Moving your position closes the form you were editing.") {
-    if (!drawerDirty()) { dropPending(); liftBoot(); return Promise.resolve(true); }
+    if (!drawerDirty()) { dropPending(); return Promise.resolve(true); }
     if (asking) return asking;
     asking = confirmDialog({ title: "Discard what you wrote?", message, confirmLabel: "Discard", cancelLabel: "Keep editing" }).then((ok) => {
       asking = null;
-      if (ok) { dropPending(); liftBoot(); if (s.drawer) openDrawer(s.drawer, { refresh: true, discard: true }); }   // drops the forms; the change then refreshes or closes the entry
+      if (ok) { dropPending(); if (s.drawer) openDrawer(s.drawer, { refresh: true, discard: true }); }   // drops the forms; the change then refreshes or closes the entry
       return ok;
     });
     return asking;
@@ -419,6 +422,7 @@ export function mountReader(root) {
   /** Called for every manual move. */
   function markOverride() {
     dropPending();
+    liftBoot();   // a deliberate move of the reading position ends the load's cap on what the server is asked
     // Counts before the first sync response too, so a move made while it loads is not overwritten.
     if (!s.sync.override) { s.sync.override = true; if (s.sync.on) paintSource(); }
   }
@@ -455,6 +459,7 @@ export function mountReader(root) {
   async function backToSynced() {
     if (!s.sync.on || !(await okToMove())) return;
     s.sync.override = false; s.sync.ahead = false; s.sync.wantAhead = null;
+    liftBoot();
     setP(s.sync.p);
     if (preview) return;
     writeLast(s.sync.p);
@@ -646,6 +651,14 @@ export function mountReader(root) {
   // The server holds back pictures and chapter names past the position it knows (SPEC 7.5): it is sent with the requests
   // that carry them and, as a hint only, reported with PUT .../reading once a move settles. The screen still gates by
   // itself; this only changes what travels. "all" = the person has finished this book.
+  /** The reader's position as far as anything sent to the server may go: `s.p`, held to the load's cap until the sync answered. */
+  const sendP = () => (s.bootP != null ? Math.min(s.p, s.bootP) : s.p);
+  /** The position a picture file of art set `hash` is asked at: its own manifest's (the book being read, or a finished earlier
+   *  book whole), never the current book's for another book's file; null when no set of ours has that hash. */
+  function fileAtFor(hash) {
+    for (const set of s.art.sets.values()) if (set.manifest?.textHash === hash) return { at: set.at, key: set.key };
+    return null;
+  }
   /** The load's cap on what the server is asked for ends: the sync has answered, or the person moved on purpose. */
   function liftBoot() {
     if (s.bootP == null) return;
@@ -2527,7 +2540,7 @@ export function mountReader(root) {
         newPrompt: canEdit && s.art.hasProvider && canRewrite(p.rec) ? (rec) => redrawPicture(rec, caption(p), p.set.slug) : null,
         promptHiddenUntil: (rec) => promptHiddenUntil(rec, p.book),
         // the reader's frontier for a same-prompt redraw (a picture of the book being read; an earlier book's is whole)
-        position: p.set.key === s.key ? () => s.map.frontier(s.p) : null,
+        position: p.set.key === s.key ? () => s.map.frontier(sendP()) : null,
         // the finished earlier books, sent with a check and a fix (the same gate as a redraw)
         finished: () => (s.series ? finishedSet() || [] : []),
         figureName: figureName, figureThumb: (rec, f) => figureThumb(p, f), panelText: (id) => eventSummary(id, p.book) };
@@ -2658,9 +2671,9 @@ export function mountReader(root) {
     const set = s.art.sets.get(bkKey(s.series ? s.book : null));
     const { world, canEditWorld } = sheetWorld(set);
     // The position and finished books are asked at every call, so "Write it again" after a move writes for where the reader is.
-    const opened = openPictureSheet({ fileAt: () => ({ at: serverAt(), key: s.key }), key: s.key, kind, target, title, moments, drawnLine, replaces, replacesStyle, figureName, through, refs, type,
+    const opened = openPictureSheet({ fileAt: (hash) => fileAtFor(hash), key: s.key, kind, target, title, moments, drawnLine, replaces, replacesStyle, figureName, through, refs, type,
       panelText: (id) => eventSummary(id, s.series ? s.book : null),
-      position: () => ({ p: s.map.frontier(s.p), finished: s.series ? finishedSet() || [] : [] }),
+      position: () => ({ p: s.map.frontier(sendP()), finished: s.series ? finishedSet() || [] : [] }),
       // A prompt written for a position the reader has since moved back from is never put on screen.
       reached: anchorReached,
       style: s.art.slug || null, bookStyle: s.art.bookStyle?.style || null, styles: s.art.styles, world, canEditWorld,
@@ -2753,7 +2766,7 @@ export function mountReader(root) {
   /** The Picture style sheet is offered for a book of this server with its book file (never a community preview). */
   const canBookStyle = () => !preview && s.art.hasBookStyle === true && Boolean(s.hash && s.map?.exact);
   /** Where the reader is, for the book's previews: the frontier anchor and the finished books (none before the first anchor). */
-  const previewsAt = () => { const p = s.map.frontier(s.p); return p == null ? null : { p, finished: s.series ? finishedSet() || [] : [] }; };
+  const previewsAt = () => { const p = s.map.frontier(sendP()); return p == null ? null : { p, finished: s.series ? finishedSet() || [] : [] }; };
   function openStyleSheet() {
     s.art.styleSheet?.close(true);
     const at = previewsAt();
@@ -3294,10 +3307,10 @@ export function mountReader(root) {
 
   /** Where the view on screen is computed: what the request sends, and what the thread is compared against. */
   function askPosition() {
-    const anchor = s.map.frontier(s.p);
+    const anchor = s.map.frontier(sendP());
     const order = s.series ? s.series.orders[s.order] : null;
     const finished = s.series ? finishedSet() : null;
-    return { anchor, p: s.p, finished, order: s.series ? s.order : null, key: s.key, book: s.book, series: s.series?.id ?? null,
+    return { anchor, p: sendP(), finished, order: s.series ? s.order : null, key: s.key, book: s.book, series: s.series?.id ?? null,
       rank: order ? order.indexOf(s.book) : 0, ord: anchor ? s.doc.anchors.findIndex((a) => a.id === anchor) : -1 };
   }
   // ---- Ask: examples, sources, entry points -----------------------------------------------------

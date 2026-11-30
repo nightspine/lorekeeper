@@ -251,6 +251,8 @@ export function partLine(pr, status) {
     if (status === "running" || status === "building") return at != null ? `part ${(pr.last === "chunk_done" ? at + 2 : at + 1)}` : "";
     // A finished run's `last` is a later stage (portraits, arcs, pictures), so its parts are not counted: it says so.
     if (status === "done") return "all parts done";
+    // Stopped or interrupted: the monitor and this line say the same, since `index` and the event count can disagree.
+    if (status === "stopped" || status === "failed" || status === "interrupted") return "stopped part way";
     const done = at == null ? Number(pr.done) || 0 : pr.last === "chunk_done" ? at + 1 : at;
     return done > 0 ? `${done} ${done === 1 ? "part" : "parts"}` : "";
   }
