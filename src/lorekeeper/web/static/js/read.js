@@ -15,6 +15,8 @@ import { api } from "./api.js";
 import { setAppbarTitle } from "./app.js";
 import { clear, describe, h, icon, sheet, tidyTitle, typeTag } from "./dom.js";
 import { ALWAYS, WITH_TOGGLE, litForms, litSpans, matcher } from "./readnames.js";
+import { artImg, SIZES as ART_SIZES } from "./art.js";
+import { figureAspect, figureMode, figureSpot, inlineMoments } from "./keymoments.js";
 import { escapeGoesBack } from "./wayback.js";
 
 const PREFS_KEY = "lk-read-prefs";
@@ -24,6 +26,7 @@ const THROTTLE = 250;
 const SIZES = [15, 16, 17, 18, 19, 20, 21, 22];
 const LINES = { tight: ["Compact", 1.45], normal: ["Normal", 1.65], loose: ["Loose", 1.85] };
 const WIDTHS = { narrow: ["Narrow", "32em"], medium: ["Medium", "38em"], wide: ["Wide", "46em"] };
+const FIGURES = { all: ["Pictures and moments to draw"], pictures: ["Pictures only"], none: ["None"] };
 function readPrefs() {
   try { const v = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
@@ -59,7 +62,7 @@ export function createReading(ctx) {
   // For tests only: with window.__lkTest set before the page loads, the time each piece of work takes is kept.
   const times = window.__lkTest ? (window.__lkTest.readTimes = []) : null;
   const timed = (name, fn) => (times ? (...a) => { const t = performance.now(); try { return fn(...a); } finally { times.push([name, performance.now() - t, t]); } } : fn);
-  const prefs = { size: null, line: "normal", font: "serif", width: "medium", places: false, ...readPrefs() };
+  const prefs = { size: null, line: "normal", font: "serif", width: "medium", places: false, figures: "all", ...readPrefs() };
   const root = h("div.read-view", { dataset: { font: prefs.font } });
   const flow = h("div.read-flow", { role: "document", "aria-label": "Book text" });
   const status = h("div.read-status");
@@ -90,6 +93,10 @@ export function createReading(ctx) {
     active: false, chapters: [], loading: new Set(), topSeq: null, myP: null, moving: null, wantP: null,
     lightKey: null, forms: [], re: null, owners: new Map(), card: null, lastView: null, plateKey: new Map(), gen: 0,
     timer: 0, last: 0, topY: null, pending: null, failed: null, total: 0, appbar: null,
+    // Pictures in the text: the figure of each event shown ({ el, sig }), the block each was put after (kept for the
+    // session, so a figure never moves once placed), the boxes after blocks, and whether the last move was the reader
+    // scrolling on (a figure revealed then goes below the screen, never above the line being read).
+    figs: new Map(), spots: new Map(), figBoxes: new Map(), reading: false, figList: [],
   };
 
   // ---- preferences -------------------------------------------------------------------------------
@@ -105,6 +112,7 @@ export function createReading(ctx) {
   function setPref(k, v) {
     keepPlace(() => { prefs[k] = v; savePrefs(prefs); applyPrefs(); });
     if (k === "places") { st.lightKey = null; relight(); }
+    if (k === "figures") { for (const c of st.chapters) paintPlates(c); paintFigures(); }
   }
 
   // ---- geometry ----------------------------------------------------------------------------------
@@ -193,6 +201,7 @@ export function createReading(ctx) {
     paintEnd();
     timed("light", lightChapter)(c);
     timed("plates", paintPlates)(c, { fresh: true });
+    paintFigures();
     if (c.rest.length) requestAnimationFrame(() => drip(c));
   }
   function drip(c, all = false) {
@@ -202,6 +211,7 @@ export function createReading(ctx) {
     c.blocks.push(...next);
     lightBlocks(next);
     if (!c.rest.length) paintPlates(c);   // a plate placed after a block that was still to come
+    paintFigures();                        // a figure after a block that was still to come
     if (c.rest.length) requestAnimationFrame(() => drip(c));
   }
   function paintEnd() {
@@ -215,7 +225,8 @@ export function createReading(ctx) {
   /** Open at the block holding `seq` (a fresh start: every loaded chapter goes). */
   async function openAt(seq) {
     st.gen++;
-    st.chapters = []; st.plateKey = new Map(); st.loading.clear(); st.pending = null;
+    st.chapters = []; st.plateKey = new Map(); st.loading.clear(); st.pending = null; st.reading = false;
+    st.figs = new Map(); st.spots = new Map(); st.figBoxes = new Map(); st.figList = [];
     clear(flow);
     clear(status, h("p.read-loading", "Opening the book…"));
     const total = totalBlocks();
@@ -306,6 +317,7 @@ export function createReading(ctx) {
     maybeLoadMore();
     if (seq === st.topSeq) return;
     st.topSeq = seq;
+    st.reading = true;   // the figures this move reveals go below the screen
     rememberAt(seq);
     commit(map().blockStart(seq));
     paintBar();
@@ -347,6 +359,7 @@ export function createReading(ctx) {
   function follow() {
     const p = ctx.p();
     st.myP = p;
+    st.reading = false;   // a jump: what it reveals goes right after its anchor
     const m = map();
     const seq = p >= 1 - 1e-12 ? totalBlocks() : m.seqAt(p);
     if (seq == null) return;
@@ -445,7 +458,11 @@ export function createReading(ctx) {
     const lo = m.blockStart(c.firstSeq), hi = m.blockEnd(c.lastSeq);
     const inChapter = (id) => { const at = m.anchorPos(id); return Number.isFinite(at) && at > lo + 1e-12 && at <= hi + 1e-12; };
     const inC = (seq) => c.firstSeq <= seq && seq <= c.lastSeq;
-    const spots = new Map(ctx.plates().map((p) => [p, ctx.plateSpot ? ctx.plateSpot(p) : null]));
+    // "None" in the Aa menu's "Pictures in the text" takes the chapter-end plates and comics out of the text too.
+    const shown = figureMode(prefs.figures) !== "none";
+    const spots = new Map((shown ? ctx.plates() : []).map((p) => [p, ctx.plateSpot ? ctx.plateSpot(p) : null]));
+    // The chapter's latest visible comic sits beside its plates at the chapter's end (the Timeline row's comic).
+    const comics = shown && ctx.comics ? ctx.comics(c.n) : [];
     // At this chapter's end: plates drawn for it whose anchor is inside it (else, unplaced, those anchored in it).
     const pics = [...spots].filter(([p, sp]) => (sp ? sp.at === "end" && inC(sp.chapter.start) : inChapter(p.rec.from))).map(([p]) => p);
     // After an anchor block of this chapter, one group per block, only for blocks already in the page.
@@ -457,22 +474,156 @@ export function createReading(ctx) {
       if (!at.has(sp.seq)) at.set(sp.seq, { b, sp, pics: [] });
       at.get(sp.seq).pics.push(p);
     }
-    const key = pics.map((p) => p.rec.id).join(",") + "|" + [...at].map(([q, g]) => `${q}:${g.pics.map((p) => p.rec.id).join(",")}`).join(";");
-    if (st.plateKey.get(c.n) === key || (key === "|" && !c.plates.firstChild && !c.atPlates?.length)) { st.plateKey.set(c.n, key); return; }
+    const key = pics.map((p) => p.rec.id).join(",") + "|" + [...at].map(([q, g]) => `${q}:${g.pics.map((p) => p.rec.id).join(",")}`).join(";")
+      + "|" + comics.map((p) => p.rec.id).join(",");
+    if (st.plateKey.get(c.n) === key || (key === "||" && !c.plates.firstChild && !c.atPlates?.length)) { st.plateKey.set(c.n, key); return; }
     st.plateKey.set(c.n, key);
     const title = tidyTitle(c.title) || `Section ${c.n}`;
     // Said only when it is so: every passage the picture was written from lies in this chapter (a visible picture's
     // anchors are all at or before the position).
     const own = pics.length && pics.every((p) => [p.rec.from, ...(Array.isArray(p.rec.sources) ? p.rec.sources : [])].every(inChapter));
     const node = pics.length ? ctx.platesNode(pics, title) : null;
+    const comic = comics.length && ctx.comicNode ? ctx.comicNode(comics, title) : null;
     const inline = [...at.values()].map((g) => ({ b: g.b, el: h("div.read-plates.read-plates-at", { dataset: { at: String(g.b.seq) } },
       ctx.platesNode(g.pics, g.sp.title || g.sp.name || title), g.sp.name ? h("p.read-plate-note", `From ${g.sp.name}.`) : null) }));
     const paint = () => {
-      clear(c.plates, node, node && own ? h("p.read-plate-note", "Drawn from this chapter, up to where you are.") : null);
+      clear(c.plates, node, node && own ? h("p.read-plate-note", "Drawn from this chapter, up to where you are.") : null, comic);
       for (const el of c.atPlates || []) el.remove();
       c.atPlates = inline.map((x) => { x.b.el.after(x.el); return x.el; });
     };
     if (fresh) paint(); else keepPlace(paint);
+  }
+
+  // ---- pictures of key moments in the text -------------------------------------------------------
+  // After an event's anchor paragraph: its visible picture (the latest, as the Timeline shows), or for a key moment with
+  // none (keymoments.js: about one or two a chapter) a quiet placeholder with "Draw this moment". Only the view's events
+  // and visiblePictures() are given, so nothing past the position is placed, counted or named. Nothing here moves the
+  // block being read: every change is made inside keepPlace, and a figure revealed by scrolling on goes at the first
+  // paragraph break below the screen (the reader meets it next) and stays there; one already visible at load or after a
+  // jump goes right after its anchor. Moving back before an anchor takes its figure away.
+  /** The chapters (map numbers) whose plate is visible: the plate shows the main moment, so it gets no placeholder. */
+  function platedChapters() {
+    const out = new Set();
+    const chs = map()?.chapters || [];
+    for (const p of ctx.plates()) {
+      const sp = ctx.plateSpot ? ctx.plateSpot(p) : null;
+      const i = sp?.chapter ? chs.findIndex((x) => x.start === sp.chapter.start) : -1;
+      if (i >= 0) out.add(i + 1);
+    }
+    return out;
+  }
+  function blockOf(seq) { return chapterOfSeq(seq)?.blocks.find((b) => b.seq === seq) || null; }
+  /** The first block in the page whose bottom is at or below the bottom of the reading viewport (null: the text ends on
+   *  screen); measured once per paint. */
+  function firstBelow() {
+    const line = bottomLine();
+    const els = blockEls();
+    let lo = 0, hi = els.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (els[mid].getBoundingClientRect().bottom >= line - 0.5) hi = mid; else lo = mid + 1; }
+    return lo < els.length ? +els[lo].dataset.seq : null;
+  }
+  const lastSeq = () => st.chapters.at(-1)?.blocks.at(-1)?.seq ?? null;
+  function figureNode(w, pics) {
+    const sum = w.summary || "";
+    if (pics.length) {
+      const p = pics.at(-1);
+      const fig = h("figure.read-fig", { dataset: { ev: w.id } });
+      const img = artImg(ctx.pictureSrc(p), sum, "read-fig-img", { sizes: ART_SIZES.plate, px: 720 });
+      // A file that fails to load leaves nothing (kept in place, as everything here).
+      img?.addEventListener("error", () => keepPlace(() => { fig.hidden = true; }));
+      // The box has the picture's shape before the file arrives, so loading it never moves the text.
+      const aspect = figureAspect(p.rec);
+      const [aw, ah] = aspect.split(" / ").map(Number);
+      const btn = h("button.read-fig-pic", { type: "button", style: { aspectRatio: aspect },
+        "aria-label": `Open the picture: ${sum}`, on: { click: () => openFigure(w.id) } }, img);
+      btn.style.setProperty("--ar", String(aw / ah));
+      clear(fig, btn, sum ? h("figcaption.read-fig-cap", sum) : null);
+      return fig;
+    }
+    return h("div.read-fig.read-fig-empty", { dataset: { ev: w.id }, role: "group", "aria-label": "A key moment with no picture yet" },
+      h("span.read-fig-icon", { "aria-hidden": "true" }, icon("sparkle")),
+      h("p.read-fig-sum", { title: sum }, sum),
+      h("button.btn.small.read-fig-draw", { type: "button", on: { click: () => ctx.drawMoment(w.id) } }, "Draw this moment"));
+  }
+  /** The lightbox on a figure's picture, its arrows through the pictures of that chapter's figures in reading order. */
+  function openFigure(id) {
+    const w = st.figList.find((x) => x.id === id);
+    if (!w) return;
+    const same = st.figList.filter((x) => x.chapter === w.chapter && x.pics.length);
+    const pics = same.map((x) => x.pics.at(-1));
+    const i = same.findIndex((x) => x.id === id);
+    if (i >= 0) ctx.openPictures(pics, i);
+  }
+  const paintFigures = timed("figures", paintFiguresNow);
+  function paintFiguresNow() {
+    if (!st.chapters.length || !ctx.moments) return;
+    const mode = figureMode(prefs.figures);
+    let want = [];
+    if (mode !== "none") {
+      const evs = ctx.moments(new Set(st.chapters.map((c) => c.n)));
+      const byId = new Map(evs.map((ev) => [ev.id, ev]));
+      const pics = new Map();
+      for (const ev of evs) { const p = ctx.eventPictures(ev.id); if (p.length) pics.set(ev.id, p); }
+      want = inlineMoments(evs, { pictured: new Set(pics.keys()), plated: platedChapters(), placeholders: mode === "all" && ctx.canDrawMoments() })
+        .map((w) => ({ ...w, summary: byId.get(w.id)?.summary || "", pics: pics.get(w.id) || [] }));
+    }
+    st.figList = want;
+    const ops = [];
+    // Figures no longer shown (the position moved back, a setting, a picture deleted) go, and forget their place.
+    const keep = new Set(want.map((w) => w.id));
+    for (const [id, f] of st.figs) if (!keep.has(id)) { ops.push(() => f.el.remove()); st.figs.delete(id); st.spots.delete(id); }
+    // Where each goes: its kept place, else by the rule (once its anchor block is in the page).
+    let below, refocus = null;
+    const groups = new Map();
+    // Revealed by this scroll: its anchor lies at or past the block the position was in at the last paint (a picture or
+    // the draw button arriving later for a moment read long ago goes right after its anchor, kept in place).
+    const fromSeq = st.paintedSeq;
+    const now = (w) => st.reading && fromSeq != null && w.seq >= fromSeq;
+    for (const w of want) {
+      let after = st.spots.get(w.id);
+      if (after == null) {
+        if (!blockOf(w.seq)) continue;
+        const reading = now(w);
+        if (reading && below === undefined) below = firstBelow();
+        after = figureSpot(w.seq, reading ? below : null, reading, lastSeq());
+        st.spots.set(w.id, after);
+      }
+      const b = blockOf(after);
+      if (!b) continue;   // its chapter left the page: it comes back with it
+      if (!groups.has(after)) groups.set(after, { b, list: [] });
+      const sig = `${w.pics.length ? w.pics.at(-1).rec.id : "-"}|${w.summary}`;
+      let f = st.figs.get(w.id);
+      if (!f || f.sig !== sig) {
+        const old = f?.el;
+        f = { el: figureNode(w, w.pics), sig };
+        st.figs.set(w.id, f);
+        // A Draw button that had focus: the picture that replaces it takes focus (after every move below).
+        if (old?.contains(document.activeElement)) refocus = f.el;
+        if (old) ops.push(() => old.replaceWith(f.el));
+      }
+      groups.get(after).list.push(f.el);
+    }
+    for (const [after, g] of groups) {
+      let box = st.figBoxes.get(after);
+      if (!box) { box = h("div.read-figs", { dataset: { after: String(after) } }); st.figBoxes.set(after, box); }
+      const connected = box.isConnected && box.parentNode === g.b.el.parentNode;
+      const same = connected && box.children.length === g.list.length && g.list.every((el, i) => box.children[i] === el);
+      if (same) continue;
+      ops.push(() => {
+        if (!box.isConnected || box.parentNode !== g.b.el.parentNode) {
+          // Right after the block, past a plate already placed after it.
+          let at = g.b.el;
+          while (at.nextElementSibling?.classList.contains("read-plates-at")) at = at.nextElementSibling;
+          at.after(box);
+        }
+        box.replaceChildren(...g.list);
+      });
+    }
+    for (const [after, box] of st.figBoxes) if (!groups.has(after)) { st.figBoxes.delete(after); if (box.isConnected) ops.push(() => box.remove()); }
+    if (ops.length) keepPlace(() => { for (const f of ops) f(); });
+    if (refocus?.isConnected) refocus.querySelector("button")?.focus({ preventScroll: true });
+    const m = map();
+    st.paintedSeq = m?.cum ? (ctx.p() >= 1 - 1e-12 ? totalBlocks() : m.seqAt(ctx.p())) : null;
   }
 
   // ---- the card ----------------------------------------------------------------------------------
@@ -599,7 +750,19 @@ export function createReading(ctx) {
       seg("Typeface", { serif: ["Book serif"], sans: ["Manrope"] }, "font"),
       seg("Line spacing", LINES, "line"),
       seg("Width", WIDTHS, "width"),
-      h("label.read-pref.read-check", { for: "read-places" }, places, h("span", "Light places and groups")));
+      h("label.read-pref.read-check", { for: "read-places" }, places, h("span", "Light places and groups")),
+      figuresPref());
+  }
+  /** "Pictures in the text": the label over its three choices (they are long, so they wrap rather than widen the menu). */
+  function figuresPref() {
+    const label = "Pictures in the text";
+    const cur = figureMode(prefs.figures);
+    return h("div.read-pref.read-pref-stack", h("span.read-pref-label", label),
+      h("div.read-seg.read-seg-wide", { role: "group", "aria-label": label }, Object.entries(FIGURES).map(([v, [text]]) =>
+        h("button.read-seg-btn", { type: "button", "aria-pressed": String(cur === v), on: { click: (ev) => {
+          setPref("figures", v);
+          ev.currentTarget.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === ev.currentTarget)));
+        } } }, text))));
   }
   function openPrefs() {
     closeCard(false);
@@ -683,7 +846,12 @@ export function createReading(ctx) {
     const line = ctx.line();
     if (map().seqAt(ctx.p()) !== seq && seq < totalBlocks() && Math.abs(exact - ctx.p()) < 0.0011 && (line == null || exact <= line + 1e-9)) { st.myP = exact; queueMicrotask(() => { const l = ctx.line(); if (st.active && st.myP === exact && (l == null || exact <= l + 1e-9)) ctx.settle(exact); }); }
     const loaded = chapterOfSeq(seq);
-    if (loaded) { requestAnimationFrame(() => { if (st.active) { scrollToSeq(seq); maybeLoadMore(); } }); }
+    st.reading = false;   // what is shown on coming back goes right after its anchor
+    if (loaded) { requestAnimationFrame(() => { if (st.active) {
+      // The pictures as they are now (the position may have moved on another tab), before the text is put in place.
+      paintDividers(); for (const c of st.chapters) paintPlates(c); paintFigures();
+      scrollToSeq(seq); maybeLoadMore();
+    } }); }
     else openAt(seq);
     paintBar();
     paintBack();
@@ -717,6 +885,7 @@ export function createReading(ctx) {
       relight();
       paintDividers();
       for (const c of st.chapters) paintPlates(c);
+      paintFigures();
       refreshCard();
       paintBar();
       paintBack();
@@ -728,6 +897,7 @@ export function createReading(ctx) {
       leave();
       st.gen++;
       st.chapters = []; st.plateKey = new Map(); st.lightKey = null; st.lastView = null; st.topSeq = null; st.myP = null; st.ords = null;
+      st.figs = new Map(); st.spots = new Map(); st.figBoxes = new Map(); st.figList = []; st.reading = false;
       clear(flow); clear(status);
     },
     dispose() { this.reset(); root.remove(); },
