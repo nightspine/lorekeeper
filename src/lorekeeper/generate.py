@@ -158,10 +158,22 @@ MAX_TIE_WORDS = 8   # a label longer than this is a sentence about the two, not 
 KIN_WORDS = TIE_WORDS + ("grandmother", "grandfather", "stepmother", "stepfather", "servant", "maid", "master")
 
 
-def names_a_relative(name: str, texts) -> bool:
+# Words for a spouse or partner: "his wife, Mrs. Harker" names the person herself under her married name, and
+# "Mrs. Harker's husband" is the same. With the children's words they never make a titled surname someone else's
+# in the extended check below ("his son, Mr. Holmwood" is the son), but "her mother Mrs. Westenra", "daughter of
+# Mrs. Westenra" and "Mrs. Westenra's daughter" still do.
+SPOUSE_WORDS = ("wife", "husband", "fiancé", "fiancée", "betrothed", "intended", "engaged", "married", "widow",
+                "widower", "bride", "groom", "lover")
+CHILD_WORDS = ("son", "daughter")
+
+
+def names_a_relative(name: str, texts, titled_here: bool = False) -> bool:
     """True when any of the texts uses `name` for a relative or companion of the subject ("her mother Mrs.
     Westenra", "daughter of Mrs. Westenra", "Mrs. Westenra's daughter"): that name belongs to another person.
     The patterns are `validate.kin_phrase`'s."""
+    if titled_here:   # a titled surname beside the entry's own full name: a spouse or child is the entry itself
+        kin = tuple(w for w in KIN_WORDS if w not in SPOUSE_WORDS)
+        return validate.kin_phrase(name, texts, kin, tuple(w for w in kin if w not in CHILD_WORDS))
     return validate.kin_phrase(name, texts, KIN_WORDS)
 
 
@@ -345,6 +357,43 @@ def names_two_people(name: str, own: list[str], texts) -> bool:
                     if gap > 3:    # "Mina, Mrs. Harker" is one person; words between make two
                         return True
     return False
+ANOTHER_PERSON = "dropped: another person's name"
+CREDITS = "dropped: book credits, not cast"
+
+
+def names_beside_own(name: str, own: list[str], texts) -> bool:
+    """True when one sentence uses the bare `name` ("Jack") and one of the entry's own names as two separate
+    mentions ("Arthur ... Jack ..."): it names someone else. An apposition ("Mina, Min") or the name itself
+    inside an own name does not count. Own names with a title are not read (a title says no more than a surname)."""
+    nw = text.words(name)
+    forms = set()
+    for o in own:
+        if merge._titles(o) or text.words(o) == nw:
+            continue
+        ow = text.words(o)
+        if not ow or ow[:len(nw)] == nw or ow[-len(nw):] == nw:
+            continue   # "Mina" inside "Mina Harker": the same person
+        forms.add(o)
+        first = o.split()[0]
+        if len(o.split()) > 1 and first[:1].isupper() and len(first) > 2 and text.words(first) != nw:
+            forms.add(first)
+    hide = lambda x: re.sub(r"\b(Mr|Mrs|Ms|Messrs|Dr|St|Prof|Rev|Capt|Col|Gen|Lt|Sgt|Mme|Mlle)\.", r"\1", x)
+    me = re.compile(rf"(?<![\w'’]){re.escape(name)}(?![\w'’])")
+    for t in texts:
+        for sentence in re.split(r"(?<=[.!?;])\s+", hide(t or "")):
+            spans = [m.span() for m in me.finditer(sentence)]
+            if not spans:
+                continue
+            for f in forms:
+                for m in re.finditer(rf"(?<![\w'’]){re.escape(f)}(?![\w'’])", sentence):
+                    if any(a <= m.start() < b for a, b in spans):
+                        continue
+                    gap = min(abs(m.start() - b) if m.start() >= b else abs(a - m.end()) for a, b in spans)
+                    if gap > 3:
+                        return True
+    return False
+
+
 MIN_SENTENCE_WORDS = 4   # a summary sentence or an event shorter than this is a heading or a label, not a claim
 
 # A fact that reads as a description ("A tall man in black who welcomes guests") stays a fact even when the
@@ -1759,16 +1808,16 @@ class Generator:
 
         # Descriptions after the names, so "Gabriel's father" finds a "Gabriel" proposed in the same reply.
         proposals.sort(key=lambda ne: bool(kin_description(clean_name(ne.get("name", "")))))
-        for i, ne in enumerate(proposals):
+        def propose(i: int, ne: dict) -> None:
             proposed = clean_name(ne.get("name", ""))
             if ne.get("type") == "person" and bare_kin_word(ne.get("name", "")):   # raw: a note may name them
                 self.stats[KIN_NOT_NAME] += 1   # "Father", "Mama", "the boy": never a person of their own
-                continue
+                return
             verdict, value = triage_name(ne.get("name", ""), ne.get("type"),
                                          lambda n: here(n) or self.match_known(n, ne.get("type")))
             if verdict == "drop":
                 self.stats[f"dropped: {value}"] += 1
-                continue
+                return
             matched, kin_matched = "descriptions matched to a known entity", False
             if verdict == "name" and ne.get("type") == "person" and is_description(value):
                 found, hits = self.kin_match(value, lambda n: here(n) or self.match_known(n, "person"))
@@ -1777,28 +1826,28 @@ class Generator:
                     kin_matched = True
                 elif found == "several":
                     self.stats["dropped: kin description fits several"] += 1
-                    continue
+                    return
                 elif found == "no owner":
                     self.stats["dropped: unnamed relative of no one known"] += 1
-                    continue
+                    return
                 elif not has_part(value) and not has_part(proposed):
                     self.stats["dropped: unnamed relative with no part" if kin_description(value)
                                else "dropped: unnamed person with no part"] += 1
-                    continue
+                    return
             name = value if verdict == "name" else proposed
             at = seq(ne.get("p"))
             if not name or len(name) > 120 or at is None:
                 self.stats["dropped: bad entity"] += 1
-                continue
+                return
             if verdict == "name" and self.find(ne.get("_couple") or name, chunk) is None:
                 # A name the passage never uses comes from outside it (memory of the book or its
                 # sequels): it could name someone before the text does.
                 self.stats["dropped: not named in the passage"] += 1
-                continue
+                return
             used = self.first_mention(name, chunk, also=ne.get("_couple"))
             if used is None and verdict == "name":
                 self.stats["dropped: not named in the passage"] += 1   # the cited paragraph may say only "Harker"
-                continue
+                return
             # A description wrapped around a known entity adds no name: the cited paragraph only says where it joins.
             at = at if used is None else used
             if verdict == "known":
@@ -1806,7 +1855,7 @@ class Generator:
                 eid = value if value in self.entities else self._localize(value, at)
                 if not eid:
                     self.stats["dropped: no anchor"] += 1
-                    continue
+                    return
                 self.stats[matched] += 1
             else:
                 eid = self.resolve_name(name, ne.get("type"), chunk, at)
@@ -1822,11 +1871,14 @@ class Generator:
                 at = self.name_seq(name, self.earliest_mention(name, at))
                 if at is None:
                     self.stats[NAME_LATER] += 1
-                    continue
+                    return
+                if (at := self._off_front(name, at, chunk)) is None:
+                    self.stats[CREDITS] += 1
+                    return
                 snapped = self.snap_forward(at)
                 if snapped is None:
                     self.stats["dropped: no anchor"] += 1
-                    continue
+                    return
                 eid = self.new_entity_id(name)
                 etype = ne.get("type") if ne.get("type") in TYPES else "concept"
                 self.entities[eid] = {"id": eid, "type": etype, "from": self.anchor(snapped),
@@ -1848,6 +1900,9 @@ class Generator:
                 if c:
                     c.data = {"entity": eid, "basis": "stated", "_desc": True}
                     cands.append(c)
+
+        for i, ne in enumerate(proposals):
+            propose(i, ne)
 
         def resolve(ref: str, at: int | None) -> str | None:
             """An id or name → an entity of this book; returning entities join it at `at`."""
@@ -1871,6 +1926,13 @@ class Generator:
             eid = resolve(nn.get("id", ""), at)
             if nn.get("name") and eid and self._type(eid) == "person" and bare_kin_word(nn["name"]):
                 self.stats[KIN_NOT_NAME] += 1   # "Mama" is a different person to each character
+                continue
+            if nn.get("name") and eid and self._type(eid) == "person" and self._another_persons(eid, clean_name(nn["name"])):
+                # Not an alias, and not lost: proposed as a new entity of its own (it resolves to the entry that
+                # already is that person, else gets its own), under the same name and anchor rules.
+                self.stats[ANOTHER_PERSON] += 1
+                propose(len(proposals) + len(cands), {"name": clean_name(nn["name"]), "type": "person", "p": nn.get("p"),
+                                                       "desc": "", "desc_p": nn.get("p")})
                 continue
             if nn.get("name"):
                 # The same rules as for a new entity's name; and a possessive ("Mina Harker's Journal") is
@@ -2323,6 +2385,45 @@ class Generator:
         self.summary_text = text_
         self.stats["chapter recaps"] += 1
 
+    def _matter(self) -> tuple[set[int], set[int]]:
+        """(publication matter, story uses): the book's title page, imprint, dedication and licence, and the
+        blocks that count as a use of a name outside it (`identity_repair.front_blocks`, one rule for the
+        generator and the repair)."""
+        if getattr(self, "_matter_sets", None) is None:
+            from . import identity_repair
+            front = identity_repair.front_blocks(self.book.blocks, self.book.chapters)
+            self._matter_sets = (front, identity_repair.story_uses(self.book.blocks, self.book.chapters, front))
+        return self._matter_sets
+
+    def _off_front(self, name: str, at: int, chunk: Chunk) -> int | None:
+        """Where a new entity may be introduced: `at`, or, when that is publication matter, the first block of
+        the part that uses the name in the story. None when the part's only evidence is the book's credits (an
+        author on the title page, a dedicatee, a licence): not cast. A name first used there and later in the story
+        is introduced at the story use."""
+        front, story = self._matter()
+        if at not in front:
+            return at
+        words = text.words(name)
+        return next((q for q in range(chunk.start, chunk.end + 1) if q in story and self._has(q, words)), None)
+
+    def _another_persons(self, eid: str, name: str) -> bool:
+        """True when `name` is not another name for the entry `eid`: a full personal name that conflicts with
+        the entry's own (`merge.two_people`), or a bare given name that opens another entry's full name while
+        the entry has no name with that first word."""
+        if self._type(eid) != "person":
+            return False
+        own = self._names(eid)
+        if any(name in pair for pair in merge.two_people([*own, name])):
+            return True
+        core = merge.core(name)
+        if len(core) == 1 and not merge._titles(name) and merge.clean(name) and name[:1].isupper():
+            if any(merge.core(n)[:1] == core for n in own):
+                return False
+            return any(o != eid and self._type(o) == "person" and any(
+                       len(merge.core(n)) > 1 and merge.core(n)[0] == core[0] and merge._full_personal(n) for n in self._names(o))
+                       for o in self._ids())
+        return False
+
     def _add_name(self, eid: str, name: str, kind: str, seq: int) -> None:
         e = self.entities[eid]
         if any(n["value"].casefold() == name.casefold() for n in e["names"]):
@@ -2335,13 +2436,28 @@ class Generator:
                for o in self._ids() if self._type(o) == e["type"]):
             self.stats["dropped: name belongs to another entry"] += 1
             return
+        if self._another_persons(eid, name):
+            self.stats[ANOTHER_PERSON] += 1
+            return
         if e["type"] == "person":
             start, end = getattr(self, "scope_start", 0), min(len(self.book.blocks), seq + 2)
             near = [self.book.blocks[q].raw for q in range(max(start, seq - 1), end)]
             # Any sentence read so far that names the two apart settles it, not only the cited paragraph's.
             said = [b.raw for b in self.book.blocks[start:end] if name in b.raw] if merge._titles(name) else []
-            if names_a_relative(name, near + [f["text"] for f in e.get("facets", [])]) or \
-                    names_two_people(name, [n["value"] for n in e["names"]], said):
+            # A titled surname beside the entry's own full name with that surname ("Mrs. Westenra" for "Lucy
+            # Westenra"): wherever the book, read so far, uses it for someone's relative ("her mother Mrs.
+            # Westenra"), even in an earlier part and with none of the entry's names in that sentence, it is
+            # a relative's (`merge.relatives_titled`; an entry holding no such full name is judged as before).
+            own_names = [n["value"] for n in e["names"]]
+            titled_here = name in merge.relatives_titled([*own_names, name])
+            if titled_here:
+                near = near + [b.raw for b in self.book.blocks[:end] if name in b.raw]
+            bare = len(text.words(name)) == 1 and not merge._titles(name)
+            if bare and names_beside_own(name, own_names, near):
+                self.stats[ANOTHER_PERSON] += 1   # "Jack" beside "Arthur" in the cited paragraph
+                return
+            if names_a_relative(name, near + [f["text"] for f in e.get("facets", [])], titled_here) or \
+                    names_two_people(name, own_names, said):
                 # The checker passed "Mrs. Westenra" for Lucy, whose own notes call her "daughter of Mrs. Westenra".
                 self.stats["dropped: name of a relative"] += 1
                 return

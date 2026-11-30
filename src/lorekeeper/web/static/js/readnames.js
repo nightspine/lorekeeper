@@ -14,7 +14,8 @@ export const HONORIFICS = new Set(["mr", "mrs", "miss", "ms", "dr", "doctor", "s
   "prior", "king", "queen", "prince", "princess", "dame", "master", "mistress", "madame",
   "monsieur", "mademoiselle", "uncle", "aunt", "lieutenant", "general", "commander", "chevalier",
   "capitaine", "captaine", "marquis", "marquise", "viscount", "viscontessa", "baron", "baroness",
-  "duke", "duchess", "count", "countess", "emperor", "empress", "prioress", "seraph", "forgemaster"]);
+  "duke", "duchess", "count", "countess", "emperor", "empress", "prioress", "seraph", "forgemaster",
+  "prof", "capt", "mme", "mlle", "col", "sgt", "lt", "gen"]);
 export const PARTICLES = new Set(["de", "del", "della", "di", "da", "van", "von", "der", "den", "la", "le", "du", "des", "of", "the",
   "al", "el", "bin", "ibn", "ben", "st", "á", "y", "e", "ter", "ten", "zu", "af"]);
 const NOTE = /\([^)]*\)/g;
