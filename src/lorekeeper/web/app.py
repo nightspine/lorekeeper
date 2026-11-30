@@ -294,7 +294,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     jobs = JobManager(data_dir / "jobs", books, data_dir / "indexes", ollama_url,
                       keys=keys.get, provider_config=keys.config,
                       prior_for=lambda job: catalog.prior_indexes(job.config.get("catalog_key", "")),
-                      distinct_for=lambda job: distinct_for(job))
+                      distinct_for=lambda job: distinct_for(job),
+                      previous_for=lambda job: catalog.previous_index(job.config.get("catalog_key", ""), job.book_id, job.output))
     arts = artstore.ArtStore(data_dir)
     jobs.art_store = arts
     style_store = stylesmod.StyleStore(data_dir)     # saved picture styles; also gives art.style_sentence their words

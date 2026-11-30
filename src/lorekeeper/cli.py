@@ -298,6 +298,8 @@ def cmd_generate(args) -> int:
         max_part_words=generate.max_part_words(args.provider, args.num_ctx), depth=args.depth, events=not args.no_events,
         verify=not args.no_verify, index_id=args.id, book_kind=None if args.kind == "auto" else args.kind,
         series_id=args.series_id, book_key=args.book_key, license=args.license)
+    if args.previous:
+        opts.previous = json.loads(Path(args.previous).read_text())
     if args.provider != "ollama":
         # --model keeps its Ollama default; a cloud provider then uses its own default model.
         model = _make_model(args, args.model if args.model != "gemma4:12b-it-qat" else None)
@@ -1039,6 +1041,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--no-events", action="store_true", help="skip the timeline (faster)")
     s.add_argument("--no-verify", action="store_true", help="skip the support check (faster, less accurate)")
     s.add_argument("--resume", action="store_true", help="continue an interrupted run")
+    s.add_argument("--previous", metavar="INDEX",
+                   help="the earlier index of this same edition this run replaces: its ids are kept for the same people, events and notes")
     s.add_argument("--id", help="index id (default: from the title)")
     s.add_argument("--series-id")
     s.add_argument("--book-key")

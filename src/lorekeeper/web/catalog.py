@@ -326,6 +326,21 @@ class Catalog:
                 docs.append(scan[e["default"]]["doc"])
         return docs
 
+    def previous_index(self, key: str, book_id: str | None = None, output: str | None = None) -> dict | None:
+        """The index document a rebuild of this book replaces: the default version, else the newest, among those
+        built from this book's text (never the file being written). Its ids are kept (stableids.py)."""
+        entries = self.entries()
+        e = next((x for x in entries if x["key"] == key), None) or \
+            next((x for x in entries if book_id and x.get("localId") == book_id), None)
+        if not e or not e.get("textHash"):
+            return None
+        scan = self.library.scan()
+        out = Path(output).resolve() if output else None
+        mine = [v for v in e["versions"] if v["key"] in scan and (out is None or Path(scan[v["key"]]["path"]).resolve() != out)]
+        pick = next((v for v in mine if v["key"] == e["default"]), None) or \
+            max(mine, key=lambda v: v.get("updated") or "", default=None)
+        return scan[pick["key"]]["doc"] if pick else None
+
     def series_manifest(self, series_id: str) -> dict | None:
         entries = self.entries()
         g = next((s for s in self.series(entries) if s["id"] == series_id), None)
