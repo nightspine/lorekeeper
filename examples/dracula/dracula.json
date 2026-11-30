@@ -2914,82 +2914,6 @@
   ],
   "entities": [
     {
-      "id": "project-gutenberg",
-      "type": "group",
-      "from": "front.para00",
-      "names": [
-        {
-          "value": "Project Gutenberg",
-          "kind": "primary",
-          "from": "front.para00"
-        }
-      ],
-      "facets": [
-        {
-          "id": "dracula.project-gutenberg.1",
-          "kind": "profile",
-          "from": "front.para00",
-          "basis": "stated",
-          "evidence": [
-            "front.para00"
-          ],
-          "text": "The publisher of the free electronic edition of this book, named in the front matter."
-        },
-        {
-          "id": "dracula.project-gutenberg.portrait-1",
-          "kind": "profile",
-          "from": "toc32.para04",
-          "basis": "stated",
-          "evidence": [
-            "front.para00",
-            "toc32.para01",
-            "toc32.para04"
-          ],
-          "text": "Project Gutenberg is a name that appears only in the licensing and legal boilerplate of this eBook, not as a character. It is an organisation tied to the book's publication: the owner of its trademark, which has agreed to donate royalties to the Project Gutenberg Literary Archive Foundation. It requires royalty payments and refunds under its licence terms.",
-          "replaces": [
-            "dracula.project-gutenberg.1"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "bram-stoker",
-      "type": "person",
-      "from": "front.para03",
-      "names": [
-        {
-          "value": "Bram Stoker",
-          "kind": "primary",
-          "from": "front.para03"
-        }
-      ],
-      "facets": [
-        {
-          "id": "dracula.bram-stoker.1",
-          "kind": "profile",
-          "from": "front.para03",
-          "basis": "stated",
-          "evidence": [
-            "front.para03"
-          ],
-          "text": "The listed author of this book, named only in the publication details."
-        },
-        {
-          "id": "dracula.bram-stoker.portrait-1",
-          "kind": "profile",
-          "from": "toc01.para02",
-          "basis": "stated",
-          "evidence": [
-            "toc01.para02"
-          ],
-          "text": "Bram Stoker is the author of the book, credited on the title page and as the copyright holder. Nothing else about him is given.",
-          "replaces": [
-            "dracula.bram-stoker.1"
-          ]
-        }
-      ]
-    },
-    {
       "id": "mina",
       "type": "person",
       "from": "toc04.para03",
@@ -9382,30 +9306,6 @@
             "toc29.para82"
           ],
           "text": "A point on the river that Harker hopes to reach before meeting his companions."
-        }
-      ]
-    },
-    {
-      "id": "the-full-project-gutenbergtm-license",
-      "type": "object",
-      "from": "toc32.para01",
-      "names": [
-        {
-          "value": "THE FULL PROJECT GUTENBERG™ LICENSE",
-          "kind": "primary",
-          "from": "toc32.para01"
-        }
-      ],
-      "facets": [
-        {
-          "id": "dracula.the-full-project-gutenbergtm-license.1",
-          "kind": "profile",
-          "from": "toc32.para01",
-          "basis": "stated",
-          "evidence": [
-            "toc32.para01"
-          ],
-          "text": "The licence text that opens the free edition of the book, setting out terms for distributing Project Gutenberg works."
         }
       ]
     }
