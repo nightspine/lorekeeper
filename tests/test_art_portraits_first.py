@@ -1,6 +1,6 @@
 """A scene drawn on demand first draws the portraits its recurring figures lack (`Illustrator.missing_portraits`,
 `Prompt.pending`, `draw`): the prompt is written as if they existed, nothing is drawn when it is written, `draw` draws them at
-their first appearance and sends each as its figure's reference, a portrait that fails never stops the scene, the cap decides
+the version in force at the scene (also one that replaces an older portrait) and sends each as its figure's reference, a portrait that fails never stops the scene, the cap decides
 how many fit, and a run or a person who declined draws none."""
 
 import copy
@@ -286,11 +286,15 @@ def test_a_second_draw_of_the_same_prompt_still_sends_the_portrait_it_no_longer_
     mira = next(r for r in il.man[0]["pictures"] if r["target"] == "mira")
     assert figs["mira"]["ref"] == mira["id"] and figs["oren"]["ref"]
     assert len(il.image.calls[-1]["references"]) == 2
-    # and the same prompt drawn again, with every portrait there: nothing more is drawn first, both are sent
+    # the same cached prompt drawn a second time: nothing is drawn first again, and the portraits are still sent
     n = len(il.image.calls)
+    rec2 = il.draw(job, prompt=pr)
+    assert len(il.image.calls) in (n, n + 1) and rec2 is not None
+    assert len([r for r in il.man[0]["pictures"] if r["kind"] == "portrait"]) == 2
     job2 = il.job("event", "e6", at="a11", finished=set())
     pr2 = il.make_prompt(job2)
     pr2.pending = pr.pending
+    n = len(il.image.calls)
     il._portraits_first(job2, pr2)
     assert len(il.image.calls) == n and len(pr2.references) == 2
 

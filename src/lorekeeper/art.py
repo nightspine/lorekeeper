@@ -2253,9 +2253,9 @@ class Prompt:
     # the text model that wrote it, {"provider", "model"} (None: not known, an older prompt or a model with no name)
     written_by: dict | None = None
     panels: list[str] | None = None   # a comic page's event ids, one per panel in panel order (None: not a comic)
-    # an on-demand scene's recurring figures that have no portrait yet, [{"entity", "anchor"}] in label order: the writer was
-    # told they have one (portrait="yes"), and `draw` draws each first, as the version in force at the scene, as the scene's reference for
-    # its label. Empty: none (a run, a redraw, a portrait, or the person declined)
+    # an on-demand scene's recurring figures that have no portrait yet, or only one older than the version in force at the
+    # scene, [{"entity", "anchor"}] in label order: the writer was told they have one (portrait="yes"), and `draw` draws each
+    # first (that version), as the scene's reference for its label. Empty: none (a run, a redraw, a portrait, or the person declined)
     pending: list[dict] = field(default_factory=list)
 
 
