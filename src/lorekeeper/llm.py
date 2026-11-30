@@ -690,7 +690,10 @@ IMAGE_PROVIDERS: dict[str, dict] = {
             # the pricing page gives the 1K price only: no 2K level
             ("gemini-3.1-flash-lite-image", "Nano Banana 2 Lite", {"draft": _GEMINI_1K, "standard": _GEMINI_1K}, "cheap",
              {"levels": ("draft", "standard")}),
-            ("gemini-3-pro-image", "Nano Banana Pro", {"draft": _GEMINI_PRO, "standard": _GEMINI_PRO, "best": _GEMINI_PRO}, "strong", {}),
+            # draws a figure label ("figure A") as a letter beside the figure (2 of 8 audit scenes, 0 of 20 on Nano Banana 2.1):
+            # `drawsLabels` makes the pipeline send it the figures as "the first figure"... (art.without_letters)
+            ("gemini-3-pro-image", "Nano Banana Pro", {"draft": _GEMINI_PRO, "standard": _GEMINI_PRO, "best": _GEMINI_PRO}, "strong",
+             {"drawsLabels": True}),
         ),
         "default": "gemini-nano-banana-2.1", "cheap": "gemini-nano-banana-2.1", "strong": "gemini-3-pro-image",
     },
@@ -736,6 +739,13 @@ def image_takes_references(provider: str, model: str) -> bool:
     True for every other listed model and for a model not in the table (tried as given)."""
     m = image_model(provider, model)
     return m.get("references", True) is not False if m else True
+
+
+def image_draws_labels(provider: str, model: str) -> bool:
+    """Whether an image model is known to draw a figure label as a letter in the picture: True only for a table row marked
+    `drawsLabels`; False for every other listed model and for one not in the table."""
+    m = image_model(provider, model)
+    return bool(m and m.get("drawsLabels"))
 
 
 def image_price(provider: str, model: str, quality: str = "standard", shape: str | None = None) -> float | None:
