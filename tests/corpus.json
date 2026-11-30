@@ -1,0 +1,21 @@
+{
+  "about": "The corpus EPUBs CI fetches for the example checks (tests/fetch_corpus.py). textHash is the pin: it is the edition the example indexes were built from. sha256 lists the files known to carry that text; Gutenberg rebuilds its EPUBs now and then, so a new file with the same text is accepted with a warning, and a file with other text fails.",
+  "books": [
+    {"path": "pg345/pg345.epub",
+     "urls": ["https://www.gutenberg.org/cache/epub/345/pg345.epub",
+              "https://gutenberg.pglaf.org/cache/epub/345/pg345.epub"],
+     "textHash": "6211b79150ee12207b34736872d807d9074170062dbc03fee71075ef8a38f00d",
+     "sha256": ["4d40635636002720bdf187af3c074d1521629ca3487f07fd812dced6bac2797f",
+                "fa598b7026c2df8f10108d7ba98be6fb05620cfe6cfc4a8664ffb71b14656a47"]},
+    {"path": "pg244/pg244.epub",
+     "urls": ["https://www.gutenberg.org/cache/epub/244/pg244.epub",
+              "https://gutenberg.pglaf.org/cache/epub/244/pg244.epub"],
+     "textHash": "3ba1a6316fb65ab87f83bbbc65d66b82d0313be6a836e20770dc9571bd8d4ff5",
+     "sha256": ["d65612d1c87ec1f7fed290361d11278cdbaf8509d5c231b1ff0981049331b7e7"]},
+    {"path": "pg2097/pg2097.epub",
+     "urls": ["https://www.gutenberg.org/cache/epub/2097/pg2097.epub",
+              "https://gutenberg.pglaf.org/cache/epub/2097/pg2097.epub"],
+     "textHash": "32b811458e762804df436a50b471f117db78f7c968c509f6f5163e73ded715b7",
+     "sha256": ["966338f996fb14b86d3795ed017b39f2cec57c20dc9f5fd04231653f03b2ce35"]}
+  ]
+}

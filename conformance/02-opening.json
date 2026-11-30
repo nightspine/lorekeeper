@@ -33,7 +33,7 @@
         "facets": [
           {
             "id": "sis.watson.1",
-            "text": "The narrator. Qualified as a doctor in London in 1878 and joined the army as an assistant surgeon, reaching his regiment in the Second Afghan War.",
+            "text": "The narrator. Qualified as a doctor in London in 1878 and joined the army as an assistant surgeon, reaching his regiment in the second Afghan war.",
             "basis": "stated",
             "book": "study-in-scarlet"
           },
@@ -73,7 +73,7 @@
         "facets": [
           {
             "id": "sis.maiwand.1",
-            "text": "Battle of the Second Afghan War where Watson was badly wounded.",
+            "text": "Battle of the second Afghan war where Watson was badly wounded.",
             "basis": "stated",
             "book": "study-in-scarlet"
           }

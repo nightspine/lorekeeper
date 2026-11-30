@@ -65,6 +65,11 @@
       "fp": "60e25bffce69dab4"
     },
     {
+      "id": "ch1.para07",
+      "seq": 28,
+      "fp": "4bba1701911e46fe"
+    },
+    {
       "id": "ch1.para12",
       "seq": 33,
       "fp": "ce7f453471da652c"
@@ -277,7 +282,7 @@
             "ch1.para02",
             "ch1.para05"
           ],
-          "text": "Has been injecting cocaine several times a day for months when he has no case, which alarms Watson."
+          "text": "Has been injecting cocaine several times a day for months when he has no case, which alarms the narrator, his companion."
         },
         {
           "id": "sof.holmes.2",
@@ -300,7 +305,7 @@
           "replaces": [
             "sis.holmes.p2"
           ],
-          "text": "Watson's companion of several years in Baker Street, who calls himself the only unofficial consulting detective and turns to cocaine when he has no problem to work on."
+          "text": "Watson's companion of several years, who calls himself the only unofficial consulting detective and turns to cocaine when he has no problem to work on."
         },
         {
           "id": "sof.holmes.3",
@@ -378,18 +383,18 @@
     {
       "id": "watson",
       "type": "person",
-      "from": "ch1.para06",
+      "from": "ch1.para07",
       "names": [
         {
           "value": "Watson",
           "kind": "alias",
-          "from": "ch1.para06"
+          "from": "ch1.para07"
         }
       ],
       "facets": [
         {
           "id": "sof.watson.1",
-          "from": "ch1.para06",
+          "from": "ch1.para07",
           "basis": "stated",
           "evidence": [
             "ch1.para06"
@@ -618,7 +623,7 @@
             "ch2.para09",
             "ch2.para11"
           ],
-          "text": "Her mother died when she was young; she grew up at a boarding school in Edinburgh while her father served in India. He vanished in London in 1878, soon after coming home on leave."
+          "text": "Her mother died when she was young; she grew up at a boarding school in Edinburgh while her father served with an Indian regiment. He vanished in London in 1878, soon after coming home on leave."
         },
         {
           "id": "sof.morstan.5",
@@ -905,7 +910,7 @@
   "events": [
     {
       "id": "sof.ev.cocaine",
-      "from": "ch1.para05",
+      "from": "ch1.para07",
       "summary": "Watson confronts Holmes about his cocaine habit.",
       "entities": [
         "watson",

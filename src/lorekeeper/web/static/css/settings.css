@@ -130,7 +130,7 @@ table.data.subt { width: auto; min-width: 520px; margin-bottom: 10px; }
 
 /* Phone: the list is a page and a section is the next page with a back link. */
 @media (max-width: 640px) {
-  .settings .page-head { display: none; }
+  .settings .page-head { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* the app bar says "Settings"; the heading stays for screen readers */
   .settings .set { min-height: 0; }
   .set-nav { flex-direction: column; overflow: visible; padding: 8px 0; gap: 0; border-bottom: 0; }
   .set-link { display: flex; flex-direction: column; justify-content: center; min-height: 60px; padding: 10px 16px; border-radius: 0; border-bottom: 1px solid var(--line); }

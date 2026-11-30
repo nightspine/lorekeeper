@@ -30,7 +30,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 
 from .. import anchors as anchor_mod
-from .. import epub, registry, validate
+from .. import epub, merge, registry, validate
 from .catalog import model_label
 
 DEFAULT_URL = "https://nightspine.github.io/lorekeeper-registry"
@@ -249,6 +249,97 @@ def _result_validator():
 
 def _clip(value, n: int = 300) -> str:
     return str(value)[:n]
+
+
+DETAILS_CAP = 20          # entries listed under a share-check item; the rest are only counted
+_ITEM_WORD = {"name": "a name", "facet": "a detail", "relation": "a connection", "event": "an event",
+              "recap": "a recap", "entity": "an entry"}
+
+
+def _problem_kind(message: str) -> tuple[str, str]:
+    """(short label for the count, plain sentence) for one validator message. Never carries book text."""
+    m = message.lower()
+    if m.startswith("quotes more than"):
+        return "quote too long", "quotes the book at too great a length"
+    if "not found in this edition" in m:
+        return "anchor not found", "the place it points to is not in this text"
+    if "fewer than" in m and "anchor block" in m:
+        return "anchor in a short paragraph", "its anchor sits in a paragraph that is too short"
+    if m.startswith("seq hint"):
+        return "anchor in the wrong place", "its anchor is not where the book has that passage"
+    return "other problem", "it does not match the text"
+
+
+def _place(chapters, seq: int) -> str:
+    """The chapter a block falls in, by its table-of-contents title; 'before the first chapter' otherwise."""
+    title = None
+    for c in chapters:
+        if c.start <= seq:
+            title = c.title
+        else:
+            break
+    return _clip(title, 80) if title else "before the first chapter"
+
+
+def _many(label: str) -> str:
+    """Plural of a problem label: the noun is its first word ("quote too long"), or the second after "other"."""
+    words = label.split()
+    i = 1 if words[0] == "other" else 0
+    words[i] += "s"
+    return " ".join(words)
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def _entry_names(doc: dict) -> dict[str, str]:
+    people = [e for e in doc.get("entities", []) if e.get("type") in ("person", "creature")]
+    fam = merge.family_names([{"entities": people}])
+    out = {}
+    for e in doc.get("entities", []):
+        vals = [n["value"] for n in e.get("names", []) if n.get("value")]
+        out[e["id"]] = merge.rank_names(vals, {}, fam)[0] if vals else e["id"]
+    return out
+
+
+def book_problem_details(doc: dict, problems) -> list[dict]:
+    """One row per validator problem: the entry's display name, what kind of item, a plain problem, the path."""
+    names = _entry_names(doc)
+    kinds = {w: k for k, w, _ in validate._items(doc)}
+    out = []
+    for p in problems:
+        where = p.where
+        m = re.match(r"entities\[(\d+)\]", where)
+        entity = doc["entities"][int(m.group(1))] if m else None
+        kind = kinds.get(where)
+        if where.startswith("anchors["):
+            entry, item = "", "an anchor"
+        else:
+            entry = names.get(entity["id"], "") if entity else ""
+            m2 = re.match(r"(relations|events)\[(\d+)\]$", where)
+            if m2 and int(m2.group(2)) < len(doc.get(m2.group(1), [])):
+                it = doc[m2.group(1)][int(m2.group(2))]
+                if m2.group(1) == "relations":
+                    ends = [names.get(it.get(k), "") for k in ("src", "dst")]
+                    entry = " and ".join(x for x in ends if x)
+                else:
+                    entry = next((names[i] for i in it.get("entities", []) if i in names), "")
+            item = _ITEM_WORD.get(kind or "", "an item")
+        label, sentence = _problem_kind(p.message)
+        out.append({"entry": entry, "kind": item, "problem": sentence, "label": label, "where": _clip(where, 120)})
+    return out
+
+
+def early_name_details(doc: dict, gate: dict, chapters) -> list[dict]:
+    names = _entry_names(doc)
+    return [{"entry": names.get(e["entity"], e["entity"]), "kind": "a name", "name": e["name"],
+             "problem": f"shown at {_place(chapters, e['shownAt'])}, first used in the book at {_place(chapters, e['firstUse'])}",
+             "where": _clip(e["path"], 120)} for e in gate["earlyNames"]]
+
+
+def _capped(rows: list[dict]) -> dict:
+    return {"details": rows[:DETAILS_CAP], "more": max(0, len(rows) - DETAILS_CAP)}
 
 
 class Community:
@@ -811,12 +902,16 @@ class Community:
         item = self._own(lib_key)
         doc = item["doc"]
         _, path = self._edition_of(doc)
-        blocks = self.reader(path).blocks
+        book = self.reader(path)
+        blocks = book.blocks
         scrubbed = registry.scrub(doc)
         items: list[dict] = []
 
-        def add(id_, state, text):
-            items.append({"id": id_, "state": state, "text": text})
+        def add(id_, state, text, rows=None):
+            item_ = {"id": id_, "state": state, "text": text}
+            if rows:
+                item_.update(_capped(rows))
+            items.append(item_)
 
         bad = registry.errors_of(validate.check_index(scrubbed, []))
         add("validates", "fail" if bad else "pass",
@@ -829,19 +924,29 @@ class Community:
             add("book-checks", "todo", "Checked once the index is valid.")
             add("spoiler-gate", "todo", "Checked once the index is valid.")
         else:
-            problems = registry.errors_of(validate.check_against_book(scrubbed, blocks))
+            problems = validate.refusing(validate.check_against_book(scrubbed, blocks))   # names: the spoiler gate
             resolved = anchor_mod.resolve(scrubbed["anchors"], blocks)
             found = sum(1 for v in resolved.values() if v is not None)
-            add("book-checks", "fail" if problems else "pass",
-                f"{len(problems)} problems found against the text, first at {_clip(problems[0].where, 120)}." if problems
-                else f"All {len(scrubbed['anchors'])} anchors found in the text, nothing quoted at length."
-                if found == len(scrubbed["anchors"]) else f"{found} of {len(scrubbed['anchors'])} anchors found in the text.")
+            if problems:
+                rows = book_problem_details(scrubbed, problems)
+                tally: dict[str, int] = {}
+                for r_ in rows:
+                    tally[r_["label"]] = tally.get(r_["label"], 0) + 1
+                parts = ", ".join(f"{n} {label if n == 1 else _many(label)}" for label, n in tally.items())
+                add("book-checks", "fail",
+                    f"{_plural(len(problems), 'problem', 'problems')} found against the text: {parts}.", rows)
+            else:
+                add("book-checks", "pass",
+                    f"All {len(scrubbed['anchors'])} anchors found in the text, nothing quoted at length."
+                    if found == len(scrubbed["anchors"]) else
+                    f"{found} of {len(scrubbed['anchors'])} anchors found in the text.")
             gate = registry.spoiler_gate(scrubbed, blocks)
             n = gate["early"]
             add("spoiler-gate", "warn" if n else "pass",
                 f"{n} names are shown before the book uses them." if n > 1
                 else "1 name is shown before the book uses it." if n
-                else "No name is shown before the book uses it.")
+                else "No name is shown before the book uses it.",
+                early_name_details(scrubbed, gate, book.chapters) if n else None)
         lic = doc.get("provenance", {}).get("license")
         add("license", "pass" if lic in registry.LICENSES else "fail",
             f"Licence {lic}." if lic in registry.LICENSES else "Choose a licence to share under: CC0-1.0 or CC-BY-4.0.")
