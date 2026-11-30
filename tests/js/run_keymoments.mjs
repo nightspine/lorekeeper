@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { END, KEY_CAP, KEY_GAP_BLOCKS, figureAspect, figureMode, figureSpot, inlineMoments, keyMoments, noteReveals, positionAt } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
+const { END, KEY_CAP, KEY_GAP_BLOCKS, figureAspect, figureMode, figureSpot, inlineMoments, keyMoments, noteReveals, plateAfter, positionAt } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -154,6 +154,19 @@ test("figureSpot: revealed while reading, the first boundary below the screen af
   assert.equal(figureSpot(12, null, true, 90), 90);
   assert.equal(figureSpot(12, null, true, null), 12);
   assert.equal(figureSpot(null, 40, true, 90), null);
+});
+
+test("plateAfter: a plate anchored past its chapter goes after the block that follows its anchor", () => {
+  assert.equal(plateAfter(4380, [4379, 4380, 4381, 4382], true), 4381);
+  assert.equal(plateAfter(4380, [4379, 4380, 4381], false), 4381);
+  // The anchor is the chapter's last block: at the chapter's end, once the chapter is all in the page.
+  assert.equal(plateAfter(4382, [4379, 4380, 4381, 4382], true), END);
+  // The block after the anchor, or the anchor itself, is still to come: wait.
+  assert.equal(plateAfter(4382, [4379, 4380, 4381, 4382], false), null);
+  assert.equal(plateAfter(4390, [4379, 4380], false), null);
+  assert.equal(plateAfter(4390, [4379, 4380], true), null);
+  assert.equal(plateAfter(null, [1, 2], true), null);
+  assert.equal(plateAfter(1, null, true), null);
 });
 
 test("noteReveals: an event the scroll reveals keeps that mark until its picture comes, a moment read before does not", () => {

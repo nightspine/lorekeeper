@@ -109,6 +109,21 @@ export function figureSpot(anchorSeq, belowSeq, whileReading, lastSeq = null, ne
 }
 
 /**
+ * Where a chapter plate anchored past its own chapter (chapters.js plateSpot "after") goes in the Read tab's text, given
+ * `seqs`, the blocks of the chapter holding its anchor that are in the page, in order, and `complete`, whether the whole
+ * chapter is in the page. After the block that follows the anchor (right after the anchor the plate would leave as soon
+ * as it came fully into view, as figureSpot explains), or END when the anchor is the chapter's last block; null while
+ * the anchor or the block after it is still to come.
+ */
+export function plateAfter(anchorSeq, seqs, complete) {
+  if (!finite(anchorSeq) || !Array.isArray(seqs)) return null;
+  const i = seqs.indexOf(anchorSeq);
+  if (i < 0) return null;
+  if (i + 1 < seqs.length) return seqs[i + 1];
+  return complete ? END : null;
+}
+
+/**
  * How each visible event was revealed, kept across paints: `log` is a Map(event id -> true when the reader's scroll
  * revealed it). An event seen for the first time is marked revealed by scrolling when the last move was the reader
  * scrolling on (`reading`) and its anchor block is at or past `fromSeq`, the block the position was in at the previous
