@@ -112,7 +112,9 @@ FAKE_CHANGE = re.compile(r"\b(scarred|older than she was|lost an eye|eyes replac
 
 
 WRITERS = (art.WRITER, art.SCENE_WRITER, art.PORTRAIT_WRITER, art.COMIC_WRITER, art.CREATURE_WRITER, art.GROUP_WRITER,
-           art.PLACE_WRITER, art.THING_WRITER)
+           art.PLACE_WRITER, art.THING_WRITER, art.FACE_WRITER)
+FACE_TEXT = ("A young woman with dark braided hair, pale skin and steady brown eyes, her face narrow and calm, lit softly from one side "
+             "against a plain, simple wall, the light even and muted so that the face stands out clearly.")
 PANEL = ("A young woman stands at the wooden gate of a grey stone mill in soft morning light, a basket on her arm, with the "
          "river bright beyond the wheel and low green hills behind.")
 
@@ -124,7 +126,7 @@ def unframed(prompt):
 
 
 def is_portrait(prompt):
-    return "Write the prompt for a portrait" in prompt
+    return "Write the prompt for a portrait" in prompt or "Write the prompt for the face" in prompt
 
 
 def drawing(prompt):
@@ -139,7 +141,10 @@ class Text:
     writer's text (a string, or a function of the writer's prompt), `shows` the figures it says it drew."""
 
     def __init__(self, scene=SCENE, screen=None, shows=None, look=None, change=None, picks=None, names=None, comic=None,
-                 compare=True):
+                 compare=True, faces=None):
+        # `faces`: how it sorts a sentence for the face facts, a function of the sentence giving a subset of
+        # {"face", "late", "aged"} (default: face when it looks like a look, late when it is a change, aged when it says "older")
+        self.faces, self.face_calls = faces, 0
         # `compare`: whether a portrait version's look differs from the one before (a bool, or a function of the earlier and the
         # new description; False... is a change that is not one), or the string "fail" for a call that fails
         self.compare, self.compared = compare, []
@@ -174,8 +179,19 @@ class Text:
             if self.compare == "fail":
                 raise RuntimeError("the cheap model is down")
             return {"changed": bool(self.compare(old, new) if callable(self.compare) else self.compare)}
+        if "Answer three questions with the numbers" in prompt:
+            self.face_calls += 1
+            if self.faces is False:
+                raise RuntimeError("the cheap model is down")
+            out = {"face": [], "late": [], "aged": []}
+            for n, t in re.findall(r"^(\d+)\. (?:\[[^\]]*\] )?(.*)$", prompt.split("\n\n", 1)[1], re.M):
+                got = self.faces(t) if self.faces else ({"face"} if self.look(t) else set()) | (
+                    {"late"} if self.change(t) else set()) | ({"aged"} if "older" in t else set())
+                for k in got:
+                    out[k].append(int(n))
+            return out
         if system in WRITERS:
-            scene = PORTRAIT_SCENE if is_portrait(prompt) and self.scene is SCENE else self.scene
+            scene = FACE_TEXT if system == art.FACE_WRITER and self.scene is SCENE else PORTRAIT_SCENE if is_portrait(prompt) and self.scene is SCENE else self.scene
             out = {"text": scene(prompt) if callable(scene) else scene}
             if system == art.SCENE_WRITER and self.scene is SCENE:
                 # the default scene draws every labelled figure it says it drew (all of them with no `shows`), by its label
@@ -890,7 +906,7 @@ def test_counts_need_no_model_call():
     il = art.Illustrator([art.Book(base_doc(bk), bk, Mem())], t, Image(), "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
     c = il.counts()
     row = {"drawable": None, "pictures": 1, "drawn": 0, "chosen": True}
-    assert c == {"plates": 2, "portraits": 4, "new_portraits": 4, "portraits_max": 4 * art.MAX_VERSIONS, "new_versions": 0, "chapters": [{"n": 1, "title": "One", "events": 2, **row},
+    assert c == {"plates": 2, "portraits": 4, "new_portraits": 4, "portraits_max": 4 * art.MAX_VERSIONS, "new_versions": 0, "faces": 0, "new_faces": 0, "chapters": [{"n": 1, "title": "One", "events": 2, **row},
                                                            {"n": 2, "title": "Two", "events": 3, **row}]}
     assert not t.prompts
     il.run()
@@ -5962,3 +5978,254 @@ def test_a_fix_a_panel_fix_and_the_automatic_fix_send_a_labels_model_no_letters(
     assert "third figure" in im.calls[-1]["prompt"] and not art.labels_in(im.calls[-1]["prompt"])
     il._draw_fix(im, b"x", "image/png", [{"what": "an extra hand", "where": "figure C"}], "", "landscape", "standard")
     assert art.labels_in(im.calls[-1]["prompt"]) == ["C"]
+
+
+# ---- faces: one per character per series --------------------------------------------------------------------------------
+
+def facet(eid, i, at, txt, prefix="bk"):
+    return {"id": f"{prefix}.{eid}.f{i}", "from": at, "basis": "stated", "evidence": [at], "text": txt}
+
+
+def face_sort(late=("scar", "lost"), aged=("older", "aged forty")):
+    """The scripted face facts: a sentence is a face fact when it says hair, eye(s), skin or aged; late and aged by words."""
+    def f(t):
+        out = set()
+        if re.search(r"\b(hair|eyes?|skin|aged)\b", t):
+            out.add("face")
+        if any(w in t for w in late):
+            out.add("late")
+        if any(w in t for w in aged):
+            out.add("aged")
+        return out
+    return f
+
+
+def face_doc(bk):
+    d = base_doc(bk)
+    mira = next(e for e in d["entities"] if e["id"] == "mira")
+    mira["facets"] = [facet("mira", 1, "a1", "Mira has dark braided hair."), facet("mira", 2, "a2", "Mira has a long scar across one eye."),
+                      facet("mira", 3, "a8", "Mira has grey eyes."), facet("mira", 4, "a9", "Mira lost an eye in the fire."),
+                      facet("mira", 5, "a10", "Mira carries a heavy basket to the mill.")]
+    return d
+
+
+def face_il(d=None, bk=None, text_=None, image=None, sink=None, faces="cast", **kw):
+    bk = bk or book(("One", CH1), ("Two", CH2))
+    il = art.Illustrator([art.Book(d or face_doc(bk), bk, sink or Mem(), "main")], text_ or Text(faces=face_sort()), image or Image(),
+                         "ink", portraits=None, faces=faces, workers=1, log=lambda *_: None, pause=0, **kw)
+    return il
+
+
+def test_the_first_face_uses_the_first_chapter_facts_and_every_other_fact_that_is_not_news():
+    il = face_il()
+    chain = il.face_plan("mira", make=True)
+    assert len(chain) == 1
+    texts = [f["text"] for f in chain[0]["facts"]]
+    # the scar is news but told in the first chapter: used; the lost eye is news told later: never; grey eyes later: used
+    assert texts == ["Mira has dark braided hair.", "Mira has a long scar across one eye.", "Mira has grey eyes."]
+    assert chain[0]["facts"][0] == {"item": "bk.mira.f1", "book": "bk", "text": "Mira has dark braided hair."}
+    assert "carries a heavy basket" not in " ".join(texts)
+
+
+def test_face_facts_are_asked_once_and_cached_in_the_set_and_a_failed_call_caches_nothing():
+    t = Text(faces=face_sort())
+    il = face_il(text_=t)
+    il.face_plan("mira", make=True)
+    n = t.face_calls
+    assert n == 1 and il.man[0]["faceFacts"]["mira"]["key"]
+    il.face_plan("mira", make=True)
+    assert t.face_calls == n
+    bad = face_il(text_=Text(faces=False))
+    assert bad.face_plan("mira", make=True) is None and not bad.man[0]["faceFacts"]
+    il.man[0]["pictures"] = []
+    assert face_il(text_=Text(faces=face_sort()), sink=il.books[0].b.sink).face_plan("mira", make=False)[0]["facts"] is not None
+
+
+def test_a_face_is_filed_at_the_series_first_appearance_whatever_book_the_job_was_asked_in():
+    bk1, d1, bk2, d2 = series_docs()
+    il = art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort()), Image(), "ink", portraits=None,
+                         faces="cast", workers=1, log=lambda *_: None, pause=0)
+    first = il.job("face", "oren")
+    assert first.kind == "face" and first.bi == 0 and first.anchor == "a1"        # Oren's first appearance, in the first book
+    later = il.job("face", "oren", bi=1, at="b2.a5")
+    assert (later.bi, later.anchor) == (0, "a1")           # the reader of book 2: the first book's face still
+    rec = il.draw(later)
+    assert rec["kind"] == "face" and rec["from"] == "a1" and rec["sources"] == ["a1"] and rec["inherits"] == [] and "partial" not in rec
+    assert rec["notes"] == art.NOTE_VERSION and rec["shape"] == "portrait" and rec["faceFacts"] and il.man[1]["pictures"] == []
+    with pytest.raises(art.NotVisible):
+        il.job("face", "stranger", bi=0, at="a2")           # the Stranger first appears at a6
+    with pytest.raises(ValueError, match="person or a creature"):
+        il.job("face", "mill")
+
+
+def test_a_face_prompt_holds_the_facts_and_nothing_of_the_book_and_is_framed_by_code():
+    t = Text(faces=face_sort())
+    il = face_il(text_=t)
+    rec = il.draw(il.job("face", "mira"))
+    writer = t.scenes()[-1]
+    assert "<entry_to_draw" in writer and "Mira has dark braided hair." in writer and "<book" in writer
+    for tag in ("<passage", "<moment", "<entry ", "<surroundings", "<earlier_look", "<background", "<chapter_so_far"):
+        assert tag not in writer, tag
+    assert "Mira walks to the mill" not in writer and "silver coin" not in writer       # no event, no passage
+    assert t.systems[-1] == art.FACE_WRITER
+    assert rec["prompt"].startswith(art.FACE_FRAME + " ") and art.FACE_CROP in rec["prompt"]
+    assert art.unframed(rec["prompt"].split(art.FACE_CROP)[0] + art.FACE_CROP) == FACE_TEXT
+    assert [f["text"] for f in rec["faceFacts"]][0] == "Mira has dark braided hair."
+
+
+def test_a_face_is_never_a_scene_reference_whatever_kinds_are_asked_for():
+    t = Text(faces=face_sort())
+    il = face_il(text_=t)
+    face = il.draw(il.job("face", "mira"))
+    pos = (0, il.books[0].ord_of["a11"])
+    assert il.latest_picture("mira", pos) is None
+    assert il.latest_picture("mira", pos, kinds=("portrait", "face")) is None
+    assert il.likeness_picture("mira", pos, kinds=("face",)) is None
+    assert il._picture("mira", pos, ("face",)) is None
+    scene = il.job("event", "e6", at="a11")
+    pr = il.make_prompt(scene)
+    assert all(r["kind"] != "face" for _, r in pr.references) and face["id"] not in {x for f in pr.figures or [] for x in [f.get("ref")]}
+    port = il.job("portrait", "mira")
+    assert il.references(port, ["mira"]) == [] and il.references(scene, ["mira"], figures=[{"label": "A", "entity": "mira"}]) == []
+
+
+def test_a_second_face_comes_from_an_aged_sentence_or_an_age_three_years_apart_and_only_then():
+    def two(d1_extra, d2_extra):
+        bk1, d1, bk2, d2 = series_docs()
+        mira1 = next(e for e in d1["entities"] if e["id"] == "mira")
+        mira1["facets"] = [facet("mira", 1, "a1", "Mira has dark braided hair.")] + d1_extra
+        mira2 = next(e for e in d2["entities"] if e["id"] == "mira")
+        mira2["facets"] = d2_extra
+        il = art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort(late=("scar",))), Image(), "ink",
+                             portraits=None, faces="cast", workers=1, log=lambda *_: None, pause=0)
+        return il.face_plan("mira", make=True)
+    # an `aged` sentence of the second book
+    chain = two([], [facet("mira", 9, "b2.a3", "Mira is older and her hair is grey.", "b2")])
+    assert [(c["bi"], c["anchor"]) for c in chain] == [(0, "a0"), (1, "b2.a0")]
+    assert [f["text"] for f in chain[1]["facts"]] == ["Mira has dark braided hair.", "Mira is older and her hair is grey."]
+    # a stated age 3 or more years from the first face's
+    chain = two([facet("mira", 2, "a1", "Mira is aged nineteen with dark hair.")],
+                [facet("mira", 9, "b2.a3", "Mira is aged twenty-three with dark hair.", "b2")])
+    assert [c["bi"] for c in chain] == [0, 1] and chain[1]["facts"][-1]["text"].startswith("Mira is aged twenty-three")
+    # two years apart, no aged sentence: one face
+    chain = two([facet("mira", 2, "a1", "Mira is aged nineteen with dark hair.")],
+                [facet("mira", 9, "b2.a3", "Mira is aged twenty-one with dark hair.", "b2")])
+    assert [c["bi"] for c in chain] == [0]
+    # nothing about her face in the second book at all
+    assert [c["bi"] for c in two([], [facet("mira", 9, "b2.a3", "Mira walks to the well.", "b2")])] == [0]
+
+
+def test_a_second_face_sends_the_first_face_as_its_only_reference_and_says_it_is_the_same_person_older():
+    bk1, d1, bk2, d2 = series_docs()
+    next(e for e in d1["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 1, "a1", "Mira has dark braided hair.")]
+    next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 9, "b2.a3", "Mira is older and her hair is grey.", "b2")]
+    im = Image()
+    il = art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort()), im, "ink", portraits=None,
+                         faces="cast", workers=1, log=lambda *_: None, pause=0)
+    first = il.draw(il.job("face", "mira"))
+    assert im.calls[0]["references"] == [] and im.calls[0]["note"] == ""
+    second = il.draw(il.job("face", "mira", bi=1, at="b2.a5"))
+    assert second["from"] == "b2.a0" and second["references"] == [first["id"]]
+    assert im.calls[1]["references"] == [il.books[0].b.sink.files[first["file"]]] and art.SAME_FACE in im.calls[1]["note"]
+    assert il.job("face", "mira", bi=1, at="b2.a0").anchor == "b2.a0"
+    assert il.job("face", "mira", bi=1, at="b2.a0").anchor == "b2.a0" and il.job("face", "mira", bi=0).anchor == "a0"
+    assert il.job("face", "mira", bi=1).facts[-1]["text"].startswith("Mira is older")
+
+
+def test_two_ids_are_two_faces_with_their_own_facts_and_no_shared_reference():
+    bk = book(("One", CH1), ("Two", CH2))
+    d = face_doc(bk)
+    next(e for e in d["entities"] if e["id"] == "gabriel")["facets"] = [facet("gabriel", 1, "a8", "Gabriel has fair hair and blue eyes.")]
+    next(e for e in d["entities"] if e["id"] == "stranger")["facets"] = [facet("stranger", 1, "a6", "The Stranger has a hood over his hair.")]
+    t, im = Text(faces=face_sort()), Image()
+    il = face_il(d, bk, t, im, faces=frozenset({"gabriel", "stranger", "mira"}))
+    jobs = {x: il.job("face", x) for x in ("gabriel", "stranger", "mira")}
+    assert {x: [f["text"] for f in j.facts] for x, j in jobs.items() if x != "mira"} == {
+        "gabriel": ["Gabriel has fair hair and blue eyes."], "stranger": ["The Stranger has a hood over his hair."]}
+    for j in jobs.values():
+        il.draw(j)
+    assert all(c["references"] == [] for c in im.calls)
+    recs = {r["target"]: r for r in il.man[0]["pictures"]}
+    assert set(recs) == {"gabriel", "stranger", "mira"} and all(r["kind"] == "face" for r in recs.values())
+    assert not any(f["text"] in ("Mira has grey eyes.",) for f in recs["gabriel"]["faceFacts"])
+
+
+def test_a_face_needs_no_epub_and_an_entity_with_no_face_fact_is_left_out():
+    bk = book(("One", CH1), ("Two", CH2))
+    d = face_doc(bk)
+    next(e for e in d["entities"] if e["id"] == "oren")["facets"] = [facet("oren", 1, "a3", "Oren runs the mill and laughs often.")]
+    sink = Mem()
+    il = art.Illustrator([art.Book(d, None, sink, None)], Text(faces=face_sort()), Image(), "ink", portraits=None,
+                         faces=frozenset({"mira", "oren"}), workers=1, log=lambda *_: None, pause=0)
+    rec = il.draw(il.job("face", "mira"))
+    assert rec["kind"] == "face" and sink.m["pictures"][0]["id"] == rec["id"]
+    jobs = il._face_jobs(0, make=True, record=True)
+    assert [j.target for j in jobs] == ["mira"] and il.report.skipped["skipped: no face described"] == 1
+    assert il.draw(art.Job("face", "oren", 0, "a1")) is None
+
+
+def test_the_run_draws_faces_first_and_counts_report_them():
+    bk = book(("One", CH1), ("Two", CH2))
+    il = face_il(d=face_doc(bk), bk=bk, faces=frozenset({"mira"}))
+    assert il.counts(0, level="none")["faces"] == 1 and il.counts(0, level="none")["new_faces"] == 1
+    il = art.Illustrator([art.Book(face_doc(bk), bk, Mem(), "main")], Text(faces=face_sort()), Image(), "ink", portraits="all",
+                         faces=frozenset({"mira"}), workers=1, log=lambda *_: None, pause=0)
+    il.run()
+    kinds = [r["kind"] for r in il.man[0]["pictures"]]
+    assert kinds[0] == "face" and kinds.count("face") == 1 and "portrait" in kinds and "plate" in kinds
+    c = il.counts(0, level="main")
+    assert c["faces"] == 1 and c["new_faces"] == 0
+    none = art.Illustrator([art.Book(face_doc(bk), bk, Mem(), "main")], Text(), Image(), "ink", portraits=None, workers=1,
+                           log=lambda *_: None, pause=0)
+    assert none.counts(0)["faces"] == 0 and not [j for j in none.plan(0, record=False) if j.kind == "face"]
+
+
+def test_a_redraw_of_a_face_keeps_its_kind_and_facts_through_fix_and_soften():
+    il = face_il()
+    job = il.job("face", "mira")
+    rec = il.draw(job)
+    new = il.fix(rec, [HEAD])
+    assert new["kind"] == "face" and new["faceFacts"] == rec["faceFacts"]
+    pr = il.soften(job, rec["prompt"], "safety")
+    assert pr.body.startswith(art.FACE_FRAME) and pr.body.endswith(art.FACE_CROP) and pr.references == []
+    again = il.draw(job, prompt=pr)
+    assert again["faceFacts"] == rec["faceFacts"] and again["kind"] == "face"
+
+
+def test_faces_command_is_a_dry_run_that_counts_the_cast_and_what_is_held(tmp_path, capsys):
+    import json
+    from lorekeeper import cli
+    bk = book(("One", CH1), ("Two", CH2))
+    d = face_doc(bk)
+    for n in range(3):          # Mira, Oren and the rest named by three events each
+        d["events"] += [event(10 + n, 2 + n, "Mira and Oren talk at the mill.", ["mira", "oren"])]
+    idx = _cli_index(tmp_path, d, bk, "mill.lore.json")
+    cli.main(["faces", str(idx)])
+    out = capsys.readouterr().out
+    assert "cast: 2" in out and "faces held: 0; faces to draw: 2" in out and "usable as the face as they are: 0" in out
+    folder = art.default_dir(idx, json.loads(idx.read_text()), "ink")
+    folder.mkdir(parents=True)
+    early = {"id": "p1", "kind": "portrait", "target": "mira", "from": "a0", "sources": ["a0"], "file": "p1.png"}
+    late_ = {"id": "p2", "kind": "portrait", "target": "oren", "from": "a8", "sources": ["a8"], "file": "p2.png"}
+    face = {"id": "p3", "kind": "face", "target": "oren", "from": "a1", "sources": ["a1"], "file": "p3.png"}
+    (folder / "art.json").write_text(json.dumps({"pictures": [early, late_, face]}))
+    before = (folder / "art.json").read_text()
+    cli.main(["faces", str(idx), "--style", "ink"])
+    out = capsys.readouterr().out
+    assert "faces held: 1; faces to draw: 1" in out and "usable as the face as they are: 1" in out
+    assert (folder / "art.json").read_text() == before
+
+
+def test_illustrate_command_takes_faces_and_defaults_to_none(tmp_path, monkeypatch):
+    from lorekeeper import cli
+    bk = book(("One", CH1), ("Two", CH2))
+    idx = _cli_index(tmp_path, face_doc(bk), bk, "mill.lore.json")
+    im, t = Image(), Text(faces=face_sort())
+    monkeypatch.setattr(cli, "_make_model", lambda args, model=None, provider=None: t)
+    monkeypatch.setattr(llm, "make_image", lambda *a, **k: im)
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setattr(epub, "read", lambda p: bk)
+    cli.main(["illustrate", str(idx), "--epub", "x.epub", "--level", "none", "--no-portraits"])
+    assert not im.calls
+    cli.main(["illustrate", str(idx), "--epub", "x.epub", "--level", "none", "--no-portraits", "--faces", "all"])
+    assert im.calls and all(c["prompt"].startswith(art.FACE_FRAME) for c in im.calls)
