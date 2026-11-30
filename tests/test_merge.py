@@ -590,3 +590,50 @@ def test_spellings_of_one_title_are_one_title():
     for a, b in (("Ms. Morstan", "Mrs. Morstan"), ("Miss Morstan", "Mistress Morstan"), ("Mr. Holmwood", "Master Holmwood"),
                  ("Major Holmwood", "Mr. Holmwood")):
         assert merge.caution_kind([a], [b]) != None or merge.candidates([_index([_ent("x", [a], "a1"), _ent("y", [b], "a2")])]) == [], (a, b)
+
+
+def _pairs(*ents):
+    return {(x["keep"], x["drop"]): x for x in merge.candidates([_index(list(ents))])}
+
+
+def test_group_names_one_inside_the_other_are_suggestions():
+    g = lambda i, n, f="a1": _ent(i, [n], f, "group")  # noqa: E731
+    c = _pairs(g("lamp", "Lantern Guild"), g("lamp2", "Lantern Guild Hall", "a2"), g("vr", "Vale", "a1"),
+               g("vr2", "Black Vale", "a2"), g("pk", "Kestrel", "a1"), g("pk2", "The Kestrel Watch", "a2"),
+               g("r1", "Refugees from the Marsh", "a1"), g("r2", "Marsh refugees", "a3"))
+    for k in [("lamp", "lamp2"), ("vr", "vr2"), ("pk", "pk2"), ("r1", "r2")]:
+        p = c[k]
+        assert p["sure"] is False and p["reason"] == merge.PART_REASON and p["cautionKind"] == "part" and p["caution"]
+
+
+def test_group_part_not_offered_for_lists_possessives_particles_and_other_types():
+    g = lambda i, n, f="a1": _ent(i, [n], f, "group")  # noqa: E731
+    c = _pairs(g("a", "Ember"), g("b", "Ember and Ash Houses", "a2"), g("c", "Dusk", "a1"),
+               g("d", "Dusk, Moor and Fen broods", "a2"), g("e", "Moor", "a1"), g("f", "Moor's company", "a2"),
+               g("h", "The", "a1"), g("i", "The Wall", "a2"), g("p", "Quay", "a1", ), g("q", "Quay Hall", "a2"))
+    c2 = _pairs(_ent("p", ["Quay"], "a1", "place"), _ent("q", ["Quay Hall"], "a2", "place"),
+                _ent("x", ["Voss"], "a1", "thing"), _ent("y", ["Blood Voss"], "a2", "thing"))
+    assert not any(k in c for k in [("a", "b"), ("c", "d"), ("e", "f"), ("h", "i")])
+    assert ("p", "q") in c and not c2
+
+
+def test_group_part_leaves_other_pairs_alone():
+    g = lambda i, n, f="a1": _ent(i, [n], f, "group")  # noqa: E731
+    base = [g("a", "Iron Order"), g("b", "The Iron Order", "a2")]
+    before = _pairs(*base)
+    after = _pairs(*base, g("c", "Iron Order Navy", "a3"))
+    assert after[("a", "b")] == before[("a", "b")] and before[("a", "b")]["sure"] is True
+    assert after[("a", "c")]["sure"] is False and ("b", "c") in after and not after[("b", "c")]["sure"]
+
+
+def test_group_part_never_automatic():
+    from lorekeeper.web import identity
+    assert not identity.auto_ok(merge.PART_REASON, ["Iron Order"], ["Iron Order Navy"])
+
+
+def test_group_part_skips_pairs_inside_a_cluster_and_short_plurals():
+    g = lambda i, n, f="a1": _ent(i, [n], f, "group")  # noqa: E731
+    c = _pairs(g("a", "Iron Order"), g("b", "The Iron Order", "a2"), g("c", "Order of the Iron", "a3"))
+    assert set(c) == {("a", "b"), ("a", "c")} and all(p["sure"] for p in c.values())
+    assert not any(p["reason"] == merge.PART_REASON for p in _pairs(g("h", "Hed"), g("i", "Heds", "a2")).values())
+    assert _pairs(g("r1", "Refugees from the Marsh"), g("r2", "Marsh refugees", "a2"))[("r1", "r2")]["reason"] == merge.PART_REASON

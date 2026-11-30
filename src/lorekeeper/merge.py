@@ -267,7 +267,9 @@ def caution_kind(names_a: list[str], names_b: list[str]) -> str | None:
     return None
 
 
-CAUTIONS = {"two-people": CAUTION_TWO, "relative": CAUTION_RELATIVE}
+CAUTION_PART = "this may be a part of the larger group (a militia, a navy, a team), not the same body"
+CAUTIONS = {"two-people": CAUTION_TWO, "relative": CAUTION_RELATIVE, "part": CAUTION_PART}
+PART_REASON = "part of a longer name"
 
 
 def caution(names_a: list[str], names_b: list[str]) -> str | None:
@@ -282,6 +284,38 @@ def reason(names_a: list[str], names_b: list[str]) -> str:
     if any(core(a) == core(b) for a in names_a for b in names_b):
         return "shared alias"
     return "fuller name"
+
+
+def _group_words(name: str) -> tuple[str, ...]:
+    w = core(name)
+    return w[1:] if len(w) > 1 and w[0] == "the" else w
+
+
+def _listing(name: str) -> bool:
+    """A name that lists several bodies or people ("Alba and Aléne Voss", "Dyvok, Chastain and Voss broods")."""
+    return "," in _NOTE.sub(" ", name) or "&" in name or "and" in _name_words(name)
+
+
+def group_part(a: str, b: str) -> bool:
+    """Two group names where one is the other with words before or after it ("Golden Bough" / "Golden
+    Bough Society", "Voss" / "Blood Voss"), or the same words in another order around "from" ("Refugees from
+    the Ossway" / "Ossway refugees"). Only ever a suggestion: the longer may be a part of the shorter."""
+    if _possessive(a) or _possessive(b) or not compatible(a, b):
+        return False
+    x, y = _group_words(a), _group_words(b)
+    if not x or not y:
+        return False
+    drop = _STOP | {"from"}
+    sx, sy = {_stem(w) for w in x if w not in drop}, {_stem(w) for w in y if w not in drop}
+    if sx and sx == sy and any(len(w) > 3 for w in sx):
+        return not (_listing(a) or _listing(b))
+    short, long_ = (x, y) if len(x) < len(y) else (y, x)
+    longer = a if long_ is x else b
+    if len(short) == len(long_) or _listing(longer):
+        return False
+    if not any(len(w) > 2 and _plain(w) not in PARTICLES for w in short):
+        return False
+    return long_[:len(short)] == short or long_[-len(short):] == short
 
 
 def same_names(names_a: list[str], names_b: list[str], person: bool = True, loose: bool = False) -> bool:
@@ -329,7 +363,7 @@ def candidates(indexes: list[dict], distinct: set[frozenset] = frozenset()) -> l
                     and same_names(names[a], names[b], ents[a]["type"] == "person", loose=True):
                 match[a].add(b)
                 match[b].add(a)
-    out, done = [], set()
+    out, done, cluster = [], set(), {}
     for a in ids:
         if a in done or not match[a]:
             continue
@@ -339,6 +373,7 @@ def candidates(indexes: list[dict], distinct: set[frozenset] = frozenset()) -> l
                 group.add(o)
                 stack.append(o)
         done |= group
+        cluster.update({i: a for i in group})
         members = sorted(group, key=lambda i: ents[i]["first"])
         if all(match[x] | {x} == group for x in group):
             # Everyone matches everyone: fold the group into its earliest member.
@@ -355,6 +390,16 @@ def candidates(indexes: list[dict], distinct: set[frozenset] = frozenset()) -> l
                         out.append({"keep": x, "drop": y, "sure": False,
                                     "reason": reason(ents[x]["names"], ents[y]["names"]),
                                     "keepNames": ents[x]["names"], "dropNames": ents[y]["names"]})
+    # Groups whose names are one inside the other: only suggestions, never part of a cluster above.
+    seen = {frozenset((p["keep"], p["drop"])) for p in out}
+    for n, a in enumerate(ids):
+        for b in ids[n + 1:]:
+            if ents[a]["type"] == "group" == ents[b]["type"] and frozenset((a, b)) not in distinct | seen \
+                    and not (a in cluster and cluster.get(a) == cluster.get(b)) \
+                    and any(group_part(x, y) for x in ents[a]["names"] for y in ents[b]["names"]):
+                out.append({"keep": a, "drop": b, "sure": False, "reason": PART_REASON,
+                            "caution": CAUTION_PART, "cautionKind": "part",
+                            "keepNames": ents[a]["names"], "dropNames": ents[b]["names"]})
     for p in out:
         kind = caution_kind(ents[p["keep"]]["names"], ents[p["drop"]]["names"]) if ents[p["keep"]]["type"] == "person" else None
         if kind:

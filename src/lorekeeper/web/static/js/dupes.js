@@ -7,7 +7,7 @@ import { modal } from "./build.js";
 import { clear, describe, h, icon, TYPE_LABEL, toast, typeTag } from "./dom.js";
 
 const REASON = { "same name": "Same name", "shared alias": "Shared name", "fuller name": "Fuller name",
-  "described alike": "Described alike" };
+  "described alike": "Described alike", "part of a longer name": "Part of a longer name" };
 
 /** The pairs whose two entries are both visible in `view`. */
 export function visiblePairs(dupes, view) {
@@ -99,11 +99,13 @@ export function reviewDuplicates(ctx) {
     const keep = byId.get(p.keep), drop = byId.get(p.drop);
     if (!keep || !drop) return null;
     const choose = nameChoice(keep, drop, `dup-${p.keep}-${p.drop}`, p.ranked);
-    const label = p.verdict === "same" || p.sure ? ["dup-sure", "Likely"]
+    const label = p.cautionKind === "part" ? ["dup-check", "May be a part of it"]
+      : p.verdict === "same" || p.sure ? ["dup-sure", "Likely"]
       : p.verdict === "unsure" ? ["dup-check", "Couldn't tell"] : ["dup-check", "Check"];
     return h("li.dup-row",
       h("div.dup-head", h("b", keep.name), h("span.dup-arrow", { "aria-hidden": "true" }, "↔"), h("b", drop.name),
         h("span.chip", REASON[p.reason] || p.reason), h(`span.chip.${label[0]}`, label[1])),
+      p.caution ? h("p.dup-caution", p.caution) : null,
       h("div.dup-sides", entitySummary(keep), entitySummary(drop)),
       h("div.dup-actions", choose.el,
         h("span.g-spacer"),
