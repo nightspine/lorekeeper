@@ -673,26 +673,51 @@ def _place_words(name: str) -> tuple[str, ...]:
     return merge.core(_POSS.sub("", name))
 
 
-def _span(short: tuple[str, ...], long_: tuple[str, ...]) -> bool:
+def _spans(short: tuple[str, ...], long_: tuple[str, ...]) -> list[int]:
     n = len(short)
-    return n > 0 and any(long_[i:i + n] == short for i in range(len(long_) - n + 1))
+    return [i for i in range(len(long_) - n + 1) if n and long_[i:i + n] == short]
+
+
+def _span(short: tuple[str, ...], long_: tuple[str, ...]) -> bool:
+    return bool(_spans(short, long_))
 
 
 def _stemmed(w: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(merge._stem(x) for x in w)
 
 
-def match_place(setting: str, places) -> str | None:
+def _setting_words(setting: str) -> tuple[tuple[str, ...], list[bool]]:
+    """The setting's matching words (as `_place_words`) and, for each, whether it was written with a capital."""
+    toks = [(w, t[:1].isupper()) for t in setting.split() for w in text.words(_POSS.sub("", t))]
+    core = _place_words(setting)
+    toks = toks[len(toks) - len(core):] if core else []
+    return _stemmed(core), [c for _, c in toks]
+
+
+def match_place(setting: str, places, others=()) -> str | None:
     """The one place a setting names, or None. `places` is [(entity id, names)] already limited to what the
-    book had revealed. Ranked: the same name (articles off, plural or singular, any name or alias); the setting
-    holding a place's name as whole words ("the great hall of Castle Dracula", "the Golden Krone Hotel", "the
-    Demeter's deck"; a one-word name only when written with a capital, so "the hall" never lands on "Hall of
-    Mirrors" nor "mars" on a word); a longer place name holding the whole setting (two words or more). The
-    longest match wins, and two places equally good link none: never guess."""
-    sw = _stemmed(_place_words(setting))
+    book had revealed; `others` the names of the revealed entities that are not places. Ranked: the same name
+    (articles off, plural or singular, any name or alias); the setting holding a place's name as whole words
+    ("the great hall of Castle Dracula", "the Golden Krone Hotel", "the Demeter's deck"; a one-word name only
+    when written with a capital, so "the hall" never lands on "Hall of Mirrors" nor "mars" on a word); a longer
+    place name holding the whole setting (two words or more). The longest match wins, and two places equally
+    good link none: never guess. A name found inside the setting does not link when it is only the tail of
+    something else: a longer name of another entity holds it ("House Ceres" for the group), or a capitalised
+    word stands right before it that the place's own name does not have (a house, a title, a person: "House
+    Ceres" is not the place Ceres)."""
+    sw, caps = _setting_words(setting)
     if not sw:
         return None
-    caps = {merge._stem(w) for t in setting.split() if t[:1].isupper() for w in text.words(_POSS.sub("", t))}
+    big = [w for w in (_stemmed(_place_words(n)) for n in others) if len(w) > 1 and _span(w, sw)]
+
+    def held(pw: tuple[str, ...]) -> bool:
+        for i in _spans(pw, sw):
+            if any(j <= i and i + len(pw) <= j + len(w) and len(w) > len(pw) for w in big for j in _spans(w, sw)):
+                continue
+            if i > 0 and caps[i - 1]:
+                continue
+            return False
+        return True
     best: dict[str, tuple[int, int]] = {}
     for eid, names in places:
         for name in names:
@@ -701,7 +726,7 @@ def match_place(setting: str, places) -> str | None:
                 continue
             if pw == sw:
                 score = (3, len(pw))
-            elif _span(pw, sw) and (len(pw) > 1 or pw[0] in caps):
+            elif _span(pw, sw) and (len(pw) > 1 or caps[sw.index(pw[0])]) and not held(pw):
                 score = (2, len(pw))
             elif len(sw) > 1 and _span(sw, pw):
                 score = (1, len(sw))
@@ -722,8 +747,8 @@ def relink(index: dict) -> dict:
     matching name's `from`, by anchor ordinal). A link that no longer holds is removed. Returns counts."""
     ords = {a["id"]: i for i, a in enumerate(index.get("anchors", []))}
     top = len(ords) + 1
-    places = [(e["id"], e["from"], [(n["value"], n["from"]) for n in e.get("names", [])])
-              for e in index.get("entities", []) if e["type"] == "place"]
+    ents = [(e["id"], e["type"] == "place", e["from"], [(n["value"], n["from"]) for n in e.get("names", [])])
+            for e in index.get("entities", [])]
     counts = {"events": len(index.get("events", [])), "settings": 0, "linked before": 0, "linked": 0, "new": 0, "removed": 0}
     for ev in index.get("events", []):
         st = ev.get("setting")
@@ -733,9 +758,9 @@ def relink(index: dict) -> dict:
         at = ords.get(ev["from"], top)
         had = st.get("place")
         counts["linked before"] += bool(had)
-        seen = [(eid, [v for v, f in names if ords.get(f, top) <= at]) for eid, ef, names in places
+        seen = [(eid, pl, [v for v, f in names if ords.get(f, top) <= at]) for eid, pl, ef, names in ents
                 if ords.get(ef, top) <= at]
-        place = match_place(st["text"], seen)
+        place = match_place(st["text"], [(e, n) for e, pl, n in seen if pl], [x for e, pl, n in seen if not pl for x in n])
         if place:
             st["place"] = place
             counts["linked"] += 1
@@ -1869,7 +1894,9 @@ class Generator:
                      if self.seq_of.get(n["from"], at + 1) <= at]
             names += [n for n in self.prior.get(eid, {}).get("names", []) if n not in names]
             places.append((eid, names))
-        return match_place(setting, places)
+        others = [n for eid in self.entities if self._type(eid) != "place" and self.entity_from.get(eid, at + 1) <= at
+                  for n in self._names(eid)]
+        return match_place(setting, places, others)
 
     def _words_through(self, seq: int) -> set[str]:
         """Every word the book has used in blocks 0..seq (cached, grown forward)."""

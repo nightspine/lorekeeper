@@ -63,3 +63,19 @@ def test_a_link_that_no_longer_holds_goes_and_never_a_person():
     ix = _index("Castle Dracula", place_from="a4", ev_from="a2")
     ix["events"][0]["setting"]["place"] = "castle"
     assert relink(ix)["removed"] == 1 and "place" not in ix["events"][0]["setting"]
+
+
+def test_the_tail_of_a_longer_name_or_after_a_capitalised_word_does_not_link():
+    places = [("ceres", ["Ceres"])]
+    assert match_place("the Ceres gate", places) == "ceres"
+    assert match_place("beneath the wall of House Ceres", places) is None          # a capitalised word before it
+    assert match_place("the Ceres gate", places, others=["House Ceres"]) == "ceres"  # not part of that name here
+    assert match_place("the gate of House Ceres", places, others=["House Ceres"]) is None
+    assert match_place("the road to Mount Olympus", [("o", ["Olympus"])], others=["Mount Olympus Guard"]) is None
+
+
+def test_relink_does_not_link_a_group_name():
+    ix = _index("House Castle Dracula")
+    ix["entities"].append({"id": "house", "type": "group", "from": "a0",
+                           "names": [{"value": "House Castle Dracula", "from": "a0"}]})
+    assert relink(ix)["linked"] == 0
