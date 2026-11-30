@@ -22,7 +22,7 @@ import { createAsk, passageBlocks, passageLabel, passageOpenable } from "./ask.j
 import { createReading } from "./read.js";
 import { variantUrl } from "./artsrc.js";
 import { currentAt, WHOLE, withPosition } from "./serverat.js";
-import { artImg, artOn, faceUrl, firstAppearances, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt, earlierFacesShown, gateFaceFacts, latestFace } from "./art.js";
+import { artImg, artOn, faceUrl, firstAppearances, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageModels, imageProviders, modelProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt, earlierFacesShown, gateFaceFacts, latestFace } from "./art.js";
 import { pictureNoun } from "./artkind.js";
 
 const TYPES = ["person", "creature", "place", "group", "object", "concept", "term"];
@@ -159,6 +159,16 @@ export function mountReader(root) {
     plates: () => visiblePictures().filter((p) => p.rec.kind === "plate" && (!s.series || p.book === s.book)),
     plateSpot: (p) => plateReadSpot(p),
     platesNode: (pics, title) => platesNode(pics, title),
+    // Pictures in the text (keymoments.js picks which events): only the view's events and visiblePictures().
+    moments: (chapters) => readMoments(chapters),
+    eventPictures: (id) => readEventPictures(id),
+    pictureSrc: (p) => picSrc(p),
+    openPictures: (pics, i) => showPictures(pics, i, (p) => clampSummary(eventSummary(p.rec.target, s.series ? s.book : null) || "")),
+    comics: (n) => readComics(n),
+    comicNode: (pics, title) => comicNode(pics, title),
+    picturesOn: () => Boolean(s.art.on),   // the head row's Pictures switch: off, the text has no figure or placeholder
+    canDrawMoments: () => !preview && !s.edit && s.art.on && s.art.canDraw && imageSetUp(),
+    drawMoment: (id) => readDrawMoment(id),
     openEntry: (id, from) => openDrawer(id, { from }),
     canAsk: () => !preview && Boolean(ask.available?.available), ask: (text) => showAsk({ text }),
     jump: () => openJump(),
@@ -166,6 +176,60 @@ export function mountReader(root) {
     chapterName: (c) => { const m = s.map?.chapters?.[c.n - 1]; return m ? chapterName(m) : `Section ${c.n}`; },
     wayBack: () => wayBackLabel(wayBack(history.state).tab), goBack: () => goWayBack(), entryOpen: () => Boolean(s.drawer),
   });
+  // ---- pictures in the Read tab's text: what read.js is given (the gated view and visiblePictures() only) ----
+  const clampSummary = (t) => (t.length > 80 ? `${t.slice(0, 79)}…` : t);
+  /** The view's events of the book being read, as keymoments.js takes them: { id, kind, entities, summary, ord, seq,
+   *  chapter } with `seq` the block the event's anchor resolves to and `chapter` its map chapter's number (1-based, the
+   *  read route's `n`), the same chapter the Timeline puts it under. Only chapters in `chapters` (a Set of numbers), when
+   *  given. Memoised per view; empty without the exact map. */
+  function readMoments(chapters = null) {
+    if (!s.view || !s.map?.exact) return [];
+    if (!s.readEvs || s.readEvs.view !== s.view || s.readEvs.map !== s.map) {
+      const ords = ordsOf(s.doc);
+      const from = new Map((s.doc.events || []).map((ev) => [ev.id, ev.from]));
+      const list = [];
+      for (const ev of s.view.events) {
+        if (s.series && ev.book && ev.book !== s.book) continue;   // an earlier book's events never go in this book's text
+        const i = ords.get(from.get(ev.id));
+        const at = i == null ? null : s.map.eff[i];
+        if (!Number.isFinite(at)) continue;
+        const ch = s.map.chapterAt(Math.max(0, at - 1e-9));
+        const n = ch ? s.map.chapters.indexOf(ch) + 1 : 0;
+        list.push({ id: ev.id, kind: ev.kind, entities: Array.isArray(ev.entities) ? ev.entities : [], summary: typeof ev.summary === "string" ? ev.summary : "",
+          ord: i, seq: s.map.seqAt(Math.max(0, at - 1e-9)), chapter: n > 0 ? n : null });
+      }
+      s.readEvs = { view: s.view, map: s.map, list };
+    }
+    return chapters ? s.readEvs.list.filter((ev) => chapters.has(ev.chapter)) : s.readEvs.list;
+  }
+  /** An image provider is set up: one that can draw now, or one with a key whose check fails (the picture sheet then says
+   *  what the key needs, as it does from the Timeline). Asked once per page; the text repaints when the answer comes. */
+  function imageSetUp() {
+    if (s.art.hasProvider) return true;
+    if (s.art.imageSetUp === undefined) {
+      s.art.imageSetUp = false;
+      modelProviders().then((x) => {
+        const set = x.image.length > 0 || x.broken.some((p) => imageModels(p).length > 0);
+        if (disposed || !set) return;
+        s.art.imageSetUp = true;
+        if (s.tab === "read") repaintPictures();
+      }).catch(() => {});
+    }
+    return s.art.imageSetUp;
+  }
+  /** An event's visible pictures in the book being read, in the order the Timeline takes its latest from. */
+  const readEventPictures = (id) => visiblePictures().filter((p) => p.rec.kind === "event" && p.rec.target === id && (!s.series || p.book === s.book));
+  /** A chapter's visible comics (map chapter number n), oldest first, as the Timeline row of that chapter shows them. */
+  function readComics(n) {
+    const ch = s.map?.exact ? s.map.chapters[n - 1] : null;
+    return ch ? comicsOf({ ch, title: ch.title }) : [];
+  }
+  /** "Draw this moment": the picture sheet for one visible event, as the Timeline's button opens it. */
+  function readDrawMoment(id) {
+    const ev = s.view?.events.find((x) => x.id === id && (!s.series || !x.book || x.book === s.book));
+    if (!ev) return;
+    drawPicture({ kind: "event", target: ev.id, title: tidyTitle(eventChapter(ev)?.title || "") || "This moment" });
+  }
 
   // The first load: a spinner after a moment, and a page that says what failed with a way to try again.
   const openingText = preview ? "Downloading the index and checking it against your copy…" : "Opening the book…";

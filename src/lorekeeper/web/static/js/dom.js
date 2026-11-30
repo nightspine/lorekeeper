@@ -271,6 +271,13 @@ export function lockScroll() {
   b.style.top = `-${lockedAt}px`;
   b.classList.add("scroll-locked");
 }
+/** Scroll the page by `d` pixels, also while a modal pins it: the pinned page is moved and is put back at the new place
+ *  when the lock is released (a plain scrollBy does nothing to a pinned page, and the release would restore the old one). */
+export function scrollPageBy(d) {
+  if (!locks) { window.scrollBy(0, d); return; }
+  lockedAt = Math.max(0, lockedAt + d);
+  document.body.style.top = `-${lockedAt}px`;
+}
 export function unlockScroll() {
   if (!locks || --locks) return;
   const b = document.body;
