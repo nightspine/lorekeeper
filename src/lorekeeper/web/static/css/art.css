@@ -103,7 +103,9 @@
 /* ---- the lightbox ---- */
 dialog.lightbox { position: fixed; inset: 0; margin: auto; padding: 0; width: min(1100px, calc(100% - 40px)); max-width: none; max-height: calc(100dvh - 40px); border: 1px solid var(--line-2); border-radius: var(--radius-m); background: var(--pane); color: var(--text); box-shadow: var(--shadow); overflow: hidden; }
 dialog.lightbox[open] { display: block; animation: toast-in var(--dur-slow) var(--ease); }
-dialog.lightbox::backdrop { background: var(--backdrop); }
+/* The picture viewer covers the page: a dim scrim let the rail, the Reader and the entry pane's own close button show
+   beside it, so two close buttons were on screen. Dark in both themes, as a picture is best seen on dark ground. */
+dialog.lightbox::backdrop { background: rgba(3, 5, 8, .86); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); animation: fade var(--dur) var(--ease); }
 .lb-panel { display: flex; flex-direction: column; max-height: calc(100dvh - 40px); }
 .lb-head { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 8px 6px 18px; border-bottom: 1px solid var(--line); }
 .lb-count { font-size: var(--text-sm); }
