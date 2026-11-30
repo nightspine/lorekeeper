@@ -39,6 +39,7 @@ from .. import chapters as chaptersmod
 from .. import epub, gating, images, llm, shown, text
 from ..generate import slug
 from . import art as artstore
+from . import artmap
 from . import auth as authmod
 from . import bookorbit, position, protocol
 from . import previews as previewsmod
@@ -1793,6 +1794,65 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             raise ArtRefusal(404, "no-edition", "The book file for this index is not here, so pictures can't be made for it.")
         return parsed(p)
 
+    def art_mapper(ctx: dict) -> artmap.Mapper:
+        """What maps a picture drawn against another version of this index (same edition) into this one (`artmap`), made
+        once per request: the sibling versions, the merges made (journal and edits) and the anchors' blocks."""
+        if "mapper" not in ctx:
+            key = ctx["item"]["key"]
+
+            def sib():
+                return [it["doc"] for k, it in library.scan().items()
+                        if k != key and it["doc"].get("kind") == "index" and artstore.text_hash(it["doc"]) == ctx["hash"]]
+
+            def merged():
+                out: list[tuple[str, str]] = []
+                try:
+                    gid, _ = identity.group(key)
+                    for e in identity._journal(gid):
+                        out += [(p[0], p[1]) for p in e.get("pairs") or [] if isinstance(p, list) and len(p) == 2
+                                and all(isinstance(x, str) for x in p)]
+                except Exception:
+                    pass
+                for d in [ctx["doc"], *sib()]:
+                    for e in editor.edits_for(d):
+                        o = e.get("op") or {}
+                        if o.get("op") == "merge" and isinstance(o.get("keep"), str) and isinstance(o.get("drop"), str):
+                            out.append((o["keep"], o["drop"]))
+                return out
+            book_path = library.edition_path(ctx["hash"])
+
+            def locate(doc: dict):
+                return anchormod.resolve(doc.get("anchors", []), parsed(book_path).blocks) if book_path else None
+            def chapter_of(seq: int):
+                spans = readmod.chapter_spans(parsed(book_path)) if book_path else []
+                hit = readmod.chapter_of(spans, seq)
+                return hit["n"] if hit else None
+            ctx["mapper"] = artmap.Mapper(ctx["doc"], sib, merged, locate, chapter_of)
+        return ctx["mapper"]
+
+    def art_read(ctx: dict, rec: dict) -> dict:
+        """A stored record as this index reads it: entity target, figures and `from` of another version mapped in, the
+        stored values under `stored` (`artmap`). A record that fits is returned as it is, with no library scan."""
+        if "ids" not in ctx:
+            ords = {a["id"]: i for i, a in enumerate(ctx["doc"].get("anchors", []))}
+            ctx["ids"] = ({e["id"]: ords.get(e.get("from")) for e in ctx["doc"].get("entities", [])}, ords)
+        ents, ords = ctx["ids"]
+        if rec.get("kind") in ("event", "comic"):    # ids that are counters: checked against this index's own events
+            return art_mapper(ctx).record(rec)
+        at = ords.get(rec.get("from"))
+        fits = (at is not None
+                and (rec.get("kind") not in artmap.ENTITY_KINDS
+                     or (rec.get("target") in ents and (ents[rec["target"]] is None or at >= ents[rec["target"]])))
+                and not any(isinstance(f, dict) and f.get("entity") not in ents for f in rec.get("figures") or []))
+        return rec if fits else art_mapper(ctx).record(rec)
+
+    def stale_panels(ctx: dict, rec: dict) -> None:
+        """A comic whose panels this index withholds (`artmap`: they name events it does not have in that chapter) cannot
+        be fixed or drawn again: nothing it would act on is the page the reader sees."""
+        if rec.get("kind") == "comic" and rec.get("panels") and not art_read(ctx, rec).get("panels"):
+            raise ArtRefusal(422, "stale-panels", "This comic's panels were made for another version of the index, so they "
+                                                  "can't be fixed or drawn again here.")
+
     def art_prior(ctx: dict) -> list[dict]:
         """The earlier books of the series, in its default reading order, whose indexes are in the library."""
         sref = ctx["doc"].get("series")
@@ -2438,6 +2498,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         return {"clothes": c, **({"panels": list(ps)} if ok else {})}
 
     def picture_json(ctx: dict, slug_: str, rec: dict, hashes: list[str] | None = None) -> dict:
+        rec = art_read(ctx, rec)
         out = {**rec, "url": f"/api/art/{ctx['hash']}/{slug_}/{rec['id']}"}
         if isinstance(rec.get("userRefs"), list):   # the person's own pictures, each served from the edition's `refs/`
             out["userRefs"] = [{**r, "url": f"/api/art/{ctx['hash']}/refs/{r['sha']}"} for r in rec["userRefs"]
@@ -3382,12 +3443,13 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         rec = next((r for r in (arts.manifest(ctx["hash"], slug_) or {}).get("pictures", []) if r.get("id") == pid), None)
         if rec is None:
             raise ArtRefusal(422, "bad-replaces", "That picture is not in this style's pictures.")
-        if rec.get("kind") != job.kind or rec.get("target") != job.target:
+        seen = art_read(ctx, rec)       # a picture of another version of this index counts as what it maps to here
+        if seen.get("kind") != job.kind or seen.get("target") != job.target:
             raise ArtRefusal(422, "bad-replaces", "That picture is of something else.")
         ords = il.books[job.bi].ord_of
         unfinished = set(earlier_keys(ctx)) - set(fin) if fin is not None else set()
-        if (rec.get("from") not in ords or (at is not None and ords[rec["from"]] > ords[at])
-                or unfinished & set(rec.get("inherits") or [])):
+        if (seen.get("from") not in ords or (at is not None and ords[seen["from"]] > ords[at])
+                or unfinished & set(seen.get("inherits") or [])):
             raise ArtRefusal(422, "not-visible", "You haven't reached that picture yet.")
         return rec
 
@@ -3667,7 +3729,11 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 il, image, slug_ = illustrator(ctx, slug_, qual, prov, mod)
                 if image is None:
                     raise ArtRefusal(409, "no-image-key", "Add a Gemini or OpenAI key in Settings to draw pictures.")
-                if rec.get("kind") not in artmod.SHAPE_OF or rec.get("from") not in il.books[-1].ord_of:
+                # a picture of another version of this index is drawn again for what it maps to here (target and moment);
+                # the stored record is what the journal keeps
+                stale_panels(ctx, rec)
+                stored_rec, rec = rec, art_read(ctx, rec)
+                if rec.get("kind") not in artmod.SHAPE_OF or rec.get("from") not in il.books[-1].ord_of or rec.get("target") is None:
                     raise ArtRefusal(409, "stale", "This picture no longer fits the index, so it can't be drawn again.")
                 panels = [x for x in rec.get("panels") or [] if isinstance(x, str)] if rec["kind"] == "comic" else []
                 job = artmod.Job(rec["kind"], rec["target"], len(il.books) - 1, rec["from"], shape=rec.get("shape") or "",
@@ -3687,7 +3753,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 # with it, or the Reader would show a prompt it had hidden until those books are finished. A record from
                 # before `inherits` existed gets none on the new one either, so the Reader keeps treating it as unknown.
                 pr = artmod.Prompt(text=text_, scene=text_, anchor=rec["from"], shape=rec.get("shape") or job.shape,
-                                   references=refs, sources=list(rec.get("sources") or [rec["from"]]),
+                                   references=refs, sources=[rec["from"]] if rec.get("stored") else list(rec.get("sources") or [rec["from"]]),
                                    inherits=[k for k in rec.get("inherits") or [] if isinstance(k, str)],
                                    partial=bool(rec.get("partial")),
                                    notes=[(rec["target"], rec["appearance"])] if rec.get("appearance") else [],
@@ -3701,7 +3767,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 new = draw_given(il, job, pr, text_, refs_)
                 if "inherits" not in rec:
                     new.pop("inherits", None)
-                entry = take_place_of(key, ctx["hash"], slug_, rec, new)
+                entry = take_place_of(key, ctx["hash"], slug_, stored_rec, new)
             return {**picture_json(ctx, slug_, {**new, "replaces": pid}), "slug": slug_, "undo": entry["id"]}
         return await work()
 
@@ -3709,12 +3775,17 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         """A picture asked about by the reader must be one they can see: its anchor at or before `p` (when given) and
         nothing from an earlier book they have not finished (`inherits`, the gate the Reader applies)."""
         ords = il.books[-1].ord_of
+        rec = art_read(ctx, rec)        # a picture of another version of this index is gated by what it maps to here
         if rec.get("kind") not in artmod.SHAPE_OF or rec.get("from") not in ords:
             raise ArtRefusal(409, "stale", "This picture no longer fits the index.")
         if body.get("p", body.get("anchor")) is not None:
             _, at = art_position(ctx, body)
             if at is None or ords[rec["from"]] > ords[at]:
                 raise ArtRefusal(422, "not-visible", "You haven't reached that picture yet.")
+            if rec.get("stored") and rec.get("kind") in artmap.ENTITY_KINDS:     # the mapped entry must be revealed too
+                ent = next((e for e in ctx["doc"].get("entities", []) if e["id"] == rec.get("target")), None)
+                if ent is None or ords.get(ent.get("from"), len(ords)) > ords[at]:
+                    raise ArtRefusal(422, "not-visible", "You haven't reached that picture yet.")
         # A record with no `inherits` list (drawn before it existed) in a later series book waits for every earlier book,
         # as the Reader's `unfinishedSources` has it.
         inh = rec.get("inherits")
@@ -3896,6 +3967,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             _, rec = art_record(ctx, pid)
             if rec.get("kind") != "comic":
                 raise ArtRefusal(422, "not-comic", "Only a comic page has panels.")
+            stale_panels(ctx, rec)
             k = body.get("k")
             n = len([x for x in rec.get("panels") or [] if isinstance(x, str)])
             if not isinstance(k, int) or isinstance(k, bool) or not 1 <= k <= n:

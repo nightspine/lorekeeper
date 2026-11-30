@@ -388,6 +388,7 @@ class Identity:
             entry = self._commit(gid, items, docs, changed, {
                 "keepNames": [ents[k][0] if ents[k] else k for k, _ in done],
                 "dropNames": [ents[d][0] if ents[d] else d for _, d in done], "auto": auto,
+                "pairs": [[k, d] for k, d in done],     # ids, so pictures drawn for a dropped id find the kept one
                 **({"manual": True} if manual else {}), **({"undistinct": gone} if gone else {}),
                 **({"because": {k: v for k, v in because.items() if tuple(k.split("|")) in set(done)}} if because else {})})
             if gone:
