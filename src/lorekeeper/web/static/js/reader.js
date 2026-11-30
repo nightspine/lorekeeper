@@ -165,7 +165,8 @@ export function mountReader(root) {
     openPictures: (pics, i) => showPictures(pics, i, (p) => clampSummary(eventSummary(p.rec.target, s.series ? s.book : null) || "")),
     comics: (n) => readComics(n),
     comicNode: (pics, title) => comicNode(pics, title),
-    canDrawMoments: () => !preview && !s.edit && s.art.canDraw && Boolean(s.art.hasProvider),
+    picturesOn: () => Boolean(s.art.on),   // the head row's Pictures switch: off, the text has no figure or placeholder
+    canDrawMoments: () => !preview && !s.edit && s.art.on && s.art.canDraw && Boolean(s.art.hasProvider),
     drawMoment: (id) => readDrawMoment(id),
     openEntry: (id, from) => openDrawer(id, { from }),
     canAsk: () => !preview && Boolean(ask.available?.available), ask: (text) => showAsk({ text }),

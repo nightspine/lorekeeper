@@ -564,7 +564,8 @@ export function createReading(ctx) {
       const byId = new Map(evs.map((ev) => [ev.id, ev]));
       const pics = new Map();
       for (const ev of evs) { const p = ctx.eventPictures(ev.id); if (p.length) pics.set(ev.id, p); }
-      want = inlineMoments(evs, { pictured: new Set(pics.keys()), plated: platedChapters(), placeholders: mode === "all" && ctx.canDrawMoments() })
+      want = inlineMoments(evs, { pictured: new Set(pics.keys()), plated: platedChapters(), placeholders: mode === "all" && ctx.canDrawMoments(),
+        picturesOn: ctx.picturesOn ? ctx.picturesOn() : true })
         .map((w) => ({ ...w, summary: byId.get(w.id)?.summary || "", pics: pics.get(w.id) || [] }));
     }
     st.figList = want;

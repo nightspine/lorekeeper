@@ -78,6 +78,24 @@ test("only the events given count: a gated view's prefix never makes an earlier 
   assert.deepEqual(prev, ["t1", "t2"]);
 });
 
+test("a prefix with no turning point keeps the fallback; once the turn is reached it is the main moment and the fallback goes", () => {
+  const all = [ev("busy", undefined, 5, "c1", ["a", "b", "c"]), ev("quiet", undefined, 8, "c1", ["a"]), ev("turn", "turn", 30, "c1", ["a"])];
+  assert.deepEqual(keyMoments(all.slice(0, 2)), [{ id: "busy", chapter: "c1", main: true }]);
+  assert.deepEqual(ids(inlineMoments(all.slice(0, 2))), ["busy"]);
+  assert.deepEqual(keyMoments(all), [{ id: "turn", chapter: "c1", main: true }]);
+  assert.deepEqual(ids(inlineMoments(all)), ["turn"]);
+  // A picture of the old fallback still shows; it is no longer a key moment.
+  assert.deepEqual(inlineMoments(all, { pictured: new Set(["busy"]) }).map((x) => [x.id, x.key]), [["busy", false], ["turn", true]]);
+});
+
+test("Pictures off: no figure at all, no picture and no draw line standing in for one", () => {
+  const evs = [ev("t1", "turn", 10), ev("p", undefined, 12, "c1", ["a"]), ev("t2", "turn", 40)];
+  assert.deepEqual(inlineMoments(evs, { picturesOn: false }), []);
+  assert.deepEqual(inlineMoments(evs, { picturesOn: false, pictured: new Set(["t1", "p"]) }), []);
+  assert.deepEqual(inlineMoments(evs, { picturesOn: false, placeholders: false, pictured: new Set(["t1"]) }), []);
+  assert.deepEqual(ids(inlineMoments(evs, { picturesOn: true, pictured: new Set(["p"]) })), ["t1", "p", "t2"]);
+});
+
 test("the same input gives the same output, ties broken by the order given", () => {
   const a = ev("same1", "turn", 7), b = ev("same2", "turn", 7);
   assert.deepEqual(ids(keyMoments([a, b])), ["same1"]);
