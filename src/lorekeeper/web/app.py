@@ -4384,8 +4384,11 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             p, finished = with_held(request, key, ctx, p, finished)
             if not removed_items(ctx, key, request, p, finished, only=entry):
                 return art_error(404, "no-picture", "no such picture")
-            e, snap = next((e, s) for e, s in identity.removed_pictures(key, ctx["hash"]) if e["id"] == entry)
-            rec = next(r for r in e["art"]["removed"] if isinstance(r, dict) and r.get("id"))
+            e = identity.entry(key, entry)       # the one `removed_items` just gated, by id (not the newest 20)
+            snap = identity.dir / entry
+            rec = next((r for r in ((e or {}).get("art") or {}).get("removed") or [] if isinstance(r, dict) and r.get("id")), None)
+            if rec is None or not snap.is_dir():
+                return art_error(404, "no-picture", "no such picture")
         except ArtRefusal as ex:
             return art_error(ex.status, ex.code, ex.detail)
         mime = rec.get("mime") if rec.get("mime") in ("image/png", "image/jpeg", "image/webp") else "image/png"

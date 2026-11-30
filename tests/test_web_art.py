@@ -2379,7 +2379,11 @@ def test_the_cap_of_20_comes_after_the_gate(env):
     allp = removed(env, "?p=1")
     assert len(allp) == 20 and first not in {x["entry"] for x in allp}
     seen = removed(env, f"?p={early}")
-    assert [x["entry"] for x in seen] == [first]       # the older visible one is listed though 21 newer ones are not
+    assert [x["entry"] for x in seen] == [first]
+    assert env.c.get(f"/api/library/{KEY}/art/removed/{first}/file?p={early}").status_code == 200    # list and file agree
+    newest = removed(env, "?p=1")[0]["entry"]
+    assert env.c.get(f"/api/library/{KEY}/art/removed/{newest}/file?p={early}").status_code == 404     # past the position
+    # the older visible one is listed though 21 newer ones are not
 
 
 def test_a_removed_entity_picture_is_not_listed_before_its_entity_is_met(env):
