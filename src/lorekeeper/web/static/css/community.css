@@ -67,6 +67,11 @@ dialog.csheet::backdrop { background: var(--backdrop); }
 .check-row.fail > .svg-icon { color: var(--rose); }
 .check-state { font-weight: 600; font-size: var(--text-s); padding-top: 1px; }
 .check-text { min-width: 0; overflow-wrap: anywhere; }
+.check-details { grid-column: 3; margin-top: var(--space-1); }
+.check-details summary { cursor: pointer; color: var(--text-2); }
+.check-list-more { margin: var(--space-1) 0 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); }
+.check-list-more li { overflow-wrap: anywhere; }
+.check-where { display: block; }
 .check-fix { grid-column: 3; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-top: var(--space-1); }
 .share-steps { display: grid; gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
 .share-steps li { display: grid; gap: var(--space-2); justify-items: start; }
@@ -89,7 +94,7 @@ dialog.csheet::backdrop { background: var(--backdrop); }
   .ps-title { font-size: var(--text-s); }
   .check-row { grid-template-columns: 22px 1fr; }
   .check-state { grid-column: 2; }
-  .check-text, .check-fix { grid-column: 2; }
+  .check-text, .check-fix, .check-details { grid-column: 2; }
 }
 .sheet-ver { margin: -8px 0 0; color: var(--text-3); font-size: var(--text-sm); }
 .build-own { margin-top: var(--space-2); }
