@@ -86,7 +86,7 @@ class FakeBookOrbit(BaseHTTPRequestHandler):
             if body.get("password") != "hunter2" or body.get("clientKind") != "native":
                 return self._json(401, {"message": "Invalid credentials"})
             return self._json(200, {"accessToken": "access-1", "refreshToken": self.refresh,
-                                    "refreshTokenExpiresAt": "2026-10-28T00:00:00Z",
+                                    "refreshTokenExpiresAt": "2099-01-01T00:00:00Z",
                                     "user": {"username": body["username"], "name": "Reader"}})
         if self.path == "/api/v1/auth/refresh":
             if body.get("refreshToken") != FakeBookOrbit.refresh:
@@ -204,7 +204,7 @@ def test_preflight_and_series_build_on_earlier_book(client, bo_server, tmp_path)
 def test_disconnect_forgets_everything(client, bo_server):
     client.post("/api/sources/bookorbit", json={"url": bo_server, "username": "reader", "password": "hunter2"})
     st = client.delete("/api/sources/bookorbit").json()
-    assert st == {"connected": False, "synced": None}
+    assert st == {"state": "disconnected", "connected": False, "synced": None}
     assert "bookorbit" not in json.loads((client.data / "secrets.json").read_text())
     assert client.get("/api/catalog").json()["books"] == []
     assert any(e[:2] == ("POST", "/api/v1/auth/logout") for e in FakeBookOrbit.log)
@@ -605,7 +605,7 @@ def test_finished_with_a_date_skips_the_progress_call(client, bo_server, tmp_pat
 def test_catalog_says_when_saved_books_are_not_connected(client):
     """QA-024: saved catalog without a token reports not connected plus the sync time; with one, connected."""
     cat = client.get("/api/catalog").json()["bookorbit"]
-    assert cat == {"connected": False, "synced": None}
+    assert cat == {"state": "disconnected", "connected": False, "synced": None}
     bo = client.data / "bookorbit"
     bo.mkdir(parents=True, exist_ok=True)
     (bo / "books.json").write_text(json.dumps({"books": [], "libraries": [], "synced": 1700000000.0}))

@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 API = "/api/v1"
 PAGE_SIZE = 200
@@ -36,6 +37,38 @@ class BookOrbitError(Exception):
 
 class BookOrbitUnreachable(BookOrbitError):
     """The server could not be reached at all (as opposed to answering with an error)."""
+
+
+SIGNED_OUT = "Signed out of Book Orbit. Sign in again in Settings."
+
+
+class BookOrbitSignedOut(BookOrbitError):
+    """The stored session can't be used any more: the refresh token expired or Book Orbit refused it.
+
+    Only signing in again helps, so callers answer it as one plain sentence, never as a server error.
+    """
+
+    def __init__(self, message: str = SIGNED_OUT) -> None:
+        super().__init__(message)
+
+
+def expired(when, now: float | None = None) -> bool:
+    """True when an ISO timestamp (Book Orbit's `refreshTokenExpiresAt`) is in the past. No timestamp, or one
+    that can't be read, is not expired: the next refresh finds out."""
+    if not isinstance(when, str) or not when.strip():
+        return False
+    try:
+        t = datetime.fromisoformat(when.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.timestamp() <= (time.time() if now is None else now)
+
+
+def session_signed_out(sess: dict) -> bool:
+    """A stored session (as saved in secrets) that needs a new sign-in. Checked with no network call."""
+    return bool(sess.get("signed_out")) or expired(sess.get("refresh_expires_at"))
 
 
 def normalize_url(url: str) -> str:
@@ -99,6 +132,7 @@ class Session:
     refresh_expires_at: str | None
     username: str
     name: str | None = None
+    signed_out: bool = False     # Book Orbit refused the refresh token; kept until a sign-in or a good refresh
 
 
 class BookOrbit:
@@ -135,8 +169,14 @@ class BookOrbit:
 
     # ---- tokens ----------------------------------------------------------------------------
 
+    def signed_out(self) -> bool:
+        return session_signed_out(self.session.__dict__)
+
     def _token(self, force: bool = False) -> str:
         with self._lock:
+            if self.signed_out():          # no request: an expired or refused token can't come back
+                self._access = None
+                raise BookOrbitSignedOut()
             if self._access and not force and time.time() < self._access_until:
                 return self._access
             try:
@@ -144,7 +184,10 @@ class BookOrbit:
                              {"refreshToken": self.session.refresh_token})
             except urllib.error.HTTPError as e:
                 if e.code in (400, 401, 403):
-                    raise BookOrbitError("Your Book Orbit session has expired. Sign in again in Settings.") from e
+                    self._access = None
+                    self.session.signed_out = True
+                    self._save(self.session)
+                    raise BookOrbitSignedOut() from e
                 raise BookOrbitError(f"Book Orbit refresh failed: {_error_message(e)}") from e
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 raise BookOrbitUnreachable(f"Couldn't reach Book Orbit at {self.session.url}.") from e
