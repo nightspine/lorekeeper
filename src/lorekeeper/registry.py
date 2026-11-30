@@ -165,78 +165,48 @@ def scrub(index: dict) -> dict:
 
 # ---- spoiler gate ---------------------------------------------------------------------------
 
-def spoiler_gate(index: dict, blocks: list[Block]) -> dict:
+def spoiler_gate(index: dict, blocks: list[Block], chapters=None) -> dict:
     """How early does the index say each name compared with where the book first uses it?
 
-    For every name of every entity, find the first block whose words contain the name's words as
-    a contiguous run. `found` counts names that occur; `early` counts names whose own `from`
-    anchor sits at a lower seq than that block. Anchor locations come from `anchors.resolve`
-    (an unresolved anchor takes the next resolved one's, as gating does).
+    For every name of every entity, its first use is `validate.first_uses`: the first block that counts as a use
+    (never a table of contents or a cast list, `validate.counts_as_use`; `chapters` is the book's toc, which finds
+    them more surely) whose words contain the name's words as a contiguous run. `found` counts names that occur;
+    `early` counts names whose own `from` anchor sits at a lower seq than that block. Anchor locations come from
+    `anchors.resolve` (an unresolved anchor takes the next resolved one's, as gating does).
     """
     resolved = anchor_mod.resolve(index["anchors"], blocks)
     eff = anchor_mod.effective_locations(index["anchors"], resolved)
     loc = {a["id"]: eff[i] for i, a in enumerate(index["anchors"])}
-    # One pass over the book with a trie of the names' words: cost is the book's words times the longest
-    # match actually present, however many names (or names sharing a first word) an index lists.
-    root: list = [{}, None, False]       # [children, first seq, ends a name]
-    wanted: dict[tuple, list] = {}
-
-    def node_of(name_words: list[str]) -> list:
-        key = tuple(name_words)
-        if key not in wanted:
-            node = root
-            for w in key:
-                node = node[0].setdefault(w, [{}, None, False])
-            node[2] = True
-            wanted[key] = node
-        return wanted[key]
-
-    for ent in index["entities"]:
-        for nm in ent.get("names", []):
-            nw = text.words(nm.get("value", ""))
-            if nw:
-                node_of(nw)
-    pending = len({id(n) for n in wanted.values()})
-    for b in blocks:
-        if not pending:
-            break
-        ws = b.words
-        for i in range(len(ws)):
-            node = root[0].get(ws[i])
-            j = i
-            while node is not None:
-                if node[2] and node[1] is None:
-                    node[1] = b.seq
-                    pending -= 1
-                j += 1
-                node = node[0].get(ws[j]) if j < len(ws) else None
-
-    def first_use(name_words: list[str]) -> int | None:
-        return wanted[tuple(name_words)][1]
-
+    firsts = validate.first_uses(index, blocks, chapters)
     names = found = early = 0
     examples: list[dict] = []
-    for ent in index["entities"]:
-        for nm in ent.get("names", []):
+    early_names: list[dict] = []
+    for ei, ent in enumerate(index["entities"]):
+        for ni, nm in enumerate(ent.get("names", [])):
             names += 1
             nw = text.words(nm.get("value", ""))
             if not nw:
                 continue
-            seq = first_use(nw)
+            seq = firsts.get(tuple(nw))
             if seq is None:
                 continue
             found += 1
             if loc.get(nm.get("from"), float("inf")) < seq:
                 early += 1
+                early_names.append({"entity": ent["id"], "name": nm["value"], "from": nm.get("from"),
+                                    "shownAt": loc[nm["from"]], "firstUse": seq,
+                                    "path": f"entities[{ei}].names[{ni}]"})
                 if len(examples) < EXAMPLES_SHOWN:
                     examples.append({"entity": ent["id"], "name": nm["value"]})
-    return {"names": names, "found": found, "early": early, "examples": examples}
+    return {"names": names, "found": found, "early": early, "examples": examples,
+            "earlyNames": early_names}
 
 
 # ---- share ----------------------------------------------------------------------------------
 
 def make_bundle(index: dict, *, series: dict | None = None, derived_from: str | None = None,
-                blocks: list[Block] | None = None, now: str | None = None) -> tuple[dict | None, dict]:
+                blocks: list[Block] | None = None, now: str | None = None,
+                chapters=None) -> tuple[dict | None, dict]:
     """Build a share bundle. Returns (bundle or None, report); the report always lists the findings."""
     if now is not None and not valid_timestamp(now):
         return None, {"issues": [_err("now", f"{now!r} is not a UTC timestamp like 2026-11-13T20:00:00Z")]}
@@ -270,11 +240,13 @@ def make_bundle(index: dict, *, series: dict | None = None, derived_from: str | 
         if th not in {e["textHash"] for e in index["editions"]}:
             issues.append(_err("epub", "the EPUB's text hash is not one of the index's editions"))
         else:
-            book_issues = validate.check_against_book(index, blocks)
+            # a name before its first use is a finding (the spoiler gate counts it), never a refusal
+            book_issues = [Issue("warning", i.where, i.message) if i.level == "error" and i not in validate.refusing([i])
+                           else i for i in validate.check_against_book(index, blocks, chapters)]
             bad = errors_of(book_issues)
             issues += book_issues
             resolved = anchor_mod.resolve(index["anchors"], blocks)
-            gate = spoiler_gate(index, blocks)
+            gate = spoiler_gate(index, blocks, chapters)
             report["spoilerGate"] = gate
             if not bad:
                 attestations = [

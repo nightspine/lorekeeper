@@ -281,7 +281,7 @@ export function openShare(libraryKey, title) {
   const m = modal(`Share ${title}`, { width: 560 });
   const body = m.body;
   clear(body, h("p.muted", { role: "status" }, "Checking the index against the book…"));
-  const bundleLink = h("a.btn", { href: api.shareBundleUrl(libraryKey), download: "" }, icon("download"), "Save the bundle");
+  const bundleLink = h("a.btn.primary", { href: api.shareBundleUrl(libraryKey), download: "" }, icon("download"), "Save the bundle");
   async function check() {
     let r;
     try { r = await api.shareCheck(libraryKey); } catch (e) {
@@ -290,6 +290,7 @@ export function openShare(libraryKey, title) {
     const items = r.items.map((i) => h("li.check-row", { class: i.state },
       icon(STATE_ICON[i.state] || "info"), h("span.check-state", STATE_WORD[i.state] || ""),
       h("span.check-text", i.id === "audit" && i.state === "todo" ? auditText(i) : i.text),
+      detailsList(i),
       i.id === "license" && i.state === "fail" ? licenseFix(r) : null,
       i.id === "audit" && i.state === "todo" ? auditAction(i) : null));
     clear(body,
@@ -300,7 +301,20 @@ export function openShare(libraryKey, title) {
           r.ok ? bundleLink : h("span.btn", { "aria-disabled": "true" }, icon("download"), "Save the bundle")),
         h("li", h("b", "2. Open the submission form"),
           h("p.hint", "Drag the saved file into the form. It is filed under your GitHub name."),
-          h("a.btn.primary", { href: SHARE_FORM + encodeURIComponent(title), target: "_blank", rel: "noopener noreferrer" }, "Open the form"))));
+          h("a.btn", { href: SHARE_FORM + encodeURIComponent(title), target: "_blank", rel: "noopener noreferrer" }, "Open the form"))));
+  }
+  /** Which items a count refers to: a closed disclosure, since names may come from anywhere in the book. Text only, never book text. */
+  function detailsList(i) {
+    const rows = Array.isArray(i.details) ? i.details.filter((d) => d && typeof d === "object") : [];
+    if (!rows.length) return null;
+    const more = Number.isFinite(+i.more) && +i.more > 0 ? Math.floor(+i.more) : 0;
+    const str = (v) => (typeof v === "string" ? v : "");
+    return h("details.check-details", h("summary", "Show which (may name characters from the whole book)"),
+      h("ul.check-list-more", rows.map((d) => {
+        const entry = str(d.entry), name = str(d.name), kind = str(d.kind), problem = str(d.problem), where = str(d.where);
+        const head = `${entry}${name && name !== entry ? ` (${name})` : ""}${entry || name ? ", " : ""}${kind}${problem ? `: ${problem}` : ""}`;
+        return h("li", h("span", head), where ? h("span.hint.check-where", where) : null);
+      }), more ? h("li.hint", `and ${fmtInt(more)} more`) : null));
   }
   function licenseFix(r) {
     const sel = h("select.select", { "aria-label": "Licence" }, (r.licenses || ["CC0-1.0", "CC-BY-4.0"]).map((l) => h("option", { value: l }, l)));
