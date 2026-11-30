@@ -666,69 +666,74 @@ def slug(name: str) -> str:
 
 
 _POSS = re.compile(r"['’]s?\b|['’]$")
+_ARTICLES = {"the", "a", "an"}
 
 
-def _place_words(name: str) -> tuple[str, ...]:
-    """A place name's words for matching: possessives off ("the Demeter's deck"), articles and titles off."""
-    return merge.core(_POSS.sub("", name))
+def _tokens(name: str) -> tuple[tuple[str, ...], list[bool]]:
+    """A place name or a setting as words and, for each, whether it was written with a capital. Only a leading
+    article, a possessive ending and a bracketed note go: "Old Hall", "Queen's Hall" and "King's Cross" keep
+    their first word, since a title stripped off would let "the hall" land on "Old Hall"."""
+    toks = [(w, t[:1].isupper()) for t in merge._NOTE.sub(" ", name).split() for w in text.words(_POSS.sub("", t))]
+    while toks and toks[0][0] in _ARTICLES:
+        toks.pop(0)
+    return tuple(w for w, _ in toks), [c for _, c in toks]
 
 
-def _spans(short: tuple[str, ...], long_: tuple[str, ...]) -> list[int]:
-    n = len(short)
-    return [i for i in range(len(long_) - n + 1) if n and long_[i:i + n] == short]
+def _same(a: tuple[str, ...], b: tuple[str, ...], scaps: list[bool], loose: bool) -> bool:
+    """Equal word for word. Plural and singular count as one only for a lowercase word of the setting in a
+    place name of several words ("the docks" / "Red Dock"), never for a proper name: "Mars" is not "mar"."""
+    return len(a) == len(b) and all(x == y or (loose and not c and merge._stem(x) == merge._stem(y))
+                                    for x, y, c in zip(a, b, scaps))
 
 
-def _span(short: tuple[str, ...], long_: tuple[str, ...]) -> bool:
-    return bool(_spans(short, long_))
-
-
-def _stemmed(w: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(merge._stem(x) for x in w)
-
-
-def _setting_words(setting: str) -> tuple[tuple[str, ...], list[bool]]:
-    """The setting's matching words (as `_place_words`) and, for each, whether it was written with a capital."""
-    toks = [(w, t[:1].isupper()) for t in setting.split() for w in text.words(_POSS.sub("", t))]
-    core = _place_words(setting)
-    toks = toks[len(toks) - len(core):] if core else []
-    return _stemmed(core), [c for _, c in toks]
+def _hits(pw: tuple[str, ...], sw: tuple[str, ...], caps: list[bool]) -> list[int]:
+    """Where in the setting the place's words stand."""
+    n = len(pw)
+    return [i for i in range(len(sw) - n + 1) if n and _same(pw, sw[i:i + n], caps[i:i + n], len(pw) > 1)]
 
 
 def match_place(setting: str, places, others=()) -> str | None:
     """The one place a setting names, or None. `places` is [(entity id, names)] already limited to what the
     book had revealed; `others` the names of the revealed entities that are not places. Ranked: the same name
-    (articles off, plural or singular, any name or alias); the setting holding a place's name as whole words
-    ("the great hall of Castle Dracula", "the Golden Krone Hotel", "the Demeter's deck"; a one-word name only
-    when written with a capital, so "the hall" never lands on "Hall of Mirrors" nor "mars" on a word); a longer
-    place name holding the whole setting (two words or more). The longest match wins, and two places equally
-    good link none: never guess. A name found inside the setting does not link when it is only the tail of
-    something else: a longer name of another entity holds it ("House Ceres" for the group), or a capitalised
-    word stands right before it that the place's own name does not have (a house, a title, a person: "House
-    Ceres" is not the place Ceres)."""
-    sw, caps = _setting_words(setting)
+    (leading article off, any name or alias); the setting holding a place's name as whole words ("the great
+    hall of Castle Dracula", "the Golden Krone Hotel", "the Demeter's deck"; a one-word name only when written
+    with a capital, so "the hall" never lands on "Hall of Mirrors"); a longer place name holding the whole
+    setting (two words or more). The longest match wins, and two places equally good link none: never guess.
+    A name found inside the setting does not link when that is only the tail of something else: a longer name
+    of another entity holds it, or a capitalised word stands right before it ("House Ceres" is not the place
+    Ceres). Titles are not stripped: "the hall" is not "Old Hall"."""
+    sw, caps = _tokens(setting)
     if not sw:
         return None
-    big = [w for w in (_stemmed(_place_words(n)) for n in others) if len(w) > 1 and _span(w, sw)]
+    big = []
+    for n in others:
+        ow, _ = _tokens(n)
+        if len(ow) > 1 and [i for i in range(len(sw) - len(ow) + 1) if ow == sw[i:i + len(ow)]]:
+            big.append(ow)
 
-    def held(pw: tuple[str, ...]) -> bool:
-        for i in _spans(pw, sw):
-            if any(j <= i and i + len(pw) <= j + len(w) and len(w) > len(pw) for w in big for j in _spans(w, sw)):
+    def free(pw: tuple[str, ...]) -> bool:
+        """Some hit that is neither inside another entity's longer name nor right after a capitalised word."""
+        for i in _hits(pw, sw, caps):
+            if len(pw) == 1 and not caps[i]:
+                continue
+            if any(j <= i and i + len(pw) <= j + len(o) and len(o) > len(pw)
+                   for o in big for j in range(len(sw) - len(o) + 1) if sw[j:j + len(o)] == o):
                 continue
             if i > 0 and caps[i - 1]:
                 continue
-            return False
-        return True
+            return True
+        return False
     best: dict[str, tuple[int, int]] = {}
     for eid, names in places:
         for name in names:
-            pw = _stemmed(_place_words(name))
+            pw, _ = _tokens(name)
             if not pw:
                 continue
-            if pw == sw:
+            if _same(pw, sw, caps, len(pw) > 1):
                 score = (3, len(pw))
-            elif _span(pw, sw) and (len(pw) > 1 or caps[sw.index(pw[0])]) and not held(pw):
+            elif free(pw):
                 score = (2, len(pw))
-            elif len(sw) > 1 and _span(sw, pw):
+            elif len(sw) > 1 and any(_same(pw[j:j + len(sw)], sw, caps, True) for j in range(len(pw) - len(sw) + 1)):
                 score = (1, len(sw))
             else:
                 continue
@@ -749,7 +754,7 @@ def relink(index: dict) -> dict:
     top = len(ords) + 1
     ents = [(e["id"], e["type"] == "place", e["from"], [(n["value"], n["from"]) for n in e.get("names", [])])
             for e in index.get("entities", [])]
-    counts = {"events": len(index.get("events", [])), "settings": 0, "linked before": 0, "linked": 0, "new": 0, "removed": 0}
+    counts = {"events": len(index.get("events", [])), "settings": 0, "linked before": 0, "linked": 0, "new": 0, "changed": 0, "removed": 0}
     for ev in index.get("events", []):
         st = ev.get("setting")
         if not st:
@@ -765,6 +770,7 @@ def relink(index: dict) -> dict:
             st["place"] = place
             counts["linked"] += 1
             counts["new"] += not had
+            counts["changed"] += bool(had) and had != place
         elif had:
             del st["place"]
             counts["removed"] += 1
@@ -1891,8 +1897,7 @@ class Generator:
             if self._type(eid) != "place" or self.entity_from.get(eid, at + 1) > at:
                 continue
             names = [n["value"] for n in self.entities[eid]["names"]
-                     if self.seq_of.get(n["from"], at + 1) <= at]
-            names += [n for n in self.prior.get(eid, {}).get("names", []) if n not in names]
+                     if self.seq_of.get(n.get("from"), at + 1) <= at]
             places.append((eid, names))
         others = [n for eid in self.entities if self._type(eid) != "place" and self.entity_from.get(eid, at + 1) <= at
                   for n in self._names(eid)]
