@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import io
 import json
 import logging
 import os
@@ -22,14 +21,14 @@ import uuid
 from pathlib import Path
 
 from .. import art
+from . import resize
 from .styles import EXT as REF_EXT, MAX_REF_BYTES, StyleError, sniff
 
 HASH = re.compile(r"[0-9a-f]{64}")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 PID = re.compile(r"p[0-9a-f]{8}")
 FILE = re.compile(r"p[0-9a-f]{8}\.(png|jpg|webp|bin)")
-WIDTHS = (160, 320, 640, 1280)   # the widths a picture is served at besides the original (`?w=`)
-VARIANT_QUALITY = 78
+WIDTHS = resize.WIDTHS   # the widths a picture is served at besides the original (`?w=`)
 log = logging.getLogger(__name__)
 MAX_WORLD = 800     # characters of a world note a person may write
 # The person's own reference pictures, one folder per edition beside its style sets (shared by every set), by content.
@@ -106,8 +105,6 @@ class ArtStore:
         self.root = data_dir / "art"
         self.cache = data_dir / "art-cache"      # resized copies, derived data: safe to delete, never counted as art
         self._memo: dict[Path, tuple[tuple[int, int], dict | None]] = {}
-        self._vlocks: dict[Path, threading.Lock] = {}
-        self._warned = False
         self.journal = data_dir / "merges"      # the undo journal (`Identity.dir`): an entry may still need an upload
         self._locks: dict[tuple[str, str], threading.Lock] = {}
         self._guard = threading.Lock()
@@ -335,37 +332,15 @@ class ArtStore:
         src = self.path(text_hash, style, pid)         # the manifest decides; the cache never does
         if src is None or width not in WIDTHS:
             return src
-        dest = self.cache / text_hash / style / f"{pid}.w{width}.webp"
-        if dest.is_file():
-            return dest
-        with self._guard:
-            lock = self._vlocks.setdefault(dest, threading.Lock())
-        with lock:
-            if dest.is_file():
-                return dest
-            try:
-                from PIL import Image
-                with Image.open(src) as im:
-                    im.load()
-                    if im.mode not in ("RGB", "RGBA"):
-                        im = im.convert("RGBA" if "A" in im.getbands() or "transparency" in im.info else "RGB")
-                    if im.width > width:
-                        im = im.resize((width, max(1, round(im.height * width / im.width))), Image.LANCZOS)
-                    buf = io.BytesIO()
-                    im.save(buf, "WEBP", quality=VARIANT_QUALITY, method=2)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                tmp = dest.with_name(f"{dest.name}.{uuid.uuid4().hex}.tmp")
-                tmp.write_bytes(buf.getvalue())
-                tmp.replace(dest)
-            except Exception as e:     # Pillow missing, a file it cannot read: serve the original
-                if not self._warned:
-                    self._warned = True
-                    log.warning("cannot make resized pictures (%s: %s); serving originals", type(e).__name__, e)
-                return src
-            finally:
-                with self._guard:
-                    self._vlocks.pop(dest, None)
-        return dest
+        return resize.copy(src, self.cache / text_hash / style / f"{pid}.w{width}.webp", width)
+
+    def ref_variant(self, text_hash: str, sha: str, width: int) -> Path | None:
+        """A WebP copy of an uploaded reference picture (`ref_path`), as `variant` is for a set's picture. The name is
+        the bytes' sha, so a copy never goes stale."""
+        src = self.ref_path(text_hash, sha)
+        if src is None or width not in WIDTHS:
+            return src
+        return resize.copy(src, self.cache / text_hash / REFS / f"{sha}.w{width}.webp", width)
 
     def clear_variants(self, text_hash: str, style: str | None = None) -> None:
         """Delete the resized copies of an edition (or of one set)."""
@@ -508,6 +483,8 @@ class ArtStore:
                 m = REF_FILE.fullmatch(f.name)
                 if (m is None or m.group(1) not in keep) and age(f) > REF_KEEP:   # renewed since: kept
                     f.unlink(missing_ok=True)
+                    for v in (self.cache / text_hash / REFS).glob(f"{f.name.split('.')[0]}.w*.webp"):
+                        v.unlink(missing_ok=True)
                     gone += 1
             return gone
 

@@ -1,12 +1,15 @@
 // The book page and the series page: a breadcrumb, a compact head, label / value rows on hairlines, and tables.
 import { api } from "./api.js";
-import { parseHash } from "./app.js";
+import { parseHash, setAppbarTitle } from "./app.js";
 import { bookNo, buildDialog, builtWith, cover, modal, NO_EPUB, numWord, startBuild, statusChip } from "./build.js";
 import { loadArt, picturesForm } from "./art.js";
 import { loadBookStyle, pictureStyleRow } from "./bookpreviews.js";
 import { openShare } from "./community.js";
 import { clear, crumbs, fmtInt, h, icon, loadError, loading, STATUS_LABEL, toast } from "./dom.js";
 import { rowAction } from "./library.js";
+import { chapterShown, placed } from "./chaptershown.js";
+import { reachOf, titlesRevealed } from "./reading.js";
+import { titlesToggle } from "./chaptertitles.js";
 
 const when = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 const KIND_LABEL = { fiction: "Fiction", "non-fiction": "Non-fiction", "self-help": "Self-help" };
@@ -49,7 +52,11 @@ export function mountBook(root) {
     const missing = b.preflight?.missingEarlier || [];
     const absent = b.preflight?.notInLibrary || [];
     const through = d && d.throughSeq != null ? d.throughSeq : -1;
-    const chapters = b.chapters || [];
+    // A chapter after where the person is (their Reading list position for this book, or Finished) is named by its
+    // number only; with no known position every chapter is (chaptershown.js).
+    const at = reachOf(b);
+    const chapters = placed(b.chapters || [], b.words || null);
+    const named = (c) => chapterShown(c, at);
     const story = chapters.filter((c) => c.story !== false);
     const kind = d?.bookKind;
     previews?.dispose();
@@ -77,6 +84,7 @@ export function mountBook(root) {
       : h(`button.btn${d ? "" : ".primary"}`, { type: "button", disabled: !b.canBuild, on: { click: () => startBuild(b) } },
         b.versions.length ? "Rebuild index" : "Build index");
 
+    setAppbarTitle(b.title);
     clear(wrap,
       crumbs([{ label: "Library", href: "#/library" },
         ...(b.seriesInfo ? [{ label: b.seriesInfo.name, href: `#/series/${encodeURIComponent(b.seriesInfo.id)}` }] : []),
@@ -89,7 +97,7 @@ export function mountBook(root) {
           h("div.btns",
             d ? h("a.btn.primary", { href: `#/reader?i=${encodeURIComponent(d.key)}` }, "Read") : null,
             main,
-            d && b.canBuild && b.status !== "building" ? picturesButton(d) : null,
+            d && b.canBuild && b.status !== "building" ? picturesButton(d, b) : null,
             d ? h("a.btn.quiet", { href: `/api/library/${encodeURIComponent(d.key)}`, download: "" }, icon("download"), "Download index") : null))),
       missing.length ? h("div.notice.warn", h("div",
         `${missing.length === 1 ? `Book ${numWord(missing[0].index)}, ${missing[0].title},` : `${missing.length} earlier books`} ${missing.length === 1 ? "has" : "have"} no index yet. `,
@@ -104,11 +112,11 @@ export function mountBook(root) {
         story.length ? row("Coverage", h("div.coverage-wrap",
           h("div.coverage-strip", { role: "img", "aria-label": d ? (d.complete ? "The whole story is covered" : `Covered up to ${chapters.filter((c) => c.story !== false && c.start <= through).length} of ${story.length} chapters`) : "Nothing covered yet" },
             chapters.filter((c) => c.words > 0).map((c) => {
-              if (c.story === false) return h("span.cov.extra", { title: `${c.title}: not part of the story` });
+              if (c.story === false) return h("span.cov.extra", { title: `${named(c)}: not part of the story` });
               const covered = d && (d.complete || c.start <= through);
-              return h(`span.cov${covered ? ".on" : ""}`, { title: `${c.title}${covered ? ": covered" : ": not yet"}` });
+              return h(`span.cov${covered ? ".on" : ""}`, { title: `${named(c)}${covered ? ": covered" : ": not yet"}` });
             })),
-          h("div.coverage-ends", h("span", story[0].title), h("span", story[story.length - 1].title)))) : null,
+          h("div.coverage-ends", h("span", named(story[0])), h("span", named(story[story.length - 1]))))) : null,
         row("Book", [b.words ? `${fmtInt(b.words)} words` : null, story.length ? `${fmtInt(story.length)} chapters` : null].filter(Boolean).join(", ") || "Unknown length"),
         kind ? row("Kind", KIND_LABEL[kind] || kind) : null,
         row("From", b.source === "bookorbit" ? "Book Orbit" : "Uploaded here"),
@@ -122,9 +130,11 @@ export function mountBook(root) {
           h("thead", h("tr", ["Version", "Covers", "Entries", "Details", "Updated"].map((t) => h("th", { scope: "col" }, t)),
             h("th", { scope: "col" }, h("span.sr-only", "Actions")))),
           h("tbody", b.versions.map((v) => h(`tr${v.isDefault ? ".selected" : ""}`,
-            h("td", h("b", v.model || "Unknown"), h("span.subtle", `${v.source === "community" ? `, shared by ${v.sharedBy || "someone"}` : v.source === "generated" ? ", built here" : `, from ${v.source}`}${v.isDefault ? ", used for reading" : ""}`)),
-            h("td", v.complete ? "Whole book" : v.coverage != null ? `${v.coverage}%` : "Partial"),
-            h("td.num", fmtInt(v.entities)), h("td.num", fmtInt(v.facts)), h("td", when(v.updated)),
+            h("td.c-ver", h("b", v.model || "Unknown"), h("span.subtle", `${v.source === "community" ? `, shared by ${v.sharedBy || "someone"}` : v.source === "generated" ? ", built here" : `, from ${v.source}`}${v.isDefault ? ", used for reading" : ""}`)),
+            h("td.c-cov", v.complete ? "Whole book" : v.coverage != null ? `${v.coverage}%` : "Partial"),
+            h("td.num.c-n", fmtInt(v.entities)), h("td.num.c-n", fmtInt(v.facts)),
+            h("td.c-counts", `${fmtInt(v.entities)} ${v.entities === 1 ? "entry" : "entries"}, ${fmtInt(v.facts)} ${v.facts === 1 ? "detail" : "details"}`),
+            h("td.c-upd", when(v.updated)),
             h("td.cell-actions",
               h("a", { href: `#/reader?i=${encodeURIComponent(v.key)}` }, "Read"),
               v.isDefault ? null : h("button.linkish", { type: "button", on: { click: async () => {
@@ -148,21 +158,29 @@ export function mountBook(root) {
 
   /** "Add pictures" (or "More pictures" once the index has an art set): the Pictures choices in a small dialog that starts
    *  an "Add pictures" run on the index as it is, then opens that run. */
-  function picturesButton(d) {
-    const btn = h("button.btn.quiet", { type: "button", on: { click: () => openPictures(d) } }, icon("sparkle"), h("span.lbl", "Add pictures"));
+  function picturesButton(d, b) {
+    const btn = h("button.btn.quiet", { type: "button", on: { click: () => openPictures(d, b) } }, icon("sparkle"), h("span.lbl", "Add pictures"));
     loadArt(d.key).then((a) => { if (a?.styles?.length && btn.isConnected) btn.querySelector(".lbl").textContent = "More pictures"; });
     return btn;
   }
-  function openPictures(d) {
+  function openPictures(d, b) {
     const m = modal("Add pictures", { width: 640 });
+    // The chapter rows: a chapter past where the person is by its number only, until "Show chapter titles" (the same
+    // per-book flag as the Runs monitor's "I've read this book") says otherwise. Rows are matched by plan number `n`.
+    const at = reachOf(b);
+    const byN = new Map(placed(b.chapters || [], b.words || null).map((c) => [c.n, c]));
+    const chapterName = (c) => (titlesRevealed(b.localId) ? c.title : chapterShown(byN.get(c.n) || { n: c.n, title: c.title }, at));
     // Start is off while nothing would be drawn; the form's estimate line says why ("Choose at least one chapter, or portraits.").
     let start = null, sending = false;
     const err = h("p.hint.field-error", { role: "alert" });
-    const form = picturesForm({ always: true, idPrefix: "bk-art", chapters: true, book: d.key, bookStyle: loadBookStyle(d.key).then((x) => x?.style || null), estimate: (q) => api.artEstimate({ key: d.key, ...q }),
-      onChange: () => { if (start && !sending) { start.disabled = Boolean(form.reason()); err.textContent = ""; } } });
-    start = h("button.btn.primary", { type: "button", disabled: Boolean(form.reason()), on: { click: async () => {
+    const form = picturesForm({ always: true, idPrefix: "bk-art", chapters: true, chapterName,
+      titlesControl: titlesToggle(b.localId, () => form.renameChapters()), book: d.key, bookStyle: loadBookStyle(d.key).then((x) => x?.style || null), estimate: (q) => api.artEstimate({ key: d.key, ...q }),
+      onChange: () => { if (start && !sending) { start.disabled = off(); err.textContent = ""; } } });
+    // Off until the image providers are known and there is one, and while the choices draw nothing.
+    const off = () => Boolean(form.reason() || !form.ready());
+    start = h("button.btn.primary", { type: "button", disabled: true, on: { click: async () => {
       const art = form.config();
-      if (!art) { err.textContent = "Choose a style first."; return; }
+      if (!art) { err.textContent = form.reason() || form.unready() || "Pictures can't be drawn yet."; return; }
       if (form.reason()) { err.textContent = form.reason(); return; }
       sending = true;
       start.disabled = true; err.textContent = "";
@@ -171,7 +189,11 @@ export function mountBook(root) {
         m.close();
         toast("Drawing pictures");
         if (job?.id) location.hash = `#/studio/job/${encodeURIComponent(job.id)}`;
-      } catch (e) { err.textContent = e.message; sending = false; start.disabled = Boolean(form.reason()); }
+      } catch (e) {
+        // A missing image key or text model: the sentence says which, and the link goes where it is added.
+        err.replaceChildren(e.message, ...(e.code === "no-key" ? [" ", h("a", { href: "#/settings/cloud" }, "Open Settings")] : []));
+        sending = false; start.disabled = off();
+      }
     } } }, icon("sparkle"), "Start drawing");
     m.body.append(h("p.muted", { style: { margin: 0 } }, "Pictures for the index as it is now, drawn one chapter at a time. The image provider sees only the written prompts."),
       form.el, err, h("div.confirm-actions", h("button.btn", { type: "button", on: { click: () => m.close() } }, "Cancel"), start));

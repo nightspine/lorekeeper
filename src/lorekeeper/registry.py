@@ -170,8 +170,8 @@ def spoiler_gate(index: dict, blocks: list[Block], chapters=None) -> dict:
 
     For every name of every entity, its first use is `validate.first_uses`: the first block that counts as a use
     (never a table of contents or a cast list, `validate.counts_as_use`; `chapters` is the book's toc, which finds
-    them more surely) whose words contain the name's words as a contiguous run, and for a person or creature not where it names a
-    relative of theirs (`validate.own_first_uses`). `found` counts names that occur;
+    them more surely) whose words contain the name's words as a contiguous run, and for a person or creature not
+    where it names a relative of theirs (`validate.own_first_uses`). `found` counts names that occur;
     `early` counts names whose own `from` anchor sits at a lower seq than that block. Anchor locations come from
     `anchors.resolve` (an unresolved anchor takes the next resolved one's, as gating does).
     """
@@ -183,8 +183,9 @@ def spoiler_gate(index: dict, blocks: list[Block], chapters=None) -> dict:
     own = validate.own_first_uses(index, blocks, chapters, uses, firsts)   # a person's name first used for a relative
     names = found = early = 0
     examples: list[dict] = []
-    for ent in index["entities"]:
-        for nm in ent.get("names", []):
+    early_names: list[dict] = []
+    for ei, ent in enumerate(index["entities"]):
+        for ni, nm in enumerate(ent.get("names", [])):
             names += 1
             nw = text.words(nm.get("value", ""))
             if not nw:
@@ -195,9 +196,13 @@ def spoiler_gate(index: dict, blocks: list[Block], chapters=None) -> dict:
             found += 1
             if loc.get(nm.get("from"), float("inf")) < seq:
                 early += 1
+                early_names.append({"entity": ent["id"], "name": nm["value"], "from": nm.get("from"),
+                                    "shownAt": loc[nm["from"]], "firstUse": seq,
+                                    "path": f"entities[{ei}].names[{ni}]"})
                 if len(examples) < EXAMPLES_SHOWN:
                     examples.append({"entity": ent["id"], "name": nm["value"]})
-    return {"names": names, "found": found, "early": early, "examples": examples}
+    return {"names": names, "found": found, "early": early, "examples": examples,
+            "earlyNames": early_names}
 
 
 # ---- share ----------------------------------------------------------------------------------

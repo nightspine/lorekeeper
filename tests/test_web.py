@@ -57,14 +57,14 @@ def upload(client, tmp_path):
 def test_about_names_the_version(client, monkeypatch):
     import importlib.metadata
     import tomllib
-    assert client.get("/api/about").json() == {"version": importlib.metadata.version("lorekeeper")}
+    assert client.get("/api/about").json() == {"version": importlib.metadata.version("lorekeeper"), "resizes": True}
     def missing(name):
         raise importlib.metadata.PackageNotFoundError(name)
     monkeypatch.setattr(importlib.metadata, "version", missing)   # not installed: pyproject.toml's
     pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
     assert web_app.lorekeeper_version() == pyproject["project"]["version"]
     monkeypatch.setattr(tomllib, "load", lambda f: {})          # neither: still an answer
-    assert client.get("/api/about").json() == {"version": "unknown"}
+    assert client.get("/api/about").json() == {"version": "unknown", "resizes": True}
 
 
 def test_upload_rejects_non_epub(client):
@@ -573,10 +573,11 @@ def test_job_with_provider_gemini_builds_an_openai_compatible_model(cloud, tmp_p
         return cloud.fake
     monkeypatch.setattr(llm, "make", spy)
     book = upload(cloud, tmp_path)
-    # no key yet: the run fails with a clear message instead of calling the API
-    job = cloud.post("/api/jobs", json={"book_id": book["id"], "config": {"provider": "gemini", "chunk_words": 5000}}).json()
-    failed = wait_for(cloud, job["id"], {"done", "failed"})
-    assert failed["status"] == "failed" and "Add one in Settings" in failed["error"]
+    # no key yet: the run is refused up front with a plain sentence, nothing queued and no API call
+    r = cloud.post("/api/jobs", json={"book_id": book["id"], "config": {"provider": "gemini", "chunk_words": 5000}})
+    assert r.status_code == 409 and r.json() == {"code": "no-key", "provider": "gemini",
+                                                 "detail": "Add a Gemini key in Settings to start this run."}
+    assert cloud.get("/api/jobs").json() == [] and not seen
     assert cloud.post("/api/jobs", json={"book_id": book["id"], "config": {"provider": "nope"}}).status_code == 400
 
     cloud.put("/api/providers/gemini", json={"key": "good-key-123"})
@@ -1196,3 +1197,20 @@ def test_edition_is_parsed_once_and_gone_files_are_dropped(client, tmp_path, mon
     make_epub(third, title="Third", ch1=["Another first paragraph, long enough to count as text here.", "And a second paragraph for it."])
     lib.describe_edition(third)
     assert set(lib._described) == {stored, third}
+
+
+def test_unknown_page_is_html_404_for_browsers_only(tmp_path):
+    app = web_app.create_app(tmp_path / "data", [], [], ollama_url="http://127.0.0.1:9",
+                             allowed_hosts=("testserver",), auth=False)
+    with TestClient(app) as c:
+        r = c.get("/definitely-not-a-page", headers={"Accept": "text/html,application/xhtml+xml"})
+        assert r.status_code == 404 and r.headers["content-type"].startswith("text/html")
+        assert 'href="/"' in r.text and 'href="/docs/"' in r.text and "/definitely-not-a-page" in r.text
+        assert "/css/base.css" in r.text
+        r = c.get("/<script>alert(1)</script>", headers={"Accept": "text/html"})
+        assert r.status_code == 404 and "<script>alert" not in r.text and "&lt;script&gt;" in r.text
+        r = c.get("/definitely-not-a-page", headers={"Accept": "application/json"})
+        assert r.status_code == 404 and r.json() == {"detail": "Not Found"}
+        for path in ("/api/nope", "/v0/nope", "/docs/nope.html", "/static/nope.js"):
+            r = c.get(path, headers={"Accept": "text/html"})
+            assert r.status_code == 404 and not r.headers["content-type"].startswith("text/html"), path

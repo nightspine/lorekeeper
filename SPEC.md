@@ -1,6 +1,9 @@
-# Lorekeeper Specification — v0.1 (draft)
+# Lorekeeper Specification — v0.1.1 (draft)
 
-Status: working draft, 2026-10-21. Everything here may change before 1.0.
+Status: working draft, 2026-11-29. Everything here may change before 1.0.
+Revisions are listed in §12. The format version that documents carry
+(`"lorekeeper": "0.1"`) changes only when a valid document changes shape, so a
+revision that changes only how documents are read, as 0.1.1 does, keeps it.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119.
 
@@ -450,7 +453,7 @@ Reference implementation: `lorekeeper.gating.view`. Output schema:
 - The indexes available to the client, and the series manifest if any.
 - A reading order (default: `defaultOrder`).
 - The position: current book `B` and anchor `A` (or *none*).
-- The set of **finished** books. Default: every book before `B` in the chosen order. A client MAY let the reader change this (e.g. a reader who skipped book 2).
+- The set of **finished** books: the books the reader says they have read. Default: **none**. A reader of book 2 may not have read book 1, and a wrong guess spoils book 1 outright, so an earlier book counts only once the reader says so (§3.6 lets doubt only under-reveal; this is the same rule for books). A client SHOULD ask the reader, once per book, which earlier books in the chosen order they have read, remember the answer, and let them change it later. A program that is not a reader, such as a generator building a later book from the earlier ones, passes every earlier book explicitly.
 
 ### 7.2 Visibility
 
@@ -571,7 +574,9 @@ is the block the locator mapped to (−1 for none). `basis` names the form used:
 
 Other parameters: `inclusive` (`true` or `false`; default `false`, so the
 position mode is `finished`, §3.7); `order` and `finished` (comma-separated
-book keys) for series. Returns a view (§7).
+book keys) for series. `finished` absent, or empty, means no book is finished
+(§7.1): a client that wants an earlier book's content in the view MUST name
+that book. Returns a view (§7).
 
 This exists for thin clients. It sends the reading position to the server,
 which is acceptable for self-hosted servers and a privacy cost elsewhere.
@@ -594,7 +599,7 @@ Answers "I tapped this name; who is it?" without fetching the whole view.
 Parameters:
 
 - `name` (required): matches an entity by an exact, case-insensitive comparison with one of its visible names or aliases, or by a unique surname among the visible entities. Names that are not visible at the position never match (§7.4).
-- The position parameters of §8.4: `anchor`, or one locator form with `textHash` or `fileHash`; plus `order` and `finished`.
+- The position parameters of §8.4: `anchor`, or one locator form with `textHash` or `fileHash`; plus `order` and `finished` (absent means none, as in §8.4).
 - `inclusive`: default **`true`** here, because the reader is looking at the name (§3.7).
 
 ```json
@@ -837,3 +842,17 @@ Embedding changes `fileHash` but not `textHash`.
 6. **Signatures.** Registries exist (§8.7) and record who vouches for each check, but nothing proves it: a listing, an attestation or a publisher name can be verified only by trusting the registry that serves it, and builder attestations only by repeating them. Signed indexes, signed attestations and publisher keys remain open.
 7. **Non-EPUB formats** (PDF, MOBI/KF8, CBZ): text models for these are undefined.
 8. **Illustrations.** The reference implementation can draw pictures for an index as a companion set kept outside the index document, each picture gated by an anchor of the index exactly as a facet or an event is; such sets are not part of 0.1, and whether to standardise them for clients stays open.
+
+## 12. Changes
+
+Revisions of this draft, newest first. The document format version stays
+`0.1` unless a revision says otherwise.
+
+- **0.1.1** (2026-11-29). The default set of finished books (§7.1) is now
+  empty instead of every book before the current one, and an absent `finished`
+  parameter of the view (§8.4) and entity lookup (§8.6) means the same. A
+  client that relied on the old default gets less, never more, until it sends
+  the books the reader has finished. Index, series and view documents are
+  unchanged. Conformance: the cases for a later book name their finished books,
+  and case `20-finished-absent` checks the new default.
+- **0.1** (2026-10-21). First draft.

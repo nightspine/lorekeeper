@@ -86,7 +86,7 @@ export const setArtDefaults = (d) => write("lk-art-defaults", JSON.stringify({ .
 
 export { lightboxHides, refParts, sheetWorld, unfinishedSources, visibleArt, visibleAt, visibleWorld } from "./artgate.js";
 import { refParts } from "./artgate.js";
-import { fallbackWidth, SIZES, srcsetFor, variantUrl } from "./artsrc.js";
+import { fallbackWidth, SIZES, sizedUrl, srcsetFor, variantUrl } from "./artsrc.js";
 export { SIZES };
 
 // ---- the manifest cache --------------------------------------------------------------------------
@@ -670,7 +670,7 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
     return h("div.lb-refs", h("span.label", "Your reference pictures"),
       h("ul.lb-refs-list", list.map((r, n) => h("li.lb-ref",
         r.url ? h("a.lb-ref-thumb", { href: r.url, target: "_blank", rel: "noopener noreferrer", "aria-label": `Open your reference picture ${n + 1}` },
-          artImg(r.url, "", "lb-ref-img")) : h("span.lb-ref-thumb"),
+          artImg(sizedUrl(r.url, 160) || r.url, "", "lb-ref-img")) : h("span.lb-ref-thumb"),
         h("div.lb-ref-text",
           r.note ? h("p.lb-ref-note", r.note) : h("p.lb-ref-note.subtle", "No note."),
           // which figure (or the subject) it was for, named from the reader's view now; nothing for the whole scene
@@ -971,7 +971,7 @@ function refsRow({ key, kind = null, subject = () => null, initial = [], onChang
 
   function row(it, n) {
     const thumb = h("span.art-ref-thumb", it.uploading ? h("span.spinner", { role: "img", "aria-label": "Uploading" }) : null);
-    const src = it.local || it.url;
+    const src = it.local || sizedUrl(it.url, 160) || it.url;     // a picture just chosen shows from this browser
     if (src) {
       const img = h("img", { src, alt: `Your reference picture ${n + 1}`, decoding: "async", draggable: "false" });
       img.addEventListener("error", () => img.remove());
@@ -1689,7 +1689,8 @@ export async function openPictureSheet(opts) {
     } catch (e) {
       st.starting = false;
       if (st.closed) { toast(`Couldn't start the run: ${e.message}`, "error", { host: modalToasts() }); return; }
-      clear(err, h("p", runError(e, "Couldn't start the run")));
+      clear(err, h("p", runError(e, "Couldn't start the run"),
+        e.code === "no-key" ? [" ", h("a", { href: "#/settings/cloud" }, "Open Settings")] : null));
       paintFoot();
     }
   });
@@ -1802,6 +1803,7 @@ function runError(e, what) {
   if (e.code === "busy") return "Pictures are being drawn for this book. Try again once that run has finished.";
   if (e.code === "bad-entity") return "Only people and creatures can be drawn through the book.";
   if (e.code === "bad-position") return "Your position or finished books don't fit this book. Move the position and try again.";
+  if (e.code === "no-key") return e.message;      // "Add a Claude key in Settings to start this run."
   return `${what}: ${e.message}`;
 }
 
@@ -1837,6 +1839,7 @@ const CAST_SUMMARY = { main: ", main characters' portraits", all: ", everyone's 
 const LEVEL_SUMMARY = { main: "one per chapter", all: "every moment", none: "no chapter pictures" };
 export const NOTHING_CHOSEN = "Choose at least one chapter, or portraits.";
 export const ALL_DRAWN = "Everything you chose is already drawn.";
+export const NO_IMAGE_KEY = "Pictures need a Gemini or OpenAI key. Add one in Settings, Cloud models.";
 
 /** Whether a chapter row can be ticked: it would get a picture at the chosen level (`pictures` > 0; a chapter whose events
  *  are all minor still gets its recap plate). An answer without `pictures` falls back on the chapter having events. */
@@ -1851,7 +1854,7 @@ export function chapterCount(c) {
   return `${n} picture${n === 1 ? "" : "s"}${done ? `, ${done} already drawn` : ""}`;
 }
 
-export function picturesForm({ estimate, fallback = null, open = false, always = false, idPrefix = "art", chapters: listChapters = false, onChange = null, runProvider = null, book = null, bookStyle = null } = {}) {
+export function picturesForm({ estimate, fallback = null, open = false, always = false, idPrefix = "art", chapters: listChapters = false, chapterName = null, titlesControl = null, onChange = null, runProvider = null, book = null, bookStyle = null } = {}) {
   const d = artDefaults();
   // The style is a slug (built-in, or custom saved on this server), or an older default typed as words, sent as it is.
   const st = { on: always, style: d.style, level: "main", cast: "main",
@@ -1875,7 +1878,13 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
   // pictures and nothing else: on the build form the index is written again and the pictures follow the new one.
   let allDrawn = false;
   const choiceReason = () => (st.on && noScenes() && st.cast === "none" ? NOTHING_CHOSEN : "");
-  const reason = () => choiceReason() || (st.on && allDrawn ? ALL_DRAWN : "");
+  // With no image key a form whose only job is drawing (`always`, the book page dialog) has nothing to start; the build form
+  // still builds the index, so for it the key is only said in its Pictures group.
+  const noKey = () => Boolean(always && provs && !provs.length);
+  const reason = () => (noKey() ? NO_IMAGE_KEY : choiceReason() || (st.on && allDrawn ? ALL_DRAWN : ""));
+  // Why `config()` is null (or Start cannot work yet): the real reason, never a bare "choose a style".
+  const unready = () => (noKey() ? NO_IMAGE_KEY : !provs ? "Checking which image providers are set up…" : !provs.length ? NO_IMAGE_KEY
+    : !st.on ? "Pictures are off." : !st.provider ? "No image provider is chosen." : !slug() ? "Choose a style." : "");
   const chapterParam = () => (st.level === "none" || !chs || allPicked() ? undefined : chosenNs());
   const chList = h("div.art-chapters", { role: "group", "aria-labelledby": `${idPrefix}-ch-h` });
   const chCount = h("span.art-ch-count");
@@ -1883,7 +1892,10 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
     h("div.art-ch-head", h("span.label", { id: `${idPrefix}-ch-h` }, "Chapters"), chCount,
       h("button.linkish", { type: "button", on: { click: () => setPicked(true) } }, "All"),
       h("button.linkish", { type: "button", on: { click: () => setPicked(false) } }, "None")),
-    chList) : null;
+    titlesControl, chList) : null;
+  // `chapterName(c)`: what a row may call its chapter (a chapter the person has not reached by its number only,
+  // chaptershown.js); without it the title.
+  const rowName = (c) => (chapterName ? chapterName(c) : c.title) || `Section ${c.n}`;
   const rowsByN = new Map();
   function setPicked(on) {
     for (const c of choosable()) on ? picked.add(c.n) : picked.delete(c.n);
@@ -1906,7 +1918,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
     if (!chField) return;
     chField.hidden = !st.on || st.level === "none" || !chs || !chs.length;
     if (!chs) return;
-    const sig = chs.map((c) => `${c.n}:${c.title}:${chapterChoosable(c)}`).join("|");
+    const sig = chs.map((c) => `${c.n}:${rowName(c)}:${chapterChoosable(c)}`).join("|");
     if (chList.dataset.sig !== sig) {
       chList.dataset.sig = sig;
       rowsByN.clear();
@@ -1914,7 +1926,8 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
         const can = chapterChoosable(c);
         const box = h("input", { type: "checkbox", checked: can && picked.has(c.n), disabled: !can });
         const count = h("span.art-ch-n");
-        const row = h(`label.art-ch-row${can ? "" : ".none"}`, box, h("span.art-ch-title", { title: c.title }, c.title), count);
+        const name = rowName(c);
+        const row = h(`label.art-ch-row${can ? "" : ".none"}`, box, h("span.art-ch-title", { title: name }, name), count);
         box.addEventListener("change", () => { box.checked ? picked.add(c.n) : picked.delete(c.n); chosen(); });
         rowsByN.set(c.n, { row, box, count });
         return row;
@@ -1966,8 +1979,9 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
   function paint() {
     sum.textContent = st.on ? `${styleLabel(slug())}, ${LEVEL_SUMMARY[st.level]}${CAST_SUMMARY[st.cast]}` : "Off";
     if (provs && !provs.length) {
-      clear(body, h("p.hint", "Pictures need a Gemini or OpenAI key. ", h("a", { href: "#/settings/cloud" }, "Add one in Settings")));
+      clear(body, h("p.hint", "Pictures need a Gemini or OpenAI key. Add one in ", h("a", { href: "#/settings/cloud" }, "Settings, Cloud models"), "."));
       line.textContent = "";
+      onChange?.();
       return;
     }
     const radio = (name, value, label, hint) => {
@@ -2107,6 +2121,9 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
       ...(artDefaults().check ? { check: true } : {}) } : null),
     refresh,
     reason,
+    /** The chapter rows again (their names changed: "Show chapter titles"), in place. */
+    renameChapters: () => paintChapters(),
+    unready,
     ready: () => Boolean(st.provider && slug()),
   };
 }

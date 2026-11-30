@@ -58,13 +58,13 @@ export function mountLibrary(root) {
   // Crossing 640px swaps the sheet and the pane for each other: the selection (and the address) stays; the pane or the
   // sheet is repainted for the same book. A close that comes from the swap must not deselect.
   let keepSelection = false;
-  const onPhoneChange = () => { paneSig = ""; filterSheet?.close(true); if (bookSheet) { keepSelection = true; bookSheet.close(true); } paintPane(); };
+  const onPhoneChange = () => { search.placeholder = phoneMq.matches ? "Search books" : "Search titles, authors, series"; paneSig = ""; filterSheet?.close(true); if (bookSheet) { keepSelection = true; bookSheet.close(true); } paintPane(); };
   phoneMq.addEventListener("change", onPhoneChange);
 
   // ---- the frame: built once ---------------------------------------------------------------
   const count = h("p.lib-count");
-  const search = h("input.input.lib-search", { type: "search", placeholder: "Search titles, authors, series", value: s.q,
-    "aria-label": "Search the library", "aria-keyshortcuts": "/" });
+  const search = h("input.input.lib-search", { type: "search", placeholder: phoneMq.matches ? "Search books" : "Search titles, authors, series", value: s.q,
+    "aria-label": "Search titles, authors, series", "aria-keyshortcuts": "/" });
   search.addEventListener("input", () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => { s.q = search.value; paintList(); persist(); }, 120);
@@ -352,7 +352,7 @@ export function mountLibrary(root) {
               inSeries ? null : b.series ? h("span.t-series", `, ${seriesText(b)}`) : null,
               kindOf(b) ? h("span.t-kind", `, ${kindOf(b)}`) : null,
               b.finished ? h("span.t-fin", warn ? ". Finished" : ". Finished.") : null,
-              warn ? h("span.row-warn", `. ${warn}.`) : null)))),
+              warn ? h("span.row-warn", h("span.sep", ". "), `${warn}.`) : null)))),
       h("td.c-series.muted", inSeries ? bookNo(b.series) ? cap(bookNo(b.series)) : "" : seriesText(b)),
       h("td.c-status", statusChip(b)),
       h("td.c-date.subtle.num", last),

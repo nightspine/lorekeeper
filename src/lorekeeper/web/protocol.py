@@ -85,7 +85,7 @@ class Position:
         fileHash: Annotated[str | None, Query(description="File hash of the reader's edition (required with a locator, unless textHash).")] = None,
         inclusive: Annotated[str | None, Query(description="true | false. Default false for view, true for entities.")] = None,
         order: Annotated[str | None, Query(description="Reading order key of the series.")] = None,
-        finished: Annotated[str | None, Query(description="Comma-separated book keys the reader has finished.")] = None,
+        finished: Annotated[str | None, Query(description="Comma-separated book keys the reader has finished. Absent: none.")] = None,
     ) -> None:
         self.anchor, self.block, self.cfi, self.xpointer = anchor, block, cfi, xpointer
         self.spine, self.word, self.progress = spine, word, progress
@@ -290,12 +290,13 @@ def build_router(library, parsed: Callable[[Path], epub.Book], token: str | None
             if p.order is not None and p.order not in series["orders"] and not lenient:
                 raise _bad(f"unknown reading order {p.order!r}")
         order = p.order
-        fin = None if p.finished is None else {k for k in p.finished.split(",") if k}
+        # absent `finished` means no earlier book is finished (SPEC §7.1, §8.4): a wrong guess would spoil
+        fin = set() if p.finished is None else {k for k in p.finished.split(",") if k}
         if lenient and series:
             if order not in series["orders"] or sref["book"] not in series["orders"][order]:
                 order = None
             chosen = series["orders"][order or series["defaultOrder"]]
-            if fin is not None:
+            if fin:
                 fin &= set(chosen[:chosen.index(sref["book"])] if sref["book"] in chosen else [])
         try:
             return gating.view(indexes, gating.Position(sref["book"] if manifest else None, anchor),
