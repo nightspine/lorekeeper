@@ -4033,12 +4033,14 @@ class Illustrator:
         return bool(self._profiles(bi, eid)) or any(
             f.get("kind") != "arc" and f["from"] in self.books[bi].ord_of for f in self.books[bi].ents.get(eid, {}).get("facets", []))
 
-    def main_cast(self, bi: int) -> list[str]:
+    def main_cast(self, bi: int, upto: int | None = None) -> list[str]:
         """The recurring characters of book bi: people and creatures with a profile or a description named by at least
         MAIN_CAST_MIN of this book's non-minor events, at most RECURRING_MAX of them, ranked by those events, then by turning
-        points, then by first appearance."""
+        points, then by first appearance. `upto` (an anchor ordinal of book bi): count only the events at or before it, so a
+        reader is never told that a character matters later (an on-demand portrait offer); None counts the whole book (runs)."""
         b = self.books[bi]
-        evs = [e for e in b.doc.get("events", []) if e.get("kind") != "minor"]
+        evs = [e for e in b.doc.get("events", []) if e.get("kind") != "minor"
+               and (upto is None or b.ord_of.get(e["from"], len(b.ord_of)) <= upto)]
         named = Counter(x for e in evs for x in set(e.get("entities", [])))
         turns = Counter(x for e in evs if e.get("kind") == "turn" for x in set(e.get("entities", [])))
         order = {e["id"]: i for i, e in enumerate(b.doc["entities"])}
@@ -4861,30 +4863,45 @@ class Illustrator:
         pos = self._pos(bi, job.anchor)
         found = [eid for eid, _ in self._pictured(people, pos, view, fin, limit=None)]
         slots = MAX_REFERENCES - min(len(found), MAX_REFERENCES)
-        if slots <= 0:
-            return []
         deg = self._ties(view)
         order = {eid: n for n, eid in enumerate(dict.fromkeys(people))}
-        rest = sorted((eid for eid in order if eid not in found), key=lambda e: (-deg[e], order[e]))
+        have = dict(self._pictured(people, pos, view, fin, limit=None))
         limit = job.reach[1] if job.reach[0] == bi else None       # a later book is read whole
-        cast = set(self.main_cast(bi))
+        # recurrence is counted over what the reader has reached only: an offer never says a character matters later
+        cast = set(self.main_cast(bi, limit))
         given_up = {(x["target"], x.get("from")) for x in self.man[bi]["skipped"] if x.get("kind") == "portrait" and x.get("final")}
         out: list[Job] = []
-        for eid in rest:
-            if len(out) >= slots:
-                break
+        fresh = 0
+        for eid in sorted(order, key=lambda e: (-deg[e], order[e])):
             if eid not in cast or eid not in b.ents:
                 continue
-            first = self._versions(bi, b.ents[eid])
-            if not first:
+            if eid not in have and fresh >= slots:
                 continue
-            pj = first[0]
-            at = b.ord_of[pj.anchor]
-            if at > b.ord_of[job.anchor] or (limit is not None and at > limit) or (eid, pj.anchor) in given_up:
+            pj = self._in_force(bi, b.ents[eid], job, limit)
+            if pj is None or (eid, pj.anchor) in given_up:
                 continue
+            if eid in have:       # a picture it has already: owed again only when it predates the version in force
+                hj, hit = have[eid]
+                if (hj, self.books[hj].ord_of.get(hit.get("from"), -1)) >= (bi, b.ord_of[pj.anchor]):
+                    continue
+            else:
+                fresh += 1
             pj.finished, pj.reach = job.finished, job.reach
             out.append(pj)
         return out
+
+    def _in_force(self, bi: int, e: dict, job: Job, limit: int | None) -> Job | None:
+        """The portrait of entity `e` in force at the scene `job`: the latest version of its planned portraits (`_versions`, as a
+        run plans them, the look index made on the picker when the set has none) whose anchor is at or before both the
+        scene and the reader's reach; None when there is none."""
+        b = self.books[bi]
+        try:
+            self.classify(bi, [e["id"]])
+        except ValueError:
+            pass                     # unclassified: `_versions` plans the first portrait only
+        at = b.ord_of[job.anchor] if limit is None else min(b.ord_of[job.anchor], limit)
+        fit = [v for v in self._versions(bi, e) if b.ord_of[v.anchor] <= at]
+        return fit[-1] if fit else None
 
     def portraits_price(self, jobs: Sequence[Job | dict]) -> float | None:
         """USD for drawing the portraits of `jobs` (or pending entries) before a scene: each one's image at the portrait
@@ -6752,6 +6769,12 @@ class Illustrator:
         # set's record reads the same on every later read
         return {**rec, "appliesFallback": fell_back} if fell_back and rec is not None else rec
 
+    def _current(self, eid: str, anchor: str, bi: int, scene: str, fin: frozenset[str] | None) -> bool:
+        """Whether the entity already has a usable picture at the scene that is not older than the portrait planned at
+        `anchor` (a picture predating that version does not count)."""
+        hit = self._picture(eid, self._pos(bi, scene), finished=fin)
+        return bool(hit) and (hit[0], self.books[hit[0]].ord_of.get(hit[1].get("from"), -1)) >= (bi, self.books[bi].ord_of[anchor])
+
     def _portraits_first(self, job: Job, pr: Prompt, text: str | None = None) -> None:
         """Draw the portraits a scene's prompt owes (`Prompt.pending`) before the scene: each recurring figure the text still
         labels that has no usable picture at the scene's moment yet, as an on-demand portrait at its first appearance, with
@@ -6773,7 +6796,7 @@ class Illustrator:
         for p in pr.pending:
             eid, a = p.get("entity"), p.get("anchor")
             if eid not in labelled or a not in b.ord_of or b.ord_of[a] > at or (limit is not None and b.ord_of[a] > limit) \
-                    or self._picture(eid, self._pos(bi, pr.anchor), finished=fin):
+                    or self._current(eid, a, bi, pr.anchor, fin):
                 continue
             todo.append(Job("portrait", eid, bi, a, shape=shape_for("portrait", self._kind_of(eid)), finished=job.finished,
                             reach=job.reach))
@@ -6805,7 +6828,7 @@ class Illustrator:
                 continue
             with self.lock:
                 self.first_drawn.append(rec)
-            pr.references.append((bi, rec))
+            pr.references = [(j, r) for j, r in pr.references if r.get("target") != rec["target"]] + [(bi, rec)]
             pr.inherits = sorted(set(pr.inherits) | set(rec.get("inherits", [])))
 
     def _file(self, job: Job, pr: Prompt, pic: images.Drawn, got, figures, softened: bool, extra: dict) -> dict:

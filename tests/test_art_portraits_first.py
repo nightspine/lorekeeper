@@ -8,7 +8,7 @@ import copy
 import pytest
 
 from lorekeeper import art, llm
-from tests.test_art import CH1, CH2, Image, Mem, Text, base_doc, book, ent, event, portrait, pics  # noqa: F401
+from tests.test_art import CH1, CH2, Image, Mem, Text, base_doc, book, ent, event, pics, portrait, short_gap  # noqa: F401
 
 
 class Priced(Image):
@@ -214,3 +214,61 @@ def test_a_figure_the_text_no_longer_labels_is_not_drawn_first():
     text = " ".join(pr.text.replace(f"Figure {gone} waits by the wall.", "").split())
     il.draw(job, prompt=pr, text=text)
     assert [r["target"] for r in il.first_drawn] == ["mira"]
+
+
+# ---- the version in force at the scene, and recurrence counted up to the reach
+
+
+def vesna_book():
+    """Vesna: first told at a2, her look at a9, named by events at a2, a9, a10 and a11; Oren and Mira named as in the base book."""
+    from tests.test_art import VESNA_CH1, VESNA_CH2
+    bk = book(("One", VESNA_CH1), ("Two", VESNA_CH2))
+    d = copy.deepcopy(base_doc(bk))
+    d["entities"].append(ent("vesna", "Vesna", frm="a2", facets=[
+        portrait("vesna", "a2", "A woman who writes letters to the miller from the town across the river."),
+        {"id": "bk.vesna.f1", "from": "a9", "basis": "stated", "evidence": ["a9"], "text": "Is a tall old woman with white hair."}]))
+    d["events"] += [event(7, 2, "Mira tells Oren that a letter from the town is coming.", ["vesna", "oren"]),
+                    event(8, 9, "Vesna arrives at the mill door at last.", ["vesna", "mira"]),
+                    event(9, 10, "Vesna sits with Mira by the fire.", ["vesna", "mira"]),
+                    event(10, 11, "Vesna and Mira speak late into the night.", ["vesna", "mira"])]
+    return bk, d
+
+
+def test_the_portrait_owed_is_the_version_in_force_at_the_scene():
+    bk, d = vesna_book()
+    il = make(d, bk)
+    late = il.missing_portraits(il.job("event", "e8", at="a11", finished=set()), set())
+    assert [(j.target, j.anchor) for j in late if j.target == "vesna"] == [("vesna", "a9")]       # the look told at a9
+    il = make(d, bk)
+    early = il.missing_portraits(il.job("event", "e7", at="a11", finished=set()), set())
+    assert [(j.target, j.anchor) for j in early if j.target == "vesna"] == [("vesna", "a2")]
+
+
+def test_a_portrait_older_than_the_version_in_force_is_owed_again_and_replaces_the_reference():
+    bk, d = vesna_book()
+    il = make(d, bk)
+    old = il.draw(il.job("portrait", "vesna", at="a2", finished=set()))
+    assert old["from"] == "a2"
+    job = il.job("event", "e8", at="a11", finished=set())
+    assert [(j.target, j.anchor) for j in il.missing_portraits(job, set()) if j.target == "vesna"] == [("vesna", "a9")]
+    pr = il.make_prompt(job)
+    assert any(p["entity"] == "vesna" and p["anchor"] == "a9" for p in pr.pending)
+    rec = il.draw(job, prompt=pr)
+    new = next(r for r in il.first_drawn if r["target"] == "vesna")
+    assert new["from"] == "a9" and new["id"] != old["id"]
+    assert next(f for f in rec["figures"] if f["entity"] == "vesna")["ref"] == new["id"]
+    # now current: not owed again
+    assert not [j for j in il.missing_portraits(il.job("event", "e8", at="a11", finished=set()), set()) if j.target == "vesna"]
+
+
+def test_recurrence_is_counted_up_to_the_reach_only():
+    bk, d = vesna_book()
+    il = make(d, bk)
+    # at a3 Vesna has one event (a2) and three more come later: not recurring yet, so not offered
+    assert not [j for j in il.missing_portraits(il.job("event", "e7", at="a3", finished=set()), set()) if j.target == "vesna"]
+    assert "vesna" not in il.main_cast(0, 3) and "vesna" in il.main_cast(0)
+    pr = il.make_prompt(il.job("event", "e7", at="a3", finished=set()))
+    assert all(p["entity"] != "vesna" for p in pr.pending)
+    # read further, the same scene offers her
+    il = make(d, bk)
+    assert [j.target for j in il.missing_portraits(il.job("event", "e7", at="a11", finished=set()), set()) if j.target == "vesna"]
