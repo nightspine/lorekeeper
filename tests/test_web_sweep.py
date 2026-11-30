@@ -58,6 +58,7 @@ EXEMPT = {
     "/api/styles": "the shared style gallery: no book",
     "/api/styles/{slug}/reference": "a saved style's reference picture: no book",
     "/api/styles/{slug}/preview": "a saved style's preview picture, drawn from a sample scene: no book",
+    "/api/library/{key}/book.epub": "the stored EPUB itself: book text, not gated, as the Read tab's text is not",
 }
 
 
@@ -90,6 +91,7 @@ def urls(c, jid, bid, key, pid, q):    # `pid` is a hidden picture, `c.before_id
         "/api/library/{key}/previews/estimate": [f"/api/library/{KEY}/previews/estimate?x=1{q}"],
         "/api/library/{key}/read": [f"/api/library/{KEY}/read?chapter=1&x=1{q}", f"/api/library/{KEY}/read?seq=3&x=1{q}"],
         "/api/library/{key}/read/toc": [f"/api/library/{KEY}/read/toc?x=1{q}"],
+        "/api/library/{key}/book/spine": [f"/api/library/{KEY}/book/spine?x=1{q}"],
         "/api/previews/{text_hash}/{provider}/{slug}": [f"/api/previews/{h}/gemini/ink?x=1{q}", f"/api/previews/{h}/gemini/ink?w=320{q}"],
     }
 
