@@ -28,7 +28,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Protocol, Sequence
+from typing import Callable, Collection, Protocol, Sequence
 
 from . import anchors as A
 from . import carry, epub, gating, images, llm
@@ -72,9 +72,12 @@ RETIRED_STYLES: dict[str, tuple[str, ...]] = {
 SAVED_STYLES: dict[str, str] = {}
 NO_TEXT = "No text, captions, lettering, titles or signatures anywhere in the picture."
 SHAPE_OF = {"plate": "landscape", "event": "landscape", "comic": "portrait", "portrait": "portrait", "place": "landscape",
-            "thing": "landscape"}
+            "thing": "landscape", "face": "portrait"}
 SCENE_KINDS = ("plate", "event", "comic")   # the kinds drawn as scenes: figure labels, scene references, the scene image model
 ENTITY_KINDS = ("portrait", "place", "thing")
+# A face is the one picture of a person or creature that shows from its first appearance in a series (its record is kind "face"):
+# written from the face facts alone, never a scene's reference. Its own tuple, so nothing that reads ENTITY_KINDS picks it up.
+FACE_KINDS = ("face",)
 LEVELS = ("main", "all", "none")   # chapter pictures: the main moment of each chapter, every drawable moment, none
 PORTRAIT_TYPES = ("person", "creature")
 
@@ -87,7 +90,7 @@ def frame_for(kind: str, etype: str | None = None) -> str:
         if etype in (None, "", "person"):
             return "bust"
         return "creature" if etype == "creature" else "group"
-    if kind in ("place", "thing"):
+    if kind in ("place", "thing", "face"):
         return kind
     return "scene"
 
@@ -122,6 +125,9 @@ SAME_CREATURE = ("Reference picture 1 is this same creature earlier in the story
 SAME_GROUP = ("Reference picture 1 is this same group earlier in the story: keep its look (its members' dress and colours, its "
               "emblem and banners, the things it is made of), except where the prompt describes a change. Take the framing "
               "and the composition from the prompt, not from the reference picture.")
+# ...a second face's: the same person, older, from the first face of that entity (the only reference a face ever takes)
+SAME_FACE = ("Reference picture 1 is this same person earlier in life: keep their face, hair, colouring and build, except where "
+             "the prompt describes a change (they are older). Take the framing from the prompt, not from the reference picture.")
 SAME_OF = {"bust": SAME_FIGURE, "creature": SAME_CREATURE, "group": SAME_GROUP}
 # ...and, for a creature's or a group's earlier picture from another style's set, what to take from it in place of LIKENESS's
 # face and hair
@@ -168,6 +174,7 @@ MAIN_CAST_MIN = 3      # recurring cast: named by at least this many non-minor e
 RECURRING_MAX = 30     # recurring cast: at most this many characters per book, most named first
 DRIFT_CHECK = False    # compare a drawn portrait version with the one before it (a vision call, one redraw): off, the bench found it unreliable
 DRIFT_ENDS = "keep"    # with the check on, a version still not the same person after one redraw is kept ("keep") or dropped ("drop") (the previous stays)
+FACE_CASTS = ("cast", "all")   # whose faces a run draws: the series cast (`portraits="main"`'s rule, over every book), or everyone with a part
 CASTS = ("main", "all")  # whose portraits a run draws: the main cast, or everyone with a part (the older rule)
 WORKERS = 3
 SCENE_WORDS = (35, 170)
@@ -228,6 +235,8 @@ Use ONLY the passage, the notes and the index content you are given. Never use o
 Describe things as a careful reader understands them at this point: no hindsight, no hints about what comes later."""
 
 SCHEMA = {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}
+# a face writer may say the facts state no visible trait ("none": true, empty text): no generic face is drawn
+FACE_SCHEMA = {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "none": {"type": "boolean"}}}
 # what a scene's writer says each labelled figure wears ("figure": its letter; a comic's may name the panels it holds for)
 CLOTHES_ITEM = {"type": "object", "required": ["figure", "text"],
                 "properties": {"figure": {"type": "string"}, "text": {"type": "string"}}}
@@ -281,6 +290,75 @@ LOOK_SENTENCE_CHARS = 300
 LOOK_SENTENCE_BATCH = 80
 LOOK_BATCH_ITEMS = 40      # items classified in one call (small entities share one, a large one takes several)
 LOOK_ITEM_CHARS = 300
+
+# The face facts: which sentences of an entity's own notes, across the series, state how its face looks (face, hair, eyes, skin,
+# apparent age), which of those are news when told (a change, a reveal) and which say it is older or changed in face since an
+# earlier book. Numbers only come back; nothing the call writes reaches a prompt.
+FACE_FACTS = """Below are the notes a reader's companion keeps on one entry of a novel series, {name} ({kind}), split into numbered
+sentences, each marked with the book it comes from. Answer two questions with the numbers of sentences.
+"face": which sentences state a visible physical trait of {name}: the shape of the face, its features, the hair, the eyes,
+the skin, a scar or mark only where it is part of how {name} is first described, the build of the neck and shoulders, or the
+age they look. A sentence that states some of this among other things counts for the part that does. Do not count manner,
+smile, expression, temperament, voice, role, rank, clothing, gear, build below the shoulders, history, ties, what they do,
+think, say or own, or how someone else looks. A sentence that says how {name} looks is unknown, not given, not described or
+not yet seen ("his appearance is unknown") never counts.
+"late": of those, which are news when they are told, not how {name} has always looked: a new scar, a lost eye, a disguise
+dropped, an identity revealed, a body or face that changed.
+Each answer is a list of numbers, in order; leave a list empty when none fits. Always answer both lists.
+{context}
+{sentences}"""
+FACE_FACTS_CONTEXT = """
+For context only, these sentences are how {name} was first described. They are not numbered and are not to be answered; a
+sentence below that tells something new about {name}'s face, or a change from them, is "late":
+{first}
+"""
+FACE_FACTS_SCHEMA = {"type": "object", "required": ["face", "late"], "properties": {
+    "face": {"type": "array", "items": {"type": "integer"}}, "late": {"type": "array", "items": {"type": "integer"}}}}
+FACE_LISTS = ("face", "late")
+AGE_GAP = 3        # a stated age this many years from the previous face's gives a character a second face
+
+_AGE_NUM = (r"(?:\d{1,3}|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-(?:one|two|three|four|five|six|seven|eight|nine))?"
+            r"|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)")
+_AGE_RX = re.compile(rf"\b(?:aged\s+{_AGE_NUM}|{_AGE_NUM}\s+years\s+old)\b", re.IGNORECASE)
+_AGE_START_RX = re.compile(rf"^(?:(?:is|was)\s+)?(aged\s+{_AGE_NUM}|{_AGE_NUM}\s+years\s+old)\b", re.IGNORECASE)
+_AGE_OTHER_RX = re.compile(r"\b(of|with|has|had|have|her|his|their|its|whose|for|to|and|who|nursed|carries|carried)\b", re.IGNORECASE)
+_NUM_WORDS = {w: n for n, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+                                         "fifteen sixteen seventeen eighteen nineteen".split())}
+_NUM_WORDS.update({w: 10 * n for n, w in enumerate("x x twenty thirty forty fifty sixty seventy eighty ninety".split()) if n > 1})
+
+
+def stated_age(profile: str | None, details: Sequence[str] = ()) -> str | None:
+    """The entry's age phrase, only as its own text states it about the entry, else None (the Python twin of `statedAge` in
+    web/static/js/steps.js, same rules): the profile's first sentence when the age phrase opens it or follows "is"/"was" within
+    four words that do not hand it to someone else, else a detail that begins with the phrase."""
+    m0 = re.match(r"^[^.!?]*[.!?]?", str(profile or "").strip())
+    first = m0.group(0) if m0 else ""
+    m = _AGE_RX.search(first)
+    if m:
+        before = first[:m.start()]
+        if not before.strip():
+            return m.group(0)
+        verbs = list(re.finditer(r"\b(?:is|was)\b", before, re.IGNORECASE))
+        if verbs:
+            tail = before[verbs[-1].end():].strip()
+            if len(tail.split()) <= 4 and not _AGE_OTHER_RX.search(tail) and not re.search(r"[,;:]", tail):
+                return m.group(0)
+    for d in details:
+        hit = _AGE_START_RX.match(str(d or "").strip())
+        if hit:
+            return hit.group(1)
+    return None
+
+
+def age_years(phrase: str | None) -> int | None:
+    """The number of years in a phrase `stated_age` found ("aged nineteen", "40 years old"), else None."""
+    m = re.search(rf"\b{_AGE_NUM}\b", str(phrase or ""), re.IGNORECASE)
+    if not m:
+        return None
+    w = m.group(0).lower()
+    if w.isdigit():
+        return int(w)
+    return sum(_NUM_WORDS.get(x, 0) for x in w.split("-"))
 
 # The writer's system text: KOAssistant's (koassistant/images/prompt_writer.lua, systemText) on our gated material, with the
 # companion's spoiler rule and "say who they are", since the image model knows nothing of the book.
@@ -352,12 +430,35 @@ PORTRAIT_WRITER = WRITER.replace(_SCENE_FORM, (
 Return "text": the prompt.""")
 assert PORTRAIT_WRITER.count("This prompt is for a portrait") == 1
 
+# A face: the plain likeness of a character, from what the book's own description of them states (the face facts), drawn once
+# for the series and shown from the character's first appearance. Not a scene and not one moment: plain neutral clothing, a plain
+# background, a calm look, no armour, wound, gear or setting. Code puts the frame first and the closing line last, as for a portrait.
+FACE_FRAME = ("A head-and-shoulders picture of the face, cropped at mid-chest: the head, neck and shoulders fill the picture (for a "
+              "creature, its head and the top of its body). The figure is turned three-quarters toward the viewer, with a calm, "
+              "neutral expression, looking toward the viewer, in plain neutral clothing against a plain, even background: no "
+              "armour, gear, wound or setting.")
+FACE_CROP = "Nothing below mid-chest is shown; the background is plain."
+FACE_WORDS = (25, 95)           # what the checks accept; the writer is asked for 30 to 80
+FACE_WRITER = WRITER.replace(_SCENE_FORM, (
+    "30 to 80 words, plain sentences in the present tense: the figure's face first, then at most one short clause of "
+    "plain background and one of light.")).replace('Return "text": the prompt.', """This prompt is for a face, the plain likeness of a character as the book's own description states it, not a scene and not one moment:
+- The material is a list of statements about how the figure looks. Use only what they state. Where they are silent, say less ("a man", "a woman"): never a hair, eye or skin colour, an age, a build or a mark that they do not state.
+- The framing, the pose, the calm expression and the plain clothing and background are fixed and put around your text by code. Never state framing, pose, where they look or how they stand or sit.
+- Describe only the face and what shows of the head, neck and shoulders: face, apparent age, skin, hair, eyes, the build of the face and neck, and a lasting mark of the face only when the statements give it as part of how the face looks. Clothing is plain and neutral: never armour, uniform, insignia, jewellery, gear, or anything held or carried, even where the statements mention them.
+- When the statements state no visible physical trait of the figure, or say that how they look is unknown, not given or not described, draw nothing generic: return "none": true and an empty "text".
+- Physical features only: never manner, temperament, character, voice or role traits ("cruel", "kind", "proud", "sly"). The expression is always calm and neutral, whatever the statements say of a smile or a bearing.
+- No wound, injury, battle damage, action, gesture, event or other figure. No setting, objects or surroundings.
+- Their people, caste or role stays ("a tidewarden", "of the Ashen caste"), with what that looks like as the statements give it.
+- When the statements say the figure is older or changed since earlier in the story, write the face as it is now ("an older man"), never with "now", "later" or a comparison to an earlier time.
+Return "text": the prompt.""")
+assert FACE_WRITER.count("This prompt is for a face") == 1
+
 # The frame of an entity's own picture follows what it is (`frame_for`): a person is the bust above; a creature is drawn
 # whole; a group as a whole, never one member standing for it; a place as an establishing view; a thing as the object
 # itself. A group is still kind "portrait" on the wire and in records (its record says `frame: "group"`), so only the
 # frame, the writer, the task line and the default shape change. The words are general: what a group is made of (its
 # members, the things it has, its emblem) comes from the material alone.
-FRAMES = ("bust", "creature", "group", "place", "thing", "scene")
+FRAMES = ("bust", "creature", "group", "face", "place", "thing", "scene")
 # Both providers' guides say to name the framing outright ("a full body portrait", "full body visible, feet included");
 # Google's also asks for it said positively, so the frame says what is in the picture, and its closing line repeats it.
 CREATURE_FRAME = ("Full-body picture of the creature: the whole creature is in view, from its head to its feet or the tip of its "
@@ -368,7 +469,7 @@ GROUP_FRAME = ("Picture of a group as a whole, not a portrait of one member: the
                "gives it, together, filling the picture.")
 GROUP_CLOSE = "The group is shown as a whole, never one figure standing for it."
 FRAME_WORDS = {"bust": (PORTRAIT_FRAME, PORTRAIT_CROP), "creature": (CREATURE_FRAME, CREATURE_CLOSE),
-               "group": (GROUP_FRAME, GROUP_CLOSE)}
+               "group": (GROUP_FRAME, GROUP_CLOSE), "face": (FACE_FRAME, FACE_CROP)}
 # the writer asked for 40 to 100 words of a whole creature (the body, limbs, tail and gear a bust leaves out): checked with
 # the bust's margins around its ask (15 under, 20 over), since writers run a little over and a few words short still draw
 CREATURE_WORDS = (25, 125)
@@ -781,11 +882,11 @@ def unframed(text: str) -> str:
     text = " ".join(str(text or "").split())
     if m := _COMIC_FRAME_RX.match(text):
         return text[m.end():]
-    for frame in (PORTRAIT_FRAME, *OLDER_FRAMES, CREATURE_FRAME, GROUP_FRAME):
+    for frame in (PORTRAIT_FRAME, *OLDER_FRAMES, CREATURE_FRAME, GROUP_FRAME, FACE_FRAME):
         if text.startswith(frame):
             text = text[len(frame):].lstrip()
             break
-    for crop in (PORTRAIT_CROP, CREATURE_CLOSE, GROUP_CLOSE):
+    for crop in (PORTRAIT_CROP, CREATURE_CLOSE, GROUP_CLOSE, FACE_CROP):
         if text.endswith(crop):
             text = text[:-len(crop)].rstrip()
             break
@@ -1076,6 +1177,7 @@ def reference_looks(text: str, labels: set[str]) -> dict[str, list[str]]:
 
 TASKS = {
     "portrait": "Write the prompt for a portrait of the entry to draw: how they look at this point. The framing and pose are given; do not state them.",
+    "face": "Write the prompt for the face of the entry to draw, from the statements about how they look. The framing, the plain clothing and the background are given; do not state them.",
     "creature": "Write the prompt for a picture of the whole creature to draw: how it looks at this point. The framing and pose are given; do not state them.",
     "group": "Write the prompt for a picture of the group to draw as a whole, as the material shows it at this point, never one member standing for it. The framing is given; do not state it.",
     "place": "Write the prompt for an establishing view of the place to draw, the place itself as it looks at this point: no figure is its subject, and people appear only where the material puts them there, small and in passing.",
@@ -1943,7 +2045,7 @@ def default_dir(index_path: str | Path, doc: dict, style: str) -> Path:
 
 def blank(text_hash: str, style: str) -> dict:
     return {"lorekeeperArt": VERSION, "textHash": text_hash, "style": style, "world": None, "pictures": [],
-            "screened": {}, "looks": {}, "lookSentences": {}, "skipped": [], "cost": 0.0}
+            "screened": {}, "looks": {}, "lookSentences": {}, "faceFacts": {}, "skipped": [], "cost": 0.0}
 
 
 def mime_of(data: bytes) -> str | None:
@@ -2115,6 +2217,7 @@ class Job:
     # None: no reader (a run), or no position given. No picture or material depends on it: the web app's prompt cache keys on it
     reach: tuple[int, int] | None = None
     panels: list[str] = field(default_factory=list)   # a comic page's event ids, one per panel, in reading order
+    facts: list[dict] = field(default_factory=list)   # a face's facts, [{"item", "book", "text"}]: the sentences it is written from
 
 
 @dataclass
@@ -2638,6 +2741,18 @@ def portrait_cast(value) -> str | None:
     raise ValueError(f"portraits must be one of main, all or none, not {value!r}")
 
 
+def face_cast(value) -> str | None:
+    """Whose faces a run draws, normalized: "cast" (the recurring cast of every book of the series), "all" (everyone with a part),
+    or None for no faces. True means "cast"; "none" and False mean None."""
+    if value is True:
+        return "cast"
+    if not value or value == "none":
+        return None
+    if value in FACE_CASTS:
+        return value
+    raise ValueError(f"faces must be one of cast, all or none, not {value!r}")
+
+
 class Illustrator:
     """The pipeline over one or more books in series reading order. `run()` draws whole sets; `job`, `make_prompt`
     and `draw` are the pieces the Reader's on-demand drawing calls one at a time."""
@@ -2649,7 +2764,7 @@ class Illustrator:
                  scene_chapters: set[int] | list[int] | None = None, series: dict | None = None, workers: int = WORKERS, log: Callable = print, progress: Callable | None = None,
                  pause: float = 1.0, cheap_text=None, portrait_text=None, portrait_image=None,
                  until: tuple[int, str | int] | None = None, finished: set[str] | frozenset[str] | list[str] | None = None,
-                 place_refs: bool = False, check: bool = False, checker=None, describer=None, fidelity: bool = False, fidelity_checker=None, drift: str = DRIFT_ENDS, drift_check: bool = DRIFT_CHECK) -> None:
+                 place_refs: bool = False, faces: str | bool | Collection[str] | None = None, check: bool = False, checker=None, describer=None, fidelity: bool = False, fidelity_checker=None, drift: str = DRIFT_ENDS, drift_check: bool = DRIFT_CHECK) -> None:
         """One model per responsibility. `text` writes the scene prompts (plates and event pictures); `portrait_text` (else
         `text`) the prompts of portraits, places and things; `cheap_text` (else `text`), the picker, makes the choosing calls:
         the chapter screening, the look index (which an on-demand entity job makes on a miss, to place its anchor) and the look
@@ -2704,6 +2819,13 @@ class Illustrator:
         else:
             self.entities = None
             self.portraits = portrait_cast(portraits)      # "main", "all" or None
+        if isinstance(faces, (set, frozenset, list, tuple)):    # chosen entries only: their faces, the cast rule aside
+            self.face_ids: frozenset[str] | None = frozenset(str(x) for x in faces)
+            self.faces = "chosen" if self.face_ids else None
+        else:
+            self.face_ids = None
+            self.faces = face_cast(faces)                      # "cast", "all" or None
+        self._face_cast_cache: list[str] | None = None
         self.reader = None if finished is None else frozenset(str(k) for k in finished)
         self.quality, self.cap, self.max_pictures = quality, cap, max_pictures
         # `chapters` (the CLI's --chapters) limits scenes to those chapters and portraits to anchors up to the last of them;
@@ -2843,12 +2965,12 @@ class Illustrator:
     def writer_for(self, kind: str):
         """The text model that writes the prompt of a picture of `kind`: the portrait writer for a portrait, place or thing,
         else the scene writer."""
-        return self.portrait_text if kind in ENTITY_KINDS else self.text
+        return self.portrait_text if kind in ENTITY_KINDS or kind in FACE_KINDS else self.text
 
     def image_for(self, kind: str) -> tuple[object, str, str]:
         """(the image model, its provider, its model id) that draws a picture of `kind`: the portrait image model for a
         portrait, place or thing, else the scene image model."""
-        if kind in ENTITY_KINDS:
+        if kind in ENTITY_KINDS or kind in FACE_KINDS:
             return self.portrait_image, self.portrait_provider, self.portrait_model
         return self.image, self.provider, self.model
 
@@ -3283,6 +3405,8 @@ class Illustrator:
         """The writer's system text and the word range its text is checked against, for a kind of picture and its frame
         (`frame_for`; None: the kind's own, a portrait being a bust)."""
         frame = frame or frame_for(kind)
+        if frame == "face":
+            return FACE_WRITER, FACE_WORDS
         if frame == "bust":
             return PORTRAIT_WRITER, PORTRAIT_WORDS
         if frame == "creature":
@@ -3302,7 +3426,9 @@ class Illustrator:
         """The body of a prompt: a portrait's checked text between its fixed framing and its closing line, by its frame
         (`frame_for`; None: a bust, PORTRAIT_FRAME and PORTRAIT_CROP; a creature CREATURE_FRAME and CREATURE_CLOSE; a group
         GROUP_FRAME and GROUP_CLOSE), anything else as written."""
-        if kind != "portrait":
+        if kind == "face":
+            frame = "face"
+        elif kind != "portrait":
             return text
         head, close = FRAME_WORDS[frame if frame in FRAME_WORDS else "bust"]
         return f"{head} {text} {close}"
@@ -3647,10 +3773,11 @@ class Illustrator:
         ports: list[Job] = []
         if self._limit(bi) == -1:
             return []
+        faces = self._face_jobs(bi, make=record, record=record)    # drawn first, before every portrait
         if self.portraits:
             ports = self._within(bi, self._portrait_jobs(bi))
         budget = self._budget()
-        room = None if budget is None else max(0, budget - sum(self._is_new(bi, j, have) for j in ports))
+        room = None if budget is None else max(0, budget - sum(self._is_new(bi, j, have) for j in faces + ports))
         new = 0
         for ch in b.chapters if level else ():
             if not self._chosen(ch) or not self._reaches(bi, ch):
@@ -3683,7 +3810,7 @@ class Illustrator:
             jobs += got
         if record and jobs:          # the figures of the scenes: their look sentences now, so no prompt waits on one
             self.pick_looks(bi, [x for j in jobs for x in self._figures(j) if b.ents.get(x, {}).get("type") in PORTRAIT_TYPES])
-        return jobs + ports
+        return faces + jobs + ports
 
     def _reaches(self, bi: int, ch: dict) -> bool:
         """Whether a chapter's plate is at or before this run's `until` (a chapter past it is never screened or drawn)."""
@@ -3733,7 +3860,9 @@ class Illustrator:
         this run draws its scenes; `new_portraits`: how many of the portrait jobs a run would still draw (not in the set
         and not a final skip); `portraits_max`: what `new_portraits` would be if every counted entity with no fresh look index
         got MAX_VERSIONS portraits (less those it already holds), its planned versions otherwise; equal to `new_portraits`
-        when every counted entity has been checked."""
+        when every counted entity has been checked. `faces`: the faces filed in this book (`faces=` of the run: the first face of
+        each cast member whose first appearance is here, a later one where the book says they changed, as far as the cached
+        face facts show), `new_faces` those a run would still draw."""
         bi = len(self.books) - 1 if bi < 0 else bi
         b = self.books[bi]
         level = scene_level(level)
@@ -3759,6 +3888,7 @@ class Illustrator:
             plates += pictures if chosen else 0
         ports = self._within(bi, self._portrait_jobs(bi, classify=False)) if self.portraits and self._limit(bi) != -1 else []
         have = self._have(bi)
+        faces = self._face_jobs(bi) if self.faces and self._limit(bi) != -1 else []     # from the cached face facts, no call
         new = sum(self._is_new(bi, j, have) for j in ports)
         # the versions after a first portrait (or after an earlier book's): each is compared and may be drawn once more
         versions = sum(self._is_new(bi, j, have) and bool(j.change) for j in ports)
@@ -3770,7 +3900,8 @@ class Illustrator:
             fresh = sum(self._is_new(bi, j, have) for j in mine)
             most += fresh if self._classified(bi, eid) else max(fresh, MAX_VERSIONS - (len(mine) - fresh))
         return {"plates": plates, "portraits": len(ports), "new_portraits": new, "portraits_max": most,
-                "new_versions": versions, "chapters": chapters}
+                "new_versions": versions, "faces": len(faces), "new_faces": sum(self._is_new(bi, j, have) for j in faces),
+                "chapters": chapters}
 
     # ---- a book's own style previews
 
@@ -4167,6 +4298,272 @@ class Illustrator:
             if eid in self.books[bi].ents and len(self._look_items(bi, eid)) > 1:
                 self.look_sentences(bi, eid, make=True)
 
+    # ---- faces: one per character per series (a second only when a later book says they changed)
+
+    def _first_book(self, eid: str) -> int | None:
+        """The earliest book of the run whose index lists the entity (its series first appearance), else None."""
+        return next((j for j, b in enumerate(self.books) if eid in b.ents), None)
+
+    def _appears(self, j: int, eid: str) -> str:
+        """The anchor of the entity's first appearance in book j: the earliest of its own `from` and its names' `from`."""
+        b = self.books[j]
+        e = b.ents[eid]
+        cands = [a for a in [e.get("from"), *(n.get("from") for n in e.get("names", []))] if a in b.ord_of]
+        return min(cands, key=b.ord_of.__getitem__) if cands else b.anchors[0]["id"]
+
+    def _face_table(self, eid: str, upto: int | None = None) -> list[dict]:
+        """The entity's own sentences across the books of the run (to book `upto`), in reading order, each distinct sentence
+        once with every place it occurs: [{"text", "bi", "book", "item", "refs": ["<book key>/<item id>#<n>", ...], "froms":
+        [(book index, anchor of its item), ...]}]; `bi`, `book` and `item` are its first place. Only its own facets and
+        profiles, never an arc, a turning point or another entity's items."""
+        out: dict[str, dict] = {}
+        for j in range(len(self.books) if upto is None else upto + 1):
+            if eid not in self.books[j].ents:
+                continue
+            for it in self._look_items(j, eid):
+                for n, sent in enumerate(self._sentences(it["text"])):
+                    row = out.setdefault(sent, {"text": sent, "bi": j, "book": self._bkey(j), "item": it["id"], "refs": [], "froms": []})
+                    row["refs"].append(f"{self._bkey(j)}/{it['id']}#{n}")
+                    row["froms"].append((j, it["from"]))
+        return list(out.values())
+
+    def _by_chapter_end(self, k: int, eid: str, row: dict) -> bool:
+        """Whether a sentence occurs in an item of book k whose `from` is at or before the end of the chapter of the entity's
+        first appearance in that book (the whole book's text of it is not read for a face: nothing later)."""
+        b = self.books[k]
+        anchor = self._appears(k, eid)
+        ch = b.chapter_of(anchor)
+        limit = ch["hi"] if ch else b.seq_of[anchor]
+        return any(j == k and b.seq_of[a] <= limit for j, a in row["froms"])
+
+    def face_facts(self, eid: str, make: bool = False) -> dict[str, list[str]] | None:
+        """{"face": [refs], "late": [refs]} for the entity's own sentences across the series (`_face_table`), from the cache in
+        the art set of its first book (`faceFacts[eid] = {"key", "picks"}`, keyed by a hash of the items' ids and texts, so a
+        rebuilt index is asked again and a resume makes no call); a ref is "<book key>/<item id>#<n>". On a miss, with `make`,
+        one cheap call per LOOK_SENTENCE_BATCH distinct sentences on the picker (counted in the cap and as choosing calls) that
+        only returns numbers: the sentences that state something visible of the face, and which of those are news; else None,
+        and None when a call fails or a reply lacks a list (nothing is cached). An entity with no sentences has empty lists.
+        Nothing the call writes reaches a prompt."""
+        f = self._first_book(eid)
+        if f is None:
+            return None
+        table = self._face_table(eid)
+        key = hashlib.sha256(json.dumps([[r["text"], r["refs"]] for r in table], ensure_ascii=False).encode()).hexdigest()[:16]
+
+        def fresh() -> dict | None:
+            got = self.man[f].setdefault("faceFacts", {}).get(eid)
+            picks_ = got.get("picks") if isinstance(got, dict) else None
+            if isinstance(got, dict) and got.get("key") == key and isinstance(picks_, dict) \
+                    and all(isinstance(picks_.get(k), list) for k in FACE_LISTS):   # one lacking a list is a miss
+                return {k: [str(x) for x in picks_[k]] for k in FACE_LISTS}
+            return None
+        if not table:
+            return {k: [] for k in FACE_LISTS}
+        if (got := fresh()) is not None or not make:
+            return got
+        with self._class_lock:
+            if (got := fresh()) is not None:
+                return got
+            e = self.books[f].ents[eid]
+            name = e["names"][0]["value"]
+            multi = len(self.books) > 1
+            picks: dict[str, list[str]] = {k: [] for k in FACE_LISTS}
+            first = [r["text"][:LOOK_SENTENCE_CHARS] for r in table if self._by_chapter_end(f, eid, r)]
+            for at in range(0, len(table), LOOK_SENTENCE_BATCH):
+                batch = table[at:at + LOOK_SENTENCE_BATCH]
+                lines = "\n".join(f"{n}. " + (f"[{self.books[r['bi']].doc['work']['title']}] " if multi else "")
+                                  + r["text"][:LOOK_SENTENCE_CHARS] for n, r in enumerate(batch, 1))
+                context = FACE_FACTS_CONTEXT.format(name=name, first="\n".join("- " + x for x in first)) if at and first else ""
+                try:
+                    out = self._complete(FACE_FACTS.format(name=name, kind=P.KINDS.get(e["type"], e["type"]), context=context,
+                                                           sentences=lines), FACE_FACTS_SCHEMA)
+                except TextFailed as err:      # all or nothing: a partial pick would look like a full one
+                    self.log(f"  face facts of {eid}: text model failed ({err.detail})")
+                    return None
+                # a reply counts only with both lists, each of integers: a refusal, a cut-off ({}) or a short answer is a
+                # failed call, never an empty pick
+                if not all(isinstance(out.get(k), list) and all(isinstance(x, int) and not isinstance(x, bool) for x in out[k])
+                           for k in FACE_LISTS):
+                    self.log(f"  face facts of {eid}: the reply did not hold both lists")
+                    return None
+                for k in FACE_LISTS:
+                    for n in out[k]:
+                        if 1 <= n <= len(batch):
+                            for ref in batch[n - 1]["refs"]:
+                                if ref not in picks[k]:
+                                    picks[k].append(ref)
+            with self.lock:
+                self.man[f].setdefault("faceFacts", {})[eid] = {"key": key, "picks": picks}
+                self._dirty.add(f)
+                self._save(f)
+            return picks
+
+    def _fact(self, row: dict) -> dict:
+        return {"item": row["item"], "book": row["book"], "text": row["text"]}
+
+    def face_plan(self, eid: str, make: bool = False) -> list[dict] | None:
+        """The faces of an entity, in reading order: [{"bi", "anchor", "facts"}], the first face at the entity's first
+        appearance in the first book of the run that lists it and a later one only in a book where a stated age says it has
+        aged. `facts` is the sentences each is written from, [{"item", "book", "text"}], or None while the face facts are not
+        made (`make` False and nothing cached: only the first face is planned). None when the face-facts call fails.
+
+        The first face's facts: the `face` sentences that are not `late`, from items of the first book whose `from` is at or
+        before the end of the chapter of the entity's first appearance. When there are none, the first later chapter of that book
+        that has any: its sentences only. A face is filed at the latest anchor among the items its facts come from, never before
+        the entity's first appearance, so no fact shows before its own paragraph (it shows from there in every later position and book). A book with none at all gives no
+        face (facts []), and the next book is tried the same way, its face filed there. Nothing else, from any book. A later book B gets a
+        face only when a stated age (`stated_age`) in the same kind of sentences of B (`face`, not `late`, from items of B up to
+        the end of the chapter of the entity's first appearance in B) differs by AGE_GAP years or more from the latest stated
+        age on the previous face; its facts are the previous face's plus only B's sentences that state that new age (no other fact of B: a story
+        transformation never changes the face). Code decides; no model flags it.
+        At most one face per book."""
+        f = self._first_book(eid)
+        if f is None:
+            return []
+        picks = self.face_facts(eid, make=make)
+        if picks is None and make:
+            return None
+        first = {"bi": f, "anchor": self._appears(f, eid), "facts": None}
+        if picks is None:
+            return [first]
+        face, late = set(picks["face"]), set(picks["late"])
+        table = self._face_table(eid)
+
+        blank = set(self.man[f].get("faceNone", {}).get(eid, []))      # sentences the writer said state no visible trait
+
+        def chosen(k: int) -> list[dict]:
+            bk = self._bkey(k) + "/"
+            return [r for r in table if r["text"] not in blank and {x for x in r["refs"] if x.startswith(bk)} & face
+                    and not {x for x in r["refs"] if x.startswith(bk)} & late]
+
+        def filed(k: int, rows: list[dict]) -> str:
+            """The anchor a face is filed at: the latest among the anchors of the items its facts come from in book k, and
+            never before the character's own first appearance there: no fact shows before its own paragraph."""
+            b = self.books[k]
+            cands = [self._appears(k, eid)] + [min((a for j, a in r["froms"] if j == k), key=b.seq_of.__getitem__)
+                                               for r in rows if any(j == k for j, _ in r["froms"])]
+            return max(cands, key=b.seq_of.__getitem__)
+
+        def opening(k: int) -> tuple[list[dict], str] | None:
+            """The facts of the first face of book k and the anchor it is filed at: the picked sentences up to the end of the
+            entity's first-appearance chapter (filed at its first appearance) or, when there are none, those of the first later
+            chapter that has any (filed at the earliest anchor of those items); None when the book has none at all."""
+            b = self.books[k]
+            rows = chosen(k)
+            got = [r for r in rows if self._by_chapter_end(k, eid, r)]
+            if got:
+                return got, filed(k, got)
+            lo = b.seq_of[self._appears(k, eid)]
+            later = sorted(((b.seq_of[a], a, r) for r in rows for j, a in r["froms"] if j == k and b.seq_of[a] > lo), key=lambda t: t[0])
+            if not later:
+                return None
+            ch = b.chapter_of(later[0][1])
+            hits = [(q, a, r) for q, a, r in later if (ch["lo"] <= q <= ch["hi"] if ch else a == later[0][1])]
+            uniq: dict[str, dict] = {}
+            for _, _, r in hits:
+                uniq.setdefault(r["text"], r)
+            return list(uniq.values()), filed(k, list(uniq.values()))
+        chain, prev, start = [], [], f
+        for k in range(f, len(self.books)):
+            if eid not in self.books[k].ents:
+                continue
+            got = opening(k)
+            if got:
+                chain = [{"bi": k, "anchor": got[1], "facts": [self._fact(r) for r in got[0]]}]
+                prev, start = chain[0]["facts"], k + 1
+                break
+        if not chain:
+            return [{**first, "facts": []}]
+        for k in range(start, len(self.books)):
+            if eid not in self.books[k].ents:
+                continue
+            aged = [(a, r) for r in chosen(k) if self._by_chapter_end(k, eid, r)
+                    and (a := age_years(stated_age(r["text"], [r["text"]]))) is not None]
+            now = aged[-1][0] if aged else None
+            before = next((a for a in (age_years(stated_age(x["text"], [x["text"]])) for x in reversed(prev)) if a is not None), None)
+            if now is None or before is None or abs(now - before) < AGE_GAP:
+                continue
+            # a story transformation never changes the face: only the sentences that state the new age are added
+            seen = {x["text"] for x in prev}
+            added = [r for a, r in aged if a == now and r["text"] not in seen]
+            new = prev + [self._fact(r) for r in added]
+            chain.append({"bi": k, "anchor": filed(k, added), "facts": new})
+            prev = new
+        return chain
+
+    def _face_cast(self) -> list[str]:
+        """Who gets a face: with `faces="cast"` the recurring cast of any book of the run (`main_cast`, which this does not
+        change), with "all" every person and creature with a profile named by two non-minor events, or the chosen ids; each in
+        the order of its first appearance in the series."""
+        if self._face_cast_cache is None:
+            ids: list[str] = []
+            for j, b in enumerate(self.books):
+                if self.face_ids is not None:
+                    got = [e["id"] for e in b.doc["entities"] if e["id"] in self.face_ids and e["type"] in PORTRAIT_TYPES]
+                elif self.faces == "cast":
+                    got = self.main_cast(j)
+                elif self.faces == "all":
+                    named = Counter(x for e in b.doc.get("events", []) if e.get("kind") != "minor" for x in e.get("entities", []))
+                    got = [e["id"] for e in b.doc["entities"] if e["type"] in PORTRAIT_TYPES
+                           and (self._profiles(j, e["id"]) and named[e["id"]] >= 2)]
+                else:
+                    got = []
+                ids += [x for x in got if x not in ids]
+            self._face_cast_cache = ids
+        return self._face_cast_cache
+
+    def _face_jobs(self, bi: int, make: bool = False, record: bool = False) -> list[Job]:
+        """The faces of the cast filed in book bi (the first face in the entity's first book, a later one in its own): the
+        run's face jobs, within `until`. `make` asks the face facts (one cheap call per entity, cached); without it only the
+        cached ones are known and an entity not asked yet has its first face planned alone. An entity whose facts are known to
+        state no face is left out (skipped: no face described)."""
+        if not self.faces or not self.books[bi].b.draw:
+            return []
+        out: list[Job] = []
+        for eid in self._face_cast():
+            chain = self.face_plan(eid, make=make)
+            if chain is None:
+                if record:
+                    self._skip(bi, eid, "skipped: text model failed", kind="face")
+                continue
+            for c in chain:
+                if c["bi"] != bi:
+                    continue
+                if c["facts"] is not None and not c["facts"]:
+                    if record:
+                        self._skip(bi, eid, "skipped: no face described", kind="face", anchor=c["anchor"])
+                    continue
+                out.append(Job("face", eid, bi, c["anchor"], shape=SHAPE_OF["face"], facts=list(c["facts"] or [])))
+        return self._within(bi, out)
+
+    def _face_job_for(self, target: str, bi: int, at: str | None, finished, looks: str) -> Job:
+        """`job("face", ...)`: the face of an entity for a book: the latest face planned at or before book `bi` that the reader
+        at `at` has reached, else none (NotVisible); with no book (`bi` < 0) the first face. The anchor is the face's own
+        (never moved by `at`, which only decides visibility); a reader who has reached the entity's first appearance in the
+        book they read, or in an earlier book, always has one. A face of an earlier book needs no `finished`: its facts
+        are safe by construction."""
+        if self._first_book(target) is None:
+            raise ValueError("no such entry")
+        if self._kind_of(target) not in PORTRAIT_TYPES:
+            raise ValueError("only a person or a creature has a face")
+        chain = self.face_plan(target, make=looks == "make")
+        if chain is None:
+            raise TextFailed("face facts")
+        pick = None
+        for c in chain:
+            if bi < 0:
+                pick = chain[0]
+                break
+            ok = c["bi"] < bi or (c["bi"] == bi and (at is None or self.books[bi].ord_of[c["anchor"]] <= self.books[bi].ord_of[at]))
+            if ok:
+                pick = c
+        if pick is None:
+            raise NotVisible(target)
+        job = Job("face", target, pick["bi"], pick["anchor"], shape=SHAPE_OF["face"], facts=list(pick["facts"] or []))
+        if at is not None and bi >= 0:
+            job.reach = (bi, self.books[bi].ord_of[at])
+        return job
+
     # ---- groups, by name
 
     @staticmethod
@@ -4196,8 +4593,9 @@ class Illustrator:
     def latest_picture(self, eid: str, pos: tuple[int, int], kinds=ENTITY_KINDS, strict: bool = False,
                        finished: frozenset[str] | None = None, current: bool = False) -> tuple[int, dict] | None:
         """(book, record) of the entity's latest picture at or (strict) before `pos`, among those `finished` allows; `current`:
-        only one drawn from a note of this version (a reference for a new picture)."""
+        only one drawn from a note of this version (a reference for a new picture). Never a face, whatever `kinds` says."""
         best = None
+        kinds = tuple(k for k in kinds if k not in FACE_KINDS)
         for j in range(pos[0] + 1):
             for r in self.man[j]["pictures"]:
                 k = (j, self.books[j].ord_of.get(r["from"], -1))
@@ -4212,8 +4610,9 @@ class Illustrator:
         """(book, record) of the entity's latest current picture in the edition's other style sets (`Book.likeness`), for a
         figure with none in this set: drawn from NOTE_VERSION material, at or (strict) before `pos`, of a book `finished`
         allows, never one drawn for a reader with fewer books; the latest anchor wins, then the most recently drawn. The
-        record is a copy carrying `set`, the slug its file is read from."""
+        record is a copy carrying `set`, the slug its file is read from. Never a face."""
         best = None
+        kinds = tuple(k for k in kinds if k not in FACE_KINDS)
         for j in range(pos[0] + 1):
             for slug, _, lm in self.like[j]:
                 for r in lm.get("pictures", []):
@@ -4228,7 +4627,8 @@ class Illustrator:
 
     def _picture(self, eid: str, pos: tuple[int, int], kinds=ENTITY_KINDS, strict: bool = False,
                  finished: frozenset[str] | None = None) -> tuple[int, dict] | None:
-        """A reference of the entity: its current picture in this set, else its likeness from another style's set."""
+        """A reference of the entity: its current picture in this set, else its likeness from another style's set. Never a face."""
+        kinds = tuple(k for k in kinds if k not in FACE_KINDS)
         return (self.latest_picture(eid, pos, kinds, strict, finished, current=True)
                 or self.likeness_picture(eid, pos, kinds, strict, finished))
 
@@ -4297,7 +4697,9 @@ class Illustrator:
         # a scene drawn from a portrait, cropped at mid-chest, draws the rest of the figure from its text (CHEST_UP, last)
         chest = [CHEST_UP] if kind != "portrait" and any(
             r.get("kind") == "portrait" and r.get("frame") in (None, "bust") for _, r in refs) else []
-        if kind == "portrait":
+        if kind == "face":
+            out.append(SAME_FACE)
+        elif kind == "portrait":
             out.append(SAME_OF.get(frame or "bust", SAME_FIGURE))
         elif labels is not None:
             out += [f"Reference picture {n} is figure {lab}." for n, lab in enumerate(labels, 1) if lab]
@@ -4368,7 +4770,23 @@ class Illustrator:
             if prev and self.frame_of(job) == "group" and prev[1].get("frame") != "group":
                 return []
             return [prev] if prev else []
+        if job.kind == "face":
+            first = self._first_face(job)
+            return [first] if first else []
         return []
+
+    def _first_face(self, job: Job) -> tuple[int, dict] | None:
+        """(book, record) of the first face drawn of the job's entity before the job's own, the only picture a second face
+        takes as reference ("the same person, older"); None for a first face. Never reached by `references` of any other kind."""
+        pos = self._pos(job.bi, job.anchor)
+        best = None
+        for j in range(job.bi + 1):
+            for r in self.man[j]["pictures"]:
+                k = (j, self.books[j].ord_of.get(r.get("from"), -1))
+                if r.get("kind") == "face" and r.get("target") == job.target and 0 <= k[1] and k < pos \
+                        and not r.get("partial") and (best is None or k < best[0]):
+                    best = (k, j, r)
+        return (best[1], best[2]) if best else None
 
     def _setting_refs(self, job: Job, shows: list[str], finished: frozenset[str] | None, room: int) -> list[tuple[int, dict]]:
         """Up to `room` pictures for a scene's spare slots: its linked place's current picture (kind "place"), then each thing
@@ -4636,6 +5054,8 @@ class Illustrator:
         facet or profile visible at `at` (the whole book with no `at`)."""
         if looks not in ("make", "cached", "off"):
             raise ValueError("looks must be make, cached or off")
+        if kind == "face":
+            return self._face_job_for(target, bi, at, finished, looks)
         bi = len(self.books) - 1 if bi < 0 else bi
         at_bi = bi
         if kind not in SHAPE_OF:
@@ -4817,6 +5237,8 @@ class Illustrator:
                      keep: set[str] | None = None, pictures: bool = True) -> Prompt:
         """`pictures` False (a style preview's body): no figure is marked as having a reference picture and none is
         attached."""
+        if job.kind == "face":
+            return self._make_face_prompt(job, extra, pictures)
         bi, b = job.bi, self.books[job.bi]
         me = self._bkey(bi)
         fin = self._finished(bi, finished if finished is not None else job.finished)
@@ -5095,6 +5517,46 @@ class Illustrator:
                       sorted((a for a in sources if a in b.ord_of), key=b.ord_of.get), writer, check,
                       sorted(inherits - {me}), fin is not None, world, milieu, NOTE_VERSION, body, style, no_text, list(ids),
                       figures, model_ref(model), list(job.panels) if job.kind == "comic" else None)
+
+    def _make_face_prompt(self, job: Job, extra: str = "", pictures: bool = True) -> Prompt:
+        """The prompt of a face: one writer call (two with a rewrite) on the portrait writer from the face facts alone
+        (`job.facts`), the entity's type and the book's title and author: no passage, entry, event, surroundings or background
+        note. The checks are a portrait's (`_vet`); the facts are the material. Written from the index only (no EPUB needed)."""
+        bi, b = job.bi, self.books[job.bi]
+        kind = TYPE_WORDS.get(b.ents[job.target]["type"], "person")
+        system, words = self._form("face", "face")
+        model = self.writer_for("face")
+        while True:
+            anchor = job.anchor
+            if not job.facts:
+                raise Dropped("skipped: no face described")
+            lines = "\n".join(f"- {f['text']}" for f in job.facts)
+            check = "\n".join(f["text"] for f in job.facts)
+            writer = (TASKS["face"] + "\n\n" + f'<entry_to_draw type="{kind}">\n{_esc(lines)}\n</entry_to_draw>\n' + self._book_tag(bi))
+            body, why, out = self._write_full(writer + extra, bi, anchor, check, words, FACE_SCHEMA, None, system, None, model)
+            if body is not None or out.get("none") is not True:
+                break
+            # the writer says the facts state no visible trait: no generic face. These sentences never count again, and the
+            # face moves on to the next chapter that describes the character (in this book; another book is found by the
+            # next plan), else it is skipped
+            with self.lock:
+                f = self._first_book(job.target)
+                seen = self.man[f].setdefault("faceNone", {}).setdefault(job.target, [])
+                seen += [f_["text"] for f_ in job.facts if f_["text"] not in seen]
+                self._dirty.add(f)
+                self._save(f)
+            nxt = None if extra else self.face_plan(job.target, make=False)
+            if not nxt or nxt[0]["bi"] != bi or not nxt[0]["facts"] or nxt[0]["facts"] == job.facts:
+                raise Dropped("skipped: no face described")
+            job.anchor, job.facts = nxt[0]["anchor"], nxt[0]["facts"]
+        if body is None:
+            raise Dropped(_reason(why), why, self._say(why, bi, anchor, None))
+        body = self._framed("face", body, "face")
+        style = self._style(bi)
+        refs = self.references(job, [job.target], None) if pictures else []
+        return Prompt(self._assemble(body, bi, style, NO_TEXT), body, anchor, job.shape or SHAPE_OF["face"], [], refs, [anchor],
+                      writer, check, [], False, "", "", NOTE_VERSION, body, style, no_text_for(NO_TEXT, body), [job.target],
+                      None, model_ref(model), None)
 
     def _say(self, why: str, bi: int, anchor: str, finished: frozenset[str] | None) -> str:
         """`explain(why)` for the reader at `anchor`: a caught name only when the whole name, as caught, occurs in the text the
@@ -5926,6 +6388,8 @@ class Illustrator:
                **({"notes": pr.version} if pr.version is not None else {})}
         if figures is not None:
             rec["figures"] = figures
+        if job.kind == "face":             # what the face was written from, kept on every redraw and fix
+            rec["faceFacts"] = [dict(f) for f in job.facts]
         # no key: a bust (every older entity picture), and a person's own words with no type frame in them, which read as one
         if (frame := self.frame_of(job)) in ("creature", "group") and FRAME_WORDS[frame][0] in pr.text:
             rec["frame"] = frame
@@ -6253,7 +6717,8 @@ class Illustrator:
             named = Counter(x for e in b.doc.get("events", []) for x in e.get("entities", []))
             for j in sorted((j for j in todo if j.kind == "portrait"), key=lambda j: (-named[j.target], b.ord_of[j.anchor])):
                 by.setdefault(j.target, []).append(j)
-            scenes = sorted((j for j in todo if j.kind != "portrait"), key=lambda j: b.ord_of[j.anchor])
+            faces = [j for j in todo if j.kind == "face"]
+            scenes = sorted((j for j in todo if j.kind not in ("portrait", "face")), key=lambda j: b.ord_of[j.anchor])
 
             def one(j: Job) -> None:
                 if not self.stop:
@@ -6263,7 +6728,8 @@ class Illustrator:
             def chain(js: list[Job]) -> None:
                 for j in js:
                     one(j)
-            with ThreadPoolExecutor(self.workers) as pool:       # portraits first: scenes take them as references
+            with ThreadPoolExecutor(self.workers) as pool:       # faces first, then portraits: scenes take the portraits as references
+                list(pool.map(one, faces))
                 list(pool.map(chain, by.values()))
             with ThreadPoolExecutor(self.workers) as pool:
                 list(pool.map(one, scenes))

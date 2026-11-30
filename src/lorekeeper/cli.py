@@ -963,13 +963,70 @@ def cmd_illustrate(args) -> int:
     try:
         il = art.Illustrator(books, model, image, args.style, portraits=None if args.portraits == "none" else args.portraits, quality=args.quality, cap=args.cap,
                              max_pictures=args.limit, chapters=chapters, series=series, log=lambda m: print(m, file=sys.stderr),
-                             cheap_text=picker, portrait_text=portrait_text, portrait_image=portrait_image)
+                             cheap_text=picker, portrait_text=portrait_text, portrait_image=portrait_image,
+                             faces=None if args.faces == "none" else args.faces)
     except ValueError as e:
         raise SystemExit(f"error: {e}") from e
     rep = il.run()
     for line in rep.lines():
         print(line)
     print(f"art set: {books[-1].sink.dir}")
+    return 0
+
+
+def cmd_faces(args) -> int:
+    """A dry run of the series faces, with no model call and no EPUB: for the indexes of one series (reading order), how many
+    characters are in the cast, how many already have a face, and how many existing portraits could stand as the face as they
+    are (drawn in the character's first book, from and every source at or before its first appearance, not partial).
+    Nothing is written, converted or changed."""
+    from . import art
+
+    class Dry:       # a sink that holds nothing: the run's own sets are read below, never written
+        def manifest(self): return None
+        def save(self, manifest): pass
+        def put(self, file, data): pass
+        def read(self, file): return None
+    paths = [Path(x) for x in args.index]
+    docs = [json.loads(p.read_text()) for p in paths]
+    try:
+        il = art.Illustrator([art.Book(d, None, Dry(), None) for d in docs], None, None, args.style, faces="cast", portraits=None,
+                             log=lambda m: None)
+    except ValueError as e:
+        raise SystemExit(f"error: {e}") from e
+
+    def sets(p: Path, d: dict) -> list[dict]:
+        """Every art set of the book's edition (any style), as manifests."""
+        ed = next((e for e in d.get("editions", []) if e.get("builtFrom")), (d.get("editions") or [{}])[0])
+        folder = (Path(args.art) / str(ed.get("textHash", "unknown")).replace(":", "-")) if args.art else art.default_dir(p, d, args.style).parent
+        out = []
+        for m in sorted(folder.glob("*/art.json")) if folder.is_dir() else []:
+            try:
+                out.append(json.loads(m.read_text()))
+            except (OSError, ValueError):
+                continue
+        return out
+    held_sets = [sets(p, d) for p, d in zip(paths, docs)]
+    cast = il._face_cast()
+    held, usable = set(), set()
+    for eid in cast:
+        f = il._first_book(eid)
+        at = il.books[f].ord_of[il._appears(f, eid)]
+        for j, ms in enumerate(held_sets):
+            for m in ms:
+                for r in m.get("pictures", []):
+                    if r.get("target") != eid:
+                        continue
+                    if r.get("kind") == "face":
+                        held.add(eid)
+                    elif r.get("kind") == "portrait" and j == f and not r.get("partial"):
+                        o = il.books[f].ord_of
+                        if r.get("from") in o and o[r["from"]] <= at and all(a in o and o[a] <= at for a in r.get("sources", [])):
+                            usable.add(eid)
+    series = (docs[0].get("series") or {}).get("id") or docs[0].get("work", {}).get("title", "")
+    print(f"series: {series}, {len(docs)} book{'s' if len(docs) != 1 else ''}")
+    print(f"cast: {len(cast)} (people and creatures named by at least {art.MAIN_CAST_MIN} non-minor events of a book)")
+    print(f"faces held: {len(held)}; faces to draw: {len(set(cast) - held)} (a second face needs the face-facts call and is not counted here)")
+    print(f"existing portraits usable as the face as they are: {len(usable)} characters (reported only; never converted)")
     return 0
 
 
@@ -1247,6 +1304,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--backup", default="lorekeeper-data/backups", help="where originals are copied first")
     s.set_defaults(fn=cmd_arcs)
 
+    s = sub.add_parser("faces", help="dry run of the series faces: the cast, the faces held and the portraits usable as one (no model call)")
+    s.add_argument("index", nargs="+", help="index files of one series, in reading order")
+    s.add_argument("--art", help="the folder holding the art sets (<textHash>/<style>/art.json); default: art/ beside each index")
+    s.add_argument("--style", default="digital-art", help="the style whose folder is looked in when --art is not given")
+    s.set_defaults(fn=cmd_faces)
+
     s = sub.add_parser("illustrate", help="draw chapter pictures and portraits for an index (Gemini or OpenAI for the pictures; a cheap text model writes the scene prompts and makes the choosing calls, a strong one the portrait prompts)")
     s.add_argument("index", nargs="+", help="index files of the run, in series reading order")
     s.add_argument("--epub", action="append", help="each index's EPUB, in the same order (required)")
@@ -1259,6 +1322,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--portraits", choices=["main", "all", "none"], default="main",
                    help="whose portraits to draw: main, the recurring characters, named by at least 3 events (up to 30 a book); all, everyone "
                         "with a part; none (default: main)")
+    s.add_argument("--faces", choices=["cast", "all", "none"], default="none",
+                   help="the one face per character of the series, drawn first: cast, the recurring characters of every INDEX book (named by at least 3 "
+                        "events of a book); all, everyone with a part; none (default: none). A face is filed in the book where the character first appears")
     s.add_argument("--no-portraits", dest="portraits", action="store_const", const="none", help="the same as --portraits none")
     s.add_argument("--provider", choices=list(_llm_images()), default="gemini", help="image provider (Claude cannot draw)")
     s.add_argument("--model", default=None, help="image model (default: the provider's own default)")
