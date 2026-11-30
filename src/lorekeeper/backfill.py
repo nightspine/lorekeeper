@@ -154,6 +154,21 @@ def offered(doc: dict, at_ord: int, kind: str | None, prior=None, exclude=(), ot
     return out
 
 
+def not_story(book) -> set[int]:
+    """The seqs of the sections the build does not read as story (`web.jobs.mark_story`: contents, cast lists such as
+    Dramatis Personae, licences, back matter), by each toc section's title: the same rule that decided what was
+    extracted. A prologue is story."""
+    from .web import jobs
+    n = len(book.blocks)
+    chs = sorted(book.chapters, key=lambda c: c.start)
+    ends = [c.start for c in chs[1:]] + [n]
+    secs = [{"title": c.title or "", "start": c.start, "words": sum(len(b.words) for b in book.blocks[c.start:e])}
+            for c, e in zip(chs, ends)]
+    jobs.mark_story(secs)   # real word counts, as `jobs.describe` passes them: the latch needs them
+    out = {q for sec, e in zip(secs, ends) if not sec["story"] for q in range(sec["start"], e)}
+    return out | set(range(chs[0].start if chs else n))   # before the first toc entry a build extracts nothing
+
+
 def _scene_start(book, seq: int, seps: set[int], starts: list[int]) -> int:
     lo = max([s for s in starts if s <= seq] or [0])
     s = seq
@@ -175,12 +190,13 @@ def plan(doc: dict, book, prior=None) -> list[dict]:
     ords = _ords(doc)
     seps = carry.separators(book)
     starts = sorted(c.start for c in book.chapters)
+    front = not_story(book)   # cast lists, contents, licences, back matter; a prologue is story
     out = []
     for ev in doc.get("events", []):
         if ev.get("setting"):
             continue
         at = pos.get(ev["from"])
-        if at is None:
+        if at is None or at in front:
             continue
         cited = [s for a in ev.get("evidence") or [ev["from"]] if (s := pos.get(a)) is not None and s <= at] or [at]
         first = min(cited)
@@ -418,6 +434,7 @@ def plan_groups(doc: dict, book, prior=None) -> list[dict]:
         for n in e["names"]:
             for w in n["value"].split():
                 owner.setdefault(w, set()).add(e["id"])
+    front = not_story(book)   # a cast list is no evidence of anything
     out = []
     for e in doc.get("entities", []):
         if e["type"] not in ("person", "creature"):
@@ -430,7 +447,7 @@ def plan_groups(doc: dict, book, prior=None) -> list[dict]:
                     forms.append(w)
         pats = _forms(forms)
         mine = [(i, ns) for i, ns in groups if i != e["id"] and frozenset((e["id"], i)) not in tied]
-        hits = [b.seq for b in book.blocks if any(p.search(b.raw) for p in pats)] if pats and mine else []
+        hits = [b.seq for b in book.blocks if b.seq not in front and any(p.search(b.raw) for p in pats)] if pats and mine else []
         if hits:
             out.append({"eid": e["id"], "names": forms, "seqs": _sample(book, hits), "groups": mine})
     return out
