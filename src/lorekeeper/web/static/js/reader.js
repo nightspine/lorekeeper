@@ -464,7 +464,7 @@ export function mountReader(root) {
         `From Book Orbit${Number.isFinite(t) ? `, ${relTime(t)}` : ""}`);
     } else if (y.reason === "signed-out") {
       // A stored session Book Orbit no longer accepts: the Reader goes on by hand, and says how to get the sync back.
-      clear(el.source, signedOutLine());
+      clear(el.source, h("span", signedOutLine()));   // one span: the source line is a flex row with gaps
     } else if (y.reason === "unreachable") {
       clear(el.source, "Couldn't reach Book Orbit",
         h("button.linkish", { type: "button", on: { click: () => syncPosition(s.key) } }, "Try again"));
