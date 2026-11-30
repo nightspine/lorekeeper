@@ -89,16 +89,21 @@ export function inlineMoments(events, { pictured = new Set(), plated = new Set()
 }
 
 /**
- * The block a figure goes after.
+ * Where a figure goes: the seq of the block it goes after, or END (its chapter's end, where the plates go).
  * anchorSeq: the block the event's anchor resolves to; belowSeq: the first loaded block at or after the anchor whose
  * bottom lies at or below the bottom of the reading viewport (null when none does: the loaded text ends on screen);
- * lastSeq: the last loaded block; whileReading: the figure became visible because the reader scrolled past its anchor.
+ * lastSeq: the last loaded block; nextSeq: the loaded block right after the anchor in the same chapter (null: the anchor
+ * is the chapter's last block); whileReading: the figure became visible because the reader scrolled past its anchor.
  * Revealed while reading, it goes at the first paragraph boundary after its anchor that is below the screen, so the
- * reader meets it next and the text never jumps; otherwise (at load, after a jump) right after its anchor paragraph.
+ * reader meets it next and the text never jumps. Otherwise (at load, after a jump) after the paragraph that follows its
+ * anchor: the position is the top block, so a figure right after the anchor would leave as soon as it came fully into
+ * view (the anchor crossing the top line moves the position back before it); one paragraph further down the picture
+ * and that paragraph can be on screen while the anchor is still above the line.
  */
-export function figureSpot(anchorSeq, belowSeq, whileReading, lastSeq = null) {
+export const END = "end";
+export function figureSpot(anchorSeq, belowSeq, whileReading, lastSeq = null, nextSeq = null) {
   if (!finite(anchorSeq)) return null;
-  if (!whileReading) return anchorSeq;
+  if (!whileReading) return finite(nextSeq) ? nextSeq : END;
   if (finite(belowSeq)) return Math.max(anchorSeq, belowSeq);
   return finite(lastSeq) ? Math.max(anchorSeq, lastSeq) : anchorSeq;
 }

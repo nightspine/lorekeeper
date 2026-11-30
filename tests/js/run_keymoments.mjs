@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { KEY_CAP, KEY_GAP_BLOCKS, figureAspect, figureMode, figureSpot, inlineMoments, keyMoments, noteReveals } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
+const { END, KEY_CAP, KEY_GAP_BLOCKS, figureAspect, figureMode, figureSpot, inlineMoments, keyMoments, noteReveals } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -137,8 +137,12 @@ test("inline: only events given: a picture of an event not given is never shown"
   assert.deepEqual(inlineMoments([ev("a", "turn", 5)], { pictured: new Set(["hidden"]) }).map((x) => x.id), ["a"]);
 });
 
-test("figureSpot: at load or after a jump, right after the anchor paragraph", () => {
-  assert.equal(figureSpot(12, 40, false, 90), 12);
+test("figureSpot: at load or after a jump, after the paragraph that follows the anchor, else the chapter's end", () => {
+  assert.equal(figureSpot(12, 40, false, 90, 13), 13);
+  assert.equal(figureSpot(12, null, false, 90, 13), 13);
+  // The anchor is its chapter's last block: at the chapter's end.
+  assert.equal(figureSpot(12, 40, false, 90, null), END);
+  assert.equal(END, "end");
 });
 
 test("figureSpot: revealed while reading, the first boundary below the screen after the anchor", () => {
@@ -168,7 +172,7 @@ test("noteReveals: an event the scroll reveals keeps that mark until its picture
   assert.equal(log.get("a"), false);
   // This is the decision read.js makes with figureSpot: b below the screen, a after its anchor.
   assert.equal(figureSpot(b.seq, 60, log.get("b"), 90), 60);
-  assert.equal(figureSpot(a.seq, 60, log.get("a"), 90), 10);
+  assert.equal(figureSpot(a.seq, 60, log.get("a"), 90, 11), 11);
 });
 
 test("noteReveals: moving back forgets an event; seen again after a jump it is not marked", () => {

@@ -16,7 +16,7 @@ import { setAppbarTitle } from "./app.js";
 import { clear, describe, h, icon, scrollPageBy, sheet, tidyTitle, typeTag } from "./dom.js";
 import { ALWAYS, WITH_TOGGLE, litForms, litSpans, matcher } from "./readnames.js";
 import { artImg, SIZES as ART_SIZES } from "./art.js";
-import { figureAspect, figureMode, figureSpot, inlineMoments, noteReveals } from "./keymoments.js";
+import { END, figureAspect, figureMode, figureSpot, inlineMoments, noteReveals } from "./keymoments.js";
 import { escapeGoesBack } from "./wayback.js";
 
 const PREFS_KEY = "lk-read-prefs";
@@ -319,7 +319,7 @@ export function createReading(ctx) {
     st.topSeq = seq;
     st.reading = true;   // the figures this move reveals go below the screen
     rememberAt(seq);
-    commit(map().blockStart(seq));
+    commit(readP(seq));
     paintBar();
   }
   const onScroll = () => {
@@ -359,7 +359,7 @@ export function createReading(ctx) {
   function follow() {
     const p = ctx.p();
     st.myP = p;
-    st.reading = false;   // a jump: what it reveals goes right after its anchor
+    st.reading = false;   // a jump: what it reveals goes one paragraph after its anchor
     const m = map();
     const seq = p >= 1 - 1e-12 ? totalBlocks() : m.seqAt(p);
     if (seq == null) return;
@@ -368,6 +368,21 @@ export function createReading(ctx) {
     if (chapterOfSeq(seq) || (seq >= totalBlocks() && st.chapters.at(-1) && !st.chapters.at(-1).next)) { scrollToSeq(seq); maybeLoadMore(); }
     else openAt(seq);
     paintBar();
+  }
+  /** The position when block `seq` is at the top: just inside that block, a millionth of the book in (at most half the
+   *  block), never at its very start. The block's start is the previous block's end, and the server is sent the position
+   *  rounded down to 6 decimals, which would put it back before that block's anchors: the server would hold back a picture
+   *  the view here already shows (the event, then a placeholder in its place). Nothing in the top block counts as read:
+   *  its anchors are revealed at its end. */
+  function readP(seq) {
+    const m = map();
+    if (seq >= totalBlocks()) return 1;
+    if (seq <= 0) return 0;
+    const a = m.blockStart(seq), b = m.blockEnd(seq);
+    const r = Math.min(a + 1e-6, a + (b - a) / 2);
+    // Never across the spoiler line (Book Orbit's position is a block's start): reaching that block must not ask.
+    const line = ctx.line();
+    return line != null && a <= line + 1e-9 && r > line + 1e-9 ? a : r;
   }
   /** The exact block the reader was at, so reopening (whose address rounds the position) finds the same paragraph. */
   function rememberAt(seq) {
@@ -500,7 +515,8 @@ export function createReading(ctx) {
   // and visiblePictures() are given, so nothing past the position is placed, counted or named. Nothing here moves the
   // block being read: every change is made inside keepPlace, and a figure revealed by scrolling on goes at the first
   // paragraph break below the screen (the reader meets it next) and stays there; one already visible at load or after a
-  // jump goes right after its anchor. Moving back before an anchor takes its figure away.
+  // jump goes after the paragraph that follows its anchor (right after the anchor it could never be seen whole: the anchor
+  // crossing the top line moves the position back before it). Moving back before an anchor takes its figure away.
   /** The chapters (map numbers) whose plate is visible: the plate shows the main moment, so it gets no placeholder. */
   function platedChapters() {
     const out = new Set();
@@ -580,20 +596,29 @@ export function createReading(ctx) {
     let below, refocus = null;
     const groups = new Map();
     // Revealed by scrolling on: below the screen. Anything else (at load, after a jump, a picture or the draw button
-    // arriving for a moment read long ago) goes right after its anchor, kept in place.
+    // arriving for a moment read long ago) goes one paragraph after its anchor, kept in place.
     const now = (w) => st.reading && st.revealed.get(w.id) === true;
     for (const w of want) {
+      // A kept place: a block's seq, or "end:<chapter n>" for its chapter's end.
       let after = st.spots.get(w.id);
       if (after == null) {
-        if (!blockOf(w.seq)) continue;
+        const c = chapterOfSeq(w.seq);
+        const i = c ? c.blocks.findIndex((x) => x.seq === w.seq) : -1;
+        if (i < 0) continue;
         const reading = now(w);
+        // Not revealed by scrolling: after the paragraph that follows the anchor, else the chapter's end (only once the
+        // chapter is all in the page; a block still to come is waited for).
+        const next = c.blocks[i + 1]?.seq ?? null;
+        if (!reading && next == null && c.rest.length) continue;
         if (reading && below === undefined) below = firstBelow();
-        after = figureSpot(w.seq, reading ? below : null, reading, lastSeq());
+        const spot = figureSpot(w.seq, reading ? below : null, reading, lastSeq(), next);
+        after = spot === END ? `end:${c.n}` : spot;
         st.spots.set(w.id, after);
       }
-      const b = blockOf(after);
-      if (!b) continue;   // its chapter left the page: it comes back with it
-      if (!groups.has(after)) groups.set(after, { b, list: [] });
+      const atEnd = typeof after === "string" ? st.chapters.find((c) => `end:${c.n}` === after) || null : null;
+      const b = atEnd ? null : blockOf(after);
+      if (!b && !atEnd) continue;   // its chapter left the page: it comes back with it
+      if (!groups.has(after)) groups.set(after, { b, c: atEnd, list: [] });
       const sig = `${w.pics.length ? w.pics.at(-1).rec.id : "-"}|${w.summary}`;
       let f = st.figs.get(w.id);
       if (!f || f.sig !== sig) {
@@ -609,15 +634,19 @@ export function createReading(ctx) {
     for (const [after, g] of groups) {
       let box = st.figBoxes.get(after);
       if (!box) { box = h("div.read-figs", { dataset: { after: String(after) } }); st.figBoxes.set(after, box); }
-      const connected = box.isConnected && box.parentNode === g.b.el.parentNode;
+      const home = g.b ? g.b.el.parentNode : g.c.el;
+      const connected = box.isConnected && box.parentNode === home;
       const same = connected && box.children.length === g.list.length && g.list.every((el, i) => box.children[i] === el);
       if (same) continue;
       ops.push(() => {
-        if (!box.isConnected || box.parentNode !== g.b.el.parentNode) {
-          // Right after the block, past a plate already placed after it.
-          let at = g.b.el;
-          while (at.nextElementSibling?.classList.contains("read-plates-at")) at = at.nextElementSibling;
-          at.after(box);
+        if (!box.isConnected || box.parentNode !== home) {
+          if (g.c) g.c.plates.before(box);   // the chapter's end, just before its plates
+          else {
+            // Right after the block, past a plate already placed after it.
+            let at = g.b.el;
+            while (at.nextElementSibling?.classList.contains("read-plates-at")) at = at.nextElementSibling;
+            at.after(box);
+          }
         }
         box.replaceChildren(...g.list);
       });
@@ -845,11 +874,11 @@ export function createReading(ctx) {
     st.topSeq = seq; st.myP = ctx.p();
     // The remembered block, when the address rounded the position into the block before it: the position is put at that
     // block's start quietly (not a move by hand, so a Book Orbit sync still applies).
-    const exact = seq < totalBlocks() ? map().blockStart(seq) : 1;
+    const exact = seq < totalBlocks() ? readP(seq) : 1;
     const line = ctx.line();
     if (map().seqAt(ctx.p()) !== seq && seq < totalBlocks() && Math.abs(exact - ctx.p()) < 0.0011 && (line == null || exact <= line + 1e-9)) { st.myP = exact; queueMicrotask(() => { const l = ctx.line(); if (st.active && st.myP === exact && (l == null || exact <= l + 1e-9)) ctx.settle(exact); }); }
     const loaded = chapterOfSeq(seq);
-    st.reading = false;   // what is shown on coming back goes right after its anchor
+    st.reading = false;   // what is shown on coming back goes one paragraph after its anchor
     if (loaded) { requestAnimationFrame(() => { if (st.active) {
       // The pictures as they are now (the position may have moved on another tab), before the text is put in place.
       paintDividers(); for (const c of st.chapters) paintPlates(c); paintFigures();
