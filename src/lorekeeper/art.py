@@ -835,8 +835,8 @@ _PART_NOUNS = {"hair": "hair", "hairs": "hair", "eyes": "eyes", "eye": "eyes", "
 # an adjective of build or age counts only on a person ("a small girl", "he is tall"), never on clothes or gear ("tall boots")
 _ADJ_KIND = {**{w: "build" for w in ("slight", "slender", "wiry", "lanky", "gaunt", "frail", "stout", "squat", "lean", "broad",
                                      "tall", "willowy", "hulking", "portly", "scrawny", "spindly", "petite", "stocky", "burly",
-                                     "thin", "fat", "heavy", "big", "large", "short", "lithe", "sinewy", "bony", "plump", "chubby")},
-             **{w: "age" for w in ("small", "little", "elderly", "middle-aged", "aged", "youthful", "boyish", "girlish",
+                                     "thin", "fat", "heavy", "big", "large", "short", "lithe", "sinewy", "slim", "towering", "hulking", "diminutive", "bony", "plump", "chubby")},
+             **{w: "age" for w in ("small", "little", "elderly", "middle-aged", "aged", "youthful", "boyish", "girlish", "older",
                                    "teenage", "teenaged", "ageing", "aging")}}
 _ADJ_SKIP = {"and", "dark", "pale", "young", "old", "very", "quite", "rather", "slightly"}
 _ADJ_STOP = {"in", "with", "of", "on", "at", "by", "from", "to", "who", "whose", "that", "holding", "wearing", "carrying", "for",
@@ -846,7 +846,7 @@ _BODY_PART_WORDS = {"cheekbones", "cheeks", "jaw", "jawline", "chin", "nose", "l
                     "eyebrows", "eyebrow", "lashes", "eyelashes", "features", "complexion"}
 _PERSON = {"man", "woman", "boy", "girl", "child", "figure", "person", "youth", "lad", "lass", "fellow", "one", "creature",
            "men", "women", "children", "adult", "teen", "teenager", "infant", "baby", "maiden", "elder", "stranger", "soldier"}
-_NUMBER_AGE = re.compile(r"\b(?:aged \w+|\w+ years old|of (?:about |around |nearly |some )?(?:\w+-)?(?:\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
+_NUMBER_AGE = re.compile(r"\b(?:aged \w+|\w+ feet tall|\w+ly built|\w+ years old|of (?:about |around |nearly |some )?(?:\w+-)?(?:\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
                          r"\d+)(?:-\w+)?|in (?:his|her|their) (?:\w+ies|teens|prime)|\d+-year-old)\b", re.I)
 _COMPOUND = re.compile(r"\b[\w]+-(haired|eyed|skinned|faced|bearded|browed|nosed|jawed|lipped|complexioned|built|shouldered|boned|limbed|cheeked|featured|"
                        r"chested|necked|framed|statured)\b", re.I)
