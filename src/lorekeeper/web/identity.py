@@ -552,7 +552,7 @@ class Identity:
         gid, _ = self.group(key)
         return next((e for e in self._journal(gid) if e["id"] == entry_id), None)
 
-    def removed_pictures(self, key: str, text_hash: str, limit: int = 20) -> list[tuple[dict, Path]]:
+    def removed_pictures(self, key: str, text_hash: str, limit: int | None = 20) -> list[tuple[dict, Path]]:
         """(entry, snapshot folder) of live `delete` entries of this edition that may still be undone, newest first."""
         gid, _ = self.group(key)
         journal = self._journal(gid)
@@ -568,7 +568,7 @@ class Identity:
             if i != len(journal) - 1 and self.art_older_conflict(e, journal[i + 1:]):
                 continue
             out.append((e, snap))
-            if len(out) >= limit:
+            if limit is not None and len(out) >= limit:
                 break
         return out
 

@@ -2353,3 +2353,50 @@ def test_restoring_through_the_undo_route_shows_the_record_in_the_manifest_again
     assert a["id"] not in {p["id"] for p in pictures(env)}
     assert env.c.post(f"/api/library/{KEY}/undo/{item['entry']}").status_code == 200
     assert a["id"] in {p["id"] for p in pictures(env)}
+
+
+def test_removed_list_and_file_accept_finished_all(env):
+    env.key()
+    run_set(env, portraits=False)
+    a = pictures(env)[0]
+    entry = env.c.delete(f"/api/library/{KEY}/art/{a['id']}").json()["undo"]
+    for q in ("?p=1&finished=all", "?finished=all", "?finished=all,nobody"):
+        r = env.c.get(f"/api/library/{KEY}/art/removed{q}")
+        assert r.status_code == 200 and entry in {x["entry"] for x in r.json()["removed"]}, (q, r.text)
+    assert env.c.get(f"/api/library/{KEY}/art/removed/{entry}/file?finished=all").status_code == 200
+
+
+def test_the_cap_of_20_comes_after_the_gate(env):
+    env.key()
+    run_set(env, portraits="all")
+    early = 0.45
+    a = next(p for p in pictures(env) if p["id"] in
+             {x["id"] for x in env.c.get(f"/api/library/{KEY}/art", params={"style": "ink", "p": early}).json()["pictures"]})
+    first = env.c.delete(f"/api/library/{KEY}/art/{a['id']}").json()["undo"]
+    for _ in range(21):          # newer, and past the position: gone from the list there
+        got = draw_event(env, "e5")
+        env.c.delete(f"/api/library/{KEY}/art/{got['id']}")
+    allp = removed(env, "?p=1")
+    assert len(allp) == 20 and first not in {x["entry"] for x in allp}
+    seen = removed(env, f"?p={early}")
+    assert [x["entry"] for x in seen] == [first]       # the older visible one is listed though 21 newer ones are not
+
+
+def test_a_removed_entity_picture_is_not_listed_before_its_entity_is_met(env):
+    env.key()
+    run_set(env, portraits="all")
+    port = next(r for r in pictures(env) if r["kind"] == "portrait")
+    entry = env.c.delete(f"/api/library/{KEY}/art/{port['id']}").json()["undo"]
+    doc = json.loads(env.index.read_text())
+    anchors = [a["id"] for a in doc["anchors"]]
+    late = anchors[-2]
+    assert anchors.index(port["from"]) < anchors.index(late)
+    ent = next(x for x in doc["entities"] if x["id"] == port["target"])
+    ent["from"] = late
+    for n in ent["names"]:
+        n["from"] = late
+    env.index.write_text(json.dumps(doc))       # the entity is first met after the picture's stored anchor
+    between = anchors[anchors.index(late) - 1]
+    assert entry not in {x["entry"] for x in removed(env, f"?p={between}")}
+    assert env.c.get(f"/api/library/{KEY}/art/removed/{entry}/file?p={between}").status_code == 404
+    assert entry in {x["entry"] for x in removed(env, f"?p={anchors[-1]}")}
