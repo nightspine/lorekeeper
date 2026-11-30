@@ -1393,7 +1393,7 @@ export function mountReader(root) {
     const books = pictureBooks().map(bkKey).join(",");
     if (!preview && s.art.loadedBooks != null && s.art.loadedBooks !== books) loadPictures();
     if (s.art.lightbox) {
-      const shown = new Set(visiblePictures().map((p) => p.rec.id));
+      const shown = new Set([...visiblePictures(), ...visibleFaces()].map((p) => p.rec.id));
       // each picture by its id now or the one it opened with (a fix files a new id before the art set is fetched again)
       if (lightboxHides(s.art.lightbox.ids(), shown)) { s.art.lightbox.close(); s.art.lightbox = null; }
     }
