@@ -315,7 +315,8 @@ class Groups(Where):
         self.asks.append((prompt, prefix))
         who = re.search(r"^Person or creature: (.*)$", prompt, re.M).group(1)
         ans = next((v for k, v in self.ties.items() if who.startswith(k)), [])
-        return {"ties": [dict(t) if not callable(t) else t(prefix) for t in ans]}
+        ties = [dict(t) if not callable(t) else t(prefix) for t in ans]
+        return {"ties": [{"role": "member", **t} for t in ties]}
 
 
 def _para(prefix, word):
@@ -358,6 +359,21 @@ def test_the_tie_is_a_plain_relation_with_no_kind_a_new_id_and_no_new_entity(wit
     assert len(new) == 1 and "kind" not in new[0] and new[0]["id"] == "the-lighthouse.rel.2"
     assert [r["id"] for r in doc["relations"][:len(before_ids)]] == before_ids and len(doc["entities"]) == n_entities
     assert _skeleton({**doc, "relations": []}) == _skeleton({**json.loads(path.read_text()), "relations": []})
+
+
+def test_role_other_is_dropped_and_the_role_reaches_the_claim(with_group):
+    path, doc, bp, tmp = with_group
+    ties = {"Ezra Pike": [lambda p: {"group": "keepers", "para": _para(p, "quiet"), "label": "fought alongside", "role": "other"}]}
+    res = backfill.backfill_groups(json.loads(json.dumps(doc)), epub.read(bp), m := Groups(ties))
+    assert res["added"] == 0 and res["dropped"]["dropped: not membership"] == 1 and m.checks == []
+    for role, words in (("leader", "leads, and so belongs to,"), ("former member", "was a member of"), ("member", "is a member of")):
+        ties = {"Ezra Pike": [lambda p, r=role: {"group": "keepers", "para": _para(p, "quiet"), "label": "Laerd of", "role": r}]}
+        d = json.loads(json.dumps(doc))
+        res = backfill.backfill_groups(d, epub.read(bp), m := Groups(ties))
+        assert res["added"] == 1 and f"Ezra Pike {words} the Keepers" in m.checks[0][0]
+        assert d["relations"][-1]["label"] == "Laerd of"                  # the label stays as the model wrote it
+    ties = {"Ezra Pike": [lambda p: {"group": "keepers", "para": _para(p, "quiet"), "label": "member of", "role": "friend"}]}
+    assert backfill.backfill_groups(json.loads(json.dumps(doc)), epub.read(bp), Groups(ties))["dropped"]["dropped: not membership"] == 1
 
 
 def test_a_kin_label_a_long_label_and_an_unoffered_group_are_dropped(with_group):

@@ -53,6 +53,9 @@ ASK_SCHEMA = generate._obj({"where": generate._STR, "place": generate._STR}, ["w
 CLAIM = ('(setting, cited at paragraph {n}) At paragraph {n} of this passage the scene is at: {place}. Judge only the '
          'place: whether the passage states or clearly implies the scene is there at that point. The event itself is not on trial.')
 
+ROLES = ("member", "former member", "leader", "other")
+CLAIM_ROLE = {"member": "is a member of", "former member": "was a member of", "leader": "leads, and so belongs to,"}
+
 ASK_GROUPS = """Person or creature: {names}
 
 Below are paragraphs of the book that mention them, in reading order, and the known groups of this book (a caste, a
@@ -62,8 +65,10 @@ from the list, only what the passages show, never from memory of the book, never
 that someone else in the passage belongs to or that is only visited, fought or served. Several groups are fine;
 answer an empty list when none.
 
-For each tie give "group" (the id from the list), "para" (the number of the paragraph that states it) and "label": only
-how they belong, at most 4 words ("member of", "a Gold", "pupil of", "former member of"). The label is never a sentence,
+For each tie give "group" (the id from the list), "para" (the number of the paragraph that states it), "role" and "label".
+"role" is "member" (belongs to it now), "former member", "leader" (leads it, which makes them part of it: "Laerd of
+the Dyvok") or "other" (anything else: fought, served, founded without belonging, descends from, was raised by, commands
+a group of its own, only met or opposed it). "label" is only how they belong, at most 4 words ("member of", "a Gold", "pupil of", "former member of"). The label is never a sentence,
 never about someone else, never what they did. When a paragraph only says they fought, served, met, visited or opposed
 the group, or the group is only named near them, give no tie. One group per tie: when two entries on the list are the
 same body under two names, give only the one the passage uses.
@@ -72,7 +77,8 @@ Known groups:
 {groups}
 """
 GROUPS_SCHEMA = generate._obj({"ties": generate._ARR(generate._obj(
-    {"group": generate._STR, "para": generate._INT, "label": generate._STR}, ["group", "para", "label"]))}, ["ties"])
+    {"group": generate._STR, "para": generate._INT, "role": {"enum": list(ROLES)}, "label": generate._STR},
+    ["group", "para", "role", "label"]))}, ["ties"])
 
 # A label that says kinship or a role under someone is not membership of a group.
 KIN_LABEL_WORDS = set(generate.KIN_WORDS) | {"child", "children", "sibling", "twin", "ward", "guardian", "parent", "grandchild",
@@ -482,6 +488,10 @@ def backfill_groups(doc: dict, book, model, *, checker=None, price: tuple | None
             if not isinstance(t, dict) or t.get("group") not in ids or not isinstance(t.get("para"), int) or t["para"] not in inv:
                 stats["dropped: group not offered or paragraph invalid"] += 1
                 continue
+            role = t.get("role")
+            if role not in CLAIM_ROLE:
+                stats["dropped: not membership"] += 1      # "other", or no valid role
+                continue
             label = " ".join(str(t.get("label") or "member of").split()).strip(" .,;:")
             if not label:
                 label = "member of"
@@ -506,7 +516,7 @@ def backfill_groups(doc: dict, book, model, *, checker=None, price: tuple | None
             grp = ents[t["group"]]
             o = max(ords[anchor], ords.get(me["from"], 0), ords.get(grp["from"], 0) if grp["id"] in own else 0)
             verdict, later = _verdict(checker, passage, f'(relation, cited at paragraph {t["para"]}) '
-                                      f'{me["names"][0]["value"]}, {label}, {grp["names"][0]["value"]}')
+                                      f'{me["names"][0]["value"]} {CLAIM_ROLE[role]} {grp["names"][0]["value"]} (labelled "{label}")')
             out["calls"] += 1
             if verdict is None:
                 stats["dropped: not checked"] += 1
