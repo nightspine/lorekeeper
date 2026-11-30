@@ -62,7 +62,7 @@ export function mountBuild(root) {
   start();
   async function start() {
     let books;
-    try { books = await api.books(); } catch (e) { if (!gone) clear(page, loadError("load the build form", e, retry)); return; }
+    try { books = await api.books({ build: true }); } catch (e) { if (!gone) clear(page, loadError("load the build form", e, retry)); return; }
     const from = params.get("from") ? await api.job(params.get("from")).catch(() => null) : null;
     if (gone) return;
     const book = books.find((b) => b.id === parts[0]);
@@ -763,7 +763,7 @@ export function mountStudio(root) {
     // The actions repaint only when what they offer changes (the 1 s tick would otherwise take focus off Stop).
     let actionsKey = "";
     function paintActions() {
-      const key = `${m.status}|${m.wordsDone > 0}`;
+      const key = `${m.status}|${m.wordsDone > 0 || m.chunkTimes.length > 0}`;
       if (key === actionsKey) return;
       actionsKey = key;
       const keep = el.actions.contains(document.activeElement) ? document.activeElement.textContent : null;
@@ -780,7 +780,7 @@ export function mountStudio(root) {
           else toast(e.message, "error");
         }
       } } }, icon("refresh"), "Resume"));
-      if (m.wordsDone > 0 || m.status === "done") {
+      if (m.wordsDone > 0 || m.chunkTimes.length > 0 || m.status === "done") {
         a.push(h(`a.btn${m.status === "done" ? ".primary" : ".quiet"}`, { "aria-label": `Read ${job.book_title}`, href: `#/reader?i=${encodeURIComponent(libraryKey(job))}` }, icon("book-open"), "Read"));
         a.push(h("a.btn.quiet", { href: `/api/jobs/${jobId}/download`, download: "" }, icon("download"), "Download index"));
       }
@@ -828,7 +828,7 @@ export function mountStudio(root) {
       // Drawing pictures: a count and the money spent on pictures, never what they show (that would reveal the book).
       const drawing = m.status === "running" && (m.phase === "art" || m.phase === "previews") && m.art;
       clear(el.where,
-        isSideJob(job) ? null : h("span", "Part ", h("b.num", m.chunks ? `${Math.min(m.chunkTimes.length + (m.status === "running" ? 1 : 0), m.chunks)} / ${m.chunks}`
+        isSideJob(job) ? null : !m.chunks && m.status === "done" ? h("span", "All parts ", h("b.num", "done")) : h("span", "Part ", h("b.num", m.chunks ? `${Math.min(m.chunkTimes.length + (m.status === "running" ? 1 : 0), m.chunks)} / ${m.chunks}`
           : m.chunkTimes.length || m.status === "running" ? String(m.chunkTimes.length + (m.status === "running" ? 1 : 0)) : "—")),
         m.art && (drawing || isSideJob(job) || m.status !== "running") ? h("span", drawing ? "Drawing pictures " : "Pictures ", h("b.num", m.art[1] > 0 ? `${m.art[0]} of ${m.art[1]}` : String(m.art[0])),
           m.art[2] ? [", ", h("b.num", `$${m.art[2].toFixed(m.art[2] < 1 ? 3 : 2)}`), " on pictures"] : null) : null,
@@ -914,7 +914,7 @@ export function mountStudio(root) {
         // A style previews run: its pictures counted the same way (nothing of what they show).
         case "previews": m.phase = "previews"; m.art = [Number(e.done) || 0, Number(e.total) || 0, Number(e.cost) || 0]; break;
         case "chunk_done":
-          m.wordsDone += e.words; m.chunkTimes.push(e.seconds);
+          m.wordsDone += Number(e.words) || 0; m.chunkTimes.push(Number(e.seconds) || 0);
           m.stats = e.stats; m.lastDelta = e.delta || {};
           if (e.added?.length) {
             const items = e.added.slice().reverse().map(feedItem);
