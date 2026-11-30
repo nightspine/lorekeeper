@@ -41,8 +41,14 @@ def test_the_prompt_answers_who_is_drawn_first_and_what_it_costs(env):
     assert own["portraitsFirst"] == []
 
 
-def test_the_portrait_price_follows_the_portrait_image_model(env):
+def test_the_portrait_price_follows_the_portrait_image_model(env, monkeypatch):
     env.key()
+
+    def make_image(provider, model=None, api_key=None, base_url=None):
+        m = type(env.image)()
+        m.provider, m.name = provider, model or GEMINI
+        return m
+    monkeypatch.setattr(llm, "make_image", make_image)
     got = env.c.post(f"/api/library/{KEY}/art/prompt", json={**ASK, "provider": "gemini", "model": GEMINI, "portraitModel": "gemini-3-pro-image"}).json()
     assert got["model"] == GEMINI
     pro = llm.image_price("gemini", "gemini-3-pro-image", "standard", art.shape_for("portrait", "person"))
