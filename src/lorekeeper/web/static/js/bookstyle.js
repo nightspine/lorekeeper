@@ -2,6 +2,8 @@
 // GET/PUT /api/library/{key}/art/style), and the sentences the book page and the style sheet say about it.
 // Dependency-free so Node can test it (tests/js/run_bookstyle.mjs).
 
+import { floorP } from "./serverat.js";
+
 const SLUG_RE = /^[a-z0-9-]{1,64}$/;
 const squash = (t) => String(t ?? "").split(/\s+/).filter(Boolean).join(" ");
 
@@ -109,6 +111,6 @@ export function cleanPreviews(r, at = null) {
 /** A file URL with the position added when it has none. */
 function withAt(url, at) {
   if (!at || at.p == null || /[?&]p=/.test(url)) return url;
-  const q = new URLSearchParams([["p", String(at.p)], ...(at.finished?.length ? [["finished", at.finished.join(",")]] : [])]).toString();
+  const q = new URLSearchParams([["p", String(floorP(at.p))], ...(at.finished?.length ? [["finished", at.finished.join(",")]] : [])]).toString();
   return `${url}${url.includes("?") ? "&" : "?"}${q}`;
 }
