@@ -356,3 +356,22 @@ def test_a_repair_never_moves_an_anchor_earlier_even_when_no_item_hangs_on_it():
     res = repair.repair(doc, book, [])
     assert not res.ok
     assert any(p.startswith("anchor lost would be revealed at seq 8, earlier than before (11)") for p in res.problems), res.problems
+
+
+def test_a_repair_will_not_mint_an_anchor_past_the_last_one():
+    """Round 5: with no edition file the Reader scales by the highest seq hint, so a new highest hint would move every
+    other anchor earlier on screen; the repair refuses a first use past the index's last anchor."""
+    book = make_book()
+    doc = make_index(book)
+    doc["anchors"] = [anchor(book, 5), anchor(book, 6)]                  # the first use of "Mrs. Harker" is at 8
+    doc["coverage"]["through"] = "a6"
+    doc["relations"], doc["events"] = [], []
+    doc["entities"] = doc["entities"][:2]
+    doc["entities"][1]["facets"] = []
+    assert validate.check_index(doc, []) == []
+    res = repair.repair(doc, book, [])
+    assert not res.ok and not res.changed
+    assert res.problems == ["first use of 'Mrs. Harker' (seq 8) is past the index's last anchor"]
+    doc["anchors"].append(anchor(book, 11))                              # an anchor after it: the mint at 8 is inside
+    doc["coverage"]["through"] = "a11"
+    assert repair.repair(doc, book, []).ok

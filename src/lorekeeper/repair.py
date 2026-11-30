@@ -103,6 +103,8 @@ def repair(index: dict, book: Book, prior: list[dict] | None = None) -> Result:
     before = _errors(index, book, prior)
     resolved = anchor_mod.resolve(doc["anchors"], blocks)
     eligible = anchor_mod.eligible(blocks)
+    last = max([a["seq"] for a in doc["anchors"] if "seq" in a] + [v for v in resolved.values() if v is not None],
+               default=-1)           # the index's last anchor, by hint or where it resolves
     from bisect import bisect_left
 
     early = validate.early_names(doc, blocks, chapters, prior)
@@ -120,6 +122,11 @@ def repair(index: dict, book: Book, prior: list[dict] | None = None) -> Result:
             res.stuck.append((x["entity"], x["name"], x["first"]))
             continue
         seq = eligible[k]
+        if seq > last:
+            # past everything the index covers: a new anchor there would raise the highest seq hint, which moves the
+            # Reader's percentage scale when the edition is not on hand, and extend `coverage.through`
+            res.problems.append(f"first use of {x['name']!r} (seq {x['first']}) is past the index's last anchor")
+            continue
         aid, created = anchor_mod.place(doc["anchors"], blocks, chapters, seq, resolved)
         if created:
             resolved[aid] = seq
