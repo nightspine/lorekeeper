@@ -3,8 +3,8 @@
 Status: working draft, 2026-11-29. Everything here may change before 1.0.
 Revisions are listed in §12. The format version that documents carry
 (`"lorekeeper": "0.1"`) changes only when a valid document changes shape, so a
-revision that changes only how documents are read or served, as 0.1.1, 0.1.2 and
-0.1.3 do, keeps it.
+revision that changes only how documents are made, read or served, as 0.1.1,
+0.1.2 and 0.1.3 do, keeps it.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119.
 
@@ -891,10 +891,11 @@ Revisions of this draft, newest first. The document format version stays
 `0.1` unless a revision says otherwise.
 
 - **0.1.3** (2026-11-29). Stable ids across rebuilds of the same edition
-  (§4.1): a generator that builds an index again for the same edition SHOULD
-  keep the id of each item it can tell is the same, and MUST NOT give an id the
-  previous version used to a different item. The format version stays `0.1`:
-  no document changes shape and the schemas are unchanged.
+  (§4.1): a generator that rebuilds an index for the same edition (same
+  `textHash`) SHOULD keep the id of each item it can tell is the same entity,
+  facet, relation, event or recap as in the previous version, and MUST NOT give
+  an id the previous version used to a different item. Documents, the schemas
+  and the `/v0` protocol are unchanged.
 - **0.1.2** (2026-11-29). Server-side gating (§7.5): a server that knows a
   reader's position, from the request or held for that reader, sends nothing but
   the index and the series manifest whole; every other response holds back what
