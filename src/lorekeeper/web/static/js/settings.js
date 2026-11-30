@@ -447,6 +447,8 @@ export function mountSettings(root) {
     const sets = h("div.pic-sets", h("p.set-note", "Looking for pictures…"));
     const check = h("input", { type: "checkbox", role: "switch", id: "pic-check", checked: d.check,
       on: { change: (e) => save({ check: e.target.checked }, "Drawing fault check") } });
+    const fidelity = h("input", { type: "checkbox", role: "switch", id: "pic-fidelity", checked: d.fidelity,
+      on: { change: (e) => save({ fidelity: e.target.checked }, "Passage check") } });
     const previews = h("input", { type: "checkbox", role: "switch", id: "pic-previews", checked: d.previews,
       on: { change: (e) => save({ previews: e.target.checked }, "Style previews") } });
     // One quiet line when this server cannot make small copies of pictures (`resizes: false` from /api/about; an older
@@ -470,6 +472,9 @@ export function mountSettings(root) {
         provs.length ? row(h("label", { for: "pic-check" }, "Check pictures for drawing faults"), h("div.pic-check",
           h("span.switch", check, h("span", d.check ? "On" : "Off")),
           h("p.hint", `A cheap model looks at each new picture for drawing faults, such as an extra hand or a head far too small. When it finds one you would see at a glance, the picture is fixed once, and the original is kept if a second look finds the fix put nothing right. Smaller faults are left as drawn. ${CHECK_COST}`)), null, { top: true }) : null,
+        provs.length ? row(h("label", { for: "pic-fidelity" }, "Check pictures against the passage"), h("div.pic-check",
+          h("span.switch", fidelity, h("span", d.fidelity ? "On" : "Off")),
+          h("p.hint", "A model compares each new scene with the passage it shows and fixes a clear mismatch: missing or extra people, the wrong action, a wrong count, the wrong place or time. It costs about 2 cents a picture, plus a fix for about one picture in four. It is off by default because it sometimes flags a picture that was fine.")), null, { top: true }) : null,
         provs.length ? row(h("label", { for: "pic-previews" }, "Draw style previews for new books"), h("div.pic-check",
           h("span.switch", previews, h("span", d.previews ? "On" : "Off")),
           h("p.hint", `After a book's first build, one scene from its opening is drawn in every style, once per image provider, so the style cards show that book. This costs money for every book: ${lowerFirst(previewCost(provs, styles.length))} Off, a book's previews are drawn only when you ask, from its Picture style.`)), null, { top: true }) : null),

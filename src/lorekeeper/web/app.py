@@ -2032,14 +2032,16 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
 
     def illustrator(ctx: dict, style: str, quality: str = "standard", provider=None, model=None, text_needed=True,
                     portraits: str | bool | None = "main", tier: str = "cheap", writer: dict | None = None,
-                    cfg: dict | None = None, picker=None, check: bool = False, checker=None):
+                    cfg: dict | None = None, picker=None, check: bool = False, checker=None,
+                    fidelity: bool = False, fidelity_checker=None):
         """(Illustrator, image model or None, slug) for one book and style. The set is found by its slug and the
         pipeline gets the set's stored style text, so a style written another way ("Ink") never starts the set over.
         `writer` (checked, `art_writer`) writes every kind's prompt; else the `tier` model does. `cfg`, an entity run's
         checked config (`entity_choice`): the earlier books it draws are given with their EPUB, and the pipeline gets its
         entries, position and finished books (`jobs.run_limits`). `picker`, a text backend, makes the choosing calls (the
         drawing-fault check among them) instead of the cheap tier; `check` has every picture drawn checked and fixed once, by
-        `checker` when given (a model that sees pictures; every other choosing call stays with the picker)."""
+        `checker` when given (a model that sees pictures; every other choosing call stays with the picker). `fidelity` has each
+        scene and plate checked against its moment by `fidelity_checker` (a strong model that sees pictures)."""
         if provider is not None and provider not in llm.IMAGE_PROVIDERS:
             raise ArtRefusal(422, "bad-provider", f"No image provider {provider!r}.")
         if model is not None and (not isinstance(model, str) or (provider and not llm.image_model(provider, model))):
@@ -2071,6 +2073,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                                   log=lambda m: None, pause=0,
                                   cheap_text=picker or (jobs.cheap_model(None) if text_needed else None),
                                   portrait_text=text_model, portrait_image=image, check=check, checker=checker,
+                                  fidelity=fidelity and fidelity_checker is not None, fidelity_checker=fidelity_checker,
                                   **extra), image, slug_
 
     def entity_choice(ctx: dict, cfg: dict) -> tuple[dict, list[str]]:
@@ -2888,7 +2891,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                      chapters: str | None = None, portraitProvider: str | None = None, portraitModel: str | None = None,
                      entities: str | None = None, until: str | None = None, finished: str | None = None,
                      check: bool = False, pickerProvider: str | None = None, pickerModel: str | None = None,
-                     p: str | None = None, build: bool = False):
+                     p: str | None = None, build: bool = False, fidelity: bool = False):
         """How many pictures a run would draw and what they would cost, without a model call: the screened moments
         when the set has them, else the chapters' turning points (main) or non-minor events (all). `level` main, all or
         none; `chapters` the plan numbers chosen ("1,3,4"; absent: every chapter, empty: none). Each chapter row carries
@@ -2905,7 +2908,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         make it and, for the share of pictures the bench found a major fault in (`art.FIX_RATE`), a fix and its verification
         (`art.verify_price`, else `art.VERIFY_FALLBACK`), answered as `check` {each, verify, fixRate, price, priceMax, provider, model}. The model is the one the run checks with, its choosing-calls model
         (`pickerProvider` / `pickerModel`, else the cheap tier), priced by `art.check_price`, else `art.CHECK_FALLBACK`; a
-        model that cannot see pictures leaves the run unchecked, so nothing is added and there is no `check` key."""
+        model that cannot see pictures leaves the run unchecked, so nothing is added and there is no `check` key.
+        With `fidelity`, every scene and plate also costs two fidelity checks on the strong model that sees pictures
+        (`art.FIDELITY_TOKENS`) and, for the share expected to have a confirmed major fault (`art.FIDELITY_FIX_RATE`), a fix and
+        its verification; answered as `fidelity` {each, verify, fixRate, price, priceMax, provider, model}."""
         ctx = art_index(key)
         if level not in artmod.LEVELS:
             raise ArtRefusal(422, "bad-config", "level must be main, all or none.")
@@ -3088,7 +3094,30 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                       "priceMax": None if price_max is None else round(with_check(price_max, plates, high) - price_max, 4),
                       "provider": ref["provider"], "model": ref["model"]}
             price, price_max = with_check(price, plates, ports), with_check(price_max, plates, high)
-        return {**({"check": check_} if check_ else {}), "pictures": plates + ports, "plates": plates, "portraits": ports, "price": price, "provider": prov,
+        fid_ = None
+        if fidelity:
+            fmodel = jobs.vision_model(None, tier="strong")
+            fref = artmod.model_ref(fmodel) if fmodel is not None else None
+            if fref:
+                fone = artmod.check_price(fref.get("provider"), fref.get("model"), artmod.FIDELITY_TOKENS)
+                fone = artmod.CHECK_FALLBACK if fone is None else fone
+                fverify = artmod.verify_price(fref.get("provider"), fref.get("model"))
+                fverify = artmod.VERIFY_FALLBACK if fverify is None else fverify
+
+                def with_fidelity(total, n_plates: int):
+                    if total is None:
+                        return None
+                    # two checks per scene or plate, and for the share expected to be fixed one fix and its verification
+                    # a picture is fixed at most once, whichever check found the fault (the cap holds max of the two rates): with
+                    # the drawing check on, only what the fidelity rate adds to its fixes is new
+                    extra = max(0.0, artmod.FIDELITY_FIX_RATE - (artmod.FIX_RATE if check_ else 0.0))
+                    return round(total + n_plates * (2 * fone + extra * fverify) + extra * n_plates * (each[0] or 0), 4)
+                fid_ = {"each": round(fone, 6), "verify": round(fverify, 6), "fixRate": artmod.FIDELITY_FIX_RATE,
+                        "price": None if price is None else round(with_fidelity(price, plates) - price, 4),
+                        "priceMax": None if price_max is None else round(with_fidelity(price_max, plates) - price_max, 4),
+                        "provider": fref["provider"], "model": fref["model"]}
+                price, price_max = with_fidelity(price, plates), with_fidelity(price_max, plates)
+        return {**({"check": check_} if check_ else {}), **({"fidelity": fid_} if fid_ else {}), "pictures": plates + ports, "plates": plates, "portraits": ports, "price": price, "provider": prov,
                 "picturesMax": plates + high, "portraitsMax": high, "priceMax": price_max,
                 **({"entities": ecfg["entities"], "until": ecfg["until"], "finished": ecfg["finished"]} if ecfg else {}),
                 "model": name, "quality": squal, "portraitProvider": pprov, "portraitModel": pname, "portraitQuality": pqual,
@@ -3332,12 +3361,17 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             # first configured one) and fixed once; none that can: drawn unchecked, as the pipeline does. That model makes
             # the check only: every other choosing call stays with the usual picker.
             checker = art_picker(body) if check else None
+            fidelity = body.get("fidelity", False)     # the picture is also checked against its moment, twice (a strong model)
+            if not isinstance(fidelity, bool):
+                raise ArtRefusal(422, "bad-config", "fidelity must be true or false.")
+            fid_model = jobs.vision_model(None, tier="strong") if fidelity else None
             slug_ = arts.resolve(ctx["hash"], style)[0]
             with arts.lock(ctx["hash"], slug_):
                 il, image, slug_ = illustrator(ctx, style, body.get("quality") or "standard",
                                                *art_image_choice(body, body.get("kind")), tier="strong",
                                                writer=art_writer(body),   # a cache miss writes as the sheet does
-                                               checker=checker, check=check and checker is not None)
+                                               checker=checker, check=check and checker is not None,
+                                               fidelity=fid_model is not None, fidelity_checker=fid_model)
                 if image is None:
                     raise ArtRefusal(409, "no-image-key", "Add a Gemini or OpenAI key in Settings to draw pictures.")
                 known = known_descriptions(ctx) if items else {}

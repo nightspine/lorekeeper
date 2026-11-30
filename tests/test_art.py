@@ -4891,8 +4891,8 @@ def test_a_softened_labelled_prompt_is_cut_back_to_the_writers_text_before_it_is
 
 def test_the_check_reports_writing_and_a_wrong_style_with_their_kind_and_keeps_only_a_major_style_fault():
     assert "text or lettering" not in art.ANATOMY and '"kind" is "text"' in art.ANATOMY
-    assert art.KINDS == ("drawing", "text", "style")
-    assert art.ANATOMY_SCHEMA["properties"]["faults"]["items"]["properties"]["kind"]["enum"] == list(art.KINDS)
+    assert art.KINDS == ("drawing", "text", "style", *art.FIDELITY_KINDS)      # the drawing check's three, then the fidelity check's four
+    assert art.ANATOMY_SCHEMA["properties"]["faults"]["items"]["properties"]["kind"]["enum"] == ["drawing", "text", "style"]     # the drawing check never reports the fidelity kinds
     # clean_faults: a missing or unknown kind is a drawing fault; a person's own line stays whatever it is
     got = art.clean_faults([{"what": "a", "kind": "text"}, {"what": "b", "kind": "style"}, {"what": "c"},
                             {"what": "d", "kind": "weird"}])
