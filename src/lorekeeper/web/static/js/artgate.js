@@ -152,3 +152,20 @@ export function faceFactLines(rec) {
   }
   return out;
 }
+
+/** The earlier books' faces (the manifest's `earlierFaces`) a reader may see: only those of a book in `before` (the books
+ *  before this one in reading order), not already `have` (keys `textHash/id`), and shown by `visibleFace` with `here: false`
+ *  (`finished` is a Set of finished book keys). */
+export function earlierFacesShown(list, { before = new Set(), have = new Set(), ords = new Map(), firsts = new Map(), position = -1, finished = new Set() } = {}) {
+  return (Array.isArray(list) ? list : []).filter((rec) => rec && before.has(rec.book) && !have.has(`${rec.textHash}/${rec.id}`)
+    && visibleFace(rec, { here: false, ords, firsts, position, whole: false, bookFinished: finished.has(rec.book) }));
+}
+
+/** The one face that stands for a character: of the visible `faces` ([{ rec, ... }]) the one targeting `id` that is latest by
+ *  `rank(face)` = [book rank, anchor ordinal] (the latest book, then the latest anchor), or null. Every place that shows a
+ *  character's picture (hero, Who's who, Cast, the map panel, the Read card) asks this one choice. */
+export function latestFace(faces, id, rank) {
+  const mine = (Array.isArray(faces) ? faces : []).filter((f) => f?.rec?.target === id);
+  mine.sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1]; });
+  return mine.at(-1) || null;
+}

@@ -20,8 +20,8 @@ import { fetchPreview, previewError, previewStrip } from "./community.js";
 import { createAsk, passageBlocks, passageLabel, passageOpenable } from "./ask.js";
 import { createReading } from "./read.js";
 import { variantUrl } from "./artsrc.js";
-import { currentAt, WHOLE } from "./serverat.js";
-import { artImg, artOn, faceUrl, firstAppearances, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt, visibleFace } from "./art.js";
+import { currentAt, WHOLE, withPosition } from "./serverat.js";
+import { artImg, artOn, faceUrl, firstAppearances, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt, earlierFacesShown, latestFace } from "./art.js";
 import { pictureNoun } from "./artkind.js";
 
 const TYPES = ["person", "creature", "place", "group", "object", "concept", "term"];
@@ -2474,7 +2474,7 @@ export function mountReader(root) {
     return list;
   }
   /** The plain URL of a picture file; placements add their own `sizes` (artImg) so only a variant is ever asked for. */
-  const picSrc = (p) => (p.earlierFace ? faceUrl(p.rec.url) : artUrl(p.rec, p.set.manifest.textHash, p.set.slug, { at: p.set.at, key: p.set.key }));
+  const picSrc = (p) => (p.earlierFace ? withPosition(faceUrl(p.rec.url), p.faceAt, null) : artUrl(p.rec, p.set.manifest.textHash, p.set.slug, { at: p.set.at, key: p.set.key }));
   const bookRank = (b) => { if (!s.series) return 0; const o = s.series.orders[s.order] || []; const i = o.indexOf(b); return i < 0 ? -1 : i; };
   /** An entry's visible pictures (portraits, places, things), oldest first: by book in reading order, then by anchor. */
   function entityPictures(id) {
@@ -2498,10 +2498,8 @@ export function mountReader(root) {
       const fin = new Set(finishedSet() || []);
       const before = new Set(booksBefore(s.book));
       const have = new Set(list.map((p) => `${p.set.manifest.textHash}/${p.rec.id}`));
-      for (const rec of set.manifest.earlierFaces) {
-        if (!before.has(rec.book) || have.has(`${rec.textHash}/${rec.id}`)) continue;
-        if (!visibleFace(rec, { here: false, ords, firsts, position, whole: false, bookFinished: fin.has(rec.book) })) continue;
-        list.push({ rec, book: rec.book, ord: ordsOf(docOf(rec.book)).get(rec.from) ?? -1, earlierFace: true,
+      for (const rec of earlierFacesShown(set.manifest.earlierFaces, { before, have, ords, firsts, position, finished: fin })) {
+        list.push({ rec, book: rec.book, ord: ordsOf(docOf(rec.book)).get(rec.from) ?? -1, earlierFace: true, faceAt: set.at,
           set: { manifest: { textHash: rec.textHash, style: set.manifest.style }, slug: set.slug, key: s.bookKeys.get(bkKey(rec.book)) || null, at: WHOLE } });
       }
     }
@@ -2509,7 +2507,7 @@ export function mountReader(root) {
     return list;
   }
   /** The face shown for a character: the latest visible one (the latest book, then the latest anchor), or null. */
-  const facePicture = (id) => visibleFaces().filter((p) => p.rec.target === id).sort((a, b) => bookRank(a.book) - bookRank(b.book) || a.ord - b.ord).at(-1) || null;
+  const facePicture = (id) => latestFace(visibleFaces(), id, (p) => [bookRank(p.book), p.ord]);
   /** What stands for a character: its face when one is visible, else the latest visible portrait (the old behaviour). */
   const latestPicture = (id) => facePicture(id) || entityPictures(id).at(-1) || null;
   /** An event's latest visible picture. */

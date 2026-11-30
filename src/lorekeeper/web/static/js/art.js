@@ -86,7 +86,7 @@ export const setArtDefaults = (d) => write("lk-art-defaults", JSON.stringify({ .
 
 // ---- the gating helper: the one rule (artgate.js, dependency-free so Node can test it) --------------
 
-export { faceFactLines, firstAppearances, lightboxHides, refParts, sheetWorld, unfinishedSources, visibleArt, visibleAt, visibleFace, visibleWorld } from "./artgate.js";
+export { earlierFacesShown, faceFactLines, firstAppearances, latestFace, lightboxHides, refParts, sheetWorld, unfinishedSources, visibleArt, visibleAt, visibleFace, visibleWorld } from "./artgate.js";
 import { faceFactLines, refParts } from "./artgate.js";
 import { withPosition } from "./serverat.js";
 import { fallbackWidth, SIZES, sizedUrl, srcsetFor, variantUrl } from "./artsrc.js";

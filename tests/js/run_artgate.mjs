@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { faceFactLines, firstAppearances, visibleFace, cleanPanels, lightboxHides, panelCaptions, refParts, sheetWorld, visibleArt, visibleAt, visibleWorld, unfinishedSources } = await import(join(here, "../../src/lorekeeper/web/static/js/artgate.js"));
+const { earlierFacesShown, latestFace, faceFactLines, firstAppearances, visibleFace, cleanPanels, lightboxHides, panelCaptions, refParts, sheetWorld, visibleArt, visibleAt, visibleWorld, unfinishedSources } = await import(join(here, "../../src/lorekeeper/web/static/js/artgate.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -174,6 +174,22 @@ test("a face: the shared vectors (shown.face_shown)", () => {
 test("a face's facts: strings only, each once", () => {
   assert.deepEqual(faceFactLines({ faceFacts: [{ item: "f1", book: "b", text: "Dark hair." }, { text: " Dark hair. " }, { text: "" }, null, { text: 3 }, { text: "Grey eyes." }] }), ["Dark hair.", "Grey eyes."]);
   assert.deepEqual(faceFactLines({}), []);
+});
+test("between: book one's face shows in book two once the character appears there, book one unfinished, and is the one choice", () => {
+  const ords = new Map(Object.entries(faceVectors.ords));
+  const firsts = firstAppearances(faceVectors.doc, ords);
+  const f1 = { id: "f1", kind: "face", target: "e1", from: "zz", book: "one", textHash: "h1", url: "/api/art/h1/ink/f1" };
+  const ask = (position, finished = new Set()) => earlierFacesShown([f1], { before: new Set(["one"]), ords, firsts, position, finished });
+  assert.deepEqual(ask(0), []);                      // e1 first appears at ordinal 1
+  assert.deepEqual(ask(1), [f1]);                    // appeared, book one not finished
+  assert.deepEqual(earlierFacesShown([f1], { before: new Set(), ords, firsts, position: 3 }), []);   // not an earlier book
+  assert.deepEqual(earlierFacesShown([f1], { before: new Set(["one"]), have: new Set(["h1/f1"]), ords, firsts, position: 3 }), []);
+  const own = { rec: { id: "f2", target: "e1" }, book: "two", ord: 4 };
+  const early = { rec: f1, book: "one", ord: -1 };
+  const rank = (p) => [p.book === "two" ? 1 : 0, p.ord];
+  assert.equal(latestFace([early], "e1", rank), early);           // the earlier book's face stands for the character
+  assert.equal(latestFace([early, own], "e1", rank), own);        // a later book's face takes over
+  assert.equal(latestFace([early], "e2", rank), null);
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
