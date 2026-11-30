@@ -133,12 +133,39 @@ def repair(index: dict, book: Book, prior: list[dict] | None = None) -> Result:
     if res.changes:
         _propagate(doc, prior or [], touched, res)
     if res.changes:
+        res.problems += revealed_earlier(index, doc, blocks)
         after = _errors(doc, book, prior)
         new = sorted(after - before)
         left = [e for e in after if "spoiler: name " in e]
         if new or left:
             res.problems += [*new, *[e for e in left if e not in new]]
     return res
+
+
+def gated_locations(index: dict, blocks) -> dict[tuple[str, str], float]:
+    """Where gating reveals every item of `index`: `{(kind, where): block seq}`, `inf` for one never reached
+    (anchors.resolve + effective_locations, as gating does). Kind and path (`entities[1].names[0]`) key an item,
+    since a repair changes no list's order."""
+    resolved = anchor_mod.resolve(index["anchors"], blocks)
+    eff = anchor_mod.effective_locations(index["anchors"], resolved)
+    loc = {a["id"]: eff[i] for i, a in enumerate(index["anchors"])}
+    return {(kind, where): loc.get(item.get("from"), float("inf")) for kind, where, item in validate._items(index)}
+
+
+def revealed_earlier(before: dict, after: dict, blocks) -> list[str]:
+    """The items `after` reveals at an earlier block than `before` did (an item that was never reached and now is
+    counts), one line each. A repair only moves things later, so any line here means it would show something the
+    original did not: the repaired index is not kept."""
+    was, now = gated_locations(before, blocks), gated_locations(after, blocks)
+    items = {(k, w): i for k, w, i in validate._items(after)}
+    out = []
+    for key, at in now.items():
+        old = was.get(key)
+        if old is not None and at < old:
+            it = items[key]
+            out.append(f"{key[0]} {it.get('id') or it.get('value') or key[1]} ({key[1]}) would be revealed at seq "
+                       f"{int(at)}, earlier than before ({'never' if old == float('inf') else int(old)})")
+    return out
 
 
 def _propagate(doc: dict, prior: list[dict], touched: dict[str, Change], res: Result) -> None:

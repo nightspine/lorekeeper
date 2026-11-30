@@ -303,3 +303,40 @@ def test_place_orders_by_seq_hint_and_repair_refuses_an_index_it_would_make_wors
     # without `resolved` (the editor) the hint is all there is
     wrong = {"id": "liar", "fp": book.blocks[9].fingerprint, "seq": 8}
     assert anchors_mod.place([dict(wrong)], book.blocks, book.chapters, 8) == ("liar", False)
+
+
+def _lost_index(book, hint):
+    """Anchors a5, "lost" (no such fingerprint; the hint, or none), a11; a facet hangs on "lost", which gates at 11 (the
+    next anchor that resolves). The name "Mrs. Harker" is revealed at 5 and first used at 8: the repair mints at 8."""
+    doc = make_index(book)
+    lost = {"id": "lost", "fp": "0" * 16}
+    if hint is not None:
+        lost["seq"] = hint
+    doc["anchors"] = [anchor(book, 5), lost, anchor(book, 11)]
+    doc["coverage"]["through"] = "a11"
+    doc["relations"], doc["events"] = [], []
+    doc["entities"] = doc["entities"][:2]
+    doc["entities"][1]["facets"] = [{"id": "f.m1", "from": "lost", "basis": "stated", "evidence": ["a5"],
+                                     "text": "A letter writer."}]
+    assert validate.check_index(doc, []) == []
+    return doc
+
+
+def test_a_repair_never_reveals_anything_earlier_than_before():
+    """Round 3: a minted anchor placed after an unresolved one would pull what hangs on that one earlier (11 -> 8)."""
+    book = make_book()
+    for hint in (7, None):                                  # a hint below the mint's block (8), and none
+        doc = _lost_index(book, hint)
+        res = repair.repair(doc, book, [])
+        assert not res.ok, hint
+        assert any("f.m1" in p and "earlier than before (11)" in p for p in res.problems), res.problems
+
+
+def test_revealed_earlier_ignores_moves_to_later_blocks():
+    book = make_book()
+    doc = make_index(book)
+    res = repair.repair(doc, book, [])
+    assert res.ok and repair.revealed_earlier(doc, res.doc, book.blocks) == []
+    gone = copy.deepcopy(res.doc)
+    gone["anchors"] = [a for a in gone["anchors"] if a["id"] != "a5"]       # a5 no longer found: reaches nothing earlier
+    assert repair.revealed_earlier(res.doc, gone, book.blocks) == []
