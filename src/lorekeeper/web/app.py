@@ -2945,7 +2945,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         reached_titles = {c["title"] for c in placed if shown.reached(c, at)}
         out["screened"] = {t: v for t, v in (out.get("screened") or {}).items()
                            if re.sub(r" \(\d+\)$", "", t) in reached_titles}
-        for k, empty in (("looks", {}), ("lookSentences", {}), ("skipped", [])):    # planning caches: nothing the Reader reads
+        for k, empty in (("looks", {}), ("lookSentences", {}), ("skipped", []), ("faceFacts", {}), ("faceNone", {})):   # planning caches: nothing the Reader reads
             if k in out:
                 out[k] = empty
         styles, held = [], False
@@ -3391,8 +3391,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         target = body.get("target")
         if not isinstance(target, str) or not target:
             raise ArtRefusal(422, "bad-target", "Say whose face to draw.")
+        if body.get("p", body.get("anchor")) is None:
+            raise ArtRefusal(422, "bad-position", "A face is drawn for where the reader is: give the position, p.")
         given, at = art_position(ctx, body)
-        if given and at is None:
+        if at is None:
             raise ArtRefusal(422, "not-visible", "You haven't reached that yet.")
         last = len(il.books) - 1
         fset = frozenset(fin)
@@ -3464,13 +3466,38 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         return shown.visible_face_facts(facts, book=book_tag(doc), items=items, ords=ords, position=pos, finished=fin,
                                         whole=whole) if at else []
 
+    def face_held(out: dict, facts, held_facts, words=DRAWING_TEXT) -> dict:
+        """`out` (a reply about a face) with `faceFacts` as gated and, when any sentence is held back, the words written from
+        them removed (the prompt in every part): what the manifest does."""
+        out = {**out, "faceFacts": held_facts}
+        if len(held_facts) != len(facts or []):
+            for k in words:
+                out.pop(k, None)
+        return out
+
+    def face_guard(ctx: dict, rec: dict, body: dict, note: str = "") -> None:
+        """Redraw and fix of a face: no words from the caller (`bad-note`), and only for a reader at a position (`bad-position`)
+        who has the face (`shown.face_shown` here: its anchor at or before `p`), else 404 `no-picture`, as a hidden picture."""
+        if note:
+            raise ArtRefusal(422, "bad-note", "A face is made from what the book says, so it takes no note.")
+        if body.get("p", body.get("anchor")) is None:
+            raise ArtRefusal(422, "bad-position", "A face is drawn for where the reader is: give the position, p.")
+        _, at = art_position(ctx, body)
+        ords = {a["id"]: n for n, a in enumerate(ctx["doc"].get("anchors", []))}
+        if at is None or not shown.visible_at(rec.get("from"), ords, ords[at]):
+            raise ArtRefusal(404, "no-picture", "no such picture")
+
+    def face_reply(ctx: dict, out: dict, rec: dict, body: dict, fin: list[str]) -> dict:
+        """A redraw's or fix's answer for a face, as the manifest would send the record."""
+        return face_held(out, rec.get("faceFacts"), face_facts_json(ctx, rec.get("faceFacts") or [], body, fin))
+
     def face_answer(ctx: dict, il, image, job, pr, style: str, quality: str, body: dict, fin: list[str]) -> dict:
         """The prompt route's answer for a face, filed where the face goes: its set (`slug`, `textHash`, `book`) and its facts
         as the reader may see them."""
         out = prompt_answer(ctx, il, image, job, pr, style, quality, body, fin)
         fh, fslug = face_set(il, job, style)
-        return {**out, "slug": fslug, "textHash": fh, "book": book_tag(il.books[job.bi].doc),
-                "faceFacts": face_facts_json(ctx, job.facts, body, fin)}
+        return face_held({**out, "slug": fslug, "textHash": fh, "book": book_tag(il.books[job.bi].doc)}, job.facts,
+                         face_facts_json(ctx, job.facts, body, fin), ("prompt", "body", "scene"))
 
     def face_prompt(ctx: dict, key: str, body: dict) -> dict:
         style = art_style(body.get("style"))
@@ -3495,6 +3522,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         il, image, _ = face_illustrator(ctx, style, quality, body, tier="strong", writer=art_writer(body))
         with FaceLocks(il, style):
             job = face_job(il, ctx, body, fin, style)      # the face the refused prompt was for: nothing was drawn since
+            if not server_written(il, ctx["hash"], style, prompt_key(key, job, fin), refused):
+                raise ArtRefusal(422, "bad-prompt", "Only the face's own prompt can be rewritten.")
             try:
                 pr = il.soften(job, refused, reason, finished=set(fin))
             except (artmod.NotVisible, artmod.TextFailed, artmod.Dropped, ValueError) as e:
@@ -3502,14 +3531,19 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             remember_soft(prompt_key(key, job, fin), pr)
         return face_answer(ctx, il, image, job, pr, style, quality, body, fin)
 
-    def face_draw(ctx: dict, key: str, body: dict, text_: str) -> dict:
-        """Draw a face with the given prompt into the set of the book it is filed in (an earlier book's, maybe), one journal
-        entry. A face takes no reference picture of the person's, and a redraw keeps its facts."""
+    def face_draw(ctx: dict, key: str, body: dict, given: str) -> dict:
+        """Draw a face into the set of the book it is filed in, one journal entry. The words are the server's own, never the
+        client's: the cached prompt of the face job (written on a miss), or with `softened: true` its latest rewrite
+        (`face_soften`). A `prompt` that is sent must be that text (else 422 `bad-prompt`); it is otherwise ignored. A face takes
+        no reference pictures of the person's, and a redraw keeps its facts."""
         if body.get("refs"):
             raise ArtRefusal(422, "bad-refs", "A face takes no reference pictures.")
         style = art_style(body.get("style"))
         art_busy(ctx["hash"])
         fin = art_finished(ctx, body)
+        soft = body.get("softened", False)
+        if not isinstance(soft, bool):
+            raise ArtRefusal(422, "bad-config", "softened must be true or false.")
         check = body.get("check", False)
         if not isinstance(check, bool):
             raise ArtRefusal(422, "bad-config", "check must be true or false.")
@@ -3523,30 +3557,29 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         with FaceLocks(il, style):
             job = face_job(il, ctx, body, fin, style)
             k = prompt_key(key, job, fin)
-            pr, made_in = recall_prompt(k, with_slug=True)
             fh, fslug = face_set(il, job, style)
-            if pr is None:
-                pr = face_prompt_of(il, job)
-                made_in = fslug
-            # The words of a face are the book's own first description of the character, filed at its first appearance: text the
-            # person wrote may say more than that, so only the server's own (or its softened rewrite of it) is drawn.
-            if not server_written(il, ctx["hash"], style, k, text_, fresh=copy.copy(pr)):
+            if soft:
+                softs = recall_softs(k)
+                if not softs:
+                    raise ArtRefusal(422, "bad-prompt", "There is no rewritten prompt for this face to draw.")
+                pr = softs[-1]
+            else:
+                pr, made_in = recall_prompt(k, with_slug=True)
+                if pr is None:
+                    pr = face_prompt_of(il, job)
+            if given and not written_as(il, ctx["hash"], style, pr, given):
                 raise ArtRefusal(422, "bad-prompt", "A face is drawn from what the book says about the character, so its "
-                                                    "words can't be changed. Draw it as written.")
+                                                    "words can't be changed.")
+            text_ = " ".join(pr.text.split()) if not given else " ".join(given.split())
+            pr = copy.copy(pr)
             pr.shape = job.shape or artmod.SHAPE_OF["face"]
-            if made_in != fslug:       # written for another style's set: its reference (a second face's first face) from this one
-                pr.references = picked_references(il, job, pr, frozenset(fin))
+            pr.references = picked_references(il, job, pr, frozenset(fin))   # a second face's first face, from this set
             pr.inherits = []           # a face carries nothing of an earlier book beyond its facts, whatever a reference is
             rec = draw_given(il, job, pr, text_)
             entry = journal_art(key, [], {"op": "add", "textHash": fh, "style": fslug, "added": [rec["id"]]},
                                 "drew a picture (face)")
-        facts = rec.get("faceFacts") or []
         pj = {**rec, "url": f"/api/art/{fh}/{fslug}/{rec['id']}", "book": book_tag(il.books[job.bi].doc), "textHash": fh}
-        pj["faceFacts"] = face_facts_json(ctx, facts, body, fin)
-        if len(pj["faceFacts"]) != len(facts):     # held-back sentences: the words they were written into stay on the server
-            for kk in DRAWING_TEXT:
-                pj.pop(kk, None)
-        return {**pj, "slug": fslug, "undo": entry["id"]}
+        return {**face_reply(ctx, pj, rec, body, fin), "slug": fslug, "undo": entry["id"]}
 
     @app.post("/api/library/{key}/art/prompt")
     async def art_prompt(key: str, request: Request):
@@ -3675,10 +3708,12 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             ctx = art_index(key)
             style = art_style(body.get("style"))
             text_ = " ".join(str(body.get("prompt") or "").split())
+            if body.get("kind") == "face":      # the words are the server's: a prompt is optional and only checked
+                if len(text_) > 4000:
+                    raise ArtRefusal(422, "bad-prompt", "Give the prompt to draw, at most 4,000 characters.")
+                return face_draw(ctx, key, body, text_)
             if not text_ or len(text_) > 4000:
                 raise ArtRefusal(422, "bad-prompt", "Give the prompt to draw, at most 4,000 characters.")
-            if body.get("kind") == "face":
-                return face_draw(ctx, key, body, text_)
             items = refs_request(ctx, body.get("refs"))     # the person's own pictures, checked before any call
             art_busy(ctx["hash"])
             fin = art_finished(ctx, body)
@@ -4049,6 +4084,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             # the person's pictures: the record's own as stored, unless `refs` replaces them (`[]` drops them all)
             given_refs = refs_request(ctx, body["refs"], absent_ok=False) if "refs" in body else None
             art_busy(ctx["hash"])
+            if rec.get("kind") == "face":
+                face_guard(ctx, rec, body, note)
             with arts.lock(ctx["hash"], slug_):
                 slug_, rec = art_record(ctx, pid)       # read again under the lock: a `PUT .../refs` that came first stands
                 prov = rec.get("provider") if rec.get("provider") in llm.IMAGE_PROVIDERS else None
@@ -4097,7 +4134,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 if "inherits" not in rec:
                     new.pop("inherits", None)
                 entry = take_place_of(key, ctx["hash"], slug_, stored_rec, new)
-            return {**picture_json(ctx, slug_, {**new, "replaces": pid}), "slug": slug_, "undo": entry["id"]}
+            out = {**picture_json(ctx, slug_, {**new, "replaces": pid}), "slug": slug_, "undo": entry["id"]}
+            return face_reply(ctx, out, new, body, art_finished(ctx, body)) if new.get("kind") == "face" else out
         return await work()
 
     def art_gate(ctx: dict, il, rec: dict, body: dict, fin: list[str] | None) -> None:
@@ -4224,6 +4262,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         @art_route
         def work():
             faults, note = fix_request(body)
+            c0 = art_index(key)
+            r0 = art_record(c0, pid)[1]
+            if r0.get("kind") == "face":
+                face_guard(c0, r0, body, note)
             return file_fix(key, pid, body,
                             lambda il, rec, checker: il.fix(rec, faults, note, bi=len(il.books) - 1,
                                                             verify=checker is not None, checker=checker,
@@ -4275,11 +4317,12 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             entry = take_place_of(key, ctx["hash"], slug_, rec, new, what, carry)
         last = (new.get("fixes") or [{}])[-1]
         verified = last.get("verified")
-        return {**picture_json(ctx, slug_, {**new, "replaces": pid}), "slug": slug_, "undo": entry["id"],
-                "fixCost": last.get("cost") or 0,
-                "verified": ({**verified, "new": [fault_json(f) for f in verified.get("new") or []]}
-                             if isinstance(verified, dict) else None),
-                "beforeUrl": f"/api/library/{key}/art/{new['id']}/before" if before else None}
+        out = {**picture_json(ctx, slug_, {**new, "replaces": pid}), "slug": slug_, "undo": entry["id"],
+               "fixCost": last.get("cost") or 0,
+               "verified": ({**verified, "new": [fault_json(f) for f in verified.get("new") or []]}
+                            if isinstance(verified, dict) else None),
+               "beforeUrl": f"/api/library/{key}/art/{new['id']}/before" if before else None}
+        return face_reply(ctx, out, new, body, fin) if new.get("kind") == "face" else out
 
     @app.post("/api/library/{key}/art/{pid}/panel")
     async def art_panel(key: str, pid: str, request: Request):

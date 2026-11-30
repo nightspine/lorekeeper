@@ -73,7 +73,7 @@ def put_face(c, h, rec, data=b"face"):
     folder.mkdir(parents=True, exist_ok=True)
     m = json.loads((folder / "art.json").read_text()) if (folder / "art.json").exists() else art.blank(h, "ink")
     rec = {"kind": "face", "target": "mira", "chapter": "", "file": rec["id"] + ".png", "mime": "image/png", "width": 64, "height": 64,
-           "references": [], "inherits": [], "notes": art.NOTE_VERSION, "prompt": "A face.", "shape": "portrait", **rec}
+           "references": [], "cost": 0.0, "provider": "gemini", "model": GeminiFake.name, "quality": "standard", "inherits": [], "notes": art.NOTE_VERSION, "prompt": "A face.", "shape": "portrait", **rec}
     (folder / rec["file"]).write_bytes(png(64, 64, data))
     m["pictures"] = [*m["pictures"], rec]
     (folder / "art.json").write_text(json.dumps(m))
@@ -197,7 +197,8 @@ def test_prompt_and_draw_a_face_in_the_book_it_is_filed_in_then_the_second_face_
     assert FIRST not in json.dumps({k: v for k, v in a.items() if k in ("faceFacts",)})
     assert c.text.systems.count(art.FACE_WRITER) == 1
     assert "passage" not in c.text.prompts[-1] and "<moment" not in c.text.prompts[-1]
-    r = c.post(f"/api/library/{KEY}/art/draw", json={**ask(c), "prompt": a["prompt"]})
+    assert "prompt" not in a and "body" not in a and "scene" not in a      # book one's sentence is held back: so are its words
+    r = c.post(f"/api/library/{KEY}/art/draw", json=ask(c))              # the server's own words, none sent
     assert r.status_code == 200, r.text
     rec = r.json()
     assert rec["kind"] == "face" and rec["textHash"] == c.h1 and rec["book"] == "one" and rec["from"] == "b1a5"
@@ -212,6 +213,7 @@ def test_prompt_and_draw_a_face_in_the_book_it_is_filed_in_then_the_second_face_
     assert [x["text"] for x in a2["faceFacts"]] == [LATER]                  # book one's sentence is hidden at finished []
     a2f = c.post(f"/api/library/{KEY}/art/prompt", json=ask(c, finished=["one"])).json()
     assert [x["text"] for x in a2f["faceFacts"]] == [FIRST, LATER]
+    assert "prompt" in a2f
     d2 = c.post(f"/api/library/{KEY}/art/draw", json={**ask(c, finished=["one"]), "prompt": a2f["prompt"]})
     assert d2.status_code == 200, d2.text
     assert d2.json()["textHash"] == c.h2 and d2.json()["references"] == [rec["id"]]
@@ -223,19 +225,58 @@ def test_prompt_and_draw_a_face_in_the_book_it_is_filed_in_then_the_second_face_
     assert json.loads((c.data_dir / "art" / c.h2 / "ink" / "art.json").read_text())["pictures"] == []
 
 
-def test_a_redraw_keeps_the_facts_and_an_edited_face_prompt_is_refused(faces):
+def test_a_redraw_keeps_the_facts_takes_no_note_and_answers_as_the_manifest_does(faces):
     c = faces
     a = c.post(f"/api/library/{KEY}/art/prompt", json=ask(c, finished=["one"])).json()
     bad = c.post(f"/api/library/{KEY}/art/draw", json={**ask(c, finished=["one"]), "prompt": a["prompt"] + " She has a golden scar."})
     assert bad.status_code == 422 and bad.json()["code"] == "bad-prompt"
-    refs = c.post(f"/api/library/{KEY}/art/draw", json={**ask(c, finished=["one"]), "prompt": a["prompt"], "refs": [{"sha": "0" * 64}]})
+    refs = c.post(f"/api/library/{KEY}/art/draw", json={**ask(c, finished=["one"]), "refs": [{"sha": "0" * 64}]})
     assert refs.status_code == 422 and refs.json()["code"] == "bad-refs"
     rec = c.post(f"/api/library/{KEY}/art/draw", json={**ask(c, finished=["one"]), "prompt": a["prompt"]}).json()
-    r = c.post(f"/api/library/{ONE}/art/{rec['id']}/redraw", json={"note": "Softer light."})
+    url = f"/api/library/{ONE}/art/{rec['id']}/redraw"
+    for body, code in (({"note": "A jagged scar.", "p": "b1a9"}, "bad-note"), ({}, "bad-position")):
+        r = c.post(url, json=body)
+        assert r.status_code == 422 and r.json()["code"] == code
+    assert c.post(url, json={"p": "b1a2"}).status_code == 404                   # its anchor is b1a5: not reached
+    r = c.post(url, json={"p": "b1a9", "finished": []})
     assert r.status_code == 200, r.text
-    assert r.json()["kind"] == "face" and r.json()["replaces"] == rec["id"]
+    assert r.json()["kind"] == "face" and r.json()["replaces"] == rec["id"] and len(r.json()["faceFacts"]) == 1
     stored = json.loads((c.data_dir / "art" / c.h1 / "ink" / "art.json").read_text())["pictures"]
-    assert [x["faceFacts"] for x in stored] == [[{"item": "b1bk.mira.portrait-1", "book": "one", "text": FIRST}]]
+    assert stored and all(x["faceFacts"] == [{"item": "b1bk.mira.portrait-1", "book": "one", "text": FIRST}] for x in stored)
+
+
+def test_redraw_and_fix_replies_hold_back_sentences_and_words_like_the_manifest(faces):
+    c = faces
+    second_face(c)
+    first_face(c)
+    got = c.post(f"/api/library/{KEY}/art/p0000f002/redraw", json={"p": "a9", "finished": []}).json()
+    assert [x["text"] for x in got["faceFacts"]] == [LATER] and "prompt" not in got and "sources" not in got
+    new = got["id"]
+    r = c.post(f"/api/library/{KEY}/art/{new}/fix", json={"faults": [{"what": "a hand"}], "note": "a scar", "p": "a9"})
+    assert r.status_code == 422 and r.json()["code"] == "bad-note"
+    r = c.post(f"/api/library/{KEY}/art/{new}/fix", json={"faults": [{"what": "an extra hand"}], "p": "a9", "finished": []})
+    assert r.status_code == 200, r.text
+    assert [x["text"] for x in r.json()["faceFacts"]] == [LATER] and "prompt" not in r.json()
+
+
+def test_the_manifest_never_sends_the_face_planning_caches(faces):
+    c = faces
+    r = c.post(f"/api/library/{ONE}/art/prompt", json=ask(c, p="b1a9"))
+    assert r.status_code == 200, r.text
+    folder = c.data_dir / "art" / c.h1 / "ink" / "art.json"
+    assert json.loads(folder.read_text())["faceFacts"]                        # the cache is kept on the server
+    m = manifest(c, key=ONE, p="b1a0")
+    assert m.get("faceFacts", {}) == {} and m.get("faceNone", {}) == {}
+    assert "b1bk.mira" not in json.dumps(m)
+
+
+def test_every_face_route_needs_a_position(faces):
+    c = faces
+    for route in ("prompt", "draw", "soften"):
+        body = {"kind": "face", "target": "mira", "style": "ink", "text": "x", "prompt": "x", "reason": "r"}
+        r = c.post(f"/api/library/{KEY}/art/{route}", json=body)
+        assert r.status_code == 422 and r.json()["code"] == "bad-position", route
+    assert not c.text.systems.count(art.FACE_FACTS) and c.text.face_calls == 0
 
 
 def test_the_face_routes_refuse_what_is_not_a_face_to_draw(faces):
@@ -256,15 +297,21 @@ def test_the_face_routes_refuse_what_is_not_a_face_to_draw(faces):
     assert r.status_code == 422 and r.json()["code"] == "bad-kind"
 
 
-def test_a_refused_face_prompt_is_softened_and_then_drawn_as_the_servers_own(faces):
+def test_a_refused_face_prompt_is_softened_only_from_the_servers_own_text_and_drawn_as_it(faces):
     c = faces
-    a = c.post(f"/api/library/{KEY}/art/prompt", json=ask(c)).json()
-    r = c.post(f"/api/library/{KEY}/art/soften", json={**ask(c), "text": a["prompt"], "reason": "blocked"})
+    a = c.post(f"/api/library/{KEY}/art/prompt", json=ask(c, finished=["one"])).json()
+    forged = c.post(f"/api/library/{KEY}/art/soften", json={**ask(c, finished=["one"]), "text": a["prompt"] + " A deep scar.", "reason": "blocked"})
+    assert forged.status_code == 422 and forged.json()["code"] == "bad-prompt"
+    r = c.post(f"/api/library/{KEY}/art/soften", json={**ask(c, finished=["one"]), "text": a["prompt"], "reason": "blocked"})
     assert r.status_code == 200, r.text
     s = r.json()
     assert s["kind"] == "face" and s["textHash"] == c.h1 and s["anchor"] == "b1a5"
-    ok = c.post(f"/api/library/{KEY}/art/draw", json={**ask(c), "prompt": s["prompt"]})
+    other = c.post(f"/api/library/{KEY}/art/draw", json={**ask(c, finished=["one"]), "softened": True, "prompt": "Something else."})
+    assert other.status_code == 422 and other.json()["code"] == "bad-prompt"
+    ok = c.post(f"/api/library/{KEY}/art/draw", json={**ask(c, finished=["one"]), "softened": True})
     assert ok.status_code == 200, ok.text
+    none = c.post(f"/api/library/{KEY}/art/draw", json={**ask(c, p="a9", target="mira", finished=["one"]), "softened": True})
+    assert none.status_code in (409, 422)
 
 
 # ---- the estimate and the run
