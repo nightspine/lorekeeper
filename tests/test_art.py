@@ -6325,3 +6325,43 @@ def test_the_series_faces_bench_draws_faces_from_the_index_alone_and_writes_the_
     assert (tmp_path / "out" / "existing" / "mira-first.png").is_file() and len(im.calls) == len(rep["faces"])
     a.entities = "nobody"
     assert bench.run(a, t, t, t, im) == 2
+
+
+def test_a_character_first_described_in_a_later_chapter_gets_that_chapters_facts_and_a_face_filed_at_their_earliest_anchor():
+    bk = book(("One", CH1), ("Two", CH2))
+    d = face_doc(bk)
+    next(e for e in d["entities"] if e["id"] == "mira")["facets"] = [
+        facet("mira", 1, "a1", "Mira carries a basket to the mill."), facet("mira", 3, "a9", "Mira has pale skin."),
+        facet("mira", 2, "a8", "Mira has grey eyes."), facet("mira", 4, "a10", "Mira is aged twenty.")]
+    il = face_il(d, bk)
+    chain = il.face_plan("mira", make=True)
+    assert len(chain) == 1 and chain[0]["bi"] == 0 and chain[0]["anchor"] == "a8"      # her first appearance is a0: the face shows from a8
+    assert [f["text"] for f in chain[0]["facts"]] == ["Mira has grey eyes.", "Mira has pale skin.", "Mira is aged twenty."]
+    job = il.job("face", "mira")
+    assert job.anchor == "a8" and il.draw(job)["from"] == "a8"
+    with pytest.raises(art.NotVisible):
+        il.job("face", "mira", bi=0, at="a5")
+
+
+def test_with_nothing_in_the_whole_first_book_the_next_book_is_tried_and_with_nothing_anywhere_there_is_no_face():
+    bk1, d1, bk2, d2 = series_docs()
+    next(e for e in d1["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 1, "a1", "Mira carries a basket to the mill.")]
+    next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 9, "b2.a3", "Mira has grey eyes.", "b2")]
+    mk = lambda: art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort()), Image(), "ink",   # noqa: E731
+                                 portraits=None, faces="cast", workers=1, log=lambda *_: None, pause=0)
+    il = mk()
+    chain = il.face_plan("mira", make=True)
+    assert [(c["bi"], c["anchor"]) for c in chain] == [(1, "b2.a0")] and [f["text"] for f in chain[0]["facts"]] == ["Mira has grey eyes."]
+    rec = il.draw(il.job("face", "mira"))
+    assert rec["from"] == "b2.a0" and il.man[0]["pictures"] == [] and il.man[1]["pictures"][0]["id"] == rec["id"]
+    next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 9, "b2.a3", "Mira walks to the well.", "b2")]
+    il = mk()
+    assert [c["facts"] for c in il.face_plan("mira", make=True)] == [[]]
+    assert il._face_jobs(0, make=True, record=True) == [] and il.report.skipped["skipped: no face described"] == 1
+
+
+def test_the_face_prompts_ask_for_physical_traits_only_and_a_calm_neutral_expression():
+    assert "visible physical trait" in art.FACE_FACTS and "smile" in art.FACE_FACTS and "temperament" in art.FACE_FACTS
+    assert "scar or mark only where it is part of how" in art.FACE_FACTS and "build of the neck and shoulders" in art.FACE_FACTS
+    assert "Physical features only" in art.FACE_WRITER and "always calm and neutral" in art.FACE_WRITER
+    assert "calm, neutral expression" in art.FACE_FRAME

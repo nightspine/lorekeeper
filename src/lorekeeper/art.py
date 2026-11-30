@@ -294,11 +294,11 @@ LOOK_ITEM_CHARS = 300
 # earlier book. Numbers only come back; nothing the call writes reaches a prompt.
 FACE_FACTS = """Below are the notes a reader's companion keeps on one entry of a novel series, {name} ({kind}), split into numbered
 sentences, each marked with the book it comes from. Answer two questions with the numbers of sentences.
-"face": which sentences state something visible about {name}'s face, hair, eyes, skin, or the age they look? Count only what
-an illustrator could draw from the sentence about the head: the face, its features and marks, the hair, the eyes, the skin
-and the apparent age. A sentence that states some of this among other things counts for the part that does. Do not count
-manner, temperament, voice, expression as a trait, clothing, gear, build below the neck, role, rank, history, ties,
-what they do, think, say or own, or how someone else looks.
+"face": which sentences state a visible physical trait of {name}: the shape of the face, its features, the hair, the eyes,
+the skin, a scar or mark only where it is part of how {name} is first described, the build of the neck and shoulders, or the
+age they look. A sentence that states some of this among other things counts for the part that does. Do not count manner,
+smile, expression, temperament, voice, role, rank, clothing, gear, build below the shoulders, history, ties, what they do,
+think, say or own, or how someone else looks.
 "late": of those, which are news when they are told, not how {name} has always looked: a new scar, a lost eye, a disguise
 dropped, an identity revealed, a body or face that changed.
 Each answer is a list of numbers, in order; leave a list empty when none fits. Always answer both lists.
@@ -442,6 +442,7 @@ FACE_WRITER = WRITER.replace(_SCENE_FORM, (
 - The material is a list of statements about how the figure looks. Use only what they state. Where they are silent, say less ("a man", "a woman"): never a hair, eye or skin colour, an age, a build or a mark that they do not state.
 - The framing, the pose, the calm expression and the plain clothing and background are fixed and put around your text by code. Never state framing, pose, where they look or how they stand or sit.
 - Describe only the face and what shows of the head, neck and shoulders: face, apparent age, skin, hair, eyes, the build of the face and neck, and a lasting mark of the face only when the statements give it as part of how the face looks. Clothing is plain and neutral: never armour, uniform, insignia, jewellery, gear, or anything held or carried, even where the statements mention them.
+- Physical features only: never manner, temperament, character, voice or role traits ("cruel", "kind", "proud", "sly"). The expression is always calm and neutral, whatever the statements say of a smile or a bearing.
 - No wound, injury, battle damage, action, gesture, event or other figure. No setting, objects or surroundings.
 - Their people, caste or role stays ("a tidewarden", "of the Ashen caste"), with what that looks like as the statements give it.
 - When the statements say the figure is older or changed since earlier in the story, write the face as it is now ("an older man"), never with "now", "later" or a comparison to an earlier time.
@@ -4403,7 +4404,9 @@ class Illustrator:
         made (`make` False and nothing cached: only the first face is planned). None when the face-facts call fails.
 
         The first face's facts: the `face` sentences that are not `late`, from items of the first book whose `from` is at or
-        before the end of the chapter of the entity's first appearance; nothing later, from any book. A later book B gets a
+        before the end of the chapter of the entity's first appearance. When there are none, the first later chapter of that book
+        that has any: its sentences only, the face filed at the earliest anchor of those items. A book with none at all gives no
+        face (facts []), and the next book is tried the same way, its face filed there. Nothing else, from any book. A later book B gets a
         face only when a stated age (`stated_age`) in the same kind of sentences of B (`face`, not `late`, from items of B up to
         the end of the chapter of the entity's first appearance in B) differs by AGE_GAP years or more from the latest stated
         age on the previous face; its facts are the previous face's plus only B's sentences that state that new age (no other fact of B: a story
@@ -4424,13 +4427,43 @@ class Illustrator:
         def chosen(k: int) -> list[dict]:
             bk = self._bkey(k) + "/"
             return [r for r in table if {x for x in r["refs"] if x.startswith(bk)} & face
-                    and not {x for x in r["refs"] if x.startswith(bk)} & late and self._by_chapter_end(k, eid, r)]
-        first["facts"] = [self._fact(r) for r in chosen(f)]
-        chain, prev = [first], first["facts"]
-        for k in range(f + 1, len(self.books)):
+                    and not {x for x in r["refs"] if x.startswith(bk)} & late]
+
+        def opening(k: int) -> tuple[list[dict], str] | None:
+            """The facts of the first face of book k and the anchor it is filed at: the picked sentences up to the end of the
+            entity's first-appearance chapter (filed at its first appearance) or, when there are none, those of the first later
+            chapter that has any (filed at the earliest anchor of those items); None when the book has none at all."""
+            b = self.books[k]
+            rows = chosen(k)
+            got = [r for r in rows if self._by_chapter_end(k, eid, r)]
+            if got:
+                return got, self._appears(k, eid)
+            lo = b.seq_of[self._appears(k, eid)]
+            later = sorted(((b.seq_of[a], a, r) for r in rows for j, a in r["froms"] if j == k and b.seq_of[a] > lo), key=lambda t: t[0])
+            if not later:
+                return None
+            ch = b.chapter_of(later[0][1])
+            hits = [(q, a, r) for q, a, r in later if (ch["lo"] <= q <= ch["hi"] if ch else a == later[0][1])]
+            uniq: dict[str, dict] = {}
+            for _, _, r in hits:
+                uniq.setdefault(r["text"], r)
+            return list(uniq.values()), hits[0][1]
+        chain, prev, start = [], [], f
+        for k in range(f, len(self.books)):
             if eid not in self.books[k].ents:
                 continue
-            aged = [(a, r) for r in chosen(k) if (a := age_years(stated_age(r["text"], [r["text"]]))) is not None]
+            got = opening(k)
+            if got:
+                chain = [{"bi": k, "anchor": got[1], "facts": [self._fact(r) for r in got[0]]}]
+                prev, start = chain[0]["facts"], k + 1
+                break
+        if not chain:
+            return [{**first, "facts": []}]
+        for k in range(start, len(self.books)):
+            if eid not in self.books[k].ents:
+                continue
+            aged = [(a, r) for r in chosen(k) if self._by_chapter_end(k, eid, r)
+                    and (a := age_years(stated_age(r["text"], [r["text"]]))) is not None]
             now = aged[-1][0] if aged else None
             before = next((a for a in (age_years(stated_age(x["text"], [x["text"]])) for x in reversed(prev)) if a is not None), None)
             if now is None or before is None or abs(now - before) < AGE_GAP:
