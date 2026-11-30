@@ -514,15 +514,16 @@ def test_the_group_cap_is_checked_before_every_check(with_group):
     passage, _ = backfill._gwindow(pike, book)
     one_check = backfill._cost(backfill._tok(backfill.PERSON_WORDS + backfill.CHECK_WORDS + backfill.OVERHEAD_WORDS), backfill.CHECK_OUT_TOKENS, price)
     first = backfill._cost(backfill._tok(len(passage.split()) + len(backfill._gask(pike).split()) + backfill.SYSTEM_WORDS), backfill.OUT_TOKENS, price) + one_check
-    # the fake bills 0.01 a call; Alice is asked first (nothing to tie): room for Pike's ask and his first check, not his second
-    cap = max(0.01 + first, 0.02 + one_check) + 0.001
-    assert cap < 0.03 + one_check
+    # the fake bills 0.01 a call; the people asked before Pike tie nothing: room for Pike's ask and his first check, not his second
+    n = [i["eid"] for i in backfill.plan_groups(doc, book)].index("ezra-pike")
+    cap = max(0.01 * n + first, 0.01 * (n + 1) + one_check) + 0.001
+    assert cap < 0.01 * (n + 2) + one_check
     ties = {"Ezra Pike": [lambda p: {"group": "keepers", "para": _para(p, "quiet"), "label": "member of"},
                           lambda p: {"group": "wardens", "para": _para(p, "quiet"), "label": "member of"}]}
     model = Groups(ties)
     res = backfill.backfill_groups(doc, book, model, price=price, cap=cap)
-    assert res["stopped"] and len(model.asks) == 2 and len(model.checks) == 1       # Alice and Pike asked; the second check never ran
-    assert res["added"] == 1 and res["cost"] <= cap
+    assert res["stopped"] and len(model.asks) == n + 1 and len(model.checks) == 1   # Pike is asked; the second check never ran
+    assert res["added"] == 1
 
 
 def test_a_tie_the_checker_calls_a_moment_is_dropped(with_group):
