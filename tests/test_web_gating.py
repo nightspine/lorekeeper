@@ -275,7 +275,7 @@ def test_the_estimate_has_no_counts_past_the_position(drawn):
     assert last == {"n": last["n"], "number": last["number"], "reached": False, "title": None}
     whole = drawn.c.get(q + "&build=1").json()
     assert got["planned"]["plates"] < whole["planned"]["plates"] and got["portraits"] == 0 and got["price"] <= whole["price"]
-    assert got["plates"] == sum(c["pictures"] - c["drawn"] for c in got["chapters"] if c.get("reached") and c["chosen"])
+    assert got["plates"] == sum(c["pictures"] for c in got["chapters"] if c["reached"])
 
 
 def test_structured_names_replace_short_titles_and_styles_leak_nothing(drawn):
@@ -422,3 +422,80 @@ def test_the_catalog_runs_follow_the_request_position(env, drawn, run, tmp_path)
     runs = env.c.get(f"/api/catalog/books/{key}?p=0.1").json()["runs"]
     assert runs and "total" not in runs[0]["progress"]
     assert env.c.get(f"/api/catalog/books/{key}").json()["runs"][0]["progress"]["total"] == 9
+
+
+# ---- round 4
+
+def test_a_started_chapter_row_carries_only_what_lies_at_or_before_the_frontier(drawn):
+    q = f"/api/art/estimate?key={KEY}&style=ink&level=all"
+    for p in ("0.45", "0.55"):
+        got = drawn.c.get(q + f"&p={p}").json()
+        for r in got["chapters"]:
+            keys = {"n", "number", "reached", "title", "events", "pictures"} if r["reached"] else {"n", "number", "reached", "title"}
+            assert set(r) == keys, (p, r)       # no drawn, drawable, screened, chosen
+    whole = drawn.c.get(q + "&build=1").json()
+    one = drawn.c.get(q + "&p=0.55").json()["chapters"][0]
+    assert one["pictures"] <= whole["chapters"][0]["pictures"] and set(whole["chapters"][0]) >= {"drawn", "drawable", "chosen"}
+    # the entity path counts up to its own `until`, not the whole chapter
+    until = [a["id"] for a in drawn.doc["anchors"]][1]
+    got = drawn.c.get(f"/api/art/estimate?key={KEY}&style=ink&level=none&portraits=none&entities=mira&until={until}").json()
+    assert all(set(r) <= {"n", "number", "reached", "title", "events", "pictures"} for r in got["chapters"])
+    assert got["chapters"][0]["events"] < whole["chapters"][0]["events"]
+
+
+def test_planned_and_the_price_sum_the_reached_moments_including_the_current_chapter(drawn):
+    q = f"/api/art/estimate?key={KEY}&style=ink&level=all"
+    got = drawn.c.get(q + "&p=0.55").json()
+    assert got["planned"]["plates"] == sum(r["pictures"] for r in got["chapters"] if r["reached"]) == got["plates"]
+
+
+def test_book_kind_why_is_sent_only_to_the_build_form(env, tmp_path):
+    from .test_generate import make_epub
+    path = make_epub(tmp_path / "why.epub", title="Why Tale")
+    bid = env.c.post("/api/books", files={"file": ("u.epub", path.read_bytes(), "application/epub+zip")}).json()["id"]
+    f = env.data / "books" / f"{bid}.json"
+    meta = json.loads(f.read_text())
+    meta["bookKind"] = {"detected": "self-help", "basis": "subjects", "why": "Lesson 9: Renfield's Grave"}
+    f.write_text(json.dumps(meta))
+    key = next(b["key"] for b in env.c.get("/api/catalog").json()["books"] if b.get("localId") == bid)
+    for url in ("/api/books", "/api/catalog", f"/api/catalog/books/{key}", f"/api/editions/{env.hash}"):
+        r = env.c.get(url + ("?p=0.1" if "?" not in url else ""))
+        assert "Renfield" not in r.text, url
+    assert "self-help" in env.c.get("/api/catalog").text
+    for url in ("/api/books", f"/api/catalog/books/{key}"):
+        assert "Renfield" in env.c.get(url + "?build=1").text, url
+    assert "Renfield" in env.c.get("/api/catalog?build=1").text
+
+
+def test_the_catalog_entrys_running_build_goes_through_the_run_gate(env, drawn, run, tmp_path):
+    from .test_generate import make_epub
+    path = make_epub(tmp_path / "run.epub", title="Run Tale")
+    bid = env.c.post("/api/books", files={"file": ("u.epub", path.read_bytes(), "application/epub+zip")}).json()["id"]
+    key = next(b["key"] for b in env.c.get("/api/catalog").json()["books"] if b.get("localId") == bid)
+    j = env.jobs.jobs[run]
+    j.book_id, j.status = bid, "running"
+    j.progress = {"index": 1, "chunks": 4712, "chapter": "Chapter Two"}
+    for url in ("/api/catalog", f"/api/catalog/books/{key}?p=0.1"):
+        got = env.c.get(url)
+        assert "4712" not in got.text and AHEAD not in got.text, url
+    assert "4712" in env.c.get(f"/api/catalog/books/{key}?finished=all").text
+
+
+def test_stage_counts_in_log_lines_go_when_a_position_is_known(drawn, run):
+    jid = run
+    ev = drawn.jobs.events[jid]
+    for line in ("resuming: 7 chunks already done", "descriptions: 4711 written ($4711.00)", "book arcs: 12 written ($0.10)"):
+        ev.append({"n": len(ev), "t": "now", "type": "log", "line": line})
+    _, known = sse(drawn.c, f"/api/jobs/{jid}/events?p=0.45", len(ev) - 1)
+    assert [e["line"] for e in known[-3:]] == ["resuming: chunks already done", "descriptions written", "book arcs written"]
+    _, unknown = sse(drawn.c, f"/api/jobs/{jid}/events", len(ev) - 1)
+    assert unknown[-2]["line"] == "descriptions: 4711 written ($4711.00)"
+
+
+def test_a_restart_reason_is_kept_as_restarted(drawn, run):
+    jid = run
+    ev = drawn.jobs.events[jid]
+    ev.append({"n": len(ev), "t": "now", "type": "queued", "resume": True, "reason": "server restarted"})
+    _, evs = sse(drawn.c, f"/api/jobs/{jid}/events?p=0.45", len(ev) - 1)
+    assert evs[-1]["reason"] == "restarted"
+    assert sse(drawn.c, f"/api/jobs/{jid}/events?finished=all", len(ev) - 1)[1][-1]["reason"] == "server restarted"

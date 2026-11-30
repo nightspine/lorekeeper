@@ -688,9 +688,9 @@ def test_a_book_reports_its_detected_kind_without_a_model(client, tmp_path):
     assert set(book["bookKind"]) == {"detected", "basis", "why"}
     assert book["bookKind"]["detected"] == "fiction"
     assert book["bookKind"]["basis"] in ("subjects", "structure", "default")
-    entry = next(e for e in client.get("/api/catalog").json()["books"] if e["localId"] == book["id"])
+    entry = next(e for e in client.get("/api/catalog?build=1").json()["books"] if e["localId"] == book["id"])
     assert entry["bookKind"] == book["bookKind"]
-    assert client.get(f"/api/catalog/books/{entry['key']}").json()["bookKind"] == book["bookKind"]
+    assert client.get(f"/api/catalog/books/{entry['key']}?build=1").json()["bookKind"] == book["bookKind"]
 
 
 def test_job_config_book_kind_reaches_the_options(client, tmp_path, monkeypatch):
