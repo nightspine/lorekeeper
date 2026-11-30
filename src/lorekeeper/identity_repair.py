@@ -1,0 +1,500 @@
+"""Repair the identity of entries in an existing index, with no model (`lorekeeper repair-identity`).
+
+Three faults the generator used to make (see `merge.two_people`, `merge.relatives_titled`):
+
+1. An entry that holds the names of two people ("Arthur Holmwood" and "Quincey P. Morris"). The names that belong
+   to the other person (by core words: "Quincey", "Morris", "Mr. Morris") leave and form their own entry, or fold
+   into the one entry that already is that person (`merge.merge`). The entry keeps the group of its earliest name.
+   A facet or tie moves with them only when its text names the other person and none of the names that stay; an
+   event listing the entry lists the new entry instead when its summary names only the other person, both when
+   it names both, and is left alone when it names neither. A bare given name that fits no group ("Jack") is
+   reported, never moved: the names alone cannot say whose it is.
+2. A relative's titled name on the entry ("Mrs. Westenra" on "Lucy Westenra", `merge.relatives_titled`). It leaves
+   when the book uses it as a second person beside the entry's own names (`generate.names_two_people`, or a kin
+   phrase, `generate.names_a_relative`) and never as an apposition ("Lucy, Mrs. Westenra"). It then folds into the
+   one entry that already carries it, else becomes its own entry. `merge.canonicalize` then picks the display name.
+3. An entry made only from the book's credits (`credits_only`): every name appears only in front or back matter
+   (title page, dedication, imprint, licence: sections before the first story chapter, and trailing sections the
+   web app's `NOT_STORY` rule calls not-story) and the story text never uses any of them. It is removed with its
+   ties and its place in events (an event left with no entity is removed too). Every type is covered: a licence
+   boilerplate "group" is as much a credit as an author "person".
+
+No id and no text of what survives changes. Anchors only move later (`repair._propagate`, which keeps entity
+`from`, facets, ties and events in the order the index rules want), never earlier. Hand edits (`web/editor.py`)
+are replayed by id or original text: an edit aimed at a removed entry is skipped there (`_retarget` finds no entity),
+and one that adds an entity is the person's own and is applied as written.
+"""
+from __future__ import annotations
+
+import copy
+import re
+from dataclasses import dataclass, field
+
+from . import generate, merge, repair, text, validate
+from . import anchors as anchor_mod
+from .epub import Block, Book
+
+# Section kinds that stay in the story's voice even though the web app's NOT_STORY rule lists them as "not story by
+# default": an author's note, a preface, an introduction. Their names count as the story's (the brief: "an author's
+# note or a preface written in the story's voice still counts").
+VOICE = re.compile(r"^(introduction|author[’']?s note|foreword|preface|afterword)", re.I)
+
+
+def _toc(chapters) -> list[tuple[str, int]]:
+    return sorted(((c["title"], c["start"]) if isinstance(c, dict) else (c.title, c.start) for c in chapters or []),
+                  key=lambda t: t[1])
+
+
+def front_blocks(blocks: list[Block], chapters=None) -> set[int]:
+    """The seqs of the book's publication matter: the blocks before the first story chapter (the first toc entry
+    `chapters.classify` calls a chapter or a divider; none: the first block of over `validate.PROSE_WORDS` words)
+    that sit in a toc section not in the story's voice (`VOICE`) and in the section's own spine document, or before
+    the first toc entry; plus every section after the story began whose title the web app's `NOT_STORY` rule
+    calls not-story (a licence, "About the author"; `VOICE` excepted), up to the next entry. A block before the
+    first story chapter that is in no section of its own (the spine document after a contents list: an author's
+    note with no title) is read as story text."""
+    from . import chapters as chapters_mod
+    from .web.jobs import NOT_STORY
+    toc = _toc(chapters)
+    n = len(blocks)
+    first = next((s for t, s in toc if chapters_mod.classify(t or "") in ("chapter", "divider")),
+                 n if toc else next((b.seq for b in blocks if len(b.words) > validate.PROSE_WORDS), n))
+    out: set[int] = set()
+    start0 = toc[0][1] if toc else first
+    out.update(range(0, min(start0, first, n)))
+    for k, (title, start) in enumerate(toc):
+        end = toc[k + 1][1] if k + 1 < len(toc) else n
+        if not 0 <= start < n or VOICE.search((title or "").strip()):
+            continue
+        if start < first:
+            spine = blocks[start].spine
+            out.update(b.seq for b in blocks[start:min(end, first, n)] if b.spine == spine)
+        elif NOT_STORY.search(title or ""):
+            out.update(range(start, min(end, n)))
+    return out
+
+
+def story_uses(blocks: list[Block], chapters=None, front: set[int] | None = None) -> set[int]:
+    """The blocks that count as a use of a name (`validate.counts_as_use`) and are not publication matter."""
+    return validate.counts_as_use(blocks, chapters) - (front_blocks(blocks, chapters) if front is None else front)
+
+
+def credits_only(entity: dict, blocks: list[Block], chapters=None, anchors: list[dict] | None = None,
+                 front: set[int] | None = None, story: set[int] | None = None) -> bool:
+    """True when the entity is the book's credits, not a character or a thing in the story: some name of it is used
+    in publication matter (`front_blocks`), none is used in the story text, and no facet cites a block outside
+    publication matter (`anchors` are the index's, to place facet evidence; without them facets are not looked at).
+    A name no block uses at all is not enough: it may just be a name the text spells another way. Any type."""
+    front = front_blocks(blocks, chapters) if front is None else front
+    story = story_uses(blocks, chapters, front) if story is None else story
+    names = [text.words(n.get("value", "")) for n in entity.get("names", [])]
+    names = [w for w in names if w]
+    if not names:
+        return False
+    in_story = validate.first_use_of(names, blocks, story)
+    if any(v is not None for v in in_story.values()):
+        return False
+    in_front = validate.first_use_of(names, blocks, front)
+    if not any(v is not None for v in in_front.values()):
+        return False
+    if anchors is not None:
+        where = anchor_mod.resolve(anchors, blocks)
+        for f in entity.get("facets", []):
+            for a in [f.get("from"), *f.get("evidence", [])]:
+                if where.get(a) is not None and where[a] not in front:
+                    return False
+    return True
+
+
+# ---- the result -----------------------------------------------------------------------------------------------
+
+@dataclass
+class Step:
+    kind: str            # "split", "relative", "credits", "left"
+    entity: str          # the entry the change is on
+    lines: list[str] = field(default_factory=list)
+
+    def text(self) -> str:
+        return "\n".join(f"  {x}" for x in self.lines)
+
+
+@dataclass
+class Result:
+    doc: dict
+    steps: list[Step] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+    @property
+    def changed(self) -> bool:
+        return any(s.kind != "left" for s in self.steps)
+
+    def count(self, kind: str) -> int:
+        return sum(1 for s in self.steps if s.kind == kind)
+
+    def summary(self) -> str:
+        left = self.count("left")
+        out = (f"{self.count('split')} entries split, {self.count('relative')} relatives' names moved, "
+               f"{self.count('credits')} credits removed")
+        return out + (f", {left} left for a person to decide" if left else "")
+
+
+# ---- helpers --------------------------------------------------------------------------------------------------
+
+def _holds(raw: str, name: str) -> bool:
+    return validate._holds(text.words(raw), text.words(name))
+
+
+def _id_for(doc: dict, name: str) -> str:
+    taken = {e["id"] for e in doc["entities"]}
+    base = generate.slug(name)
+    eid, n = base, 1
+    while eid in taken:
+        n += 1
+        eid = f"{base}-{n}"
+    return eid
+
+
+def _find_existing(doc: dict, skip: str, names: list[str]) -> str | None:
+    """The one other person entry that is the person these names describe (a full name of theirs extends one of
+    its names), else None; several fits count as none."""
+    full = [n for n in names if merge._full_personal(n)]
+    hits = [e["id"] for e in doc["entities"] if e["id"] != skip and e["type"] == "person"
+            and any(merge.extends(a, b.get("value", "")) for a in full for b in e.get("names", [])
+                    if merge._full_personal(b.get("value", "")))]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _ords(doc: dict) -> dict[str, int]:
+    return {a["id"]: i for i, a in enumerate(doc["anchors"])}
+
+
+def _earliest(names: list[dict], o: dict[str, int]) -> dict:
+    return min(names, key=lambda n: o.get(n["from"], 0))
+
+
+def _split_groups(ent: dict, o: dict[str, int]) -> tuple[list[str], list[list[dict]], list[dict]]:
+    """For an entry with `merge.two_people` conflicts: (stay, [other people's name lists], undecided names).
+    Each full personal name in a conflict starts a group; the group of the entry's earliest name stays. A name
+    joins the one group whose identifying words hold its core; a name fitting none or several is undecided and
+    stays."""
+    names = ent["names"]
+    pairs = merge.two_people([n["value"] for n in names])
+    involved = {x for p in pairs for x in p}
+    groups: list[list[dict]] = []
+    for n in names:
+        if n["value"] not in involved:
+            continue
+        for g in groups:
+            if any(merge.extends(n["value"], m["value"]) or merge.same_person_name(n["value"], m["value"])
+                   or merge._identifying(n["value"]) & merge._identifying(m["value"]) for m in g):
+                g.append(n)
+                break
+        else:
+            groups.append([n])
+    words = [set().union(*(merge._identifying(m["value"]) for m in g)) for g in groups]
+    for n in names:
+        if n["value"] in involved:
+            continue
+        core = merge._identifying(n["value"])
+        fits = [i for i, w in enumerate(words) if core and core <= w]
+        if len(fits) == 1:
+            groups[fits[0]].append(n)
+    # the entry's own person: the group that its id is made from, else the one whose name is revealed first
+    idwords = set(re.split(r"[^a-z0-9]+", ent["id"].lower()))
+    home = min(range(len(groups)), key=lambda i: (
+        not any(text.words(m["value"]) and set(text.words(m["value"])) & idwords for m in groups[i]),
+        min(o.get(m["from"], 0) for m in groups[i])))
+    placed = {id(m) for g in groups for m in g}
+    undecided = [n for n in names if id(n) not in placed]
+    others = [g for i, g in enumerate(groups) if i != home]
+    return groups[home], others, undecided
+
+
+def _spans(words: list[str], name: str) -> list[tuple[int, int]]:
+    nw = text.words(name)
+    k = len(nw)
+    return [(i, i + k) for i in range(len(words) - k + 1) if k and words[i:i + k] == nw]
+
+
+def beside_as_two(a: list[str], b: list[str], blocks: list[Block], uses: set[int]) -> bool:
+    """True when some counted sentence uses a name of `a` and a name of `b` as two separate mentions, not touching
+    (more than two words between: "Mina, Wilhelmina Murray" is one person) and not overlapping ("Arthur Holmwood
+    walked with Quincey Morris"). Two entries' names that never meet like that cannot be told apart by the text,
+    so a person decides."""
+    for blk in blocks:
+        if blk.seq not in uses:
+            continue
+        for sent in validate.sentences(blk.raw):
+            w = text.words(sent)
+            for x in a:
+                for (i, j) in _spans(w, x):
+                    for y in b:
+                        for (k, m) in _spans(w, y):
+                            if m <= i - 3 or k >= j + 3:
+                                return True
+    return False
+
+
+def _name_hits(raw: str, names: list[str]) -> bool:
+    return any(_holds(raw, n) for n in names if text.words(n))
+
+
+def _move_items(doc: dict, src: dict, dst_id: str, other: list[str], stay: list[str], res: list[str]) -> None:
+    """Facets, ties and events that name only the people who left go with them (see the module docstring)."""
+    dst = next(e for e in doc["entities"] if e["id"] == dst_id)
+    facet_ids = {f["id"] for f in src.get("facets", [])}
+    linked = set()
+    for f in src.get("facets", []):
+        for r in f.get("replaces", []):
+            if r in facet_ids:
+                linked.add((f["id"], r))
+    moving = [f for f in src.get("facets", []) if _name_hits(f["text"], other) and not _name_hits(f["text"], stay)]
+    mid = {f["id"] for f in moving}
+    # a chain of replacements moves whole or not at all
+    moving = [f for f in moving if all((a in mid) == (b in mid) for a, b in linked if f["id"] in (a, b))]
+    mid = {f["id"] for f in moving}
+    for f in moving:
+        src["facets"].remove(f)
+        dst.setdefault("facets", []).append(f)
+        res.append(f"facet {f['id']} moves with them: {f['text'][:70]!r}")
+    stay_n = sum(1 for f in src.get("facets", []) if _name_hits(f["text"], other) and f["id"] not in mid)
+    if stay_n:
+        res.append(f"{stay_n} facet(s) name them too but also the entry (or sit in a chain): they stay")
+    for r in doc.get("relations", []):
+        if src["id"] not in (r["src"], r["dst"]):
+            continue
+        if _name_hits(r["label"], other) and not _name_hits(r["label"], stay):
+            if r["src"] == src["id"]:
+                r["src"] = dst_id
+            else:
+                r["dst"] = dst_id
+            res.append(f"tie {r['id']} moves with them: {r['label']!r}")
+    for ev in doc.get("events", []):
+        if src["id"] not in ev["entities"]:
+            continue
+        a, b = _name_hits(ev["summary"], other), _name_hits(ev["summary"], stay)
+        if a and not b:
+            ev["entities"] = list(dict.fromkeys(dst_id if x == src["id"] else x for x in ev["entities"]))
+            res.append(f"event {ev['id']} lists them instead of the entry")
+        elif a and b:
+            ev["entities"] = list(dict.fromkeys([*ev["entities"], dst_id]))
+            res.append(f"event {ev['id']} lists both")
+    dst["facets"] = sorted(dst.get("facets", []), key=lambda f: _ords(doc).get(f["from"], 0))
+
+
+def _make_entity(doc: dict, src: dict, names: list[dict], lines: list[str]) -> tuple[str, bool]:
+    """Put `names` (taken off `src`) in the one existing entry that is that person (folded with `merge.merge`), else
+    in a new entry in the index's id scheme. Returns (the id, folded)."""
+    o = _ords(doc)
+    values = [n["value"] for n in names]
+    existing = _find_existing(doc, src["id"], values)
+    shown = ", ".join(repr(v) for v in values)
+    if existing is None:
+        # the fullest plain personal name, the earliest first
+        whole = [n for n in names if merge._full_personal(n["value"]) and not merge._titles(n["value"])]
+        display = max(whole or names, key=lambda n: (len(merge.core(n["value"])), -o.get(n["from"], 0)))["value"]
+        eid = _id_for(doc, display)
+        doc["entities"].append({"id": eid, "type": src["type"], "from": _earliest(names, o)["from"],
+                                "names": [dict(n) for n in names], "facets": []})
+        merge.canonicalize([doc], eid, display)
+        lines.append(f"new entry {eid} ({display!r}) holds: {shown}")
+        return eid, False
+    doc["entities"].append({"id": "__split__", "type": src["type"], "from": _earliest(names, o)["from"],
+                            "names": [dict(n) for n in names], "facets": []})
+    lines.append(f"{shown} fold into the existing entry {existing}")
+    return existing, True
+
+
+def _blocks_using(name: str, blocks: list[Block], uses: set[int]) -> list[Block]:
+    nw = text.words(name)
+    return [b for b in blocks if b.seq in uses and validate._holds(b.words, nw)]
+
+
+_HIDE = lambda x: re.sub(r"\b(Mr|Mrs|Ms|Messrs|Dr|St|Prof|Rev|Capt|Col|Gen|Lt|Sgt|Mme|Mlle)\.", r"\1", x)  # noqa: E731
+
+
+def _apposition(name: str, own: list[str], raw: str) -> bool:
+    """One of the entry's own names right beside `name` ("Mina, Mrs. Harker"): the same person under a title."""
+    me = re.escape(_HIDE(name))
+    for o in own:
+        if merge._titles(o):
+            continue
+        for form in {o, o.split()[0]}:
+            f = re.escape(_HIDE(form))
+            if re.search(rf"(?<![\w'’]){f}[ ,]{{1,3}}{me}(?![\w'’])|(?<![\w'’]){me}[ ,]{{1,3}}{f}(?![\w'’])", _HIDE(raw)):
+                return True
+    return False
+
+
+SECOND_PERSON_BLOCKS = 2
+
+
+def second_person_blocks(name: str, own: list[str], blocks: list[Block], uses: set[int]) -> int:
+    """In how many counted blocks the book uses the titled `name` as a second person beside the entry's own names
+    (a sentence that puts it next to one as two mentions, or in a kin phrase); -1 when it is ever used as an
+    apposition of them ("Mina, Mrs. Harker"), which shows it is theirs."""
+    used = _blocks_using(name, blocks, uses)
+    if any(_apposition(name, own, b.raw) for b in used):
+        return -1
+    return sum(1 for b in used if generate.names_two_people(name, own, [b.raw]) or generate.names_a_relative(name, [b.raw]))
+
+
+# ---- the repair -----------------------------------------------------------------------------------------------
+
+def _errors(doc: dict, book: Book, prior: list[dict] | None) -> set[str]:
+    """The errors by message alone: a split moves items, so their position in a list says nothing."""
+    return {e.split(": ", 2)[-1] if e.startswith("error: ") else e for e in repair._errors(doc, book, prior)}
+
+
+def repair_identity(index: dict, book: Book, prior: list[dict] | None = None) -> Result:
+    """Repair a copy of `index` against `book` (`prior` as `repair.repair`)."""
+    doc = copy.deepcopy(index)
+    res = Result(doc)
+    if "series" in doc and prior is None:
+        res.problems.append("a series book: give the series and the earlier books' indexes")
+        return res
+    blocks, chapters = book.blocks, book.chapters
+    before = _errors(index, book, prior)
+    prior_ids = {e["id"] for p in prior or [] for e in p.get("entities", [])}
+    front = front_blocks(blocks, chapters)
+    story = story_uses(blocks, chapters, front)
+    uses = validate.counts_as_use(blocks, chapters)
+
+    # 1. credits are not cast
+    gone: list[str] = []
+    for e in doc["entities"]:
+        if e["id"] not in prior_ids and credits_only(e, blocks, chapters, doc["anchors"], front, story):
+            gone.append(e["id"])
+            step = Step("credits", e["id"], [f"{e['id']} {[n['value'] for n in e['names']]!r}: only in the book's "
+                                            "credits (publication matter), never in the story: removed"])
+            rel = [r["id"] for r in doc.get("relations", []) if e["id"] in (r["src"], r["dst"])]
+            evs = [ev["id"] for ev in doc.get("events", []) if e["id"] in ev["entities"]
+                   or (ev.get("setting") or {}).get("place") == e["id"]]
+            if e.get("facets"):
+                step.lines.append(f"{len(e['facets'])} facet(s) go with it")
+            if rel:
+                step.lines.append(f"ties removed: {', '.join(rel)}")
+            if evs:
+                step.lines.append(f"events that list it: {', '.join(evs)}")
+            res.steps.append(step)
+    if gone:
+        drop = set(gone)
+        doc["entities"] = [e for e in doc["entities"] if e["id"] not in drop]
+        removed_ids = {f["id"] for e in index["entities"] if e["id"] in drop for f in e.get("facets", [])}
+        rels = [r for r in doc.get("relations", []) if not ({r["src"], r["dst"]} & drop)]
+        removed_ids |= {r["id"] for r in doc.get("relations", [])} - {r["id"] for r in rels}
+        doc["relations"] = rels
+        events = []
+        for ev in doc.get("events", []):
+            ev["entities"] = [x for x in ev["entities"] if x not in drop]
+            if (ev.get("setting") or {}).get("place") in drop:
+                ev["setting"] = {k: v for k, v in ev["setting"].items() if k != "place"} or None
+                if ev["setting"] is None:
+                    del ev["setting"]
+            if ev["entities"]:
+                events.append(ev)
+            else:
+                removed_ids.add(ev["id"])
+        doc["events"] = events
+        _forget(doc, removed_ids)
+
+    # 2. another person's names leave the entry
+    for e in list(doc["entities"]):
+        if e["type"] != "person" or e["id"] in prior_ids or not merge.two_people([n["value"] for n in e["names"]]):
+            continue
+        o = _ords(doc)
+        stay, others, undecided = _split_groups(e, o)
+        step = Step("split", e["id"], [])
+        done = 0
+        stay_values = [n["value"] for n in stay]
+        for g in others:
+            lines: list[str] = []
+            gv = [n["value"] for n in g]
+            if not beside_as_two(gv, [n["value"] for n in e["names"] if n["value"] not in gv], blocks, uses):
+                res.steps.append(Step("left", e["id"], [
+                    f"{e['id']}: {', '.join(repr(v) for v in gv)} look like another person's, but the book never shows "
+                    "them beside the entry's names as two people: left for a person to decide"]))
+                continue
+            done += 1
+            target, folded = _make_entity(doc, e, g, lines)
+            leave = {id(n) for n in g}
+            e["names"] = [n for n in e["names"] if id(n) not in leave]
+            keep_names = [n["value"] for n in e["names"]]
+            if folded:
+                merge.merge([doc], target, "__split__")
+            _move_items(doc, e, target, gv, keep_names, lines)
+            step.lines += lines
+        for n in undecided:
+            if merge._full_personal(n["value"]) or len(merge.core(n["value"])) != 1 or merge._titles(n["value"]):
+                continue
+            w = merge.core(n["value"])[0]
+            if any(x.startswith(w) for v in stay_values for x in merge.core(v)):
+                continue          # "Art" for "Arthur": a short form of the entry's own name
+            res.steps.append(Step("left", e["id"], [f"{e['id']} {n['value']!r} (a bare given name) is not moved: "
+                                                    "the names alone cannot say whose it is"]))
+        if done:
+            e["from"] = _earliest(e["names"], o)["from"]
+            step.lines.insert(0, f"{e['id']} holds the names of {1 + done} people")
+            merge.canonicalize([doc], e["id"])
+            res.steps.append(step)
+
+    # 3. a relative's titled name leaves the entry
+    for e in list(doc["entities"]):
+        if e["type"] != "person" or e["id"] in prior_ids:
+            continue
+        values = [n["value"] for n in e["names"]]
+        for name in sorted(merge.relatives_titled(values)):
+            own = [v for v in values if v != name]
+            seen = second_person_blocks(name, own, blocks, uses)
+            if 0 < seen < SECOND_PERSON_BLOCKS:
+                res.steps.append(Step("left", e["id"], [f"{e['id']} {name!r}: one block shows it beside the entry's "
+                                                        "names as a second person, which is not enough to move it"]))
+            if seen < SECOND_PERSON_BLOCKS:
+                continue
+            moved = [n for n in e["names"] if n["value"] == name]
+            lines: list[str] = []
+            existing = None
+            hits = [x["id"] for x in doc["entities"] if x["id"] != e["id"] and x["type"] == "person"
+                    and any(b["value"].casefold() == name.casefold() for b in x["names"])]
+            if len(hits) == 1:
+                existing = hits[0]
+            o = _ords(doc)
+            e["names"] = [n for n in e["names"] if n["value"] != name]
+            if existing:
+                doc["entities"].append({"id": "__split__", "type": "person", "from": moved[0]["from"],
+                                        "names": [dict(moved[0], kind="alias")], "facets": []})
+                merge.merge([doc], existing, "__split__")
+                lines.append(f"{name!r} leaves {e['id']} and folds into {existing}")
+                target = existing
+            else:
+                target = _id_for(doc, name)
+                doc["entities"].append({"id": target, "type": "person", "from": moved[0]["from"],
+                                        "names": [dict(moved[0], kind="primary")], "facets": []})
+                lines.append(f"{name!r} leaves {e['id']} and becomes its own entry {target}")
+            _move_items(doc, e, target, [name], [v for v in values if v != name], lines)
+            e["from"] = _earliest(e["names"], o)["from"]
+            merge.canonicalize([doc], e["id"])
+            res.steps.append(Step("relative", e["id"], lines))
+
+    if res.changed:
+        # entity `from`, facets, ties and events never come before what they need: only ever later
+        repair._propagate(doc, prior or [], {}, repair.Result(doc))
+        after = _errors(doc, book, prior)
+        new = sorted(after - before)
+        if new:
+            res.problems += new
+    return res
+
+
+def _forget(doc: dict, ids: set[str]) -> None:
+    """Drop `replaces` links to removed items."""
+    for kind, _, item in validate._items(doc):
+        if kind in ("entity", "name") or "replaces" not in item:
+            continue
+        item["replaces"] = [r for r in item["replaces"] if r not in ids]
+        if not item["replaces"]:
+            del item["replaces"]
