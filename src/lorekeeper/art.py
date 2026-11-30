@@ -479,7 +479,7 @@ assert SCENE_WRITER.count("<setting_entry>: the place") == 1
 # ...and no more for hands to do than two hands can: image models draw a third hand for a third thing held, and merge figures
 # that overlap into one body with too many arms
 SCENE_HANDS = """- Two hands each: a figure holds or uses at most two things in all, one in each hand. A thing they are not using is worn, stowed or set down, never held. Say which hand does what only when the moment turns on it.
-- Keep the figures far enough apart to read as separate whole bodies, unless the moment is about their touching; where two touch, say plainly where and how (a hand on the other's shoulder), and no more than that.
+- Figures may stand close or overlap when the moment brings them together, but each labelled figure must still read as its own whole body: say whose body is in front, and where each one's head, arms and legs are. Where two touch or grapple, say plainly where and how (a hand on the other's shoulder, an arm across a chest), and no more than that.
 """
 SCENE_WRITER = SCENE_WRITER.replace(_NO_TEXT_RULE, SCENE_HANDS + _NO_TEXT_RULE)
 assert SCENE_WRITER.count("Two hands each") == 1
@@ -529,6 +529,20 @@ assert _COMIC_SAME in COMIC_WRITER
 COMIC_WRITER = COMIC_WRITER.replace(_COMIC_SAME, _COMIC_SAME + (
     "- Say what each labelled figure wears in the first panel they are in, and again in a later panel only where the material "
     "changes it.\n"))
+# The old far-apart line is the comic page's own (panels are small; the staging rules below are for single pictures).
+_APART_OLD = ("- Keep the figures far enough apart to read as separate whole bodies, unless the moment is about their touching; where two touch, "
+              "say plainly where and how (a hand on the other's shoulder), and no more than that.\n")
+COMIC_WRITER = COMIC_WRITER.replace(SCENE_HANDS.split("\n")[1] + "\n", _APART_OLD)
+assert COMIC_WRITER.count("far enough apart") == 1
+# The staging of a single picture: the writer picks the viewpoint and the instant from the moment it is given. General rules, in
+# plain picture words: no lens, shot-type jargon or "cinematic" (camera words pulled ink drawings toward photographs), and a
+# quiet moment stays quiet (a carriage that stops was drawn galloping when the motion rule applied to every moment).
+SCENE_STAGING = """- Staging: say in one clause where the picture is seen from and how near, in plain words ("seen from low down", "from across the room", "close on the two of them"), chosen from the moment: far for a journey or a place, near for two people facing each other, low or high where that shows who has the power.
+- When the moment is an action (a blow, a fall, a chase, a struggle), draw the instant in the middle of it, not before or after: say the direction of the movement, which way each body leans, where the weight is and where the bodies touch, as the passages give them.
+- When the moment is quiet (talk, a meal, a wait, a stop, an arrival), draw it still: no motion, and the figures turned toward each other or toward the thing that matters, not lined up facing the viewer.
+"""
+SCENE_WRITER = SCENE_WRITER.replace(_NO_TEXT_RULE, SCENE_STAGING + _NO_TEXT_RULE)
+assert SCENE_WRITER.count("- Staging: say in one clause") == 1 and COMIC_WRITER.count("Staging:") == 0
 # the reply names what each labelled figure wears (`clothes`), after the text: a scene's for the picture, a comic's for the page
 SCENE_WRITER += ("\n" + 'Return also "clothes": one entry for each labelled figure you draw, {"figure": its letter, "text": '
                  f'what they wear in this picture, a short phrase in the words of your text, at most {CLOTHES_CHARS} characters}}.')

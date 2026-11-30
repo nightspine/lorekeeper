@@ -3513,9 +3513,17 @@ def test_the_scene_writer_asks_for_no_more_than_two_hands_can_do_and_figures_kep
     for words in ("a figure holds or uses at most two things in all, one in each hand",
                   "A thing they are not using is worn, stowed or set down, never held",
                   "Say which hand does what only when the moment turns on it",
-                  "far enough apart to read as separate whole bodies, unless the moment is about their touching"):
+                  "Figures may stand close or overlap when the moment brings them together",
+                  "each labelled figure must still read as its own whole body",
+                  "Staging: say in one clause where the picture is seen from and how near",
+                  "draw the instant in the middle of it",
+                  "draw it still"):
         assert words in art.SCENE_WRITER, words
         assert words not in art.WRITER and words not in art.PORTRAIT_WRITER     # scenes only: places, things, portraits keep theirs
+        assert words not in art.COMIC_WRITER or words.startswith("a figure") or words.startswith("A thing") or words.startswith("Say which")
+    assert "far enough apart" not in art.SCENE_WRITER and "far enough apart" in art.COMIC_WRITER    # a comic page keeps the old line
+    for jargon in ("lens", "cinematic", "depth of field", "close-up", "shot"):
+        assert jargon not in art.SCENE_STAGING.lower(), jargon
     assert art.SCENE_WRITER.index(art.SCENE_HANDS) < art.SCENE_WRITER.index("- No text, letters, titles")
     il, t = fresh()
     il.make_prompt(il.job("event", "e5", at="a11"))
