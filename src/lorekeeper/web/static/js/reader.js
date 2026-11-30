@@ -6,6 +6,7 @@ import { chapterReached, chapterShown, placed } from "./chaptershown.js";
 import { afterFailedSwitch, askAbout, chosenFinished, question, questionHint, rememberedFinished, rememberFinished, seedFromReading, startFinished } from "./finished.js";
 import { loadBookStyle, openBookStyle } from "./bookpreviews.js";
 import { announce, clear, describe, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
+import { signedOutLine } from "./bookorbit.js";
 import { view as gate } from "./gating.js";
 import { artChapterKeys, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
 import { chapterCount, hereStep, mapTieCount, nextName, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
@@ -461,6 +462,9 @@ export function mountReader(root) {
       const t = y.updatedAt ? Date.parse(y.updatedAt) / 1000 : NaN;
       clear(el.source, h("span.dot-live", { "aria-hidden": "true" }),
         `From Book Orbit${Number.isFinite(t) ? `, ${relTime(t)}` : ""}`);
+    } else if (y.reason === "signed-out") {
+      // A stored session Book Orbit no longer accepts: the Reader goes on by hand, and says how to get the sync back.
+      clear(el.source, signedOutLine());
     } else if (y.reason === "unreachable") {
       clear(el.source, "Couldn't reach Book Orbit",
         h("button.linkish", { type: "button", on: { click: () => syncPosition(s.key) } }, "Try again"));

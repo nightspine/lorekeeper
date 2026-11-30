@@ -1,6 +1,7 @@
 import { api } from "./api.js";
 import { onOllama, parseHash, replaceHash, state as appState } from "./app.js";
 import { announce, clear, crumbs, fmtDuration, fmtInt, foldList, h, icon, loadError, loading, relTime, STATUS_LABEL, tidyTitle, toast, typeTag } from "./dom.js";
+import { boErrorToast } from "./bookorbit.js";
 import { confirmDialog, cover, partLine } from "./build.js";
 import { openShare, readyMade } from "./community.js";
 import { registerProvider } from "./palette.js";
@@ -373,7 +374,7 @@ function configure(target, book, ctx, fromJob = null) {
         est.classList.add("why");
         clear(est, e.message, " ", h("a", { href: "#/settings/cloud" }, "Open Settings"));
         est.querySelector("a")?.focus();
-      } else toast(e.message, "error");
+      } else boErrorToast(e);
     }
   });
 
@@ -767,7 +768,7 @@ export function mountStudio(root) {
         catch (e) {
           // A missing key leaves the run as it was; say which key, with the way to Settings, where it stays on screen.
           if (e.code === "no-key") { m.keyNote = e.message; paint(); el.error.querySelector("a")?.focus(); }
-          else toast(e.message, "error");
+          else boErrorToast(e);
         }
       } } }, icon("refresh"), "Resume"));
       if (m.wordsDone > 0 || m.status === "done") {

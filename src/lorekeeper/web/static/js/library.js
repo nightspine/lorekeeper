@@ -6,6 +6,7 @@ import { api } from "./api.js";
 import { parseHash, setParams } from "./app.js";
 import { bookNo, buildDialog, builtWith, cover, NO_EPUB, numWord, partLine, startBuild, statusChip } from "./build.js";
 import { clear, fmtInt, h, icon, loadError, loading, relTime, sheet, toast } from "./dom.js";
+import { boState, SIGN_IN_HREF } from "./bookorbit.js";
 
 // Column sorts: every sort the old select offered. Recently indexed runs newest first.
 const SORTS = { title: "Title", author: "Author", series: "Series", recent: "Last indexed" };
@@ -230,18 +231,23 @@ export function mountLibrary(root) {
     badge.textContent = changed ? String(changed) : "";
     filterBtn.setAttribute("aria-label", changed ? `Filter and sort, ${changed} changed` : "Filter and sort");
     const bo = s.data.bookorbit || {};
-    // Disconnected with a saved catalog: say so, since its books still list and offer Build.
+    const boSt = boState(bo);
+    // Disconnected or signed out with a saved catalog: say so, since its books still list and offer Build.
     const saved = s.data.books.some((b) => b.source === "bookorbit");
-    clear(boNote, bo.connected ? [`Book Orbit synced ${relTime(bo.synced)}`]
-      : h("a", { href: "#/settings/bookorbit" }, icon("link"), "Connect Book Orbit"));
-    boWarn.hidden = Boolean(bo.connected) || !saved;
+    const signedOut = boSt === "signed-out";
+    clear(boNote, boSt === "connected" ? [`Book Orbit synced ${relTime(bo.synced)}`]
+      : h("a", { href: SIGN_IN_HREF }, icon("link"), signedOut ? "Sign in to Book Orbit" : "Connect Book Orbit"));
+    boWarn.hidden = boSt === "connected" || (!saved && !signedOut);
     if (!boWarn.hidden) {
       const at = typeof bo.synced === "number" ? bo.synced : 0;   // unix seconds or null
-      const text = `Book Orbit is not connected. Its books here are the catalog saved at the last sync${at ? `, ${new Date(at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}` : " (date unknown)"}. `;
+      const when = at ? `, ${new Date(at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}` : " (date unknown)";
+      const text = signedOut
+        ? `Signed out of Book Orbit. ${saved ? `Its books here are the catalog saved at the last sync${when}. ` : ""}`
+        : `Book Orbit is not connected. Its books here are the catalog saved at the last sync${when}. `;
       // Rebuild only when the sentence changed, so the live region is not announced again on every reload.
       if (boWarn.dataset.text !== text) {
         boWarn.dataset.text = text;
-        clear(boWarn, text, h("a", { href: "#/settings/bookorbit" }, "Connect Book Orbit"));
+        clear(boWarn, text, h("a", { href: SIGN_IN_HREF }, signedOut ? "Sign in again" : "Connect Book Orbit"), signedOut ? "." : null);
       }
     }
   }
