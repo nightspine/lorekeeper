@@ -1,7 +1,7 @@
 """Give an existing index's events a `setting` (where each happens), without rebuilding the book.
 
 The same rules as extraction: the cheap model proposes a short noun phrase per event from the event and the
-paragraphs it cites (one either side); `Generator._setting_candidate` normalises it; the same fact-check
+paragraphs it cites and the one before each, stopping at the event's anchor; `Generator._setting_candidate` normalises it; the same fact-check
 (`generate.VERIFY`) judges it against those paragraphs; a word the book had not used by the event drops it. Then
 `generate.relink` links settings to place entities. Nothing else in the index is touched: ids, anchors and every
 `from` stay."""
