@@ -169,3 +169,24 @@ export function latestFace(faces, id, rank) {
   mine.sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1]; });
   return mine.at(-1) || null;
 }
+
+/**
+ * The sentences of a face's `faceFacts` ([{ item, book, text }]) a reader may see, checked in the browser as the server checks
+ * them. A sentence shows when its `book` is the current book and its `item` id is in `viewIds` (a Set of the item ids the
+ * reader's view holds, which holds only what is visible), or when its `book` is an earlier book in `finished` (a Set of
+ * finished book keys). Gives `{ lines, all }`: the shown sentences (each once), and whether every sentence passed, the only
+ * case in which the prompt, or any other text drawn from them, may show.
+ */
+export function gateFaceFacts(facts, { book = null, viewIds = new Set(), finished = new Set() } = {}) {
+  const list = Array.isArray(facts) ? facts : [];
+  const lines = [];
+  let all = true;
+  for (const f of list) {
+    const ok = f && typeof f.text === "string" && typeof f.book === "string" && typeof f.item === "string"
+      && ((f.book === book && viewIds.has(f.item)) || (f.book !== book && finished.has(f.book)));
+    if (!ok) { all = false; continue; }
+    const t = f.text.trim();
+    if (t && !lines.includes(t)) lines.push(t);
+  }
+  return { lines, all };
+}

@@ -21,7 +21,7 @@ import { createAsk, passageBlocks, passageLabel, passageOpenable } from "./ask.j
 import { createReading } from "./read.js";
 import { variantUrl } from "./artsrc.js";
 import { currentAt, WHOLE, withPosition } from "./serverat.js";
-import { artImg, artOn, faceUrl, firstAppearances, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt, earlierFacesShown, latestFace } from "./art.js";
+import { artImg, artOn, faceUrl, firstAppearances, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt, earlierFacesShown, gateFaceFacts, latestFace } from "./art.js";
 import { pictureNoun } from "./artkind.js";
 
 const TYPES = ["person", "creature", "place", "group", "object", "concept", "term"];
@@ -2481,6 +2481,29 @@ export function mountReader(root) {
     return visiblePictures().filter((p) => ENTITY_KINDS.has(p.rec.kind) && p.rec.target === id)
       .sort((a, b) => bookRank(a.book) - bookRank(b.book) || a.ord - b.ord);
   }
+  /** What `visibleFace` needs for the book being read: its anchors, first appearances, the position, the finished books and
+   *  the books before it. */
+  function faceCtx() {
+    const ords = ordsOf(s.doc);
+    const front = s.map.frontier(s.p);
+    return { ords, firsts: firstAppearances(s.doc, ords), position: front == null ? -1 : ords.get(front) ?? -1,
+      fin: new Set(finishedSet() || []), before: new Set(booksBefore(s.book)) };
+  }
+  /** Does an earlier book's face (an open sheet's) still pass `visibleFace` here? */
+  const earlierFaceHolds = (rec) => { const c = faceCtx(); return earlierFacesShown([rec], { ...c, finished: c.fin }).length === 1; };
+  /** The item ids the reader's view holds (facets, profiles and their history): a face's sentence of this book shows only
+   *  when its item is among them, since the view holds only what is visible. */
+  function viewItemIds() {
+    if (s.art.itemIds?.view !== s.view) {
+      const ids = new Set();
+      for (const e of s.view?.entities || []) {
+        if (e.profile?.id) ids.add(e.profile.id);
+        for (const f of [...(e.facets || []), ...(e.history || [])]) if (f?.id) ids.add(f.id);
+      }
+      s.art.itemIds = { view: s.view, ids };
+    }
+    return s.art.itemIds.ids;
+  }
   /** Every face the reader may see now, as [{ rec, book, set, ord }]: this book's (and a finished earlier book's) by their
    *  own anchors, and the earlier books' faces the manifest carries (`earlierFaces`) by `visibleFace`: shown once the character
    *  has appeared in this book by the position, or when that book is finished. Never run through `visibleArt`. */
@@ -2491,12 +2514,7 @@ export function mountReader(root) {
     const list = visiblePictures().filter((p) => p.rec.kind === "face");
     const set = s.art.sets.get(bkKey(s.series ? s.book : null));
     if (s.series && set && Array.isArray(set.manifest.earlierFaces) && set.manifest.earlierFaces.length) {
-      const ords = ordsOf(s.doc);
-      const front = s.map.frontier(s.p);
-      const position = front == null ? -1 : ords.get(front) ?? -1;
-      const firsts = firstAppearances(s.doc, ords);
-      const fin = new Set(finishedSet() || []);
-      const before = new Set(booksBefore(s.book));
+      const { ords, firsts, position, fin, before } = faceCtx();
       const have = new Set(list.map((p) => `${p.set.manifest.textHash}/${p.rec.id}`));
       for (const rec of earlierFacesShown(set.manifest.earlierFaces, { before, have, ords, firsts, position, finished: fin })) {
         list.push({ rec, book: rec.book, ord: ordsOf(docOf(rec.book)).get(rec.from) ?? -1, earlierFace: true, faceAt: set.at,
@@ -2580,7 +2598,9 @@ export function mountReader(root) {
       return { rec: p.rec, src: picSrc(p), srcFor: (rec) => picSrc({ ...p, rec }), caption: caption(p), key: p.set.key,
         style: p.set.slug, styleText: p.set.manifest.style, canEdit, canRedraw: Boolean(s.art.hasProvider),
         newPrompt: canEdit && s.art.hasProvider && canRewrite(p.rec) ? (rec) => redrawPicture(rec, caption(p), p.set.slug) : null,
-        promptHiddenUntil: (rec) => promptHiddenUntil(rec, p.book),
+        // a face is gated sentence by sentence (faceGate), never by `inherits`
+        promptHiddenUntil: (rec) => (rec.kind === "face" ? null : promptHiddenUntil(rec, p.book)),
+        faceGate: (rec) => gateFaceFacts(rec.faceFacts, { book: s.series ? s.book : rec.book, viewIds: viewItemIds(), finished: new Set(finishedSet() || []) }),
         // the reader's frontier for a same-prompt redraw (a picture of the book being read; an earlier book's is whole)
         position: p.set.key === s.key ? () => s.map.frontier(sendP()) : p.earlierFace ? () => "1" : null,
         // the finished earlier books, sent with a check and a fix (the same gate as a redraw)
@@ -2715,6 +2735,7 @@ export function mountReader(root) {
     // The position and finished books are asked at every call, so "Write it again" after a move writes for where the reader is.
     const opened = openPictureSheet({ fileAt: (hash) => fileAtFor(hash), key: s.key, kind, target, title, moments,
       // "Their face is drawn." opens it
+      faceHere: (hash) => (s.doc.editions || []).some((e) => e.builtFrom && e.textHash === hash),
       openFace: kind === "face" ? () => { const f = facePicture(target); if (f) showPictures([f], 0, () => nameOf(target)?.name || ""); } : null, drawnLine, replaces, replacesStyle, figureName, through, refs, type,
       panelText: (id) => eventSummary(id, s.series ? s.book : null),
       position: () => ({ p: s.map.frontier(sendP()), finished: s.series ? finishedSet() || [] : [] }),
@@ -2774,7 +2795,8 @@ export function mountReader(root) {
   }
   /** Every anchor the sheet's text was written up to (the prompt's, the World line's) is reached in the book being read. */
   function sheetTextVisible(sh) {
-    return (sh.anchors ? sh.anchors() : []).every(anchorReached);
+    const rec = sh.faceRec ? sh.faceRec() : null;   // an earlier book's face: stays while it passes visibleFace
+    return (sh.anchors ? sh.anchors() : []).every(anchorReached) && (!rec || earlierFaceHolds(rec));
   }
   /** Is an anchor of the book being read at or before the position now? (An unknown anchor never is.) */
   function anchorReached(a) {
@@ -2786,7 +2808,7 @@ export function mountReader(root) {
   /** Is the item a picture sheet was opened for still revealed? (A Book Orbit sync may move the position back.) */
   function sheetItemVisible({ kind, target }) {
     if (kind === "event") return s.view.events.some((ev) => ev.id === target);
-    if (ENTITY_KINDS.has(kind)) return Boolean(nameOf(target));
+    if (ENTITY_KINDS.has(kind) || kind === "face") return Boolean(nameOf(target));
     const rows = currentRows(chapterGroups().filter((g) => !s.series || !g.book || g.book === s.book));
     // A comic needs its chapter reached with two of its moments visible (the chapter may be the one being read).
     if (kind === "comic") return rows.some((r) => artChapterKey(r) === target && comicMoments(r).length >= 2);

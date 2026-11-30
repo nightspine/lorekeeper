@@ -471,8 +471,7 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
     const fixed = fixLines(r);
     clear(how, h("details.lb-details", h("summary", icon("chevron"), "How this was drawn"),
       hiddenUntil ? h("div.lb-details-body", h("p.lb-hidden", `How this was drawn is hidden until you finish ${hiddenUntil}.`)) : h("div.lb-details-body",
-        r.kind === "face" && faceFactLines(r).length ? h("div.lb-facts-from", h("span.label", "Drawn from:"), h("ul.lb-face-facts", faceFactLines(r).map((t) => h("li", t)))) : null,
-        typeof r.prompt === "string" && r.prompt ? h("div.lb-prompt", h("span.label", "Prompt"), h("p", r.prompt)) : null,
+        h("div.lb-prompt-slot", promptBlocks(it)),
         fixed.length ? h("ul.lb-fixes", { "aria-label": "Fixes" }, fixed.map((x) => h("li", h("span", x.line), x.created && when(x.created) ? h("span.subtle", ` ${when(x.created)}`) : null))) : null,
         h("div.lb-figs", lbFigures(it)),
         userRefsBox(it),
@@ -480,6 +479,24 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
         typeof r.styleRef === "string" && r.styleRef ? h("p.lb-styleref", "Style from your reference picture.") : null,
         h("dl.lb-facts", facts.map(([k, v]) => [h("dt", k), h(k === "Model" ? "dd.lb-model" : k === "Prompt written by" ? "dd.lb-writer" : "dd", v)])))));
     paintActs();
+  }
+  /** For a face: the sentences "Drawn from:" and whether the drawing text may show. The browser gates them too (`it.faceGate`,
+   *  artgate `gateFaceFacts`): a sentence shows only when its item is in the view or its book is finished, and the prompt only
+   *  when every sentence passes. Without a gate, what the server sent. */
+  function faceView(it) {
+    const r = it.rec;
+    if (r.kind !== "face") return null;
+    const sent = faceFactLines(r);
+    const g = it.faceGate ? it.faceGate(r) : null;
+    return g ? { lines: g.lines, all: g.all } : { lines: sent, all: true };
+  }
+  /** "Drawn from:" (a face) and the prompt, as the reader may see them now; rebuilt in place on every refresh. */
+  function promptBlocks(it) {
+    const r = it.rec, fv = faceView(it);
+    return [
+      fv && fv.lines.length ? h("div.lb-facts-from", h("span.label", "Drawn from:"), h("ul.lb-face-facts", fv.lines.map((t) => h("li", t)))) : null,
+      typeof r.prompt === "string" && r.prompt && (!fv || fv.all) ? h("div.lb-prompt", h("span.label", "Prompt"), h("p", r.prompt)) : null,
+    ];
   }
   /** The picture, and over a comic page with known panel boxes a "Fix panel N" button per panel (shown on hover or focus of
    *  the picture, and only with a hover pointer: on a touch screen the list below is the way there). */
@@ -626,7 +643,7 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
       }
     });
     clear(acts, h("div.lb-fix", h("p.hint", said), fixHint(), list, add, wearBox,
-      h("label.label", { for: "lb-fix-note" }, "Anything else, optional"), note, err, price, h("div.btns", cancel, go_)));
+      it.rec.kind === "face" ? null : h("label.label", { for: "lb-fix-note" }, "Anything else, optional"), it.rec.kind === "face" ? null : note, err, price, h("div.btns", cancel, go_)));
     ready();
     (error ? go_ : rows[0].input).focus();
   }
@@ -816,6 +833,8 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
   function refresh() {
     const box = how.querySelector(".lb-figs");
     if (box) clear(box, lbFigures(items[i]));
+    const slot = how.querySelector(".lb-prompt-slot");
+    if (slot) clear(slot, promptBlocks(items[i]));
     // "For figure A, Mina": the name comes and goes with the view, as the figure lines do
     const refsNow = new Map(cleanUserRefs(items[i]?.rec?.userRefs).map((r) => [r.sha, r]));
     for (const p of how.querySelectorAll(".lb-ref-for")) p.textContent = appliesLine(refsNow.get(p.dataset.sha)?.appliesTo, items[i].rec, items[i].figureName || undefined);
@@ -888,6 +907,8 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
     clear(acts, h("div.lb-redraw", h("label.label", "Redraw with a note, optional"), note,
       withRefs ? h("p.hint.lb-redraw-refs", `Drawn again ${withRefs}.`) : null, err, h("div.btns", cancel, go_)));
     note.focus();
+    // a face is made from the book's words, so it takes no note: it is drawn again at once
+    if (it.rec.kind === "face") go_.click();
   }
   async function remove(it) {
     if (!(await confirmDialog({ title: "Delete this picture?", message: "It goes from this art set. Undo brings it back.", confirmLabel: "Delete" }))) return;
@@ -1267,13 +1288,14 @@ export async function openPictureSheet(opts) {
   sh.listed = () => [sh.current(), ...(opts.moments || []).map((m) => ({ kind: m.kind, target: m.target }))];
   /** The anchors the text on screen was written up to: the prompt's (the picture's own, any world-note hold included) and
    *  the world note's own anchor. The Reader checks them against the position as it checks the moments. */
+  sh.faceRec = () => st.faceRec;
   sh.anchors = () => [st.anchor, opts.world?.from].filter((a) => typeof a === "string");
   /** The position moved back before that text: drop the prompt and the World line and write a new prompt here. */
   sh.reposition = ({ world = null, canEditWorld = false } = {}) => {
     opts.world = world || null;
     opts.canEditWorld = canEditWorld;   // decided again for the position now: a note hidden here is never written over
     st.prompt = st.written = "";
-    st.anchor = null; st.promptFor = null; st.asked = null; st.price = null; st.parts = null; st.sentence = null; st.missing = false; st.figures = []; st.panels = [];
+    st.anchor = null; st.faceRec = null; st.promptFor = null; st.asked = null; st.price = null; st.parts = null; st.sentence = null; st.missing = false; st.figures = []; st.panels = [];
     if (st.mode === "through") { paintFoot(); return; }   // counted again up to the position now; the prompt waits for "now"
     write();
   };
@@ -1304,6 +1326,14 @@ export async function openPictureSheet(opts) {
     paintFoot();
   }
   /** An error line; "Their face is drawn." gets a link that opens that face (the Reader's lightbox). */
+  /** A face is filed in the set of the book its facts come from: this book (its anchor is then one of this book's and the sheet
+   *  drops it when a move puts the frontier before it) or an earlier one (the sheet keeps it while it still passes the gate). */
+  const faceFiled = (r) => Boolean(opts.faceHere?.(r?.textHash));
+  st.faceRec = null;
+  const rememberFace = (r) => {
+    st.faceRec = isFace && typeof r?.anchor === "string" && typeof r?.textHash === "string" && typeof r?.book === "string" && !faceFiled(r)
+      ? { id: "face", kind: "face", target: st.target, from: r.anchor, book: r.book, textHash: r.textHash } : null;
+  };
   const errLine = (e, text) => (e.code === "has-face" && opts.openFace
     ? h("p", `${text} `, h("button.linkish", { type: "button", on: { click: () => { sh.close(true); opts.openFace(); } } }, "Open it"))
     : h("p", text));
@@ -1337,7 +1367,8 @@ export async function openPictureSheet(opts) {
       st.figures = cleanFigures(r.figures);
       st.panels = cleanPanels(r.panels);
       st.price = typeof r.price === "number" ? r.price : null;
-      st.anchor = !isFace && typeof r.anchor === "string" ? r.anchor : null;
+      st.anchor = typeof r.anchor === "string" && (!isFace || faceFiled(r)) ? r.anchor : null;
+      rememberFace(r);
       st.asked = asked;
       st.promptStyle = asked.style;
       st.promptFor = { kind: st.kind, target: st.target };
@@ -1394,7 +1425,8 @@ export async function openPictureSheet(opts) {
       st.figures = cleanFigures(r.figures);
       if (Array.isArray(r.panels)) st.panels = cleanPanels(r.panels);
       if (typeof r.price === "number") st.price = r.price;
-      if (!isFace && typeof r.anchor === "string") st.anchor = r.anchor;
+      if (typeof r.anchor === "string" && (!isFace || faceFiled(r))) st.anchor = r.anchor;
+      rememberFace(r);
       st.asked = asked; st.promptStyle = asked.style;
       st.busy = false; ctrl = null;
       textarea.value = st.prompt;
