@@ -671,15 +671,16 @@ class Community:
         path = self.library.edition_path(th)
         if path is None:
             raise CommunityError(409, "This book's file isn't on this computer yet.", "no-edition")
-        blocks = self.reader(path).blocks
-        book_issues = registry.errors_of(validate.check_against_book(doc, blocks))
+        book = self.reader(path)
+        blocks = book.blocks
+        book_issues = registry.errors_of(validate.check_against_book(doc, blocks, book.chapters))
         resolved = anchor_mod.resolve(doc["anchors"], blocks)
         lying = next((i for i, a in enumerate(doc["anchors"])
                       if "seq" in a and resolved.get(a["id"]) != a["seq"]), None)     # unresolved counts: the seq is trusted
         if lying is not None:     # the Reader places anchors by seq hint on an exact edition, so a wrong one would reveal early
             raise CommunityError(422, "The index's paragraph numbers don't match this copy of the book, so it was "
                                  "not used.", "invalid")
-        early = registry.spoiler_gate(doc, blocks)["early"]
+        early = registry.spoiler_gate(doc, blocks, book.chapters)["early"]
         with self._lock:
             if have is None:
                 self._write(self._cache_file(digest), body)
@@ -924,7 +925,7 @@ class Community:
             add("book-checks", "todo", "Checked once the index is valid.")
             add("spoiler-gate", "todo", "Checked once the index is valid.")
         else:
-            problems = validate.refusing(validate.check_against_book(scrubbed, blocks))   # names: the spoiler gate
+            problems = validate.refusing(validate.check_against_book(scrubbed, blocks, book.chapters))   # names: the spoiler gate
             resolved = anchor_mod.resolve(scrubbed["anchors"], blocks)
             found = sum(1 for v in resolved.values() if v is not None)
             if problems:
@@ -940,7 +941,7 @@ class Community:
                     f"All {len(scrubbed['anchors'])} anchors found in the text, nothing quoted at length."
                     if found == len(scrubbed["anchors"]) else
                     f"{found} of {len(scrubbed['anchors'])} anchors found in the text.")
-            gate = registry.spoiler_gate(scrubbed, blocks)
+            gate = registry.spoiler_gate(scrubbed, blocks, book.chapters)
             n = gate["early"]
             add("spoiler-gate", "warn" if n else "pass",
                 f"{n} names are shown before the book uses them." if n > 1
@@ -952,14 +953,14 @@ class Community:
             f"Licence {lic}." if lic in registry.LICENSES else "Choose a licence to share under: CC0-1.0 or CC-BY-4.0.")
         a = self.stored_audit(item)
         add("audit", "pass" if a else "todo", self._audit_line(a) if a else self._estimate(doc, blocks))
-        bundle = None if any(i["state"] == "fail" for i in items) else self._bundle(item, blocks)
+        bundle = None if any(i["state"] == "fail" for i in items) else self._bundle(item, book)
         return {"ok": not any(i["state"] == "fail" for i in items), "items": items, "license": lic,
                 "licenses": list(registry.LICENSES),
                 "bundleBytes": len(registry.dumps(bundle).encode("utf-8")) if bundle else None}
 
-    def _bundle(self, item: dict, blocks) -> dict | None:
+    def _bundle(self, item: dict, book) -> dict | None:
         doc = item["doc"]
-        bundle, _ = registry.make_bundle(doc, blocks=blocks)
+        bundle, _ = registry.make_bundle(doc, blocks=book.blocks, chapters=book.chapters)
         if bundle is None:
             return None
         a = self.stored_audit(item)
@@ -989,7 +990,7 @@ class Community:
     def share_bundle(self, lib_key: str) -> tuple[bytes, str]:
         item = self._own(lib_key)
         _, path = self._edition_of(item["doc"])
-        bundle = self._bundle(item, self.reader(path).blocks)
+        bundle = self._bundle(item, self.reader(path))
         if bundle is None:
             raise CommunityError(422, "The index can't be shared yet. Run the check to see why.", "invalid")
         slug = registry.slugify(item["doc"]["id"]) or "index"

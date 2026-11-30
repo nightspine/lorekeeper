@@ -466,6 +466,64 @@ def cmd_profiles(args) -> int:
     return 0
 
 
+def cmd_repair_names(args) -> int:
+    """Move names revealed before the book first uses them to their first use (no model). Dry run unless --write."""
+    import shutil
+    import time
+
+    from . import repair
+    paths = [Path(x) for x in args.index]
+    if len(args.epub) != len(paths):
+        print("give one --epub per index, in the same order", file=sys.stderr)
+        return 2
+    docs = [_load(str(p)) for p in paths]
+    priors = [_load(x) for x in args.prior or []]
+    series = _load(args.series) if args.series else None
+    results: list[tuple[Path, repair.Result]] = []
+    failed = False
+    for i, (path, doc) in enumerate(zip(paths, docs)):
+        earlier = [*priors, *docs[:i]]
+        if series is not None:
+            prior = validate.series_prior(series, [*earlier, doc], len(earlier))
+        elif "series" in doc:
+            prior = earlier if earlier else None
+        else:
+            prior = []
+        book = epub.read(args.epub[i])
+        res = repair.repair(doc, book, prior)
+        print(f"{path}:")
+        for c in res.changes:
+            print(f"  {c.line()}")
+        for eid, name in res.unused:
+            print(f"  left: {eid} {name!r} is never used in the story text")
+        for eid, name, seq in res.relative_only:
+            print(f"  left: {eid} {name!r} is used only for a relative (first at seq {seq})")
+        if res.coverage:
+            print(f"  coverage.through -> {res.coverage}")
+        if not res.ok:
+            failed = True
+            for p in res.problems:
+                print(f"  not repaired: {p}")
+        print(f"{path}: {res.summary()}{'' if res.ok else ' (not kept)'}")
+        if res.ok and res.changed:
+            results.append((path, res))
+    if not args.write:
+        print("dry run: nothing written")
+        return 1 if failed else 0
+    if results:
+        backup = Path(args.backup) / time.strftime("%Y%m%d-%H%M%S")
+        backup.mkdir(parents=True, exist_ok=True)
+        for path, res in results:
+            shutil.copy2(path, backup / path.name)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(_dump(res.doc))
+            tmp.replace(path)
+        print(f"wrote {len(results)} file(s); originals in {backup}")
+    else:
+        print("nothing to write")
+    return 1 if failed else 0
+
+
 def cmd_ties(args) -> int:
     """Tag the kinship ties of existing indexes `family` and write their labels in the canonical form."""
     import shutil
@@ -544,6 +602,56 @@ def cmd_portraits(args) -> int:
         tmp.write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
         tmp.replace(p)
     print(f"wrote {len(docs)} file(s); originals in {backup}")
+    return 0
+
+
+def cmd_backfill_settings(args) -> int:
+    """Give old indexes' events a setting (where they happen) with a cheap model, then link them to places."""
+    from . import backfill, epub, llm
+    paths = [Path(x) for x in args.index]
+    epubs = [Path(x) for x in args.epub or []]
+    if len(epubs) != len(paths):
+        print("error: pass one --epub per index, in the same order", file=sys.stderr)
+        return 2
+    model_id = args.model or (llm.PROVIDERS[args.provider]["cheap"] if args.provider in llm.PROVIDERS else None)
+    price = llm.model_price(args.provider, model_id) if model_id else None
+    data = Path(args.data)
+    model = None
+    for p, e in zip(paths, epubs):
+        try:
+            backfill.check_writable(p, data)
+            backfill.check_edition(json.loads(p.read_text()), epub.read(e), p.name)
+        except backfill.Refused as ex:
+            print(f"error: {ex}", file=sys.stderr)
+            return 1
+    if not args.dry_run:
+        if args.cap is not None and price is None:
+            print(f"error: no known price for {model_id}, so --cap cannot be kept", file=sys.stderr)
+            return 2
+        model = _make_model(args, model_id)
+    total = 0.0
+    for p, e in zip(paths, epubs):
+        doc = json.loads(p.read_text())
+        book = epub.read(e)
+        if args.dry_run:
+            est = backfill.estimate(doc, book, price)
+            cost = f"about ${est['cost']:.3f}" if est["cost"] is not None else "price unknown"
+            print(f"{p.name}: {est['events']} events, {est['asked']} to ask in {est['batches']} calls "
+                  f"(plus their checks), about {est['tokens_in']:,} tokens in, {cost}. Nothing was called or written.")
+            continue
+        before = {str(x) for x in validate.check_index(doc) if x.level == "error"}
+        left = None if args.cap is None else args.cap - total
+        try:
+            res = backfill.backfill(doc, book, model, price=price, cap=left, log=lambda m: print(m, file=sys.stderr))
+            wrote = backfill.write(p, doc, res, before)
+        except ValueError as ex:
+            print(f"error: {ex}", file=sys.stderr)
+            return 1
+        total += res["cost"]
+        cost = f"${res['cost']:.4f}" if price else "price unknown"
+        print(f"{p.name}: {res['events']} events, {res['asked']} asked, {res['added']} settings added, places linked "
+              f"{res['linked_before']} -> {res['linked_after']}, cost {cost}" + (" (stopped at the cap)" if res["stopped"] else "")
+              + (f"; original in {p.name}.bak" if wrote else "; nothing changed, so the file was not written"))
     return 0
 
 
@@ -988,6 +1096,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(fn=cmd_profiles)
 
+    s = sub.add_parser("repair-names", help="move names an index reveals before the book first uses them to that first "
+                       "use (no model; a dry run unless --write)")
+    s.add_argument("index", nargs="+", help="index files (a series: in reading order)")
+    s.add_argument("--epub", nargs="+", required=True, help="the book of each index, in the same order")
+    s.add_argument("--series", help="the series manifest, for a series book")
+    s.add_argument("--prior", nargs="+", action="extend", help="indexes of earlier series books, in reading order (only read; repeatable)")
+    s.add_argument("--write", action="store_true", help="write the repaired indexes (originals copied to --backup first)")
+    s.add_argument("--backup", default="lorekeeper-data/backups", help="where originals are copied first")
+    s.set_defaults(fn=cmd_repair_names)
+
     s = sub.add_parser("ties", help="tag kinship ties family and normalise their labels in existing indexes")
     s.add_argument("index", nargs="+")
     s.add_argument("--write", action="store_true", help="save the changes (a .bak copy is kept beside each file)")
@@ -1005,6 +1123,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--out", help="write the results to this directory instead of in place")
     s.add_argument("--backup", default="lorekeeper-data/backups", help="where originals are copied first")
     s.set_defaults(fn=cmd_portraits)
+
+    s = sub.add_parser("backfill-settings", help="give an index's events a setting (where they happen) with a cheap model and link them to places, no rebuild")
+    s.add_argument("index", nargs="+", help="index files, written in place (a .bak copy first)")
+    s.add_argument("--epub", action="append", required=True, help="each index's EPUB, in the same order")
+    _add_provider_args(s, "claude")
+    s.add_argument("--model", default=None, help="model name (default: the provider's cheap model)")
+    s.add_argument("--dry-run", action="store_true", help="print the plan and the estimate; call and write nothing")
+    s.add_argument("--cap", type=float, default=None, metavar="DOLLARS", help="stop before spending more than this")
+    s.add_argument("--data", default="lorekeeper-data", help="the server's data dir, to see whether a job is writing the index")
+    s.set_defaults(fn=cmd_backfill_settings)
 
     s = sub.add_parser("arcs", help="write a short arc per entity per book from the index's events (a cloud model)")
     s.add_argument("index", nargs="+", help="index files, in series reading order")
@@ -1027,7 +1155,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--level", choices=["main", "all", "none"], default=None,
                    help="main: one picture per chapter; all: every drawable moment; none: no chapter pictures, portraits only (default: main for the last INDEX; earlier INDEX books get portraits only unless this is given)")
     s.add_argument("--portraits", choices=["main", "all", "none"], default="main",
-                   help="whose portraits to draw: main, the characters the story is most about (up to 12 a book); all, everyone "
+                   help="whose portraits to draw: main, the recurring characters, named by at least 3 events (up to 30 a book); all, everyone "
                         "with a part; none (default: main)")
     s.add_argument("--no-portraits", dest="portraits", action="store_const", const="none", help="the same as --portraits none")
     s.add_argument("--provider", choices=list(_llm_images()), default="gemini", help="image provider (Claude cannot draw)")

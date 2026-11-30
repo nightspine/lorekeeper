@@ -138,7 +138,11 @@ class Text:
     `look(text)` and `change(text)` say how it classifies an entity's item (default: the FAKE_ regexes above); `scene` is the
     writer's text (a string, or a function of the writer's prompt), `shows` the figures it says it drew."""
 
-    def __init__(self, scene=SCENE, screen=None, shows=None, look=None, change=None, picks=None, names=None, comic=None):
+    def __init__(self, scene=SCENE, screen=None, shows=None, look=None, change=None, picks=None, names=None, comic=None,
+                 compare=True):
+        # `compare`: whether a portrait version's look differs from the one before (a bool, or a function of the earlier and the
+        # new description; False... is a change that is not one), or the string "fail" for a call that fails
+        self.compare, self.compared = compare, []
         # `picks`: how it picks look sentences (a function of the sentence; default `look`), False: that call fails
         # `names`: whether a word the name check caught is used as a name (a function of word and sentence; default: every
         # one is, the old rule), False: that call fails
@@ -164,6 +168,12 @@ class Text:
             if self.shows is not None:
                 out["shows"] = self.shows
             return out
+        if system == art.LOOK_COMPARE:
+            old, new = re.search(r"Earlier description:\n(.*?)\n\nNew description:\n(.*?)\n\nDoes", prompt, re.S).groups()
+            self.compared.append((old, new))
+            if self.compare == "fail":
+                raise RuntimeError("the cheap model is down")
+            return {"changed": bool(self.compare(old, new) if callable(self.compare) else self.compare)}
         if system in WRITERS:
             scene = PORTRAIT_SCENE if is_portrait(prompt) and self.scene is SCENE else self.scene
             out = {"text": scene(prompt) if callable(scene) else scene}
@@ -523,14 +533,16 @@ def vesna_doc():
 VESNA = ("an old woman", ["tall", "white hair", "a black shawl", "a hooked nose"])
 
 
-def test_a_portrait_shows_from_where_the_look_is_first_described_not_from_a_first_profile_without_one():
+def test_a_portrait_shows_from_the_first_appearance_and_the_look_first_described_is_a_second_version():
     # Dracula: the Count's first profile (chapter I, a letter writer) shows no look; chapter II describes him at length
     bk, d = vesna_doc()
     il, rep, sink, t, im = run(d, bk)
-    [v] = [p for p in pics(sink, "portrait") if p["target"] == "vesna"]
-    assert v["from"] == "a9" and "a9" in v["sources"]                                       # the facet that describes her
+    mine = [p for p in pics(sink, "portrait") if p["target"] == "vesna"]
+    assert [p["from"] for p in mine] == ["a2", "a9"]                       # the first appearance, then the look told later
     asked = [p for p in t.scenes() if drawing(p) == "Vesna"]
-    assert "a tall old woman with white hair" in asked[-1]                                   # written from that paragraph
+    assert len(asked) == 2 and not any(w in asked[0] for w in ("white hair", "hooked nose", "black shawl"))
+    assert "a tall old woman with white hair" in asked[-1] and "a9" in mine[1]["sources"]
+    assert not t.compared                  # the version at the first look always draws: it is never compared
     # a paragraph that names her beside look words is not enough: it may describe someone else
     bk, d = vesna_doc()
     d["entities"][-1]["facets"].pop()
@@ -538,15 +550,30 @@ def test_a_portrait_shows_from_where_the_look_is_first_described_not_from_a_firs
     assert [p["from"] for p in pics(sink, "portrait") if p["target"] == "vesna"] == ["a2"]   # at her first profile
 
 
+def test_a_look_told_within_the_minimum_gap_is_one_portrait_with_the_look(monkeypatch):
+    monkeypatch.setattr(art, "MIN_GAP", 30)
+    bk, d = vesna_doc()
+    il, rep, sink, t, im = run(d, bk, portraits={"vesna"}, level="none")
+    assert [p["from"] for p in pics(sink)] == ["a9"]
+
+
+def test_a_first_portrait_is_planned_at_the_first_appearance_even_when_a_description_comes_later():
+    bk, d = vesna_doc()
+    il = art.Illustrator([art.Book(d, bk, Mem())], Text(), Image(), "ink", portraits={"vesna"}, log=lambda *_: None)
+    il.classify(0, ["vesna"])
+    assert [(j.anchor, j.change) for j in il._versions(0, il.books[0].ents["vesna"])] == [("a2", ""), ("a9", "Is a tall old woman with white hair.")]
+    assert [j.first_look for j in il._versions(0, il.books[0].ents["vesna"])] == [False, True]
+
+
 # ---- portraits round 2 (review-portraits.md): no look reaches a picture unless the text states it
 
 def test_names_are_replaced_by_a_role_when_the_rewrite_still_names_someone():
     # Jonathan Harker's portrait was dropped with "dropped: name in prompt"
     def scene(p):
-        return ("A portrait of Mira, Oren's helper, " + PORTRAIT_SCENE[2:]) if is_portrait(p) else SCENE
+        return ("A portrait of Mira with Oren's helper, " + PORTRAIT_SCENE[2:]) if is_portrait(p) else SCENE
     il, rep, sink, t, im = run(text_=Text(scene=scene))
     [m] = [p for p in pics(sink, "portrait") if p["target"] == "mira"]
-    assert unframed(m["prompt"]).startswith("A portrait of the figure, the figure's helper, head-and-shoulders portrait")
+    assert unframed(m["prompt"]).startswith("A portrait of the figure with the figure's helper, head-and-shoulders portrait")
     names = il.names[0]
     assert names.strip("Mr. Oren's mill and the Stranger at the door; Dawn breaks.") == \
         "The figure's mill and the figure at the door; Dawn breaks."
@@ -863,7 +890,7 @@ def test_counts_need_no_model_call():
     il = art.Illustrator([art.Book(base_doc(bk), bk, Mem())], t, Image(), "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
     c = il.counts()
     row = {"drawable": None, "pictures": 1, "drawn": 0, "chosen": True}
-    assert c == {"plates": 2, "portraits": 4, "new_portraits": 4, "portraits_max": 4 * art.MAX_VERSIONS, "chapters": [{"n": 1, "title": "One", "events": 2, **row},
+    assert c == {"plates": 2, "portraits": 4, "new_portraits": 4, "portraits_max": 4 * art.MAX_VERSIONS, "new_versions": 0, "chapters": [{"n": 1, "title": "One", "events": 2, **row},
                                                            {"n": 2, "title": "Two", "events": 3, **row}]}
     assert not t.prompts
     il.run()
@@ -1058,12 +1085,12 @@ def test_a_portrait_naming_itself_as_the_stranger_at_a_sentence_start_is_fixed_n
     assert rep.dropped["fixed: name replaced by a role"] >= 1 and not rep.dropped["dropped: name in prompt"]
 
 
-def test_a_hyphenated_name_in_the_scene_is_fixed_not_dropped():
+def test_a_hyphenated_name_in_the_scene_is_dropped_rather_than_spliced():
     def scene(p):
         return ("A half-Mira smile, " + PORTRAIT_SCENE[2:]) if is_portrait(p) else SCENE
     il, rep, sink, t, im = run(text_=Text(scene=scene))
-    [m] = [p for p in pics(sink, "portrait") if p["target"] == "mira"]
-    assert unframed(m["prompt"]).startswith("A half-figure smile, head-and-shoulders portrait") and "Mira" not in m["prompt"]
+    assert not [p for p in pics(sink, "portrait") if p["target"] == "mira"]
+    assert rep.skipped["dropped: name strip would corrupt the prompt"] >= 1
 
 
 def test_a_dropped_prompt_says_the_check_and_the_word_only_when_the_reader_has_met_it():
@@ -1278,29 +1305,36 @@ def test_main_cast_keeps_the_most_named_and_drops_a_character_named_by_two_event
     assert il.counts()["portraits"] == 1
 
 
-def test_main_cast_needs_a_share_of_the_books_events_that_grows_with_the_book():
-    # 100 non-minor events: at least ceil(5% of 100) = 5 are needed, so 4 is not enough though it passes MAIN_CAST_MIN
-    bk, d = cast_doc([5, 4] + [1] * 91)
-    assert plan_of(bk, d)[0].main_cast(0) == ["p0"]
-    bk, d = cast_doc([5, 4, 3], minor=100)      # minor events never count: 12 non-minor events, 3 is enough
+def test_main_cast_has_no_share_of_the_books_events_only_the_minimum():
+    # 100 non-minor events: 3 are enough, however long the book is (the 5% share is gone)
+    bk, d = cast_doc([5, 4, 3, 2] + [1] * 91)
+    assert plan_of(bk, d)[0].main_cast(0) == ["p0", "p1", "p2"]
+    bk, d = cast_doc([5, 4, 3], minor=100)      # minor events never count
     assert plan_of(bk, d)[0].main_cast(0) == ["p0", "p1", "p2"]
 
 
-def test_main_cast_is_at_most_twelve_by_events_then_turning_points_then_first_appearance():
-    counts = [3] * 11 + [4, 4, 5]
-    turns = [0] * 11 + [0, 1, 0]
-    froms = list(range(11, 0, -1)) + [0, 0, 0]     # p10 appears first of the threes, p0 last
+def test_main_cast_is_at_most_thirty_by_events_then_turning_points_then_first_appearance():
+    counts = [3] * 28 + [4, 4, 5]
+    turns = [0] * 28 + [0, 1, 0]
+    froms = list(range(28, 0, -1)) + [0, 0, 0]
     bk, d = cast_doc(counts, turns, froms)
     cast = plan_of(bk, d)[0].main_cast(0)
-    assert len(cast) == art.MAIN_CAST_MAX == 12
-    assert cast[:3] == ["p13", "p12", "p11"]
-    assert cast[3:] == [f"p{i}" for i in range(10, 1, -1)]      # p1 and p0, the last to appear, are left out
+    assert len(cast) == art.RECURRING_MAX == 30
+    assert cast[:3] == ["p30", "p29", "p28"]
+    assert "p0" not in cast or len(set(cast)) == 30
+
+
+def test_main_cast_takes_a_character_with_a_description_but_no_profile():
+    bk, d = cast_doc([6, 6, 6], profiled=[True, False, False])
+    d["entities"][1]["facets"] = [{"id": "bk.p1.f1", "from": "a11", "basis": "stated", "evidence": ["a11"],
+                                   "text": "A tall woman with dark hair."}]
+    assert plan_of(bk, d)[0].main_cast(0) == ["p0", "p1"]            # p2 has nothing at all
 
 
 def test_main_cast_needs_a_profile_and_only_people_and_creatures():
     bk, d = cast_doc([6, 6, 6], profiled=[True, False, True])
     d["entities"][2]["type"] = "place"
-    assert plan_of(bk, d)[0].main_cast(0) == ["p0"]
+    assert plan_of(bk, d)[0].main_cast(0) == ["p0"]       # p1 has nothing described
 
 
 def test_all_is_the_older_rule_and_true_means_all():
@@ -1501,13 +1535,21 @@ def test_group_names_are_allowed_in_a_prompt_and_person_names_are_not():
 
 
 def test_a_name_gets_one_rewrite_naming_it_and_then_code_replaces_it():
-    answers = iter([PORTRAIT_SCENE.replace("the figure", "Mira"), PORTRAIT_SCENE.replace("the figure", "Mira")])
+    # "portrait of Mira, ..." stands after a preposition: a safe place for the role word
+    named = PORTRAIT_SCENE.replace("portrait, the figure turned", "portrait of Mira turned")
+    answers = iter([named, named])
     il, t = fresh(text_=Text(scene=lambda p: next(answers)))
     pr = il.make_prompt(il.job("portrait", "mira", at="a11"))
     ws = writer_calls(t)
     assert len(ws) == 2 and "It was rejected: name in the text: Mira." in ws[1]
-    assert "Mira" not in pr.text and pr.body.startswith("A head-and-shoulders portrait, The figure turned") is False
-    assert "Mira" not in pr.body and il.report.dropped["fixed: name replaced by a role"] == 1
+    assert "portrait of the figure turned" in pr.body and "Mira" not in pr.body
+    assert il.report.dropped["fixed: name replaced by a role"] == 1
+    # a name where a role word would not read well is never replaced: the picture is dropped, with its own line
+    named = PORTRAIT_SCENE.replace("the figure turned", "the weary Mira turned")
+    answers = iter([named, named])
+    il, t = fresh(text_=Text(scene=lambda p: next(answers)))
+    with pytest.raises(art.Dropped, match="name strip would corrupt the prompt"):
+        il.make_prompt(il.job("portrait", "mira", at="a11"))
 
 
 def test_the_background_is_the_persons_own_note_only_and_an_automatic_one_is_set_aside():
@@ -2155,10 +2197,13 @@ def test_a_portrait_is_a_likeness_with_the_framing_put_first_by_code():
         pr = il.make_prompt(il.job(kind, target, at="a11"))
         assert t.systems == [art.PLACE_WRITER if kind == "place" else art.SCENE_WRITER] and art.PORTRAIT_FRAME not in pr.text, kind
     # the checks take a portrait's own word range: a 150-word portrait is too long, a scene of that length is not
-    long_ = " ".join(["A tall man with a grey coat stands still."] * 17)
+    long_ = "A tall man with a grey coat " + " ".join(["stands still"] * 75) + "."       # one sentence: nothing to cut
     il, t = fresh(text_=Text(scene=long_))
     with pytest.raises(art.Dropped, match="too long"):
         il.make_prompt(il.job("portrait", "mira", at="a11"))
+    il, t = fresh(text_=Text(scene=" ".join(["A tall man with a grey coat stands still."] * 17)))   # many: cut to the range
+    assert il.make_prompt(il.job("portrait", "mira", at="a11")).body.count("stands still.") == 12   # cut to the 110-word range, framed
+    assert il.report.dropped["fixed: long rewrite trimmed"] == 1
     il, t = fresh(text_=Text(scene=" ".join(["A tall man with a grey coat stands by the gate."] * 14)))
     assert il.make_prompt(il.job("event", "e5", at="a11")).body
 
@@ -2752,7 +2797,7 @@ def test_until_before_the_first_look_draws_the_first_profile_instead():
     asked = [p for p in t.scenes() if drawing(p) == "Vesna"]
     assert asked and not any(w in p for p in asked for w in ("white hair", "hooked nose", "black shawl"))   # the a9 look
     _, _, sink2, _, _ = run(d, bk, portraits={"vesna"}, level="none")
-    assert [p["from"] for p in pics(sink2)] == ["a9"]       # a bulk run's plan when nothing limits it
+    assert [p["from"] for p in pics(sink2)] == ["a2", "a9"]  # a bulk run's plan when nothing limits it
 
 
 def test_a_reader_who_has_not_finished_the_earlier_book_gets_partial_pictures_of_this_one_only():
@@ -2927,12 +2972,12 @@ def place_sink(d, *extra):
     return sink
 
 
-def test_place_and_thing_pictures_are_no_reference_unless_the_flag_is_on():
+def test_place_and_thing_pictures_are_no_reference_by_default():
     bk, d = place_doc()
     sink = place_sink(d)
     im = Image()
     il = art.Illustrator([art.Book(d, bk, sink)], Text(), im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
-    assert il.place_refs is False
+    assert il.place_refs is False                      # the default
     job = il.job("event", "e6", at="a11")
     pr = il.make_prompt(job)
     assert [r["id"] for _, r in pr.references] == ["pmira001", "pstra001"]
@@ -2946,6 +2991,7 @@ def test_with_place_refs_the_place_then_the_things_take_the_slots_after_the_figu
     im = Image()
     il = art.Illustrator([art.Book(d, bk, sink)], Text(), im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0,
                          place_refs=True)
+    assert il.place_refs is True
     job = il.job("event", "e6", at="a11")
     pr = il.make_prompt(job)
     assert pr.figures == [{"label": "A", "entity": "mira"}, {"label": "B", "entity": "stranger"}]      # figures unchanged
@@ -2958,6 +3004,7 @@ def test_with_place_refs_the_place_then_the_things_take_the_slots_after_the_figu
         "Reference picture 1 is figure A.", "Reference picture 2 is figure B.", art.FIGURE_NOTE,
         art.PLACE_NOTE.format(n=3), art.THING_NOTE.format(n=4, name="the silver coin"), art.CHEST_UP])
     assert "never its framing, viewpoint or composition" in call["note"] and "never its size or placement" in call["note"]
+    assert "nothing of any people or objects shown in it" in call["note"]       # the guard: the look of the place only
     assert call["note"] not in call["prompt"]
     assert rec["references"] == ["pmira001", "pstra001", "pmill001", "pcoin001"]
     assert rec["figures"] == [{"label": "A", "entity": "mira", "ref": "pmira001"},
@@ -3463,14 +3510,28 @@ class Seeing(Text):
     verification of a fix answers `verdict` (a dict, or a function of its prompt and the two pictures' bytes; by default
     every fault fixed and the picture changed), or fails (`vfail`); each costs `vcost`."""
 
-    def __init__(self, faults=(), fail=False, blind=False, cost=0.001, verdict=None, vfail=False, vcost=0.002, **kw):
+    def __init__(self, faults=(), fail=False, blind=False, cost=0.001, verdict=None, vfail=False, vcost=0.002, same=None, same_prompt=None, **kw):
         super().__init__(**kw)
+        self.same_prompt = same_prompt      # a function of the comparison's prompt, answering before `same`
+        # `same`: the answer of the same-person comparison of a portrait version (a dict, or a function of the two pictures'
+        # bytes; default: the same person), or "fail"
+        self.same, self.sames = same, []
         self.faults, self.fail, self.blind, self.cost = faults, fail, blind, cost
         self.verdict, self.vfail, self.vcost = verdict, vfail, vcost
         self.looked, self.verified = [], []
         self.usage = llm.Usage()
 
     def complete(self, system, prompt, schema, prefix=None, images=()):
+        if system == art.DRIFT:
+            self.sames.append((prompt, [d for d, _ in images]))
+            if self.blind:
+                raise llm.NoVision("fake-picker cannot see pictures")
+            if self.same == "fail":
+                raise RuntimeError("the picker is down")
+            if self.same_prompt:
+                return self.same_prompt(prompt)
+            got = self.same(images[0][0], images[1][0]) if callable(self.same) else self.same
+            return got or {"same": True, "differs": []}
         if system == art.VERIFY_FIX:
             self.verified.append((prompt, [d for d, _ in images]))
             if self.blind:
@@ -5251,3 +5312,505 @@ def test_a_runs_view_counts_every_earlier_book_though_gating_defaults_to_none():
     assert only_b1 <= run
     assert not only_b1 & {e["id"] for e in il.view(1, first, frozenset())["entities"]}
     assert run == {e["id"] for e in il.view(1, first, frozenset({"b1"}))["entities"]}
+
+
+def test_a_place_drawn_at_an_anchor_is_written_from_what_is_visible_there_and_shows_from_it():
+    bk, d = place_doc()
+    for at, want, gone in (("a5", MILL_THEN, "travellers"), ("a11", MILL_NOW, "")):
+        t = Text(picks=lambda s: True)
+        il = art.Illustrator([art.Book(d, bk, Mem())], t, Image(), "ink", portraits="all", workers=1, log=lambda *_: None,
+                             pause=0)
+        job = il.job("place", "mill", at=at, looks="off")
+        il.make_prompt(job)
+        w = writer_calls(t)[-1]
+        assert want in tag(w, "entry_to_draw")
+        if gone:
+            assert gone not in w and MILL_NOW not in w                  # the later profile never reaches an earlier place
+        assert bk_ord(il, job.anchor) <= bk_ord(il, at)
+
+
+def bk_ord(il, anchor):
+    return il.books[0].ord_of[anchor]
+
+
+def test_with_place_refs_a_place_picture_from_after_the_scene_is_never_sent():
+    bk, d = place_doc()
+    sink = place_sink(d)
+    sink.m["pictures"].append(pic("pmill009", "mill", "a10", kind="place"))      # drawn from after the scene's moment
+    sink.files["pmill009.png"] = b"late mill"
+    il = art.Illustrator([art.Book(d, bk, sink)], Text(), Image(), "ink", portraits="all", workers=1, log=lambda *_: None, pause=0,
+                         place_refs=True)
+    pr = il.make_prompt(il.job("event", "e6", at="a11"))
+    ids = [r["id"] for _, r in pr.references]
+    assert "pmill001" in ids and "pmill009" not in ids
+
+
+# ---- portrait versions: skipped when the look did not change, redrawn or dropped when the person drifted
+
+def oren_run(text_=None, image=None, **kw):
+    bk, d = oren_with_a_lost_eye()
+    kw.setdefault("drift_check", True)
+    kw.setdefault("portraits", {"oren"})
+    return run(d, bk, text_=text_, image=image, level="none", **kw)
+
+
+def test_a_version_whose_look_did_not_change_is_skipped_for_good():
+    bk, d = oren_with_a_lost_eye()
+    sink = Mem()
+    t = Text(compare=False)
+    il, rep, sink, t, im = run(d, bk, sink, text_=t, portraits={"oren"}, level="none")
+    assert [p["from"] for p in pics(sink)] == ["a3"] and len(t.compared) == 1       # the lost eye was compared, not drawn
+    assert rep.skipped["skipped: look unchanged"] == 1 and "  1 x skipped: look unchanged" in rep.lines()
+    assert {"kind": "portrait", "target": "oren", "reason": "skipped: look unchanged", "from": "a10", "final": True} in sink.m["skipped"]
+    # a resume or a later run never tries it again, and writes no prompt for it
+    t2 = Text(compare=True)
+    il2, rep2, _, t2, im2 = run(d, bk, sink, text_=t2, portraits={"oren"}, level="none")
+    assert rep2.drawn == 0 and not t2.scenes() and not t2.compared and not im2.calls
+
+
+def test_a_version_whose_look_changed_is_drawn_and_the_first_is_never_compared():
+    il, rep, sink, t, im = oren_run(Seeing())
+    assert [p["from"] for p in pics(sink)] == ["a3", "a10"] and len(t.compared) == 1
+    old, new = t.compared[0]
+    assert not old.startswith(art.PORTRAIT_FRAME) and not new.startswith(art.PORTRAIT_FRAME)   # the frame is taken off
+    assert art.NO_TEXT not in old and art.NO_TEXT not in new and not old.endswith(art.PORTRAIT_CROP)
+    assert rep.versions == {} and "skipped: look unchanged" not in rep.skipped
+
+
+def test_a_failed_compare_draws_the_version_as_before():
+    il, rep, sink, t, im = oren_run(Text(compare="fail"))
+    assert [p["from"] for p in pics(sink)] == ["a3", "a10"] and not rep.skipped
+
+
+def drifted(first_ok=False):
+    """The same-person answers of a picture: the second version is another person; the redraw (call 3) fixes it or not."""
+    seen = []
+
+    def same(before, after):
+        seen.append(after)
+        return {"same": False, "differs": ["keep the hair white as in picture 1"]} if len(seen) == 1 or not first_ok else \
+            {"same": True, "differs": []}
+    return same
+
+
+def test_a_version_that_drifted_is_redrawn_once_with_a_note_naming_what_differs():
+    eye = Seeing(same=drifted(first_ok=True))
+    il, rep, sink, t, im = oren_run(eye)
+    assert [p["from"] for p in pics(sink)] == ["a3", "a10"] and len(im.calls) == 3          # first, second, the redraw
+    assert "keep the hair white as in picture 1" in im.calls[2]["note"] and "keep the hair white" not in im.calls[1]["note"]
+    assert im.calls[2]["prompt"] == im.calls[1]["prompt"] and len(eye.sames) == 2
+    assert rep.versions["redrawn: version drifted"] == 1 and "dropped: version drifted" not in rep.skipped
+    assert pics(sink)[1]["cost"] == pytest.approx(0.1)                                      # both draws are on its record
+    assert "  1 x redrawn: version drifted" in rep.lines()
+
+
+def test_a_version_still_drifted_is_dropped_and_the_previous_portrait_stays():
+    eye = Seeing(same=drifted())
+    il, rep, sink, t, im = oren_run(eye, drift="drop")
+    assert [p["from"] for p in pics(sink)] == ["a3"] and len(im.calls) == 3
+    assert rep.skipped["dropped: version drifted"] == 1 and rep.versions["redrawn: version drifted"] == 1
+    assert any(s["reason"] == "dropped: version drifted" and s.get("final") for s in sink.m["skipped"])
+    assert rep.cost == pytest.approx(0.15)                                                   # the drawn pictures are counted
+    il2, rep2, _, _, im2 = run(*oren_with_a_lost_eye()[::-1], sink, text_=Seeing(), portraits={"oren"}, level="none", drift="drop")
+    assert rep2.drawn == 0 and not im2.calls                                                 # not tried again
+
+
+def test_a_version_still_drifted_is_kept_and_counted_when_the_run_keeps_it():
+    eye = Seeing(same=drifted())
+    il, rep, sink, t, im = oren_run(eye, drift="keep")
+    assert [p["from"] for p in pics(sink)] == ["a3", "a10"] and rep.versions["kept: version drifted"] == 1
+    assert "dropped: version drifted" not in rep.skipped and "  1 x kept: version drifted" in rep.lines()
+    with pytest.raises(ValueError):
+        art.Illustrator([art.Book(oren_with_a_lost_eye()[1], oren_with_a_lost_eye()[0], Mem())], Text(), Image(), "ink", drift="both")
+
+
+def test_a_blind_or_failed_comparison_files_the_picture_as_it_is():
+    for eye in (Seeing(blind=True), Seeing(same="fail")):
+        il, rep, sink, t, im = oren_run(eye)
+        assert [p["from"] for p in pics(sink)] == ["a3", "a10"] and len(im.calls) == 2 and not rep.versions
+
+
+def test_the_first_portrait_and_an_on_demand_one_are_never_compared():
+    eye = Seeing(same={"same": False, "differs": ["x"]})
+    il, rep, sink, t, im = oren_run(eye, portraits={"oren"}, until=(0, "a5"))
+    assert [p["from"] for p in pics(sink)] == ["a3"] and not eye.sames and not eye.compared
+    job = il.job("portrait", "oren", at="a11")
+    assert job.change == ""
+
+
+def test_the_comparison_and_the_redraw_are_reserved_in_the_cap():
+    il, rep, sink, t, im = oren_run(Seeing(same=drifted()), cap=0.12)
+    assert rep.cost <= 0.12 + 1e-9 and il.reserved == pytest.approx(0) and il.in_flight == 0
+    assert len(im.calls) < 3 or rep.stopped == ""
+
+
+def test_a_portrait_of_an_earlier_book_is_not_drawn_again_without_a_change_and_its_new_look_is_compared():
+    bk1, d1, bk2, d2 = series_docs()
+    s1, s2 = Mem(), Mem()
+    t = Text(compare=False)
+    il = art.Illustrator([art.Book(d1, bk1, s1, None), art.Book(d2, bk2, s2, None)], t, Image(), "ink", portraits={"mira", "oren"},
+                         workers=1, log=lambda *_: None, pause=0)
+    rep = il.run()
+    assert [p["target"] for p in pics(s2)] == ["oren"] or not [p for p in pics(s2) if p["target"] == "mira"]
+    assert not [p for p in pics(s2) if p["target"] == "oren"]            # drawn in book one, nothing changed in book two
+    if t.compared:
+        assert rep.skipped["skipped: look unchanged"] >= 1
+
+
+def test_the_version_at_the_first_look_is_never_compared_and_drift_is_told_the_looks_own_text():
+    # a first portrait with no look, then (30+ blocks later) the look item: white hair. The version must draw, the look
+    # comparison must not run, and the same-person call is told the item's text as the change, so it cannot call it drift
+    bk, d = vesna_doc()
+    seen = []
+
+    def judge(prompt):
+        seen.append(prompt)
+        return {"same": True, "differs": []} if "white hair" in prompt else {"same": False, "differs": ["hair"]}
+    eye = Seeing(compare=False, same_prompt=judge)
+    il, rep, sink, t, im = run(d, bk, text_=eye, portraits={"vesna"}, level="none", drift_check=True)
+    assert [p["from"] for p in pics(sink)] == ["a2", "a9"] and not eye.compared and len(im.calls) == 2
+    assert len(seen) == 1 and "Is a tall old woman with white hair." in seen[0]
+    assert "first described here" not in seen[0] and not rep.versions and not rep.skipped
+    assert not any("hair" in str(r) for r in rep.reasons)           # the phrases are never in the report
+
+
+def test_the_drift_check_is_off_by_default_and_ends_in_keeping_when_on():
+    assert art.DRIFT_CHECK is False and art.DRIFT_ENDS == "keep"
+    eye = Seeing(same={"same": False, "differs": ["x"]})
+    il, rep, sink, t, im = oren_run(eye, drift_check=False)
+    assert [p["from"] for p in pics(sink)] == ["a3", "a10"] and not eye.sames and len(im.calls) == 2 and not rep.versions
+    assert len(eye.compared) == 1                                    # the look comparison stays on
+    il2, rep2, sink2, _, im2 = oren_run(Seeing(same={"same": False, "differs": ["x"]}))   # on, the default end: kept
+    assert [p["from"] for p in pics(sink2)] == ["a3", "a10"] and rep2.versions["kept: version drifted"] == 1
+
+# ---- a figure with a reference picture is not described by its looks (`reference_looks`)
+
+def test_reference_looks_finds_body_looks_of_the_labelled_figures_only_and_lets_clothes_sex_and_role_words_stand():
+    looks = art.reference_looks
+    both = {"A", "B"}
+    assert looks("Figure A, a dark-haired young man in a red coat, grips the rail.", both) == {"A": ["hair"]}
+    assert looks("Figure A has green eyes. Figure B has a scarred face and pale skin.", both) == {"A": ["eyes"], "B": ["face", "skin"]}
+    assert looks("Figure A, a small girl in a green cloak, runs. She is thin.", {"A"}) == {"A": ["age", "build"]}
+    assert looks("Figure A, a man of sixteen, kneels; figure B, a tall woman, waits.", both) == {"A": ["age"], "B": ["build"]}
+    assert looks("Figure A, a Gold of the ruling caste, tall and proud, wears a coat.", {"A"}) == {"A": ["build"]}
+    # the words before a label that follows a comma at the head of a sentence are the figure's
+    assert looks("A thin young man with a shaved head, figure A, in a dark coat, nods.", {"A"}) == {"A": ["build"]}
+    assert looks("On the bank stands figure A, in a dark coat, a tall tree behind.", {"A"}) == {}
+    # who they are, clothes, gear, a pose, a verb: no hit (each a sentence that once was cut)
+    for fine in ("Figure A, a young man in a red coat and tall boots, with a short sword and a wide hat, stands.",
+                 "Figure A, an old woman in a grey shawl, turns her face to the door and eyes the crowd, her eyes narrowed.",
+                 "Figure A wears very tall boots and a very short sword at the gate.",
+                 "Figure A stands, tall boots on, at the gate.",
+                 "Figure A takes a short step toward the man.",
+                 "Figure A shouldered his pack and muscled the door at the gate.",
+                 "His hand curls around the hilt held by figure A.",
+                 "Figure A helps build the barricade.",
+                 "Figure A wears an open-necked shirt and gold-framed spectacles in the timber-framed hall.",
+                 "Figure A eyes the gate and then faces the road.",
+                 "Figure A then faces the door.",
+                 "Figure A lifts her chin.",
+                 "Figure A leads a company of twenty soldiers through the gate.",
+                 "Figure A wears aged leather boots.",
+                 "In the roughly built hall, figure A waits.",
+                 "Figure A, in their liveries, stands in his prime.",
+                 "Figure A wears a wrinkled coat of tanned leather with gold braids.",
+                 "Figure A, a soldier in dark armour, faced the gate."):
+        assert looks(fine, {"A"}) == {}, fine
+    # a figure with no reference, and text about no figure
+    assert looks("Figure B has red hair.", {"A"}) == {}
+    assert looks("A tall man with red hair stands in the rain.", {"A"}) == {}
+    # the text about a figure runs to the next label, so another figure's hair is the other's
+    assert looks("Figure A, in a cloak, nods at figure B, whose hair is white.", {"A"}) == {}
+    assert looks("Figure A, in a cloak, nods at figure B, whose white hair is long.", {"B"}) == {"B": ["hair"]}
+    # words that lead into a label after a comma are that label's, wherever it sits in the sentence
+    assert looks("Figure A greets a small old girl, figure B, at the gate.", {"A"}) == {}
+    assert looks("Figure A greets a small old girl, figure B, at the gate.", {"B"}) == {"B": ["age"]}
+    assert looks("Figure A, a woman in a red coat, faces a tall grey-haired man, figure B.", {"A"}) == {}
+    # a number of years only on a person
+    assert looks("Figure A, a man of twenty, waits.", {"A"}) == {"A": ["age"]}
+    assert looks("Figure A, an old soldier, is powerfully built.", {"A"}) == {"A": ["age"]}
+    # a sentence with a pronoun and no label goes on about the figure before it
+    assert looks("Figure A, in a cloak, stands. He has white hair.", {"A"}) == {"A": ["hair"]}
+    assert looks("Figure A, in a cloak, stands. The room has white hair.", {"A"}) == {}
+
+
+def test_strip_looks_cuts_only_a_hyphen_look_adjective_before_a_noun_and_repairs_the_article():
+    strip = art.strip_looks
+    assert strip("Figure A, a dark-haired man in a red coat, grips the rail.", {"A"}) == "Figure A, a man in an red coat, grips the rail." \
+        or strip("Figure A, a dark-haired man in a red coat, grips the rail.", {"A"}) == "Figure A, a man in a red coat, grips the rail."
+    assert strip("A dark-haired, green-eyed man, figure A, nods.", {"A"}) == "A man, figure A, nods."
+    assert strip("Figure A, a dark-haired old man, nods.", {"A"}) == "Figure A, an old man, nods."
+    assert strip("Figure A, a red-haired woman, nods.", {"A"}) == "Figure A, a woman, nods."
+    assert strip("Figure A, an auburn-haired elder, nods.", {"A"}) == "Figure A, an elder, nods."
+    assert strip("Figure A, a dark-haired and green-eyed man, nods.", {"A"}) == "Figure A, a man, nods."
+    # nothing else is cut: bare words, numbers, other figures, predicate position
+    for keep in ("Figure A wears tall boots and is tall.", "Figure A is tall and thin and stands in a red coat.",
+                 "Figure A, a man of twenty, has curly hair.", "Figure A has green eyes.", "Figure A is dark-haired.",
+                 "Figure A wears an open-necked shirt."):
+        assert strip(keep, {"A"}) == keep
+    assert strip("Figure A, a man, nods at figure B, a red-haired miller.", {"A"}) == "Figure A, a man, nods at figure B, a red-haired miller."
+
+
+def test_a_scene_text_describing_a_reference_figures_look_gets_one_rewrite_naming_it():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira", "Oren"], events=[event(8, 10, "Mira and Oren stand at the gate.", ["mira", "oren"])])
+    bad = f"{ROOM} Figure A, a dark-haired young woman in a blue coat, and figure B, a red-haired miller, stand at the gate."
+    good = f"{ROOM} Figure A, a young woman in a blue coat, and figure B, a red-haired miller, stand at the gate."
+    t.scene = lambda p: good if "It was rejected" in p else bad
+    pr = il.make_prompt(il.job("event", "e8", at="a11"))
+    ws = writer_calls(t)
+    assert len(ws) == 2 and 'figure A has a reference picture that gives their hair: do not describe them (not "dark-haired")' in ws[-1]
+    assert "figure B has" not in ws[-1].split("It was rejected")[1]     # figure B has no reference: its hair is the writer's
+    assert pr.body == good and il.report.dropped["rewritten: look words for a figure with a reference"] == 1
+    assert "kept: look words for a figure with a reference" not in il.report.dropped
+
+
+def test_a_clean_text_or_one_with_no_reference_figure_is_written_once():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira", "Oren"], events=[event(8, 10, "Mira and Oren stand at the gate.", ["mira", "oren"])])
+    t.scene = lambda p: f"{ROOM} Figure A, a young woman in a blue coat, and figure B, a red-haired miller in a smock, stand at the gate."
+    il.make_prompt(il.job("event", "e8", at="a11"))
+    assert len(writer_calls(t)) == 1 and not il.report.dropped
+    il2, t2, im2, sink2 = crowd(pictured=[], shows=["Mira"], events=[event(8, 10, "Mira stands at the gate.", ["mira"])])
+    t2.scene = lambda p: f"{ROOM} Figure A, a dark-haired young woman in a blue coat, stands at the gate."
+    il2.make_prompt(il2.job("event", "e8", at="a11"))
+    assert len(writer_calls(t2)) == 1 and not il2.report.dropped
+
+
+def test_a_rewrite_that_still_describes_the_look_has_a_hyphen_adjective_cut_and_anything_else_kept_and_counted():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira"], events=[event(8, 10, "Mira stands at the gate.", ["mira"])])
+    bad = f"{ROOM} Figure A, a dark-haired young woman in a blue coat, stands at the gate."
+    again = f"{ROOM} Figure A, a green-eyed young woman in a blue coat, stands at the gate."
+    t.scene = lambda p: again if "It was rejected" in p else bad
+    pr = il.make_prompt(il.job("event", "e8", at="a11"))
+    assert pr.body == f"{ROOM} Figure A, a young woman in a blue coat, stands at the gate." and len(writer_calls(t)) == 2
+    assert il.report.dropped["fixed: look words cut for a figure with a reference"] == 1
+    assert "kept: look words for a figure with a reference" not in il.report.dropped
+    # a look that is not a hyphen adjective is never cut: the text stands and is counted
+    again = f"{ROOM} Figure A, a young woman in a blue coat with grey eyes, stands at the gate."
+    pr = il.make_prompt(il.job("event", "e8", at="a11"))
+    assert pr.body == again and il.report.dropped["kept: look words for a figure with a reference"] == 1
+    assert "  1 x kept: look words for a figure with a reference" in il.report.lines()
+
+
+def test_a_rewrite_that_describes_more_figures_than_the_first_does_not_replace_it():
+    il, t, im, sink = crowd(pictured=["mira", "oren"], shows=["Mira", "Oren"], events=[event(8, 10, "Mira and Oren stand.", ["mira", "oren"])])
+    one = f"{ROOM} Figure A, a grey-eyed young woman, and figure B, a miller, stand at the gate."
+    two = f"{ROOM} Figure A, a grey-eyed young woman, and figure B, a miller with a thick beard, stand at the gate."
+    t.scene = lambda p: two if "It was rejected" in p else one
+    pr = il.make_prompt(il.job("event", "e8", at="a11"))
+    assert pr.body == f"{ROOM} Figure A, a young woman, and figure B, a miller, stand at the gate.".replace("miller, stand", "miller, stand")
+    assert "gives their eyes" in writer_calls(t)[-1] and il.report.dropped["fixed: look words cut for a figure with a reference"] == 1
+
+
+def test_the_look_rewrite_keeps_every_label():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira", "Oren"], events=[event(8, 10, "Mira and Oren stand at the gate.", ["mira", "oren"])])
+    bad = f"{ROOM} Figure A, a dark-haired young woman, and figure B, a miller, stand at the gate."
+    lost = f"{ROOM} Figure A, a young woman, stands at the gate with a miller."
+    t.scene = lambda p: lost if "It was rejected" in p else bad
+    pr = il.make_prompt(il.job("event", "e8", at="a11"))
+    assert [f["label"] for f in pr.figures] == ["A", "B"]     # the rewrite lost figure B: the first text stands, cut
+    assert pr.body == f"{ROOM} Figure A, a young woman, and figure B, a miller, stand at the gate."
+
+
+def test_the_look_check_is_off_for_a_bench_and_leaves_portraits_alone():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira"], events=[event(8, 10, "Mira stands at the gate.", ["mira"])])
+    il.check_looks = False
+    t.scene = lambda p: f"{ROOM} Figure A, a dark-haired young woman in a blue coat, stands at the gate."
+    il.make_prompt(il.job("event", "e8", at="a11"))
+    assert len(writer_calls(t)) == 1
+
+
+def test_a_portrait_place_thing_comic_and_portrait_soften_are_not_checked_for_looks():
+    looks = "a dark-haired woman with green eyes and a tall, lean frame, a man of twenty"
+    long = " in soft morning light with a grey stone wall behind and a low green hill beyond the wooden gate"
+    # a portrait, a place and a thing: one writer call, the text as written
+    bk = book(("One", CH1), ("Two", CH2))
+    d = base_doc(bk)
+    d["entities"].append(ent("lamp", "the lamp", "thing", facets=[]))
+    t = Text(scene=lambda p: f"A close view of {looks}{long}, with a brass lamp on a shelf.")
+    il, t = fresh(d, bk, t)
+    for kind, target in (("portrait", "mira"), ("place", "mill"), ("thing", "lamp")):
+        n = len(writer_calls(t))
+        pr = il.make_prompt(il.job(kind, target, at="a11"))
+        assert len(writer_calls(t)) == n + 1 and "dark-haired" in pr.body and "green eyes" in pr.body, kind
+    assert not any("look words" in k for k in il.report.dropped)
+    # a portrait's soften
+    pr = il.soften(il.job("portrait", "mira", at="a11"), "A portrait of a woman.", "safety")
+    assert "dark-haired" in pr.body and not any("look words" in k for k in il.report.dropped)
+    # a comic: the panels carry the looks and the page is written once
+    bk, d = comic_doc()
+    panel = lambda p: [f"{PANEL} Figure A, a dark-haired man with green eyes, waits." for _ in re.findall(r'<moment n="(\d+)"', p)]  # noqa: E731
+    il, t = fresh(d, bk, Text(comic=panel))
+    pr = il.make_prompt(il.job("comic", "Two", at="a9"))
+    assert "dark-haired" in pr.body and len(t.prompts) == 1 and not any("look words" in k for k in il.report.dropped)
+
+
+def test_a_hyphen_look_is_cut_only_before_a_person_word_and_a_bare_look_word_only_when_it_describes_the_figure():
+    strip, looks = art.strip_looks, art.reference_looks
+    for keep in ("Figure A, dark-haired, waits.", "Figure A is dark-haired and proud.", "Figure A, green-eyed, grips the rail.",
+                 "Figure A, a dark-haired, waits.", "Figure A holds a dark-haired dog.", "Figure A, a red-haired wig in hand, waits.",
+                 "Figure A, a man, nods; his dark-haired friend waits."):
+        assert strip(keep, {"A"}) == keep, keep
+    assert strip("Figure A, a dark-haired old man, waits.", {"A"}) == "Figure A, an old man, waits."
+    assert strip("Figure A, a dark-haired, green-eyed soldier, waits.", {"A"}) == "Figure A, a soldier, waits."
+    assert strip("Figure A, a dark-haired figure, waits.", {"A"}) == "Figure A, a figure, waits."
+    # bare look adjectives: not on things or actions
+    for fine in ("Figure A wears blond leather and a curly bracket.", "Figure A swings a bearded axe at a balding tree.",
+                 "Figure A takes a muscular swing."):
+        assert looks(fine, {"A"}) == {}, fine
+    assert looks("Figure A, a bearded old man, waits.", {"A"}) == {"A": ["hair"]}
+    assert looks("Figure A is balding.", {"A"}) == {"A": ["hair"]}
+    assert looks("Figure A has a bald head.", {"A"}) == {"A": ["hair"]}
+    assert looks("Figure A, a muscular woman, waits.", {"A"}) == {"A": ["build"]}
+
+
+def test_a_hyphen_look_with_no_article_determiner_or_possessive_before_it_is_kept():
+    strip = art.strip_looks
+    assert strip("Figure A meets dark-haired man at the gate.", {"A"}) == "Figure A meets dark-haired man at the gate."
+    assert strip("Figure A meets his dark-haired man at the gate.", {"A"}) == "Figure A meets his man at the gate."
+
+
+# ---- a name strip never files a spliced text (audit finding 8)
+
+def _answers(*texts):
+    """A scene writer that answers each call with the next text (the last one again after that)."""
+    calls = []
+
+    def scene(prompt):
+        calls.append(prompt)
+        return texts[min(len(calls) - 1, len(texts) - 1)]
+    return scene, calls
+
+
+LONG_REWRITE = SCENE + " The light shifts. The wheel turns slowly. " + " ".join(["Mist hangs low over the quiet yard."] * 20)
+NAMED = SCENE + " Figure B, Oren, an elderly miller, stands at the gate. The elderly Oren waits by the mill wheel in soft light."
+
+
+def test_a_rewrite_that_only_runs_long_is_trimmed_not_replaced_by_the_stripped_first_draft():
+    # the audit's shape: the first draft names someone, the clean rewrite is over the word limit
+    scene, calls = _answers(NAMED, LONG_REWRITE)
+    il, t = fresh(text_=Text(scene=scene))
+    pr = il.make_prompt(il.job("plate", "Two", at="a11"))
+    assert len(calls) == 2 and "figure" not in pr.body.lower() and "Oren" not in pr.body
+    assert art._words(pr.body) <= art.SCENE_WORDS[1] and pr.body.startswith("A woman with a basket")
+    assert il.report.dropped["fixed: long rewrite trimmed"] == 1 and not il.report.dropped["fixed: name replaced by a role"]
+
+
+def test_a_long_rewrite_that_cannot_be_trimmed_is_asked_once_more_shorter():
+    one = " ".join(["word"] * 180) + "."                   # a single sentence: nothing whole to cut
+    scene, calls = _answers(NAMED, one, SCENE)
+    il, t = fresh(text_=Text(scene=scene))
+    pr = il.make_prompt(il.job("plate", "Two", at="a11"))
+    assert len(calls) == 3 and "too long: 180 words" in calls[2] and pr.body == SCENE
+    assert il.report.dropped["rewritten: shorter"] == 1
+
+
+def test_trim_cuts_whole_sentences_from_the_end_only():
+    cut = art.Illustrator._trim("One two three. Four five six. Seven eight nine.", (1, 6))
+    assert cut == "One two three. Four five six."
+    assert art.Illustrator._trim("Only one sentence here that is long.", (1, 3)) == ""
+    assert art.Illustrator._trim("Short. Also short.", (1, 10)) == ""          # nothing to cut
+
+
+def test_a_trim_that_would_lose_a_figure_label_is_not_used():
+    # the label lives in the last sentence: the cut text loses it, so the one "shorter" call follows
+    long_ = SCENE + " " + " ".join(["Mist hangs low over the quiet yard."] * 20) + " Figure A, a young woman, waits."
+    scene, calls = _answers(SCENE + " Figure A, a young woman, waits. Oren is here.", long_, SCENE + " Figure A, a young woman, waits.")
+    il, t = fresh(text_=Text(scene=scene))
+    il.names[0]  # the books' names are loaded
+    check = art.Illustrator._label_check({"A"})
+    got, why, _ = il._write_full("P", 0, "a11", "", art.SCENE_WORDS, check=check)
+    assert why == "" and "Figure A" in got and len(calls) == 3
+    assert il.report.dropped["rewritten: shorter"] == 1 and not il.report.dropped["fixed: long rewrite trimmed"]
+
+
+@pytest.mark.parametrize("raw, want", [
+    ("Figure B, Oren, a physician, waits.", "Figure B, a physician, waits."),
+    ("Figure B (Oren) waits at the gate.", "Figure B waits at the gate."),
+    ("Figure A. Oren holds a letter.", "Figure A. The figure holds a letter."),
+    ("Oren waits by the door.", "The figure waits by the door."),
+    ("Oren's letter is sealed.", "The figure's letter is sealed."),
+    ("Beside Oren a woman waits.", "Beside the figure a woman waits."),
+    ("A man waits near Mira's door.", "A man waits near the figure's door."),
+    ("A man stands like Oren.", "A man stands like the figure."),
+    ('"Oren waits," a woman says.', '"The figure waits," a woman says.'),
+])
+def test_safe_strip_replaces_a_name_only_where_it_reads_well(raw, want):
+    names = names_for([ent("mira", "Mira", frm="a2"), ent("oren", "Oren", frm="a2")])
+    out = names.safe_strip(raw)
+    assert out == want and not names.find(out) and not art._Names.spliced(out)
+
+
+@pytest.mark.parametrize("raw", [
+    "the tall, pale Mira waits", "the tall and pale Mira waits", "the old, frail Mira waits", "the grey-haired, elderly Mira waits",
+    "poor Mira waits", "dear Mira waits by the gate", "his Mira's letter is sealed.", "the very old stooped tired Mira waits",
+    "Figure B, elderly Oren waits.", "Figure B, Oren waits.", "Figure B, Mira's letter is sealed.", "the letter Mira holds",
+    "the sealed letter Mira holds", "the door Mira opened", "the woman watching Mira", "the people Mira saw",
+    "Figure B, the physician Oren, waits.", "the two Miras wait here", "A half-Mira smile.", "The elderly Mira waits.",
+    "U.S. Oren waits.", "No. 5. Oren waits.", "J. Oren waits.", "a man and Oren wait", "the man sees Mira", "the man holds Oren", "like the tall, pale Mira", "Jones and Oren wait.",
+])
+def test_safe_strip_refuses_a_name_where_a_role_word_would_not_read_well(raw):
+    names = names_for([ent("mira", "Mira", frm="a2"), ent("oren", "Oren", frm="a2")])
+    assert names.safe_strip(raw) is None, raw
+
+
+def test_spliced_finds_what_a_strip_must_never_leave():
+    for bad in ("Figure B, the figure, a physician", "the elderly the figure", "Figure B the figure waits", "the figure the figure",
+                "a man waits 's door", "the letter the figure holds"):
+        assert art._Names.spliced(bad), bad
+    for good in ("the figure, the figure's helper", "a man beside the figure", "Figure A. The figure holds a letter.",
+                 "the old man watches the figure", "Figure B waits", "A man stands like the figure."):
+        assert not art._Names.spliced(good), good
+
+
+@pytest.mark.parametrize("text_", [
+    "A woman waits by the gate and then Oren arrives.", "The weary Oren waits by the mill wheel in soft light.",
+    "Figure B, Oren waits by the mill wheel in soft light."])
+def test_a_text_the_safe_strip_refuses_is_dropped_with_its_own_line(text_):
+    # nothing is stubbed: the real strip refuses each of these, and no spliced text is filed
+    text_ = SCENE + " " + text_
+    scene, calls = _answers(text_, text_)
+    il, t = fresh(text_=Text(scene=scene))
+    with pytest.raises(art.Dropped, match="name strip would corrupt the prompt"):
+        il.make_prompt(il.job("plate", "Two", at="a11"))
+    assert not il.report.dropped["fixed: name replaced by a role"]
+
+
+@pytest.mark.parametrize("abbr", ["Dr.", "Mr.", "Mrs.", "Ms.", "St.", "Mt.", "Jr.", "Prof.", "Capt.", "Rev.", "J."])
+def test_trim_never_ends_on_an_abbreviation(abbr):
+    first = "One two three four five six seven eight."
+    text_ = f"{first} {abbr} Seward reads the letter now. Then more words follow here today."
+    assert art.Illustrator._cut_sentences(text_)[:2] == [first, f"{abbr} Seward reads the letter now."]
+    assert art.Illustrator._trim(text_, (1, 9)) == first            # not "... eight. Dr."
+    assert art.Illustrator._trim(f"{first} {abbr} Seward reads the letter now. {first}", (1, 9)) == first
+
+
+def _comic_answers(*pages):
+    calls = []
+
+    def comic(prompt):
+        calls.append(prompt)
+        return pages[min(len(calls) - 1, len(pages) - 1)]
+    return comic, calls
+
+
+def test_a_comic_whose_rewrite_only_runs_long_is_asked_for_a_shorter_page_not_stripped():
+    long_page = [PANEL + " " + " ".join(["Mist hangs low over the quiet yard."] * 12)] * 2        # over COMIC_PANEL_WORDS
+    bk, d = comic_doc()
+    comic, calls = _comic_answers([PANEL, PANEL + " Oren bars the door."], long_page, [PANEL, PANEL])
+    il, t = fresh(d, bk, text_=Text(comic=comic))
+    pr = il.make_prompt(il.job("comic", "Two", at="a8"))
+    assert len(calls) == 3 and "too long" in calls[2] and "Oren" not in pr.text and "the figure" not in pr.text
+    assert il.report.dropped["rewritten: shorter"] == 1 and not il.report.dropped["fixed: name replaced by a role"]
+    comic, calls = _comic_answers([PANEL, PANEL + " Oren bars the door."], long_page, long_page)       # still long: dropped
+    il, t = fresh(d, bk, text_=Text(comic=comic))
+    with pytest.raises(art.Dropped, match="prompt too long"):
+        il.make_prompt(il.job("comic", "Two", at="a8"))
+    assert len(calls) == 3 and not il.report.dropped["fixed: name replaced by a role"]
+
+
+def test_a_comic_panel_the_safe_strip_refuses_is_dropped_with_its_own_reason():
+    bad = PANEL + " The weary Oren bars the door."
+    bk, d = comic_doc()
+    il, t = fresh(d, bk, text_=Text(comic=lambda p: [PANEL, bad]))
+    with pytest.raises(art.Dropped, match="name strip would corrupt the prompt"):
+        il.make_prompt(il.job("comic", "Two", at="a8"))

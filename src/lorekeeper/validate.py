@@ -345,6 +345,109 @@ def first_uses(index: dict, blocks: list[Block], chapters=None, uses: set[int] |
                          for nm in e.get("names", [])], blocks, uses)
 
 
+# ---- relative uses: "son of Lord Godalming" names the father, not the son -------------------------------------
+
+# Words that put a name on somebody else ("her mother Mrs. Westenra", "daughter of Mrs. Westenra"). The generator's
+# `generate.KIN_WORDS` is the same list (`generate.TIE_WORDS` plus these), tested equal.
+RELATIVE_WORDS = ("wife", "husband", "fiancé", "fiancée", "betrothed", "intended", "engaged", "married", "widow",
+                  "widower", "bride", "groom", "lover", "mistress", "mother", "father", "parents", "son", "daughter",
+                  "brother", "sister", "uncle", "aunt", "nephew", "niece", "cousin", "heir",
+                  "grandmother", "grandfather", "stepmother", "stepfather", "servant", "maid", "master")
+RELATIVE_KINDS = ("person", "creature")     # only these have relatives a name could belong to
+# A full stop after one of these (or after a single letter, an initial) does not end a sentence.
+_ABBREVIATIONS = {"mr", "mrs", "ms", "dr", "st", "hon", "prof", "rev", "capt", "col", "gen", "lt", "sgt", "sr", "jr",
+                  "mme", "mlle", "messrs", "esq", "no", "vol"}
+
+
+def kin_phrase(name: str, texts, kin=RELATIVE_WORDS) -> bool:
+    """True when any of `texts` uses `name` in a kin phrase, for a relative or companion of someone ("her mother
+    Mrs. Westenra", "daughter of Mrs. Westenra", "Mrs. Westenra's daughter"). `generate.names_a_relative` is this."""
+    words = "|".join(sorted(kin, key=len, reverse=True))
+    n = re.escape(name)
+    pats = (rf"\b(?:her|his|their|its|my|your|our)\s+(?:{words})s?\s*,?\s+{n}(?![\w'’])",
+            rf"\b(?:{words})s?\s+(?:of|to)\s+(?:the\s+late\s+)?{n}(?![\w'’])",
+            rf"(?<![\w'’]){n}['’]s\s+(?:{words})\b")
+    return any(re.search(p, t, re.I) for t in texts if t for p in pats)
+
+
+def sentences(raw: str) -> list[str]:
+    """A block's text cut into sentences, at . ! or ? before a space, except after a title abbreviation or an
+    initial ("Mr. Holmwood", "the Hon. Arthur", "J. Harker"). A cut missed only joins two sentences."""
+    out, start = [], 0
+    for m in re.finditer(r"[.!?][”’\"')\]]*\s+", raw or ""):
+        before = re.search(r"([A-Za-z]+)\.$", raw[start:m.start() + 1])
+        if before and (before[1].lower() in _ABBREVIATIONS or len(before[1]) == 1):
+            continue
+        out.append(raw[start:m.end()].strip())
+        start = m.end()
+    if (raw or "")[start:].strip():
+        out.append(raw[start:].strip())
+    return out
+
+
+def _holds(sent_words: list[str], name_words: list[str]) -> bool:
+    k = len(name_words)
+    return k > 0 and any(sent_words[i:i + k] == name_words for i in range(len(sent_words) - k + 1))
+
+
+def is_relative_use(name: str, own_names, sentence: str) -> bool:
+    """True when `sentence` uses `name` in a kin phrase (`kin_phrase`) and also holds another of the entry's own
+    names that is not part of `name` and does not hold it ("Arthur Holmwood, only son of Lord Godalming" for an entry
+    named "Arthur Holmwood" and "Lord Godalming"; "Godalming" does not count for "Lord Godalming"): the kin phrase is
+    about the entry, so `name` there is a relative's."""
+    if not kin_phrase(name, [sentence]):
+        return False
+    nw = text.words(name)
+    sw = text.words(sentence)
+    for other in own_names:
+        ow = text.words(other)
+        if not ow or ow == nw or _holds(nw, ow) or _holds(ow, nw):
+            continue
+        if _holds(sw, ow):
+            return True
+    return False
+
+
+def relative_use(name: str, own_names, raw: str) -> bool:
+    """True when every sentence of a block that uses `name` is a relative use (`is_relative_use`), and one does:
+    that block is no use of the name for the entry."""
+    nw = text.words(name)
+    using = [s for s in sentences(raw) if _holds(text.words(s), nw)]
+    return bool(using) and all(is_relative_use(name, own_names, s) for s in using)
+
+
+def own_first_uses(index: dict, blocks: list[Block], chapters=None, uses: set[int] | None = None,
+                   firsts: dict[tuple, int | None] | None = None,
+                   prior: list[dict] | None = None) -> dict[tuple[str, tuple], int | None]:
+    """`{(entity id, tuple(name words)): seq or None}` for the names of persons and creatures whose first use
+    (`first_uses`) is a relative use for them (`relative_use`, with the entry's own names and the names earlier
+    books in `prior` list for it): the first counted block using the name that is not one, None when every use
+    is. Names whose first use is their own are not listed; their own first use is `first_uses`'."""
+    if uses is None:
+        uses = counts_as_use(blocks, chapters)
+    if firsts is None:
+        firsts = first_uses(index, blocks, chapters, uses)
+    known = prior_names(prior)
+    out: dict[tuple[str, tuple], int | None] = {}
+    for ent in index.get("entities", []):
+        if ent.get("type") not in RELATIVE_KINDS:
+            continue
+        own = [n.get("value", "") for n in ent.get("names", [])] + sorted(known.get(ent["id"], ()))
+        for nm in ent.get("names", []):
+            name = nm.get("value", "")
+            nw = text.words(name)
+            first = firsts.get(tuple(nw))
+            if first is None or not relative_use(name, own, blocks[first].raw):
+                continue
+            seq = None
+            for b in blocks[first + 1:]:
+                if b.seq in uses and _holds(b.words, nw) and not relative_use(name, own, b.raw):
+                    seq = b.seq
+                    break
+            out[(ent["id"], tuple(nw))] = seq
+    return out
+
+
 def prior_names(prior: list[dict] | None) -> dict[str, set[str]]:
     """Entity id → the casefolded names earlier series books list for it (their own names and carried ones)."""
     out: dict[str, set[str]] = {}
@@ -358,14 +461,17 @@ def prior_names(prior: list[dict] | None) -> dict[str, set[str]]:
 def early_names(index: dict, blocks: list[Block], chapters=None, prior: list[dict] | None = None,
                 firsts: dict[tuple, int | None] | None = None) -> list[dict]:
     """Every name revealed before the book first uses it, or never used at all, as
-    `{entity, e, n, name, from, at, first}`: `e`/`n` its place in `entities`/`names`, `at` the block its `from`
-    anchor gates at (anchors.resolve + effective_locations, as gating does; None when never reached), `first`
-    its first use (None: the story text never uses it). Names an earlier series book in `prior` lists for the
+    `{entity, e, n, name, from, at, first, relative}`: `e`/`n` its place in `entities`/`names`, `at` the block its
+    `from` anchor gates at (anchors.resolve + effective_locations, as gating does; None when never reached), `first`
+    its first use for this entry (None: the story text never uses it for the entry), `relative` the seq of the
+    name's first use when that one is for a relative (`own_first_uses`), else None. Names an earlier series book in `prior` lists for the
     same entity (casefolded) are left out; so is a name whose anchor is unknown (the index check reports that)."""
     resolved = anchor_mod.resolve(index["anchors"], blocks)
     eff = anchor_mod.effective_locations(index["anchors"], resolved)
     loc = {a["id"]: eff[i] for i, a in enumerate(index["anchors"])}
-    firsts = firsts if firsts is not None else first_uses(index, blocks, chapters)
+    uses = counts_as_use(blocks, chapters)
+    firsts = firsts if firsts is not None else first_uses(index, blocks, chapters, uses)
+    own = own_first_uses(index, blocks, chapters, uses, firsts, prior)
     known = prior_names(prior)
     out: list[dict] = []
     for ei, ent in enumerate(index.get("entities", [])):
@@ -376,27 +482,36 @@ def early_names(index: dict, blocks: list[Block], chapters=None, prior: list[dic
             at = loc.get(nm.get("from"))
             if at is None:
                 continue
-            first = firsts.get(tuple(nw))
+            plain = firsts.get(tuple(nw))
+            relative = (ent["id"], tuple(nw)) in own
+            first = own[(ent["id"], tuple(nw))] if relative else plain
             if first is None or at < first:
                 out.append({"entity": ent["id"], "e": ei, "n": ni, "name": nm["value"], "from": nm["from"],
-                            "at": None if at == anchor_mod.INFINITY else int(at), "first": first})
+                            "at": None if at == anchor_mod.INFINITY else int(at), "first": first,
+                            "relative": plain if relative else None})
     return out
 
 
 def check_names(index: dict, blocks: list[Block], chapters=None, prior: list[dict] | None = None) -> list[Issue]:
     """A name must not be revealed before the book first uses it (`counts_as_use`, so never by a table of contents
-    or a cast list). An error per early name, a warning per name the story text never uses. Names an earlier book
+    or a cast list), and for a person or creature before the book first uses it for them (`own_first_uses`: "son of
+    Lord Godalming" beside "Arthur Holmwood" is the father's name). An error per early name, a warning per name the
+    story text never uses, or uses only for a relative. Names an earlier book
     in `prior` lists for the entity are exempt; with `prior=None` on a series book (earlier books not supplied) an
     early name may be a returning one, so it is a warning."""
     unknown_prior = "series" in index and prior is None
     issues = []
     for x in early_names(index, blocks, chapters, prior):
         where = f"entities[{x['e']}].names[{x['n']}] ({x['entity']})"
-        if x["first"] is None:
+        if x["first"] is None and x["relative"] is not None:
+            issues.append(Issue("warning", where, f"name {x['name']!r} is used only for a relative in the story "
+                                f"text (first at seq {x['relative']})"))
+        elif x["first"] is None:
             issues.append(Issue("warning", where, f"name {x['name']!r} is never used in the story text"))
         elif x["at"] is not None:
+            whose = " for this entry" if x["relative"] is not None else ""
             issues.append(Issue("warning" if unknown_prior else "error", where,
-                                f"spoiler: name {x['name']!r} is revealed before the book first uses it "
+                                f"spoiler: name {x['name']!r} is revealed before the book first uses it{whose} "
                                 f"(first used at seq {x['first']})"))
     return issues
 

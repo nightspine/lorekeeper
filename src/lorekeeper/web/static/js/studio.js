@@ -1,6 +1,7 @@
 import { api } from "./api.js";
 import { onOllama, parseHash, replaceHash, state as appState } from "./app.js";
 import { announce, clear, crumbs, fmtDuration, fmtInt, foldList, h, icon, loadError, loading, relTime, STATUS_LABEL, tidyTitle, toast, typeTag } from "./dom.js";
+import { boErrorToast } from "./bookorbit.js";
 import { confirmDialog, cover, partLine } from "./build.js";
 import { openShare, readyMade } from "./community.js";
 import { registerProvider } from "./palette.js";
@@ -373,7 +374,7 @@ function configure(target, book, ctx, fromJob = null) {
         est.classList.add("why");
         clear(est, e.message, " ", h("a", { href: "#/settings/cloud" }, "Open Settings"));
         est.querySelector("a")?.focus();
-      } else toast(e.message, "error");
+      } else boErrorToast(e);
     }
   });
 
@@ -460,11 +461,12 @@ function configure(target, book, ctx, fromJob = null) {
     h("div.build-go", est, startBtn),
     catalogKey ? h("p.hint.build-hand", "Prefer to write it yourself? Start an empty index and add entries as you read. ",
       h("button.linkish", { type: "button", on: { click: async (ev) => {
-        ev.currentTarget.disabled = true;
+        const btn = ev.currentTarget;   // currentTarget is null once the handler has awaited
+        btn.disabled = true;
         try {
           const { key } = await api.handmade(catalogKey, cfg.license);
           location.hash = `#/reader?i=${encodeURIComponent(key)}&edit=1`;
-        } catch (e) { toast(e.message, "error"); ev.currentTarget.disabled = false; }
+        } catch (e) { boErrorToast(e); btn.disabled = false; }
       } } }, "Write it myself")) : null,
     h("div.build-more",
       h("details.advanced.opts",
@@ -777,7 +779,7 @@ export function mountStudio(root) {
         catch (e) {
           // A missing key leaves the run as it was; say which key, with the way to Settings, where it stays on screen.
           if (e.code === "no-key") { m.keyNote = e.message; paint(); el.error.querySelector("a")?.focus(); }
-          else toast(e.message, "error");
+          else boErrorToast(e);
         }
       } } }, icon("refresh"), "Resume"));
       if (m.wordsDone > 0 || m.chunkTimes.length > 0 || m.status === "done") {
