@@ -149,22 +149,31 @@ def gated_locations(index: dict, blocks) -> dict[tuple[str, str], float]:
     resolved = anchor_mod.resolve(index["anchors"], blocks)
     eff = anchor_mod.effective_locations(index["anchors"], resolved)
     loc = {a["id"]: eff[i] for i, a in enumerate(index["anchors"])}
-    return {(kind, where): loc.get(item.get("from"), float("inf")) for kind, where, item in validate._items(index)}
+    out = {(kind, where): loc.get(item.get("from"), float("inf")) for kind, where, item in validate._items(index)}
+    # Anchors are read outside the index too (picture records' `from` and `sources`, background notes, the edits
+    # sidecar, the Reader's art gate), so each one's own location counts, keyed by id.
+    out.update({("anchor", a["id"]): loc[a["id"]] for a in index["anchors"]})
+    return out
 
 
 def revealed_earlier(before: dict, after: dict, blocks) -> list[str]:
-    """The items `after` reveals at an earlier block than `before` did (an item that was never reached and now is
-    counts), one line each. A repair only moves things later, so any line here means it would show something the
-    original did not: the repaired index is not kept."""
+    """What `after` reveals at an earlier block than `before` did, one line each: an item, or an anchor of `before`
+    (by id, which pictures and notes outside the index key on), whose gated block moved earlier (never reached
+    before and reached now counts), and an anchor that is gone. A repair only moves things later, so any line here
+    means it would show something the original did not: the repaired index is not kept."""
     was, now = gated_locations(before, blocks), gated_locations(after, blocks)
     items = {(k, w): i for k, w, i in validate._items(after)}
     out = []
-    for key, at in now.items():
-        old = was.get(key)
-        if old is not None and at < old:
-            it = items[key]
-            out.append(f"{key[0]} {it.get('id') or it.get('value') or key[1]} ({key[1]}) would be revealed at seq "
-                       f"{int(at)}, earlier than before ({'never' if old == float('inf') else int(old)})")
+    for key, old in was.items():
+        if key not in now:
+            out.append(f"anchor {key[1]} would be gone")
+            continue
+        at = now[key]
+        if at < old:
+            what = f"anchor {key[1]}" if key[0] == "anchor" else \
+                f"{key[0]} {items[key].get('id') or items[key].get('value') or key[1]} ({key[1]})"
+            out.append(f"{what} would be revealed at seq {int(at)}, earlier than before "
+                       f"({'never' if old == float('inf') else int(old)})")
     return out
 
 
