@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { removedAt, cleanRemoved, deleteMessage, deleteTitle, removedAgo, removedCaption, UNDO_LINGER } =
+const { finishedMemoryKey, removedAt, cleanRemoved, deleteMessage, deleteTitle, removedAgo, removedCaption, UNDO_LINGER } =
   await import(join(here, "../../src/lorekeeper/web/static/js/artremoved.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
@@ -60,5 +60,12 @@ test("removedAt: null asks nothing, all is the whole book, {p} carries the finis
   assert.deepEqual(removedAt("all", ["a"]), { p: 1, finished: ["all"] });
   assert.deepEqual(removedAt({ p: 0.5, seq: 3 }, ["a", "b"]), { p: 0.5, finished: ["a", "b"] });
   assert.deepEqual(removedAt({ p: 0.5 }), { p: 0.5, finished: [] });
+});
+test("finishedMemoryKey: the series id and series book key, never the index key", () => {
+  const idx = [{ key: "idx-1.lore.json", series: { id: "red-rising", book: "morning-star" } }, { key: "solo.lore.json", series: null }];
+  assert.deepEqual(finishedMemoryKey(idx, "idx-1.lore.json"), { seriesId: "red-rising", book: "morning-star" });
+  assert.equal(finishedMemoryKey(idx, "solo.lore.json"), null);
+  assert.equal(finishedMemoryKey(idx, "missing"), null);
+  assert.equal(finishedMemoryKey(null, "x"), null);
 });
 process.exit(failed ? 1 : 0);
