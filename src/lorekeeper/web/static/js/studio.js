@@ -1,11 +1,14 @@
 import { api } from "./api.js";
 import { onOllama, parseHash, replaceHash, state as appState } from "./app.js";
-import { announce, clear, crumbs, fmtDuration, fmtInt, foldList, h, icon, loadError, loading, relTime, STATUS_LABEL, toast, typeTag } from "./dom.js";
+import { announce, clear, crumbs, fmtDuration, fmtInt, foldList, h, icon, loadError, loading, relTime, STATUS_LABEL, tidyTitle, toast, typeTag } from "./dom.js";
 import { confirmDialog, cover, partLine } from "./build.js";
 import { openShare, readyMade } from "./community.js";
 import { registerProvider } from "./palette.js";
 import { artDefaults, picturesForm, styleLabel } from "./art.js";
 import { loadBookStyle } from "./bookpreviews.js";
+import { chapterShown, maskRunText, placed } from "./chaptershown.js";
+import { titlesToggle } from "./chaptertitles.js";
+import { reachOf, titlesRevealed } from "./reading.js";
 
 const PHASES = [
   { key: "extract", label: "Reading", icon: "book-open" },
@@ -95,14 +98,35 @@ function configure(target, book, ctx, fromJob = null) {
   const summary = h("span.sec-summary");
   const optHint = h("span.sum-hint");
   const storySet = new Set(book.chapters.filter((c) => c.story).map((c) => c.n));
+  // A chapter past where the person is (their Reading list position for this book, Finished, else nothing read) shows
+  // its number only, until "Show chapter titles" (the Runs monitor's per-book flag) says otherwise (chaptershown.js).
+  let reach = null;
+  const placedBy = new Map(placed(book.chapters, book.words || null).map((c) => [c.n, c]));
+  const sectionName = (c) => (titlesRevealed(book.id) ? c.title : chapterShown(placedBy.get(c.n) || c, reach));
   const rows = book.chapters.map((c) => {
-    const box = h("input", { type: "checkbox", checked: picked.has(c.n), "aria-label": `Include ${c.title}` });
+    const box = h("input", { type: "checkbox", checked: picked.has(c.n) });
+    const name = h("span.ch-name");
+    const title = h("span.ch-title", h("span.subtle.num", `${String(c.n).padStart(2, "0")}  `), name);
     const row = h("label.chapter-row", { class: picked.has(c.n) ? "" : "off" },
-      box, h("span.ch-title", { title: c.title }, h("span.subtle.num", `${String(c.n).padStart(2, "0")}  `), c.title),
+      box, title,
       h("span.wordbar", h("i", h("b", { style: { width: `${Math.max(2, (c.words / maxWords) * 100)}%` } })), fmtInt(c.words)));
     box.addEventListener("change", () => { box.checked ? picked.add(c.n) : picked.delete(c.n); row.classList.toggle("off", !box.checked); update(); pics?.refresh(); });
-    return { row, box, c };
+    return { row, box, c, name, title };
   });
+  function nameRows() {
+    for (const r of rows) {
+      const n = sectionName(r.c);
+      r.name.textContent = n;
+      r.title.title = n;
+      r.box.setAttribute("aria-label", `Include ${n}`);
+    }
+  }
+  nameRows();
+  api.catalogShared().then((cat) => {
+    const e = (cat?.books || []).find((x) => (catalogKey && x.key === catalogKey) || (x.localId && x.localId === book.id));
+    reach = reachOf(e);
+    nameRows();
+  }).catch(() => {});
   const setAll = (fn) => () => { rows.forEach((r) => { r.box.checked = fn(r.c); r.box.dispatchEvent(new Event("change")); }); };
 
   const modelSel = h("select.select", { id: "cfg-model" });
@@ -468,6 +492,7 @@ function configure(target, book, ctx, fromJob = null) {
             h("button.btn.ghost", { type: "button", on: { click: setAll((c) => c.story) } }, "Story only"),
             h("button.btn.ghost", { type: "button", on: { click: setAll(() => true) } }, "All"),
             h("button.btn.ghost", { type: "button", on: { click: setAll(() => false) } }, "None")),
+          titlesToggle(book.id, nameRows),
           h("div.chapter-list", { role: "group", "aria-label": "Sections to index" }, rows.map((r) => r.row)))),
       // Everything the form used to explain in place, said once and closed by default.
       h("details.how",
@@ -592,12 +617,28 @@ export function mountStudio(root) {
     el.shield = h("div.spoiler-shield",
       icon("shield"),
       h("h3", "Hidden to avoid spoilers"),
-      h("p.muted", "The model reads ahead of you, so the names, details and story it finds stay hidden here. "
-        + "The Reader shows them only up to where you are."),
+      h("p.muted", "The model reads ahead of you, so the names, details and story it finds stay hidden here, and a chapter you "
+        + "haven't reached shows only its number. The Reader shows them only up to where you are."),
       h("button.btn", { type: "button", on: { click: () => setRevealed(true) } }, icon("eye"), "I've read this book, show them"));
+    // Chapter titles in the log and the progress line: a chapter past where the person is (their Reading list position
+    // for this book, else nothing read) by its number only until they say they have read the book (chaptershown.js).
+    // Until the book's chapters are known nothing of the log is shown.
+    let chs = null, reach = null, built = false;
+    // Withheld entirely (null) while the chapter list is unknown or empty (chaptershown.js maskRunText).
+    const mask = (t) => (revealed || t == null ? t : maskRunText(t, chs, reach, tidyTitle));
+    Promise.all([api.books().catch(() => null), api.catalogShared().catch(() => null)]).then(([books, cat]) => {
+      if (disposed) return;
+      const bk = (books || []).find((x) => x.id === job.book_id);
+      chs = placed(bk?.chapters || [], bk?.words || null);
+      const e = (cat?.books || []).find((x) => x.localId && x.localId === job.book_id);
+      reach = reachOf(e, [libraryKey(job)]);
+      paintLog(true);
+      schedule();
+    });
     function setRevealed(on) {
       revealed = on;
       try { on ? localStorage.setItem(revealKey, "1") : localStorage.removeItem(revealKey); } catch {}
+      if (built) { paintLog(true); schedule(); }
       el.shield.style.display = on ? "none" : "";
       el.feed.style.display = el.recapCard.style.display = on ? "" : "none";
       clear(el.foundHead, h("h3", "Discoveries"), on
@@ -605,6 +646,7 @@ export function mountStudio(root) {
         : h("span.eyebrow", "Hidden"));
     }
     setRevealed(revealed);
+    built = true;
     el.bar = h("div.bar", { role: "progressbar", "aria-label": "Generation progress", "aria-valuemin": "0", "aria-valuemax": "100" }, el.fill);
 
     let follow = true;
@@ -612,7 +654,7 @@ export function mountStudio(root) {
     const followBtn = h("button.btn", { type: "button", "aria-pressed": "true" }, "Follow");
     followBtn.addEventListener("click", () => { follow = !follow; followBtn.setAttribute("aria-pressed", String(follow)); if (follow) el.log.scrollTop = el.log.scrollHeight; });
     const copyBtn = h("button.btn", { type: "button", "aria-label": "Copy log", title: "Copy log" }, icon("copy"));
-    copyBtn.addEventListener("click", async () => { try { await navigator.clipboard.writeText(m.logs.map((l) => l.line).join("\n")); toast("Log copied"); } catch { toast("Copy failed", "error"); } });
+    copyBtn.addEventListener("click", async () => { try { await navigator.clipboard.writeText(m.logs.map((l) => mask(l.line)).filter((x) => x != null).join("\n")); toast("Log copied"); } catch { toast("Copy failed", "error"); } });
     filter.addEventListener("input", () => paintLog(true));
     el.log.addEventListener("scroll", () => {
       const atBottom = el.log.scrollHeight - el.log.scrollTop - el.log.clientHeight < 24;
@@ -666,11 +708,15 @@ export function mountStudio(root) {
       const q = filter.value.trim().toLowerCase();
       if (full) { el.log.replaceChildren(); logPainted = 0; }
       const frag = document.createDocumentFragment();
+      // Nothing is painted until the book's chapters are known, so no title past the position shows even briefly.
+      if (!revealed && !chs) return;
       for (const l of m.logs.slice(logPainted)) {
-        if (q && !l.line.toLowerCase().includes(q)) continue;
-        const cls = /^\[\d+\/\d+\]/.test(l.line) ? "chunk" : /^\s+blocks/.test(l.line) ? "result"
-          : /stop|fail|error/i.test(l.line) ? "warn" : /^(queued|running|resum)/i.test(l.line) ? "dim" : "";
-        frag.append(h(`span.ln${cls ? "." + cls : ""}`, h("span.ts", tFmt(l.t)), l.line));
+        const line = mask(l.line);
+        if (line == null) continue;
+        if (q && !line.toLowerCase().includes(q)) continue;
+        const cls = /^\[\d+\/\d+\]/.test(line) ? "chunk" : /^\s+blocks/.test(line) ? "result"
+          : /stop|fail|error/i.test(line) ? "warn" : /^(queued|running|resum)/i.test(line) ? "dim" : "";
+        frag.append(h(`span.ln${cls ? "." + cls : ""}`, h("span.ts", tFmt(l.t)), line));
       }
       logPainted = m.logs.length;
       el.log.append(frag);
@@ -743,7 +789,7 @@ export function mountStudio(root) {
           m.art[2] ? [", ", h("b.num", `$${m.art[2].toFixed(m.art[2] < 1 ? 3 : 2)}`), " on pictures"] : null) : null,
         describing && h("span", "Describing the cast ", h("b.num", `${m.portraits[0]} / ${m.portraits[1]}`), " chapters"),
         arcing && h("span", "Writing book arcs ", h("b.num", `${m.arcs[0]} / ${m.arcs[1]}`), " chapters"),
-        cur && m.status === "running" && !describing && !arcing && !drawing && h("span", "Reading ", h("b", cur.chapter)),
+        cur && m.status === "running" && !describing && !arcing && !drawing && mask(cur.chapter) && h("span", "Reading ", h("b", mask(cur.chapter))),
         h("span", "Elapsed ", h("b.num", fmtDuration(elapsed))),
         m.status === "running" && !describing && !arcing && !drawing && !isSideJob(job) && h("span", "Remaining ", h("b.num", isFinite(remaining) ? `≈ ${fmtDuration(remaining)}` : (job.config.provider || "ollama") === "ollama" ? "estimating…" : "a few minutes")),
         rate ? h("span", h("b.num", `${Math.round(rate * 60)}`), " words/min") : null,
@@ -783,7 +829,7 @@ export function mountStudio(root) {
 
       if (!m.feed.length) clear(el.feed, h("li", h("span.what", "New characters, places and details will stream in here as the model reads.")));
       if (m.recap) el.recap.textContent = m.recap; else el.recap.textContent = "The first recap is written when the model finishes a chapter.";
-      clear(el.summary, m.summary && h("div.last-chapter", h("span.eyebrow", `Latest chapter: ${m.summary.chapter}`), h("p", m.summary.text)));
+      clear(el.summary, m.summary && h("div.last-chapter", h("span.eyebrow", `Latest chapter: ${mask(m.summary.chapter) ?? ""}`), h("p", m.summary.text)));
       clear(el.error, m.dupes ? h("div.notice.info.notice-gap", icon("layers"),
         h("div", h("b", `${m.dupes} ${m.dupes === 1 ? "pair of entries" : "pairs of entries"} may be the same person or thing. `),
           "The Reader offers to merge them once you've reached both, so this note doesn't name them.")) : null,

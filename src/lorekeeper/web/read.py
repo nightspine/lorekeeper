@@ -38,12 +38,17 @@ def brief(c: dict | None) -> dict | None:
     return {"n": c["n"], "title": c["title"]} if c else None
 
 
-def chapter_body(book: epub.Book, spans: list[dict], c: dict) -> dict:
+def chapter_body(book: epub.Book, spans: list[dict], c: dict, unread_next: bool = False) -> dict:
+    """One chapter's reply. `unread_next`: the request named the reader's block (`seq`), so the chapter after this one
+    starts after it and is unread: `next` keeps its `n` (the Reader loads it by number) but its `title` is null."""
     i = c["n"] - 1
+    nxt = brief(spans[i + 1]) if i + 1 < len(spans) else None
+    if nxt and unread_next:
+        nxt = {**nxt, "title": None}
     return {
         "chapter": {k: c[k] for k in ("n", "title", "firstSeq", "lastSeq")},
         "prev": brief(spans[i - 1]) if i > 0 else None,
-        "next": brief(spans[i + 1]) if i + 1 < len(spans) else None,
+        "next": nxt,
         "blocks": [{"seq": b.seq, "text": b.raw, "heading": b.tag in HEADINGS}
                    for b in book.blocks[c["firstSeq"]:c["lastSeq"] + 1]],
     }
