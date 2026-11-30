@@ -1019,7 +1019,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--level", choices=["main", "all", "none"], default=None,
                    help="main: one picture per chapter; all: every drawable moment; none: no chapter pictures, portraits only (default: main for the last INDEX; earlier INDEX books get portraits only unless this is given)")
     s.add_argument("--portraits", choices=["main", "all", "none"], default="main",
-                   help="whose portraits to draw: main, the characters the story is most about (up to 12 a book); all, everyone "
+                   help="whose portraits to draw: main, the recurring characters, named by at least 3 events (up to 30 a book); all, everyone "
                         "with a part; none (default: main)")
     s.add_argument("--no-portraits", dest="portraits", action="store_const", const="none", help="the same as --portraits none")
     s.add_argument("--provider", choices=list(_llm_images()), default="gemini", help="image provider (Claude cannot draw)")

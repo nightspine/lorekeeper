@@ -2375,6 +2375,16 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             round(plates * (each[0] or 0) + ports * (each[1] or 0), 4)
         high = ports + extra_max
         price_max = None if price is None or (high and each[1] is None) else round(price + extra_max * (each[1] or 0), 4)
+        # a portrait version after the first is compared with the one before (two small calls) and a share are drawn once more
+        versions = got.get("new_versions", 0) + sum(il.counts(bi, level=None).get("new_versions", 0)
+                                                    for bi in range(len(il.books) - 1) if il.books[bi].b.draw
+                                                    and il.books[bi].epub is not None)
+        if versions + extra_max and price is not None:
+            cheap = jobs.text_choice("cheap")
+            calls = artmod.version_calls_price(*(cheap or (None, None))[:2])
+            more = lambda n: n * (calls + (artmod.DRIFT_RATE * (each[1] or 0) if artmod.DRIFT_CHECK else 0))      # noqa: E731
+            price = round(price + more(versions), 4)
+            price_max = None if price_max is None else round(price_max + more(versions + extra_max), 4)
         check_ = None
         if check and (pickerProvider is None) != (pickerModel is None):
             raise ArtRefusal(422, "bad-picker", "Give both pickerProvider and pickerModel, or neither.")
