@@ -224,7 +224,9 @@ NO_KEY_ERROR = re.compile(r"ValueError: No API key for (.+?)\. Add one in Settin
 
 def art_config(raw) -> dict:
     """The pictures part of a job config, checked: {style, level, chapters, portraits, quality, provider, model, cap,
-    check}. check (missing: false) has every picture looked at for drawing faults and fixed once (`Illustrator(check=)`).
+    check, fidelity}. check (missing: false) has every picture looked at for drawing faults and fixed once (`Illustrator(check=)`).
+    fidelity (missing: false) has every scene and plate checked against its moment twice by a strong model that sees pictures and a
+    major fault both runs find fixed once (`Illustrator(fidelity=)`).
     level is "main" (missing), "all" or "none" (no chapter pictures); chapters is None (missing: every chapter) or the
     sorted plan chapter numbers `n` whose scenes are drawn (an empty list: none; portraits are never limited by it; that
     each `n` is one of the book's chapters is checked where the index is known, `chapter_choice`); portraits is "main",
@@ -287,6 +289,9 @@ def art_config(raw) -> dict:
     check = raw.get("check", False)     # look at every picture for drawing faults and fix them once (missing: off)
     if not isinstance(check, bool):
         raise ValueError("check must be true or false.")
+    fidelity = raw.get("fidelity", False)   # check every scene and plate against its moment, twice, and fix a confirmed major (missing: off)
+    if not isinstance(fidelity, bool):
+        raise ValueError("fidelity must be true or false.")
     writers = {k: text_choice_config(raw.get(k), what) for k, what in TEXT_ROLES.items()}
     portrait_provider = raw.get("portraitProvider")
     if portrait_provider is not None and portrait_provider not in llm.IMAGE_PROVIDERS:
@@ -300,7 +305,8 @@ def art_config(raw) -> dict:
     return {"style": style, "level": level, "chapters": chapters, "portraits": cast, "quality": quality,
             "provider": provider, "model": model, "cap": cap, **writers,
             "portraitProvider": portrait_provider, "portraitModel": portrait_model,
-            "entities": entities, "until": until, "finished": finished, "check": check}
+            "entities": entities, "until": until, "finished": finished, "check": check,
+            "fidelity": fidelity}
 
 
 def entity_run(cfg: dict, doc: dict) -> bool:
@@ -978,11 +984,18 @@ class JobManager:
                 self._emit(job, {"type": "log", "line": f"pictures: not checked for drawing faults ({pref['model']}, which makes "
                                                         "the choosing calls, cannot see pictures)"})
                 check = False
+            fidelity, fid_model = cfg["fidelity"], None
+            if fidelity:
+                fid_model = self.vision_model(None, tier="strong")     # the strong tier that sees pictures, as the lightbox's check
+                if fid_model is None:
+                    self._emit(job, {"type": "log", "line": "pictures: not checked against the passage (no configured model can see pictures)"})
+                    fidelity = False
             if self.art_store is None:
                 raise RuntimeError("no art store")
             self._emit(job, {"type": "phase", "phase": "art"})
-            for m in (text_model, portrait_text, picker, image, portrait_image):
-                m.cancel = flag.is_set
+            for m in (text_model, portrait_text, picker, image, portrait_image, fid_model):
+                if m is not None:
+                    m.cancel = flag.is_set
             store = self.art_store
             slug, style = store.resolve(h, cfg["style"])    # one set per slug: "Ink" draws into the "ink" set
             books, sets = [], []    # sets: (text hash, slug) of every set the run draws into, this book's last
@@ -1026,7 +1039,7 @@ class JobManager:
                                                         scene_chapters=cfg["chapters"], quality=cfg["quality"],
                                                         cap=cfg["cap"], log=log, progress=progress, cheap_text=picker,
                                                         portrait_text=portrait_text, portrait_image=portrait_image,
-                                                        check=check)
+                                                        check=check, fidelity=fidelity, fidelity_checker=fid_model)
                     rep = il.run()
                 finally:
                     got = {k: [r["id"] for r in (store.manifest(*k) or {}).get("pictures", []) if r.get("id") not in had[k]]
@@ -1043,7 +1056,7 @@ class JobManager:
         out = {"drawn": rep.drawn, "refused": rep.refused, "skipped": dict(rep.skipped), "cost_usd": round(rep.cost, 4),
                "text_cost_usd": round(rep.text_cost, 4), "text_costs": dict(rep.text_costs), "stopped": rep.stopped,
                "reasons": rep.reasons[:200], "style": slug, "textHash": h,
-               "checked": rep.checked, "fixed": rep.fixed, "fix_refused": rep.fix_refused, "checks": dict(rep.checks)}
+               "checked": rep.checked, "fidelity_checked": rep.fidelity_checked, "fixed": rep.fixed, "fix_refused": rep.fix_refused, "checks": dict(rep.checks)}
         self._emit(job, {"type": "art", "done": il.done, "total": il.total, "cost": round(rep.cost + rep.text_cost, 4)})
         for line in rep.lines()[:40]:
             self._emit(job, {"type": "log", "line": f"pictures: {line.strip()}"})
