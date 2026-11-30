@@ -439,3 +439,24 @@ def test_portraits_and_arcs_written_after_the_build_follow_the_previous_ids():
     assert out3["entities"][0]["facets"][-1]["id"] == "book.lucy.arc-2"
     again, _ = stabilize(out, prev, scope="portraits")
     assert again == out
+
+
+# Three pairs from the QA Dracula versions that are different moments, as the reviewer judged them.
+DIFFERENT_MOMENTS = [
+    ("A workman opens the Piccadilly house door with keys, and the group enters after him.",
+     "The workman's basket of tools used to open the Piccadilly house door.", []),   # no entity in common: 0.45 words, score 0.42
+    ("Mina and Van Helsing set out overland from Veresti toward the Borgo Pass, with a carriage, horses and provisions.",
+     "Mina and Van Helsing reach Veresti at noon and Van Helsing buys a carriage and horses for the road.", ["mina", "van-helsing"]),
+    ("Mr. Swales is found dead on the seat, and the dog is kicked and dragged onto the tombstone.",
+     "The sea-captain's funeral takes place, and Mr. Swales is found dead on the seat, his neck broken.", ["swales"]),
+]
+
+
+@pytest.mark.parametrize("new_text,old_text,who", DIFFERENT_MOMENTS)
+def test_different_moments_close_together_do_not_match(monkeypatch, new_text, old_text, who):
+    prev = doc([], events=[ev("book.ev.1", "toc01.para10", old_text, who)])
+    new = doc([], events=[ev("book.ev.1", "toc01.para10", new_text, who)])
+    assert stabilize(new, prev)[1]["kept"]["events"] == [0, 1]
+    monkeypatch.setattr(stableids, "EVENT_FLOOR", 0.3)        # the constants of round 1: all three used to match
+    monkeypatch.setattr(stableids, "EVENT_SCORE", 0.4)
+    assert stabilize(new, prev)[1]["kept"]["events"] == [1, 1]
