@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import bookkind, kinship, merge, text, validate
+from . import bookkind, kinship, merge, stableids, text, validate
 from .epub import Book
 from .llm import LLM, Cancelled
 
@@ -619,6 +619,7 @@ class Options:
     whole_story: bool = False   # the chosen chapters are all of the story (only front/back matter skipped)
     distinct: set = field(default_factory=set)   # frozenset({id, id}) pairs a person ruled "not the same"
     book_kind: str | None = None   # fiction | non-fiction | self-help; None = infer (bookkind.infer)
+    previous: dict | None = None   # the version of this edition being replaced: its ids are kept (stableids.py)
 
 
 class _CutOff(Exception):
@@ -2527,6 +2528,17 @@ def _settle_kind(gen: "Generator", book: Book, llm: LLM, opts: Options, out: Pat
         log(NON_STORY_NOTICE.format(kind=gen.kind.kind))
 
 
+def _keep_ids(out: Path, opts: Options, log) -> None:
+    """Give the finished index the ids the version it replaces used for the same things (a renaming only)."""
+    doc = json.loads(out.read_text())
+    if not stableids.same_edition(doc, opts.previous):
+        log("kept ids: the earlier version is another edition of the book, so no ids were kept")
+        return
+    doc, report = stableids.stabilize(doc, opts.previous, prior=opts.prior, distinct=opts.distinct)
+    out.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+    log(stableids.line(report))
+
+
 def run(book: Book, llm: LLM, opts: Options, epub_path: str | Path, out: str | Path,
         resume: bool = False, log: Callable[[str], None] = print,
         on_event: Callable[[dict], None] | None = None,
@@ -2595,6 +2607,8 @@ def run(book: Book, llm: LLM, opts: Options, epub_path: str | Path, out: str | P
         return {"model": llm.name, "chunks": len(chunks), "stopped": True, "seconds": 0,
                 "stats": {}, "validation_errors": [], "usage": None}
 
+    if not stopped and opts.previous:
+        _keep_ids(out, opts, log)
     doc = json.loads(out.read_text())
     errors = [str(e) for e in validate.check_index(doc) + validate.check_against_book(doc, book.blocks, chapters=book.chapters)
               if e.level == "error"]

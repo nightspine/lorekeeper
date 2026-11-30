@@ -296,7 +296,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     jobs = JobManager(data_dir / "jobs", books, data_dir / "indexes", ollama_url,
                       keys=keys.get, provider_config=keys.config,
                       prior_for=lambda job: catalog.prior_indexes(job.config.get("catalog_key", "")),
-                      distinct_for=lambda job: distinct_for(job))
+                      distinct_for=lambda job: distinct_for(job),
+                      previous_for=lambda job: catalog.previous_index(job.config.get("catalog_key", ""), job.book_id, job.output))
     arts = artstore.ArtStore(data_dir)
     jobs.art_store = arts
     style_store = stylesmod.StyleStore(data_dir)     # saved picture styles; also gives art.style_sentence their words
@@ -316,7 +317,12 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         else:
             rel = Path(job.output).relative_to(data_dir / "indexes").with_suffix("").as_posix()
             gid = f"generated--{rel.replace('/', '--')}"
-        return identity.distinct(gid)
+        pairs = set(identity.distinct(gid))
+        if not sid:   # a standalone book's pairs live under the key of the version they were marked on
+            got = catalog.previous_version(job.config.get("catalog_key", ""), job.book_id, job.output)
+            if got:
+                pairs |= set(identity.distinct(got[0]))
+        return pairs
 
     def pick_model(tier: str = "cheap") -> dict:
         """The model for small jobs over the whole cast (pairs, questions): the first configured cloud

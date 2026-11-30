@@ -3019,8 +3019,12 @@ def test_with_place_refs_the_place_then_the_things_take_the_slots_after_the_figu
     assert call["note"] == " ".join([
         "Reference picture 1 is figure A.", "Reference picture 2 is figure B.", art.FIGURE_NOTE,
         art.PLACE_NOTE.format(n=3), art.THING_NOTE.format(n=4, name="the silver coin"), art.CHEST_UP])
-    assert "never its framing, viewpoint or composition" in call["note"] and "never its size or placement" in call["note"]
-    assert "nothing of any people or objects shown in it" in call["note"]       # the guard: the look of the place only
+    assert "never its size or placement" in call["note"]
+    # the place picture has one job (what the place is made of), the camera and layout come from the description, and the
+    # people and props of the reference stay out
+    assert "Use it only for what the place's buildings and ground are made of" in call["note"]
+    assert "Draw the place from a new viewpoint" in call["note"] and "no building or landmark stands where it stands" in call["note"]
+    assert "Leave out of the scene any people, and any objects or props" in call["note"]
     assert call["note"] not in call["prompt"]
     assert rec["references"] == ["pmira001", "pstra001", "pmill001", "pcoin001"]
     assert rec["figures"] == [{"label": "A", "entity": "mira", "ref": "pmira001"},
@@ -5875,3 +5879,26 @@ def test_body_of_and_soften_strip_a_retired_style_sentence():
     il.soften(job, stored, "safety")
     w = writer_calls(t)[-1]
     assert old not in w and art.PORTRAIT_CROP not in w and f'"{PORTRAIT_SCENE}"' in w
+
+
+def test_place_detail_keeps_the_middle_half_in_the_pictures_own_format():
+    import io
+    from PIL import Image
+    for fmt in ("PNG", "JPEG"):
+        buf = io.BytesIO()
+        Image.new("RGB", (80, 40), (200, 30, 30)).save(buf, fmt)
+        out = Image.open(io.BytesIO(art.place_detail(buf.getvalue())))
+        assert out.format == fmt and out.size == (40, 20)
+    assert art.place_detail(b"not a picture") == b"not a picture"       # unreadable bytes go as they are
+
+
+def test_a_scene_sends_the_place_picture_as_its_detail_and_the_figures_whole(monkeypatch):
+    bk, d = place_doc()
+    sink = place_sink(d)
+    im = Image()
+    il = art.Illustrator([art.Book(d, bk, sink)], Text(), im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0,
+                         place_refs=True)
+    monkeypatch.setattr(art, "place_detail", lambda data: b"detail:" + data)
+    job = il.job("event", "e6", at="a11")
+    il.draw(job, il.make_prompt(job))
+    assert im.calls[-1]["references"] == [b"mira", b"stranger", b"detail:pmill001", b"pcoin001"]

@@ -264,7 +264,7 @@ class Catalog:
                 v["sharedBy"] = str(community.get("listing", "")).split("/")[0]
                 v["communityVersion"] = community.get("version")
             for ed in doc.get("editions", []):
-                if ed.get("textHash") and ed.get("builtFrom", True):
+                if ed.get("textHash") and ed.get("builtFrom") is True:
                     by_hash.setdefault(ed["textHash"], []).append(dict(v))
         return by_hash
 
@@ -325,6 +325,31 @@ class Catalog:
             if e["default"] and e["default"] in scan:
                 docs.append(scan[e["default"]]["doc"])
         return docs
+
+    def previous_version(self, key: str, book_id: str | None = None, output: str | None = None) -> tuple[str, dict] | None:
+        """(library key, document) of the index a rebuild of this book replaces: the default version, else the
+        newest, among those whose edition with this book's text is `builtFrom: true` (never the file being
+        written). Its ids are kept (stableids.py)."""
+        entries = self.entries()
+        e = next((x for x in entries if x["key"] == key), None) or \
+            next((x for x in entries if book_id and x.get("localId") == book_id), None)
+        if not e or not e.get("textHash"):
+            return None
+        scan = self.library.scan()
+        out = Path(output).resolve() if output else None
+
+        def exact(v: dict) -> bool:
+            return any(ed.get("textHash") == e["textHash"] and ed.get("builtFrom") is True
+                       for ed in scan[v["key"]]["doc"].get("editions", []))
+        mine = [v for v in e["versions"] if v["key"] in scan and exact(v)
+                and (out is None or Path(scan[v["key"]]["path"]).resolve() != out)]
+        pick = next((v for v in mine if v["key"] == e["default"]), None) or \
+            max(mine, key=lambda v: v.get("updated") or "", default=None)
+        return (pick["key"], scan[pick["key"]]["doc"]) if pick else None
+
+    def previous_index(self, key: str, book_id: str | None = None, output: str | None = None) -> dict | None:
+        got = self.previous_version(key, book_id, output)
+        return got[1] if got else None
 
     def series_manifest(self, series_id: str) -> dict | None:
         entries = self.entries()
