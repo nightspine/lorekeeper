@@ -291,7 +291,9 @@ def test_real_dracula_example_credits_and_idempotence(tmp_path):
     doc = json.loads(src.read_text())
     res = ir.repair_identity(doc, book, [])
     assert res.ok, res.problems
-    assert ids(doc) - ids(res.doc) >= {"bram-stoker"}
+    # The example has been repaired (its credits are gone), so the repair leaves no credits entry and changes
+    # nothing on a second run either way.
+    assert not ids(res.doc) & {"bram-stoker", "project-gutenberg", "the-full-project-gutenbergtm-license", "hommybeg"}
     assert ir.repair_identity(res.doc, book, []).changed is False
 
 
