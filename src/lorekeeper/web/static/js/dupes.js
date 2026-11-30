@@ -7,7 +7,7 @@ import { modal } from "./build.js";
 import { clear, describe, h, icon, TYPE_LABEL, toast, typeTag } from "./dom.js";
 
 const REASON = { "same name": "Same name", "shared alias": "Shared name", "fuller name": "Fuller name",
-  "described alike": "Described alike" };
+  "described alike": "Described alike", "part of a longer name": "Part of a longer name" };
 
 /** The pairs whose two entries are both visible in `view`. */
 export function visiblePairs(dupes, view) {

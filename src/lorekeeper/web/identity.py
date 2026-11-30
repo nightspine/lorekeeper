@@ -173,7 +173,7 @@ class Identity:
             v = verdicts.get(f"{p['keep']}|{p['drop']}")
             p["verdict"] = v
             if v:   # a model's reading of both entries beats name rules alone
-                p["sure"] = v == "same" and p.get("cautionKind") != "two-people"
+                p["sure"] = v == "same" and p.get("cautionKind") not in ("two-people", "part")
         pairs = [p for p in pairs if p["verdict"] != "different"]   # judged two things: nothing to ask
         model = self.checker()
         unjudged = sum(p["verdict"] is None for p in pairs)
