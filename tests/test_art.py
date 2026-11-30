@@ -5902,3 +5902,47 @@ def test_a_scene_sends_the_place_picture_as_its_detail_and_the_figures_whole(mon
     job = il.job("event", "e6", at="a11")
     il.draw(job, il.make_prompt(job))
     assert im.calls[-1]["references"] == [b"mira", b"stranger", b"detail:pmill001", b"pcoin001"]
+
+
+# ---- an image model that draws a figure label as a letter is sent the figures as "the first figure", never "figure A"
+
+def test_without_letters_turns_labels_into_ordinals_and_drops_the_label_line():
+    body = "Figure A, a traveller, leans out. Beside him figure B is a nobleman; Figure C's cloak spreads."
+    text_ = art.Illustrator._assemble(body, style="Ink.")
+    assert art.LABEL_NOT_TEXT in text_
+    out = art.without_letters(text_)
+    assert out == ("The first figure, a traveller, leans out. Beside him the second figure is a nobleman; "
+                   f"The third figure's cloak spreads. Ink. {art.NO_TEXT}").replace("; The", "; the")
+    assert not art.labels_in(out) and "a letter" not in out
+    assert art.without_letters("A man at a gate.") == "A man at a gate."
+    note = "Reference picture 1 is figure A. Reference picture 2 is figure B."
+    assert art.without_letters(note, False) == "Reference picture 1 is the first figure. Reference picture 2 is the second figure."
+    assert llm.image_draws_labels("gemini", "gemini-3-pro-image")
+    assert not llm.image_draws_labels("gemini", "gemini-nano-banana-2.1")
+    assert not llm.image_draws_labels("gemini", "unknown") and not llm.image_draws_labels("nope", "x")
+
+
+def test_a_model_that_draws_labels_is_sent_ordinals_and_the_record_keeps_its_letters(monkeypatch):
+    il, t, im, sink = crowd(pictured=["stranger"], events=[event(8, 10, "Mira and Gabriel watch the stranger go.", ["mira", "gabriel", "stranger"])])
+    job = il.job("event", "e8", at="a11")
+    pr = il.make_prompt(job)
+    assert art.labels_in(pr.text)
+    monkeypatch.setattr(llm, "image_draws_labels", lambda p, m: True)
+    rec = il.draw(job, pr)
+    call = im.calls[-1]
+    assert not art.labels_in(call["prompt"]) and art.LABEL_NOT_TEXT not in call["prompt"]
+    assert "The first figure" in call["prompt"] or "the first figure" in call["prompt"]
+    assert call["note"].startswith("Reference picture 1 is the first figure. ") and not art.labels_in(call["note"])
+    assert call["references"] == [b"bytes of pstra0001"]
+    # what a person edits, redraws and the Reader reads is unchanged
+    assert rec["prompt"] == pr.text and art.labels_in(rec["prompt"])
+    assert rec["figures"][0] == {"label": "A", "entity": "stranger", "ref": "pstra0001"}
+    assert rec["labelsAs"] == "ordinals"
+
+
+def test_a_model_that_does_not_draw_labels_is_sent_the_letters_as_before():
+    il, t, im, sink = crowd(pictured=["stranger"], events=[event(8, 10, "Mira and Gabriel watch the stranger go.", ["mira", "gabriel", "stranger"])])
+    job = il.job("event", "e8", at="a11")
+    pr = il.make_prompt(job)
+    rec = il.draw(job, pr)
+    assert im.calls[-1]["prompt"] == pr.text and "labelsAs" not in rec

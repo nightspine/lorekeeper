@@ -564,6 +564,24 @@ def no_text_for(no_text: str, body: str) -> str:
     return no_text
 
 
+ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth")
+assert len(ORDINALS) == len(LABELS)
+
+
+def without_letters(text: str, drop_note: bool = True) -> str:
+    """`text` as an image model that draws labels as letters is sent it (`llm.image_draws_labels`): every figure label
+    ("figure A", "Figure B") becomes "the first figure", "The second figure" by its place in LABELS, so the figures stay
+    told apart and the reference note's "Reference picture 1 is the first figure" still says which is which, and, with
+    `drop_note`, LABEL_NOT_TEXT goes (there is no letter to forbid, and the line itself speaks of letters). A text with no
+    label is returned as it is. The stored prompt keeps its letters."""
+    def sub(m: re.Match) -> str:
+        before = text[:m.start()].rstrip(" \"“‘'(")
+        word = f"{ORDINALS[LABELS.index(m.group(1))]} figure"
+        return f"The {word}" if not before or before[-1] in ".!?" else f"the {word}"
+    out = FIGURE.sub(sub, text) if labels_in(text) else text
+    return out.replace(" " + LABEL_NOT_TEXT, "") if drop_note else out
+
+
 def with_label_note(prompt: str, kind: str = "plate") -> str:
     """A stored prompt to draw again as it is ("same prompt"): one that ends with its no-text line and labels a figure but
     lacks LABEL_NOT_TEXT (drawn before it existed) gets it after the no-text line, like `reframed`'s crop line; anything else,
@@ -6065,9 +6083,11 @@ class Illustrator:
                 with self.lock:
                     self.report.skipped[f"stopped: {why}"] += 1
                 return None
+            letterless = llm.image_draws_labels(prov, name) and bool(labels_in(sent))
             try:
-                pic = image.draw(sent, shape=pr.shape, quality=quality, references=refs,
-                                      **({"note": note} if note else {}))
+                pic = image.draw(without_letters(sent) if letterless else sent, shape=pr.shape, quality=quality,
+                                 references=refs, **({"note": without_letters(note, False) if letterless else note}
+                                                     if note else {}))
             except images.ImageRefused as e:
                 self._release(amount)
                 if not soften:
@@ -6140,6 +6160,8 @@ class Illustrator:
             if pic is None:
                 return None
         base: dict = {"prompt": sent} if sent != pr.text else {}
+        if letterless:       # the stored prompt keeps its letters; the image model was sent ordinals
+            base["labelsAs"] = "ordinals"
         if left_out or not takes:          # the record lists the set pictures that were actually sent
             base["references"] = [self.ref_id(r) for _, r, _ in got]
         if sref:
