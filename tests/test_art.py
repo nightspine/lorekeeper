@@ -4160,6 +4160,7 @@ def test_a_comic_uses_a_fresh_screening_when_it_leaves_enough_moments():
 def test_a_comic_prompt_is_one_writer_call_and_code_puts_the_page_together():
     bk, d = comic_doc()
     il, t = fresh(d, bk)
+    il.portraits = None        # the writer call alone: no portraits owed, so no look-index call before it
     j = il.job("comic", "Two", at="a9")
     pr = il.make_prompt(j)
     assert len(t.prompts) == 1 and t.systems == [art.COMIC_WRITER]
