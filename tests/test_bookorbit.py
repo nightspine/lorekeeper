@@ -148,7 +148,7 @@ def client(tmp_path, monkeypatch):
 
 def wait_done(client, job_id):
     for _ in range(200):
-        j = client.get(f"/api/jobs/{job_id}").json()
+        j = client.get(f"/api/jobs/{job_id}?finished=all").json()
         if j["status"] in ("done", "failed", "stopped"):
             return j
         time.sleep(0.05)

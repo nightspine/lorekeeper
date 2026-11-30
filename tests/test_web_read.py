@@ -56,7 +56,7 @@ def test_a_chapter_is_exactly_the_epubs_blocks_in_its_range(client, tmp_path):
     book = the_epub(tmp_path)
     toc = client.get(f"/api/library/{key}/read/toc?finished=all").json()["chapters"]
     for c in toc:
-        r = client.get(f"/api/library/{key}/read", params={"chapter": c["n"]})
+        r = client.get(f"/api/library/{key}/read", params={"chapter": c["n"], "finished": "all"})
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["chapter"] == {k: c[k] for k in ("n", "title", "firstSeq", "lastSeq")}
@@ -71,7 +71,7 @@ def test_a_chapter_is_exactly_the_epubs_blocks_in_its_range(client, tmp_path):
 
 def test_headings_are_marked_and_short_blocks_kept(client, tmp_path):
     key = book_with(client, tmp_path, front=False)
-    body = client.get(f"/api/library/{key}/read", params={"chapter": 1}).json()
+    body = client.get(f"/api/library/{key}/read", params={"chapter": 1, "finished": "all"}).json()
     # The Lighthouse: seq 0 is the "Chapter One" <h2>, seq 4 is "Yes." (too short to carry an anchor, still text).
     assert body["blocks"][0] == {"seq": 0, "text": "Chapter One", "heading": True}
     assert not any(b["heading"] for b in body["blocks"][1:])
@@ -83,7 +83,7 @@ def test_seq_finds_the_chapter_holding_the_block(client, tmp_path):
     toc = client.get(f"/api/library/{key}/read/toc?finished=all").json()["chapters"]
     for c in toc:
         for seq in {c["firstSeq"], c["lastSeq"], (c["firstSeq"] + c["lastSeq"]) // 2}:
-            got = client.get(f"/api/library/{key}/read", params={"seq": seq}).json()
+            got = client.get(f"/api/library/{key}/read", params={"seq": seq, "finished": "all"}).json()
             assert got["chapter"]["n"] == c["n"]
             assert seq in [b["seq"] for b in got["blocks"]]
 
@@ -91,13 +91,13 @@ def test_seq_finds_the_chapter_holding_the_block(client, tmp_path):
 def test_refusals(client, tmp_path):
     key = book_with(client, tmp_path, front=False)
     last = client.get(f"/api/library/{key}/read/toc?finished=all").json()["chapters"][-1]
-    read = lambda **q: client.get(f"/api/library/{key}/read", params=q)  # noqa: E731
+    read = lambda **q: client.get(f"/api/library/{key}/read", params={**q, "finished": "all"})  # noqa: E731
     assert read(chapter=0).status_code == 404 and read(chapter=0).json()["code"] == "no-chapter"
     assert read(chapter=last["n"] + 1).status_code == 404
     assert read(seq=-1).status_code == 422 and read(seq=last["lastSeq"] + 1).status_code == 422
     assert read().status_code == 422
     assert read(chapter="two").status_code == 422
-    assert client.get("/api/library/nope/read", params={"chapter": 1}).json()["code"] == "not-found"
+    assert client.get("/api/library/nope/read", params={"chapter": 1, "finished": "all"}).json()["code"] == "not-found"
     assert client.get("/api/library/nope/read/toc?finished=all").status_code == 404
     # Without the EPUB on disk there is no text to read.
     for p in (tmp_path / "data").rglob("*.epub"):
@@ -138,6 +138,6 @@ def test_dracula(tmp_path):
         ch = next(t for t in toc if t["title"].startswith("CHAPTER I "))
         assert ch["n"] == 4 and ch["firstSeq"] == 41   # the chapter select's numbering: Chapter I is toc entry 4
         assert toc[0]["firstSeq"] == 0                  # seq 0-6 come before the first entry and read as part of it
-        body = c.get(f"/api/library/{key}/read", params={"chapter": ch["n"]}).json()
+        body = c.get(f"/api/library/{key}/read", params={"chapter": ch["n"], "finished": "all"}).json()
         assert [b["text"] for b in body["blocks"]] == [b.raw for b in book.blocks[ch["firstSeq"]:ch["lastSeq"] + 1]]
-        assert c.get(f"/api/library/{key}/read", params={"seq": ch["firstSeq"] + 3}).json()["chapter"]["n"] == ch["n"]
+        assert c.get(f"/api/library/{key}/read", params={"seq": ch["firstSeq"] + 3, "finished": "all"}).json()["chapter"]["n"] == ch["n"]

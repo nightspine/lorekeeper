@@ -206,7 +206,7 @@ def test_edits_are_applied_again_after_a_rebuild(client, tmp_path):
     assert any(f["text"] == "Travels alone." for f in ents["alice-marlow"]["facets"])
     assert not [i for i in validate.check_index(d2) if i.level == "error"]
     lines = []
-    with client.stream("GET", f"/api/jobs/{again['id']}/events") as r:   # SSE: read until the run's final event
+    with client.stream("GET", f"/api/jobs/{again['id']}/events?finished=all") as r:   # SSE: read until the run's final event
         for line in r.iter_lines():
             if line.startswith("data: "):
                 ev = json.loads(line[6:])
