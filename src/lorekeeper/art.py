@@ -2254,7 +2254,7 @@ class Prompt:
     written_by: dict | None = None
     panels: list[str] | None = None   # a comic page's event ids, one per panel in panel order (None: not a comic)
     # an on-demand scene's recurring figures that have no portrait yet, [{"entity", "anchor"}] in label order: the writer was
-    # told they have one (portrait="yes"), and `draw` draws each first, at its first appearance, as the scene's reference for
+    # told they have one (portrait="yes"), and `draw` draws each first, as the version in force at the scene, as the scene's reference for
     # its label. Empty: none (a run, a redraw, a portrait, or the person declined)
     pending: list[dict] = field(default_factory=list)
 
@@ -4840,10 +4840,12 @@ class Illustrator:
 
     def missing_portraits(self, job: Job, finished: set[str] | frozenset[str] | None = None) -> list[Job]:
         """The portraits an on-demand scene (an event, plate or comic job made for a reader at a position: `job.reach`) should
-        have drawn before it, no model call: for each person or creature among its labelled figures (the first MAX_ENTRIES)
+        have drawn before it: for each person or creature among its labelled figures (the first MAX_ENTRIES)
         that has no usable picture at or before the scene (this set, else a likeness), is one of this book's recurring
-        characters (`main_cast`) and has a first portrait planned (`_versions`) whose anchor is at or before both the
-        scene's and the reader's reach, and that was not finally skipped before. An Illustrator made with `portraits=None`
+        characters (`main_cast`) and has a portrait planned (`_versions`) whose latest anchor at or before both the
+        scene's and the reader's reach is the version in force (or an older picture it has predates it), and that was not
+        finally skipped before. No drawing, but it may make one cheap classification call per figure (the look index of the
+        figure, cached) to plan its versions. An Illustrator made with `portraits=None`
         (no portraits wanted) gives none. At most the slots the figures with a picture
         leave of MAX_REFERENCES, in label order (the order of `_labels`). A run's job (no reach), a portrait, place or thing
         and a figure only an earlier book has give none."""
@@ -4886,6 +4888,8 @@ class Illustrator:
                     continue
             else:
                 fresh += 1
+            if len(out) >= MAX_REFERENCES:      # stale and new together never exceed the four reference slots
+                break
             pj.finished, pj.reach = job.finished, job.reach
             out.append(pj)
         return out
@@ -6777,7 +6781,7 @@ class Illustrator:
 
     def _portraits_first(self, job: Job, pr: Prompt, text: str | None = None) -> None:
         """Draw the portraits a scene's prompt owes (`Prompt.pending`) before the scene: each recurring figure the text still
-        labels that has no usable picture at the scene's moment yet, as an on-demand portrait at its first appearance, with
+        labels that has no usable picture at the scene's moment yet (or only one older than that version), as an on-demand portrait of the version in force at the scene, with
         the writer and image model a portrait gets, for the same reader (`finished`, `partial`). Each is filed in the scene's
         set (and kept in `first_drawn`), added to the prompt's references and so sent for its label. Checked before anything
         is drawn: the picture limit and the cost cap must leave room for these portraits and the scene together, else only
@@ -6800,8 +6804,21 @@ class Illustrator:
                 continue
             todo.append(Job("portrait", eid, bi, a, shape=shape_for("portrait", self._kind_of(eid)), finished=job.finished,
                             reach=job.reach))
-        if not todo:
-            return
+        if todo:
+            self._draw_owed(job, pr, bi, todo)
+        # every pending label is sent its current portrait, whether it was just drawn, was drawn by an earlier draw of this
+        # same prompt or was filed by the entry since: the same rule `_pictured` uses, at or before the scene and the reach
+        for p in pr.pending:
+            eid, a = p.get("entity"), p.get("anchor")
+            if eid not in labelled or a not in b.ord_of or not self._current(eid, a, bi, pr.anchor, fin):
+                continue
+            hit = self._picture(eid, self._pos(bi, pr.anchor), finished=fin)
+            if hit and not any(r.get("id") == hit[1].get("id") for _, r in pr.references):
+                pr.references = [(j, r) for j, r in pr.references if r.get("target") != eid] + [hit]
+                pr.inherits = sorted(set(pr.inherits) | set(hit[1].get("inherits", [])))
+
+    def _draw_owed(self, job: Job, pr: Prompt, bi: int, todo: list[Job]) -> None:
+        """Draw the portraits `todo` before the scene, as many as the limit and the cap leave room for with it."""
         _, prov, name = self.image_for(job.kind)
         scene = llm.image_price(prov, name, self.quality_for(job.kind), pr.shape or SHAPE_OF[job.kind]) or self.last_cost
         fits: list[Job] = []
@@ -6819,8 +6836,14 @@ class Illustrator:
                 self.report.skipped["skipped: portrait before scene, no room"] += 1
                 self.report.reasons.append({"target": pj.target, "reason": "skipped: portrait before scene, no room"})
         for pj in fits:
+            was = self.stop
             rec = self.draw(pj)
             if rec is None:
+                if not was and self.stop and (self.stop.startswith("cost cap") or self.stop.startswith("picture limit")):
+                    with self.lock:       # the portrait's own reserve failed: it is skipped, the scene still tries for itself
+                        self.stop = was
+                        self.report.skipped["skipped: portrait before scene, cap"] += 1
+                    continue
                 why = (self.report.reasons[-1]["reason"] if self.report.reasons else "not drawn").split(" (")[0]
                 why = why.removeprefix("skipped: ").removeprefix("dropped: ")
                 with self.lock:

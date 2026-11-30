@@ -272,3 +272,69 @@ def test_recurrence_is_counted_up_to_the_reach_only():
     # read further, the same scene offers her
     il = make(d, bk)
     assert [j.target for j in il.missing_portraits(il.job("event", "e7", at="a11", finished=set()), set()) if j.target == "vesna"]
+
+
+def test_a_second_draw_of_the_same_prompt_still_sends_the_portrait_it_no_longer_draws():
+    il = make()
+    job = il.job("event", "e6", at="a11", finished=set())
+    pr = il.make_prompt(job)                       # written while nobody had a portrait: pending lists both
+    il.draw(il.job("portrait", "mira", at="a11", finished=set()))         # filed since (by the entry, or an earlier draw)
+    n = len(il.image.calls)
+    rec = il.draw(job, prompt=pr)
+    assert len(il.image.calls) == n + 2            # only Oren's portrait and the scene
+    figs = {f["entity"]: f for f in rec["figures"]}
+    mira = next(r for r in il.man[0]["pictures"] if r["target"] == "mira")
+    assert figs["mira"]["ref"] == mira["id"] and figs["oren"]["ref"]
+    assert len(il.image.calls[-1]["references"]) == 2
+    # and the same prompt drawn again, with every portrait there: nothing more is drawn first, both are sent
+    n = len(il.image.calls)
+    job2 = il.job("event", "e6", at="a11", finished=set())
+    pr2 = il.make_prompt(job2)
+    pr2.pending = pr.pending
+    il._portraits_first(job2, pr2)
+    assert len(il.image.calls) == n and len(pr2.references) == 2
+
+
+def stale_book(n=5):
+    """n people, each first told at a2 and with a new look at a9, all named by events at a9, a10 and a11 (and a2)."""
+    from tests.test_art import VESNA_CH1, VESNA_CH2
+    bk = book(("One", VESNA_CH1), ("Two", VESNA_CH2))
+    d = copy.deepcopy(base_doc(bk))
+    names = ["Vesna", "Oren2", "Gabriel", "Zephyr", "Anselm", "Ilse"][:n]
+    ids = [x.lower() for x in names]
+    d["entities"] = [ent(i, nm, frm="a2", facets=[
+        portrait(i, "a2", f"{nm} is a person who writes letters to the miller from the town across the river."),
+        {"id": f"bk.{i}.f1", "from": "a9", "basis": "stated", "evidence": ["a9"], "text": f"{nm} is tall and old, with white hair."}])
+        for i, nm in zip(ids, names)]
+    d["relations"] = []
+    d["events"] = [event(i + 1, a, f"All of them meet at the mill, round {i}.", ids) for i, a in enumerate([2, 9, 10, 11])]
+    return bk, d, ids
+
+
+def test_stale_and_new_portraits_together_never_exceed_the_four_slots():
+    bk, d, ids = stale_book(6)
+    il = make(d, bk)
+    for i in ids:
+        il.draw(il.job("portrait", i, at="a2", finished=set()))
+    job = il.job("event", "e4", at="a11", finished=set())
+    owed = il.missing_portraits(job, set())
+    assert len(owed) == art.MAX_REFERENCES and all(j.anchor == "a9" for j in owed)
+    pr = il.make_prompt(job)
+    assert len(pr.pending) <= art.MAX_REFERENCES
+    n = len(il.image.calls)
+    il.draw(job, prompt=pr)
+    assert len(il.image.calls) - n <= art.MAX_REFERENCES + 1
+
+
+def test_a_portrait_whose_own_reserve_fails_is_skipped_and_the_scene_is_still_filed():
+    class Pro(Priced):
+        name = "gemini-3-pro-image"
+    scene = llm.image_price("gemini", "gemini-nano-banana-2.1", "standard", "landscape")
+    portrait_price = llm.image_price("gemini", "gemini-3-pro-image", "standard", art.shape_for("portrait", "person"))
+    assert scene and portrait_price and portrait_price > scene * 1.2
+    il = make(image=Priced(), portrait_image=Pro(), cap=scene * 1.2)
+    il.portraits_price = lambda jobs: 0.0          # the estimate said it would fit; the real price does not
+    job = il.job("event", "e6", at="a11", finished=set())
+    rec = il.draw(job, prompt=il.make_prompt(job))
+    assert rec is not None and rec["kind"] == "event" and not il.stop
+    assert il.first_drawn == [] and il.report.skipped["skipped: portrait before scene, cap"] >= 1
