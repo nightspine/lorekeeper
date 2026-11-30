@@ -249,11 +249,11 @@ def test_ties_can_be_given_a_kind_by_hand(client, tmp_path):
 def test_passage_for_the_anchor_picker(client, tmp_path):
     _, key = handmade(client, tmp_path)
     th = doc_of(client, key)["editions"][0]["textHash"]
-    r = client.get(f"/api/editions/{th}/blocks", params={"seq": 4, "before": 1, "after": 2, "i": key}).json()
+    r = client.get(f"/api/editions/{th}/blocks", params={"seq": 4, "before": 1, "after": 2, "i": key, "edit": 1, "finished": "all"}).json()
     assert r["seq"] == 4 and r["total"] == 9 and r["chapter"] == {"n": 1, "title": "Chapter One", "start": 0}
     assert [(b["seq"], b["eligible"], b["anchor"]) for b in r["blocks"]] == [(3, True, None), (4, False, None), (5, True, None), (6, False, None)]
     assert r["blocks"][1]["text"] == "Yes." and r["blocks"][0]["words"] == 17
-    assert client.get(f"/api/editions/{th}/blocks", params={"seq": 1, "before": 0, "after": 0, "i": key}).json()["blocks"][0]["anchor"] == "toc01.para01"
+    assert client.get(f"/api/editions/{th}/blocks", params={"seq": 1, "before": 0, "after": 0, "i": key, "edit": 1}).json()["blocks"][0]["anchor"] == "toc01.para01"
     assert client.get("/api/editions/nope/blocks").status_code == 404
 
 
