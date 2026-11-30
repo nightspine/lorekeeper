@@ -193,7 +193,7 @@
 @media (max-width: 640px) {
   .link-chip { position: relative; min-height: 34px; }
   .link-chip::after { content: ""; position: absolute; inset: -5px -3px; }
-  .filter-chip, .seg button, button.chip, .chip[aria-pressed] { min-height: 40px; }
+  .filter-chip, .seg button, button.chip, .chip[aria-pressed] { min-height: 44px; }
   .icon-btn.small { width: 40px; height: 40px; }
   .crumbs a { display: inline-flex; align-items: center; min-height: 40px; }
 }

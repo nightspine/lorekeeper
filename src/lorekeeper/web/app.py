@@ -355,30 +355,53 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     covers = data_dir / "bookorbit" / "covers"
 
     # ---- Book Orbit connection (session = rotating refresh token, kept with the other secrets)
-    bo: dict = {"client": None}
+    # One client at a time, so overlapping calls share one refresh lock. `gen` names the stored session: a sign-in
+    # and a disconnect bump it, and a client's saves are dropped once its generation is gone.
+    bo: dict = {"client": None, "gen": 0}
+    bo_lock = threading.RLock()
     bo_live: dict[str, dict] = {}    # book id → last status Book Orbit itself told us; cleared on (dis)connect
 
-    def save_session(sess: bookorbit.Session) -> None:
-        secrets.set("bookorbit", json.dumps(sess.__dict__))
+    def session_saver(gen: int):
+        def save(sess: bookorbit.Session, expect: str | None) -> bool:
+            """Compare-and-set (see `BookOrbit`): never writes over a newer state."""
+            with bo_lock:
+                if bo["gen"] != gen:
+                    return False
+                if expect is not None:
+                    raw = secrets.get("bookorbit")
+                    if not raw or json.loads(raw).get("refresh_token") != expect:
+                        return False
+                secrets.set("bookorbit", json.dumps(sess.__dict__))
+                return True
+        return save
 
     def bo_client() -> bookorbit.BookOrbit:
-        if bo["client"] is None:
-            raw = secrets.get("bookorbit")
-            if not raw:
-                raise HTTPException(409, "Book Orbit isn't connected. Connect it in Settings.")
-            bo["client"] = bookorbit.BookOrbit(bookorbit.Session(**json.loads(raw)), save_session)
-        return bo["client"]
+        with bo_lock:
+            if bo["client"] is None:
+                raw = secrets.get("bookorbit")
+                if not raw:
+                    raise HTTPException(409, "Book Orbit isn't connected. Connect it in Settings.")
+                bo["client"] = bookorbit.BookOrbit(bookorbit.Session(**json.loads(raw)), session_saver(bo["gen"]))
+            client = bo["client"]
+        if client.signed_out():           # expired or refused: no request is made
+            raise bookorbit.BookOrbitSignedOut()
+        return client
 
     def bo_status() -> dict:
+        """The connection as stored. Polled, so it never calls Book Orbit: an expired refresh token or one
+        Book Orbit refused (remembered in the session) reads as signed out."""
         raw = secrets.get("bookorbit")
         cache = catalog.bookorbit_cache()
         synced = catalog.bookorbit_synced()
         if not raw:
-            return {"connected": False, "synced": synced}
+            return {"state": "disconnected", "connected": False, "synced": synced}
         sess = json.loads(raw)
+        out = bookorbit.session_signed_out(sess)
         on = catalog.state().get("bookorbitLibraries")
         libs = [{**lib, "enabled": on is None or lib["id"] in on} for lib in cache.get("libraries", [])]
-        return {"connected": True, "url": sess["url"], "username": sess["username"], "name": sess.get("name"),
+        return {"state": "signed-out" if out else "connected", "connected": not out,
+                **({"message": bookorbit.SIGNED_OUT} if out else {}),
+                "url": sess["url"], "username": sess["username"], "name": sess.get("name"),
                 "sessionExpires": sess.get("refresh_expires_at"), "synced": synced,
                 "libraries": libs, "librariesChosen": on is not None,
                 "books": len(catalog.bookorbit_books()),
@@ -399,6 +422,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         try:
             data = bo_client().download_text_epub(b["epubFileId"])
             meta = books.add(data, f"{b['title']}.epub")
+        except bookorbit.BookOrbitSignedOut:
+            raise                                   # 409 bookorbit-signed-out, by its handler
         except bookorbit.BookOrbitError as ex:
             raise HTTPException(502, str(ex)) from ex
         except ValueError as ex:
@@ -909,6 +934,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if not path.exists():
             try:
                 data, _ = bo_client().thumbnail(key[3:])
+            except bookorbit.BookOrbitSignedOut:
+                raise
             except bookorbit.BookOrbitError as ex:
                 raise HTTPException(404, "no cover") from ex
             covers.mkdir(parents=True, exist_ok=True)
@@ -921,6 +948,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         try:
             client = bo_client()
             catalog.save_bookorbit(client.books(), client.session.url, client.libraries())
+        except bookorbit.BookOrbitSignedOut:
+            raise
         except bookorbit.BookOrbitError as ex:
             raise HTTPException(502, str(ex)) from ex
         return bo_status()
@@ -932,12 +961,30 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     @app.post("/api/sources/bookorbit")
     async def bookorbit_connect(request: Request):
         body = await request.json()
+        made: dict = {}
+
+        def install(sess: bookorbit.Session, expect: str | None) -> bool:
+            """The new session replaces the old one: a new generation, so a refresh of the old one still in
+            flight never writes over it."""
+            with bo_lock:
+                bo["gen"] += 1
+                made["gen"] = bo["gen"]
+                bo["client"] = None
+                secrets.set("bookorbit", json.dumps(sess.__dict__))
+                return True
         try:
             bo_live.clear()
-            bo["client"] = bookorbit.BookOrbit.sign_in(body.get("url", ""), str(body.get("username", "")).strip(),
-                                                       str(body.get("password", "")), save_session)
+            new = await asyncio.to_thread(
+                bookorbit.BookOrbit.sign_in, body.get("url", ""), str(body.get("username", "")).strip(),
+                str(body.get("password", "")), install)
         except bookorbit.BookOrbitError as ex:
             raise HTTPException(400, str(ex)) from ex
+        with bo_lock:
+            new._save = session_saver(made["gen"])
+            # A request in the gap may already have built a client from the new session: keep that one, so there is
+            # never a second client (and a second refresh) for the same token.
+            if bo["gen"] == made["gen"] and bo["client"] is None:
+                bo["client"] = new
         catalog.set_bookorbit_libraries(None)   # a new connection: the user picks libraries again
         return sync()
 
@@ -956,14 +1003,16 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
 
     @app.delete("/api/sources/bookorbit")
     def bookorbit_disconnect():
-        if bo["client"] or secrets.get("bookorbit"):
-            try:
-                bo_client().sign_out()
-            except HTTPException:
-                pass
-        bo["client"] = None
+        with bo_lock:                            # a refresh still in flight can't write the secret back after this
+            bo["gen"] += 1
+            old, raw = bo["client"], secrets.get("bookorbit")
+            bo["client"] = None
+            secrets.delete("bookorbit")
+        if old is None and raw:
+            old = bookorbit.BookOrbit(bookorbit.Session(**json.loads(raw)), lambda *a: False)
+        if old is not None and not old.signed_out():
+            old.sign_out()                       # best effort; nothing to revoke for a dead session
         bo_live.clear()
-        secrets.delete("bookorbit")
         catalog.clear_bookorbit()
         catalog.set_bookorbit_libraries(None)
         return bo_status()
@@ -1251,8 +1300,11 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         owner = next((e for e in catalog.entries() if any(v["key"] == key for v in e["versions"])), None)
         if owner is None or owner["source"] != "bookorbit":
             return {"synced": False, "reason": "not-bookorbit"}
-        if not secrets.get("bookorbit"):
+        raw = secrets.get("bookorbit")
+        if not raw:
             return {"synced": False, "reason": "not-connected"}
+        if bookorbit.session_signed_out(json.loads(raw)):
+            return {"synced": False, "reason": "signed-out", "detail": bookorbit.SIGNED_OUT}
         p = next((q for ed in item["doc"].get("editions", []) if ed.get("builtFrom", True)
                   for q in [library.edition_path(ed.get("textHash", ""))] if q), None)
         if p is None:
@@ -1268,6 +1320,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             if live["known"]:                    # null means no status; only a missing field keeps the fallback
                 status, finished_at = live["status"], live["finishedAt"]
                 bo_live[bid] = {"status": status, "finishedAt": finished_at}
+        except bookorbit.BookOrbitSignedOut:     # the refresh was refused just now
+            return {"synced": False, "reason": "signed-out", "detail": bookorbit.SIGNED_OUT}
         except bookorbit.BookOrbitUnreachable as e:
             down, error = True, e                # no second wait for the progress call
         except bookorbit.BookOrbitError:
@@ -1276,6 +1330,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if not down and not done:
             try:
                 items = bo_client().progress(owner["bookorbitId"])
+            except bookorbit.BookOrbitSignedOut:
+                return {"synced": False, "reason": "signed-out", "detail": bookorbit.SIGNED_OUT}
             except bookorbit.BookOrbitError as e:
                 error = e
         newest = max((i["updatedAt"] for i in items if i.get("updatedAt")), default=None)
@@ -1345,7 +1401,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         story = [i for i, f in enumerate(flags) if f]                 # section index of story chapter n = story[n - 1]
         nums = chaptersmod.numbering([{"title": c.title or f"Section {i + 1}", "story": f}
                                       for i, (c, f) in enumerate(zip(book.chapters, flags))])
-        body = {"total": len(story), "chapters": [], "current": None,
+        # No book-wide total: the number of story chapters would tell the reader how much is left (QA-053).
+        body = {"chapters": [], "current": None,
                 "first": None, "busiest": None, "latest": None}
         cur = m.current
         if cur is None or not story or cur < story[0]:                # front matter: nothing to chart yet
@@ -2374,6 +2431,16 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             round(plates * (each[0] or 0) + ports * (each[1] or 0), 4)
         high = ports + extra_max
         price_max = None if price is None or (high and each[1] is None) else round(price + extra_max * (each[1] or 0), 4)
+        # a portrait version after the first is compared with the one before (two small calls) and a share are drawn once more
+        versions = got.get("new_versions", 0) + sum(il.counts(bi, level=None).get("new_versions", 0)
+                                                    for bi in range(len(il.books) - 1) if il.books[bi].b.draw
+                                                    and il.books[bi].epub is not None)
+        if versions + extra_max and price is not None:
+            cheap = jobs.text_choice("cheap")
+            calls = artmod.version_calls_price(*(cheap or (None, None))[:2])
+            more = lambda n: n * (calls + (artmod.DRIFT_RATE * (each[1] or 0) if artmod.DRIFT_CHECK else 0))      # noqa: E731
+            price = round(price + more(versions), 4)
+            price_max = None if price_max is None else round(price_max + more(versions + extra_max), 4)
         check_ = None
         if check and (pickerProvider is None) != (pickerModel is None):
             raise ArtRefusal(422, "bad-picker", "Give both pickerProvider and pickerModel, or neither.")
@@ -3811,6 +3878,12 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
 
     community = Community(data_dir, catalog, library, reader=parsed, model=audit_model, plan=audit_plan)
     app.state.community = community
+    app.state.bookorbit_client = bo_client    # for tests of overlapping Book Orbit calls
+
+    @app.exception_handler(bookorbit.BookOrbitSignedOut)
+    async def bookorbit_signed_out(request: Request, exc: bookorbit.BookOrbitSignedOut):
+        """Every route that needs Book Orbit answers a dead session the same way, with one plain sentence."""
+        return JSONResponse({"code": "bookorbit-signed-out", "detail": bookorbit.SIGNED_OUT}, status_code=409)
 
     @app.exception_handler(CommunityError)
     async def community_error(request: Request, exc: CommunityError):

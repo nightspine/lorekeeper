@@ -1477,7 +1477,7 @@ export async function openPictureSheet(opts) {
     const modeSeg = modePick();
     if (st.mode === "through") {
       clear(body, modeSeg,
-        h("p.hint", "A portrait at their first look and one at each lasting change in how they look, up to your position. Portraits already drawn are skipped. They are drawn as a run, which you can follow in Runs."),
+        h("p.hint", "A portrait where they first appear, one where their look is first told, and one at each lasting change in how they look, up to your position. Portraits already drawn are skipped. They are drawn as a run, which you can follow in Runs."),
         h("div.art-field", h("label.label", { for: "art-style-row" }, "Style"), styleChoice, styleNote),
         h("div.art-row",
           h("div.art-field", h("span.label", "Quality"), qualitySeg),
@@ -2014,7 +2014,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
         radio("level", "none", "No chapter pictures"))),
       chField,
       h("div.field", h("span.label", "Portraits"), h("div.prows", { role: "radiogroup", "aria-label": "Portraits" },
-        radio("cast", "main", "Main characters", "The characters the story is most about, up to 12 a book."),
+        radio("cast", "main", "Main characters", "The recurring characters, up to 30 a book."),
         radio("cast", "all", "Everyone with a part"),
         radio("cast", "none", "No portraits"))),
       h("div.field", h("span.label", "Quality"), h("div.seg", { role: "group", "aria-label": "Quality" },
