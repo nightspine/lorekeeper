@@ -2394,7 +2394,9 @@ export function mountReader(root) {
     s.art.styles = first?.styles || [];
     const slugs = s.art.styles.map((x) => x.slug);
     // The remembered style when this book has it, else the first one it has.
-    const want = slugs.includes(s.art.style) ? s.art.style : first?.slug && slugs.includes(first.slug) ? first.slug : slugs[0] || null;
+    const want = slugs.includes(s.art.style) ? s.art.style : first?.slug && slugs.includes(first.slug) ? first.slug : slugs[0]
+      // an earlier book's face can show here while this book's own set holds nothing visible yet (styles with no visible picture are not listed)
+      || (first?.manifest?.earlierFaces?.length && first.slug) || null;
     const sets = new Map();
     // Every book's set is asked at once (a series used to wait for each in turn).
     const wanted = pictureBooks().map((book) => ({ book, key: s.bookKeys.get(bkKey(book)) || (book == null || book === s.book ? s.key : null) }))
@@ -2406,7 +2408,7 @@ export function mountReader(root) {
       const d = docOf(book);
       const hashes = new Set((d?.editions || []).filter((e) => e.builtFrom).map((e) => e.textHash));
       // The art set must be for this index's own edition: its anchors are the ones its pictures are compared against.
-      if (got && got.manifest && hashes.has(got.manifest.textHash)) sets.set(bkKey(book), { ...got, key, slug: want, at: key === s.key ? at : WHOLE });
+      if (got && got.manifest && (hashes.has(got.manifest.textHash) || (key === s.key && got.manifest.earlierFaces?.length))) sets.set(bkKey(book), { ...got, key, slug: want, at: key === s.key ? at : WHOLE });
     }
     // A refetch made only because the position moved on repaints nothing when the server added nothing.
     const sig = JSON.stringify([want, s.art.styles.map((x) => `${x.slug}:${x.pictures}`), [...sets].map(([bk, x]) => [bk, (x.manifest.pictures || []).map((p) => p.id), (x.manifest.earlierFaces || []).map((p) => p.id), x.manifest.world?.text ?? null, Object.keys(x.screened || {})])]);
