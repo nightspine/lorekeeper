@@ -515,11 +515,10 @@ following §7.4 would not show at that position. In particular:
 
 The index document and the series manifest are sent whole, by design: a client
 that gates locally needs every item, and the reading position stays on the
-device (§8.3). The one exception is the screen where a person chooses which
-chapters of a book to index, for a first build or a rebuild: the responses that
-serve that choice MAY send full titles, even when a position is known, because
-the person is choosing what to read about, not reading. It covers nothing else:
-not the progress or log of the build that follows, nor any other screen.
+device (§8.3). There are two exceptions, and they cover nothing else:
+
+- **Choosing chapters.** On a screen where a person chooses which chapters of a book to index or to illustrate (a first build, a rebuild, a pictures run), the responses that serve that choice MAY send full chapter titles, even when a position is known, because the person is choosing what to read about, not reading. They still state no chapter count (above). The exception does not reach the progress or log of the run that follows, nor any other screen.
+- **Stored files.** An administrative inventory of the files a server stores (sizes and counts of files per book, as in a settings page) MAY be sent without regard to the position, as long as it carries no index content and names no chapter.
 
 With no known position a server SHOULD send every chapter under its unread name.
 It MAY serve a companion item addressed by an identifier nobody can guess without
@@ -889,7 +888,9 @@ Revisions of this draft, newest first. The document format version stays
   of a companion set included, and no response states how many chapters the
   book has (a table of contents may still list every row under its unread
   name). §7.4 says how an unread chapter is named, and the mentions chart of
-  §7.6 no longer states the book's total number of chapters.
+  §7.6 no longer states the book's total number of chapters. Two exceptions: a
+  screen for choosing which chapters to index or illustrate, and an inventory
+  of stored files that carries no index content.
   Documents and the `/v0` protocol are unchanged. Conformance: new cases in
   `conformance/server/`.
 - **0.1.1** (2026-11-29). The default set of finished books (§7.1) is now
