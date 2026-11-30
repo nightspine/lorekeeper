@@ -820,11 +820,18 @@ def labels_in(text: str) -> list[str]:
 # "boyish", or a body-size word before a person word ("a small girl", "a frail man") are the body's and are flagged.
 # Words that are a look wherever they stand in a figure's text (never a verb or a piece of clothing or gear).
 _BARE_LOOK = {w: k for k, ws in {
-    "hair": ("haired", "hairline", "hairstyle", "curly", "ponytail", "bald", "balding", "beard", "bearded", "moustache", "mustache",
-             "sideburns", "whiskers", "stubble", "shaven", "blond", "blonde", "brunette", "redhead", "auburn", "tresses"),
-    "skin": ("complexion", "freckles", "freckled", "ruddy", "swarthy", "sallow", "pallor", "pallid"),
-    "build": ("physique", "stature", "muscular"),
+    "hair": ("hairline", "hairstyle", "ponytail", "beard", "moustache", "mustache", "sideburns", "whiskers", "stubble",
+             "brunette", "redhead", "tresses"),
+    "skin": ("complexion", "freckles", "pallor"),
+    "build": ("physique", "stature"),
 }.items() for w in ws}
+# adjectives that are a look only when they describe the figure: before a hair, face or person word (one or two plain
+# adjectives between) or after "is"; never "blond leather", "curly bracket", "bearded axe", "balding tree", "muscular swing"
+_ADJ_LOOK = {"haired": "hair", "curly": "hair", "bald": "hair", "balding": "hair", "bearded": "hair", "shaven": "hair",
+             "blond": "hair", "blonde": "hair", "auburn": "hair", "ruddy": "skin", "swarthy": "skin", "sallow": "skin",
+             "pallid": "skin", "freckled": "skin", "muscular": "build"}
+_BODY_NOUN = {"hair", "head", "face", "skin", "chin", "jaw", "brow", "scalp", "arms", "shoulders", "chest", "body", "frame",
+              "neck", "hands", "forearms", "build"}
 # a part of the body that is a look only with a describing word right before it ("a strong jaw", "dark eyes", "grey hair"),
 # never "his hair", "lifts her chin", "eyes the gate" (a verb), "then faces the road"
 _PART_KIND = {"hair": "hair", "hairs": "hair", "skin": "skin", "brow": "eyes", "brows": "eyes", "eyebrow": "eyes", "eyebrows": "eyes",
@@ -847,9 +854,11 @@ _BUILD_ADJ = {"slight", "slender", "wiry", "lanky", "gaunt", "frail", "stout", "
 _SIZE_AGE_ADJ = {"small", "little"}                     # on a person only
 _AGE_ADJ = {"elderly", "middle-aged", "youthful", "boyish", "girlish", "older", "teenage", "teenaged", "ageing", "aging"}
 _ADJ_SKIP = {"and", "dark", "pale", "young", "old", "very", "quite", "rather", "slightly"}
+_PLAIN_ADJ = set()      # filled below
 _COPULA = {"is", "are", "was", "were", "looks", "looked", "appears", "seems"}
 _PERSON = {"man", "woman", "boy", "girl", "child", "figure", "person", "youth", "lad", "lass", "fellow", "one", "creature",
            "men", "women", "children", "adult", "teen", "teenager", "infant", "baby", "maiden", "elder", "stranger", "soldier"}
+_PLAIN_ADJ |= _ADJ_SKIP | _BUILD_ADJ | _SIZE_AGE_ADJ | _AGE_ADJ | {"grey", "gray", "white", "black", "red", "brown", "golden", "silver", "long", "short", "thick", "thin", "curly", "wavy", "dark", "pale", "fair", "tanned", "scarred"}
 _NUM = (r"(?:\d+|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-\w+)?|\w+teen|one|two|three|four|five|six|seven|"
         r"eight|nine|ten|eleven|twelve)")
 _PERSON_RX = "|".join(sorted(_PERSON - {"one", "figure"}))
@@ -896,6 +905,12 @@ def _look_hits(seg: str) -> list[tuple[str, str]]:
                 add(_PART_KIND[t], phrase)
         elif t in _BARE_LOOK:
             add(_BARE_LOOK[t], words[i])
+        elif t in _ADJ_LOOK:
+            j = i + 1
+            while j < len(toks) and j <= i + 2 and (toks[j] in _PLAIN_ADJ):
+                j += 1
+            if prev in _COPULA or (j < len(toks) and (toks[j] in _PERSON or toks[j] in _BODY_NOUN)):
+                add(_ADJ_LOOK[t], words[i])
         elif t in _AGE_ADJ:
             add("age", words[i])
         elif t in _BUILD_ADJ or t in _SIZE_AGE_ADJ:
@@ -963,32 +978,35 @@ def reference_look_hits(text: str, labels: set[str]) -> dict[str, list[tuple[str
 
 
 _CUT = re.compile(r"(?:\b(?P<art>an?|the)\s+)?(?P<chain>(?:[A-Za-z]+-(?:" + "|".join(_CUT_SUFFIX) + r")(?:,\s*|\s+and\s+|\s+))+)"
-                  r"(?=(?P<next>[A-Za-z]+))", re.I)
+                  r"(?=[A-Za-z])", re.I)
 
 
 def strip_looks(text: str, labels: set[str]) -> str:
     """`text` with the one kind of look word code may always cut taken out of the stretches about `labels`: a hyphen look
-    adjective in front of a noun ("a dark-haired man" -> "a man"), with the hit adjectives coordinated to it ("a dark-haired,
-    green-eyed man"), the article repaired to the word after. Nothing else is ever cut (a bare word like tall or aged may be
-    clothes or a verb); what is left stays in the text and the caller counts it."""
+    adjective (with the hit adjectives coordinated to it) that stands before a person word, with plain adjectives at most
+    between ("a dark-haired old man" -> "an old man"), the article repaired to the word after. A verb, a comma, a predicate
+    or any other noun after it and nothing is cut (a bare word like tall or aged may be clothes or a verb); what is left
+    stays in the text and the caller counts it."""
     for lab, lo, hi in reversed(_figure_spans(text)):
         if lab not in labels:
             continue
+        seg = text[lo:hi]
 
         def cut(m: re.Match) -> str:
-            nxt = m.group("next").lower()
-            if nxt in {"and", "with", "in", "on", "at", "of", "who", "that", "is", "was", "stands", "stand"} or nxt in {
-                    x.lower() for x in _CUT_SUFFIX}:
+            rest = [t.lower() for t in _FACE_WORD.findall(seg[m.end():])[:4]]
+            k = 0
+            while k < len(rest) and rest[k] in _PLAIN_ADJ and k < 3:
+                k += 1
+            if k >= len(rest) or rest[k] not in _PERSON or m.group("chain").rstrip().endswith(","):
                 return m.group(0)
+            nxt = (rest[0] if rest else "x")
             art = m.group("art")
             if not art:
                 return ""
             if art.lower() in ("a", "an"):
-                art = ("an " if nxt[0] in "aeiou" else "a ")[:-1] if art.islower() else ("An" if nxt[0] in "aeiou" else "A")
-                return art + " "
+                return ("An " if nxt[0] in "aeiou" else "A ") if art[0].isupper() else ("an " if nxt[0] in "aeiou" else "a ")
             return art + " "
-        seg = _CUT.sub(cut, text[lo:hi])
-        text = text[:lo] + seg + text[hi:]
+        text = text[:lo] + _CUT.sub(cut, seg) + text[hi:]
     return text
 
 

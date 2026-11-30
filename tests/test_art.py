@@ -5630,3 +5630,22 @@ def test_a_portrait_place_thing_comic_and_portrait_soften_are_not_checked_for_lo
     il, t = fresh(d, bk, Text(comic=panel))
     pr = il.make_prompt(il.job("comic", "Two", at="a9"))
     assert "dark-haired" in pr.body and len(t.prompts) == 1 and not any("look words" in k for k in il.report.dropped)
+
+
+def test_a_hyphen_look_is_cut_only_before_a_person_word_and_a_bare_look_word_only_when_it_describes_the_figure():
+    strip, looks = art.strip_looks, art.reference_looks
+    for keep in ("Figure A, dark-haired, waits.", "Figure A is dark-haired and proud.", "Figure A, green-eyed, grips the rail.",
+                 "Figure A, a dark-haired, waits.", "Figure A holds a dark-haired dog.", "Figure A, a red-haired wig in hand, waits.",
+                 "Figure A, a man, nods; his dark-haired friend waits."):
+        assert strip(keep, {"A"}) == keep, keep
+    assert strip("Figure A, a dark-haired old man, waits.", {"A"}) == "Figure A, an old man, waits."
+    assert strip("Figure A, a dark-haired, green-eyed soldier, waits.", {"A"}) == "Figure A, a soldier, waits."
+    assert strip("Figure A, a dark-haired figure, waits.", {"A"}) == "Figure A, a figure, waits."
+    # bare look adjectives: not on things or actions
+    for fine in ("Figure A wears blond leather and a curly bracket.", "Figure A swings a bearded axe at a balding tree.",
+                 "Figure A takes a muscular swing."):
+        assert looks(fine, {"A"}) == {}, fine
+    assert looks("Figure A, a bearded old man, waits.", {"A"}) == {"A": ["hair"]}
+    assert looks("Figure A is balding.", {"A"}) == {"A": ["hair"]}
+    assert looks("Figure A has a bald head.", {"A"}) == {"A": ["hair"]}
+    assert looks("Figure A, a muscular woman, waits.", {"A"}) == {"A": ["build"]}
