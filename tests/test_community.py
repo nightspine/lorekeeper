@@ -4,6 +4,7 @@ and served through the injected fetch function, so no test touches the network."
 from lorekeeper.web.catalog import model_label
 import copy
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -877,14 +878,70 @@ def test_a_licence_outside_the_two_fails_and_can_be_set(env, mine, tmp_path):
     assert states(check(env, mine))["license"] == "fail"
 
 
-def test_early_names_are_counted_not_named(env, mine, tmp_path):
+def test_early_names_are_counted_and_listed_under_the_count(env, mine, tmp_path):
     ed = env.post(f"/api/library/{mine}/edits", json={"op": "add-entity", "name": "Tom Marlow", "type": "person", "seq": 1})
     assert ed.status_code == 200, ed.text
     got = check(env, mine)
     gate = next(i for i in got["items"] if i["id"] == "spoiler-gate")
     assert gate["state"] == "warn" and got["ok"] is True
-    assert "Tom" not in json.dumps(got)
-    assert gate["text"] == "1 name is shown before the book uses it."
+    assert gate["text"] == "1 name is shown before the book uses it."       # the sentence stays a count
+    assert "Tom" not in gate["text"]
+    assert gate["more"] == 0 and len(gate["details"]) == 1
+    row = gate["details"][0]
+    assert row["entry"] == "Tom Marlow" and row["kind"] == "a name"
+    assert "shown at" in row["problem"] and "first used in the book at" in row["problem"]
+    assert re.fullmatch(r"entities\[\d+\]\.names\[\d+\]", row["where"])
+
+
+def test_an_early_name_is_never_in_the_bundle(env, mine):
+    env.post(f"/api/library/{mine}/edits", json={"op": "add-entity", "name": "Tom Marlow", "type": "person", "seq": 1})
+    gate = next(i for i in check(env, mine)["items"] if i["id"] == "spoiler-gate")
+    assert gate["details"][0]["name"] == "Tom Marlow"                 # the check lists it, the bundle must not carry the list
+    r = env.get(f"/api/community/share/{mine}/bundle")
+    assert r.status_code == 200
+    assert b"earlyNames" not in r.content and b"shownAt" not in r.content and b"firstUse" not in r.content
+    assert b"first used in the book" not in r.content
+    bundle = json.loads(r.content)
+    # the name is the index's own content; what must not carry it is the attestation about it
+    assert "Tom" not in json.dumps(bundle.get("attestations", []))
+    spoiler = [a for a in bundle.get("attestations", []) if a["kind"] == "spoiler-gate"]
+    assert all(a["early"] >= 1 and "examples" not in a for a in spoiler)
+
+
+def test_book_check_problems_are_counted_in_words_and_listed(env, mine, tmp_path):
+    path = next((tmp_path / "data" / "indexes").glob("*.lore.json"))
+    doc = json.loads(path.read_text())
+    doc["anchors"][0]["fp"] = "0" * 16
+    path.write_text(json.dumps(doc))
+    item = next(i for i in check(env, mine)["items"] if i["id"] == "book-checks")
+    assert item["state"] == "fail"
+    assert item["text"].startswith("1 problem found against the text: 1 anchor not found")
+    assert "entities[" not in item["text"] and "anchors[" not in item["text"]
+    row = item["details"][0]
+    assert row["kind"] == "an anchor" and row["where"] == "anchors[0]" and "text" not in row
+
+
+def test_listed_problems_never_quote_the_book_and_are_capped():
+    from lorekeeper.validate import Issue
+    from lorekeeper.web import community as c
+    doc = {"entities": [{"id": "e", "type": "person", "names": [{"value": "Ann", "from": "a"}],
+                         "facets": [{"text": "x"}]}]}
+    secret = "the quick brown fox jumps over the lazy dog today"
+    rows = c.book_problem_details(doc, [Issue("error", "entities[0].facets[0]",
+                                              f"quotes more than 8 consecutive words: {secret!r}")])
+    assert rows[0]["entry"] == "Ann" and rows[0]["kind"] == "a detail"
+    assert "quick" not in json.dumps(rows) and rows[0]["label"] == "quote too long"
+    assert [c._many(x) for x in ("quote too long", "anchor not found", "anchor in a short paragraph", "other problem")] == [
+        "quotes too long", "anchors not found", "anchors in a short paragraph", "other problems"]
+    rel = {"entities": [{"id": "m", "names": [{"value": "Mina"}]}, {"id": "j", "names": [{"value": "Jonathan"}]}],
+           "relations": [{"src": "m", "dst": "j"}], "events": [{"entities": ["j", "m"]}, {"entities": []}]}
+    got = c.book_problem_details(rel, [Issue("error", "relations[0]", "quotes more than 8 consecutive words: 'x'"),
+                                       Issue("error", "events[0]", "quotes more than 8 consecutive words: 'x'"),
+                                       Issue("error", "events[1]", "quotes more than 8 consecutive words: 'x'")])
+    assert [r["entry"] for r in got] == ["Mina and Jonathan", "Jonathan", ""]
+    assert [r["kind"] for r in got] == ["a connection", "an event", "an event"]
+    capped = c._capped([{"i": i} for i in range(25)])
+    assert len(capped["details"]) == c.DETAILS_CAP and capped["more"] == 5
 
 
 def test_the_bundle_is_accepted_by_the_registry(env, mine, tmp_path):

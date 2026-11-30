@@ -15,6 +15,7 @@ import { clear, h, icon, loading, overSheet, sheet, showModalLocked, closeLocked
 import { atKey, cleanPreviews, isMissingRoute, switchProviders } from "./bookstyle.js";
 export { cleanPreviews };
 import { describedLine, latestOnly, REF_ACCEPT, refProblem, sniff } from "./styleref.js";
+import { fallbackWidth, SIZES, sizedSrcset, sizedUrl } from "./artsrc.js";
 
 const SLUG_RE = /^[a-z0-9-]{1,64}$/;
 const BUILTIN_PREVIEW = /^\/static\/styles\/[a-z0-9-]{1,64}\.webp$/;
@@ -138,7 +139,7 @@ export function viewStyle(s) {
   img.addEventListener("error", () => img.replaceWith(h("p.style-view-gone", s.preview ? "The preview could not be loaded." : "The picture could not be loaded.")));
   let refFig = null;
   if (s.preview && s.reference) {
-    const ri = h("img", { src: s.reference, alt: `Your reference picture for ${s.name}`, loading: "lazy", decoding: "async", draggable: "false" });
+    const ri = h("img", { src: sizedUrl(s.reference, 160) || s.reference, alt: `Your reference picture for ${s.name}`, loading: "lazy", decoding: "async", draggable: "false" });
     refFig = h("figure.style-view-ref", h("span.style-view-ref-img", ri), h("figcaption", "Your reference picture"));
     ri.addEventListener("error", () => refFig.remove());
   }
@@ -167,27 +168,40 @@ export function viewStyle(s) {
 
 // ---- the grid ----------------------------------------------------------------------------------------
 
+/** The width each preview box is shown at (CSS pixels): what its picture is asked for. */
+const BOX_PX = { "style-prev": 220, "style-row-prev": 36 };
+/** An <img> for a card's picture at the size it is shown: a resized copy (`?w=`) where the server makes one, else the
+ *  URL as given (a built-in's static preview, already small). `px` is the box's width, `sizes` the grid's when it varies. */
+function cardImg(url, px, sizes = null) {
+  const set = sizes ? sizedSrcset(url) : null;
+  const img = h("img", { src: sizedUrl(url, fallbackWidth(px)) || url, alt: "", loading: "lazy", decoding: "async", draggable: "false" });
+  if (set) { img.setAttribute("srcset", set); img.setAttribute("sizes", sizes); }
+  return img;
+}
+
 /** A card's picture: the preview, or the style's sentence on --pane-2 when it has none (or the file fails to load). */
 function previewOf(s, cls = "style-prev", { marks = false } = {}) {
+  const px = BOX_PX[cls] || 240;                 // the form's preview is at most 240px wide
+  const sizes = cls === "style-prev" ? SIZES.card : null;
   const words = () => h(`span.${cls}.no-pic`, h("span.style-words", s.text || s.name));
   // Without a preview a style's own reference picture stands in, marked as the person's (on the cards).
   const mine = () => {
     if (!s.reference) return words();
     const box = h(`span.${cls}.ref-pic`);
-    const img = h("img", { src: s.reference, alt: "", loading: "lazy", decoding: "async", draggable: "false" });
+    const img = cardImg(s.reference, px, sizes);
     img.addEventListener("error", () => box.replaceWith(words()));
     box.append(img, marks ? h("span.style-mine", "Your picture") : null);
     return box;
   };
   if (!s.preview) return mine();
   const box = h(`span.${cls}`);
-  const img = h("img", { src: s.preview, alt: "", loading: "lazy", decoding: "async", draggable: "false" });
+  const img = cardImg(s.preview, px, sizes);
   img.addEventListener("error", () => box.replaceWith(mine()));
   box.append(img);
   if (marks && s.reference) {
     // The preview, with the person's reference picture small in a corner.
     const corner = h("span.style-ref-corner", { title: "Your picture" });
-    const ci = h("img", { src: s.reference, alt: "", loading: "lazy", decoding: "async", draggable: "false" });
+    const ci = cardImg(s.reference, 66);         // 30% of a card
     ci.addEventListener("error", () => corner.remove());
     corner.append(ci, h("span.sr-only", "Has your reference picture"));
     box.append(corner);
@@ -486,7 +500,7 @@ export function openStyleForm({ style = null, onSaved = null } = {}) {
         h("p.style-ref-hint", "Drop a picture in a style you like here, or choose one. PNG, JPEG or WebP, at most 8 MB."),
         choose("Choose a picture", "choose")));
     } else {
-      const img = h("img", { src, alt: pending ? "The picture you chose" : `Your reference picture for ${saved.name}`, decoding: "async", draggable: "false" });
+      const img = h("img", { src: sizedUrl(src, 320) || src, alt: pending ? "The picture you chose" : `Your reference picture for ${saved.name}`, decoding: "async", draggable: "false" });
       const thumb = h("span.style-ref-thumb", img);
       img.addEventListener("error", () => clear(thumb, h("span.style-words", "The picture could not be shown.")));
       clear(refBox, h("div.style-ref-chosen",

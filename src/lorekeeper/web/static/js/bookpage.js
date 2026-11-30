@@ -1,6 +1,6 @@
 // The book page and the series page: a breadcrumb, a compact head, label / value rows on hairlines, and tables.
 import { api } from "./api.js";
-import { parseHash } from "./app.js";
+import { parseHash, setAppbarTitle } from "./app.js";
 import { bookNo, buildDialog, builtWith, cover, modal, NO_EPUB, numWord, startBuild, statusChip } from "./build.js";
 import { loadArt, picturesForm } from "./art.js";
 import { loadBookStyle, pictureStyleRow } from "./bookpreviews.js";
@@ -84,6 +84,7 @@ export function mountBook(root) {
       : h(`button.btn${d ? "" : ".primary"}`, { type: "button", disabled: !b.canBuild, on: { click: () => startBuild(b) } },
         b.versions.length ? "Rebuild index" : "Build index");
 
+    setAppbarTitle(b.title);
     clear(wrap,
       crumbs([{ label: "Library", href: "#/library" },
         ...(b.seriesInfo ? [{ label: b.seriesInfo.name, href: `#/series/${encodeURIComponent(b.seriesInfo.id)}` }] : []),
@@ -129,9 +130,11 @@ export function mountBook(root) {
           h("thead", h("tr", ["Version", "Covers", "Entries", "Details", "Updated"].map((t) => h("th", { scope: "col" }, t)),
             h("th", { scope: "col" }, h("span.sr-only", "Actions")))),
           h("tbody", b.versions.map((v) => h(`tr${v.isDefault ? ".selected" : ""}`,
-            h("td", h("b", v.model || "Unknown"), h("span.subtle", `${v.source === "community" ? `, shared by ${v.sharedBy || "someone"}` : v.source === "generated" ? ", built here" : `, from ${v.source}`}${v.isDefault ? ", used for reading" : ""}`)),
-            h("td", v.complete ? "Whole book" : v.coverage != null ? `${v.coverage}%` : "Partial"),
-            h("td.num", fmtInt(v.entities)), h("td.num", fmtInt(v.facts)), h("td", when(v.updated)),
+            h("td.c-ver", h("b", v.model || "Unknown"), h("span.subtle", `${v.source === "community" ? `, shared by ${v.sharedBy || "someone"}` : v.source === "generated" ? ", built here" : `, from ${v.source}`}${v.isDefault ? ", used for reading" : ""}`)),
+            h("td.c-cov", v.complete ? "Whole book" : v.coverage != null ? `${v.coverage}%` : "Partial"),
+            h("td.num.c-n", fmtInt(v.entities)), h("td.num.c-n", fmtInt(v.facts)),
+            h("td.c-counts", `${fmtInt(v.entities)} ${v.entities === 1 ? "entry" : "entries"}, ${fmtInt(v.facts)} ${v.facts === 1 ? "detail" : "details"}`),
+            h("td.c-upd", when(v.updated)),
             h("td.cell-actions",
               h("a", { href: `#/reader?i=${encodeURIComponent(v.key)}` }, "Read"),
               v.isDefault ? null : h("button.linkish", { type: "button", on: { click: async () => {
@@ -172,10 +175,12 @@ export function mountBook(root) {
     const err = h("p.hint.field-error", { role: "alert" });
     const form = picturesForm({ always: true, idPrefix: "bk-art", chapters: true, chapterName,
       titlesControl: titlesToggle(b.localId, () => form.renameChapters()), book: d.key, bookStyle: loadBookStyle(d.key).then((x) => x?.style || null), estimate: (q) => api.artEstimate({ key: d.key, ...q }),
-      onChange: () => { if (start && !sending) { start.disabled = Boolean(form.reason()); err.textContent = ""; } } });
-    start = h("button.btn.primary", { type: "button", disabled: Boolean(form.reason()), on: { click: async () => {
+      onChange: () => { if (start && !sending) { start.disabled = off(); err.textContent = ""; } } });
+    // Off until the image providers are known and there is one, and while the choices draw nothing.
+    const off = () => Boolean(form.reason() || !form.ready());
+    start = h("button.btn.primary", { type: "button", disabled: true, on: { click: async () => {
       const art = form.config();
-      if (!art) { err.textContent = "Choose a style first."; return; }
+      if (!art) { err.textContent = form.reason() || form.unready() || "Pictures can't be drawn yet."; return; }
       if (form.reason()) { err.textContent = form.reason(); return; }
       sending = true;
       start.disabled = true; err.textContent = "";
@@ -187,7 +192,7 @@ export function mountBook(root) {
       } catch (e) {
         // A missing image key or text model: the sentence says which, and the link goes where it is added.
         err.replaceChildren(e.message, ...(e.code === "no-key" ? [" ", h("a", { href: "#/settings/cloud" }, "Open Settings")] : []));
-        sending = false; start.disabled = Boolean(form.reason());
+        sending = false; start.disabled = off();
       }
     } } }, icon("sparkle"), "Start drawing");
     m.body.append(h("p.muted", { style: { margin: 0 } }, "Pictures for the index as it is now, drawn one chapter at a time. The image provider sees only the written prompts."),
