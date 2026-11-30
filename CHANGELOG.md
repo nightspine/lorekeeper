@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.37.0](https://github.com/nightspine/lorekeeper/compare/v0.36.0...v0.37.0) (2026-11-30)
+
+
+### Features
+
+* the server holds back what lies past the reader's position when it knows it (SPEC 0.1.2) ([#232](https://github.com/nightspine/lorekeeper/issues/232)) ([4c36a7e](https://github.com/nightspine/lorekeeper/commit/4c36a7e52b4f55bfcc8f3efbdd4456c9719a5b96))
+
+
+### Bug Fixes
+
+* pictures stay in their style's medium, with firmer built-in style sentences and a portrait frame worded as a crop ([#233](https://github.com/nightspine/lorekeeper/issues/233)) ([37e2df8](https://github.com/nightspine/lorekeeper/commit/37e2df876ffd961cec65bf02b4f6ad89fdbe18c1))
+
+
+### Documentation
+
+* say reading.json is safe to back up or lose, and list it with the backup notes ([#236](https://github.com/nightspine/lorekeeper/issues/236)) ([27bb88c](https://github.com/nightspine/lorekeeper/commit/27bb88c5cf002879ac3ae8fd51675ebffb1a258c))
+
 ## [0.36.0](https://github.com/nightspine/lorekeeper/compare/v0.35.0...v0.36.0) (2026-11-30)
 
 
