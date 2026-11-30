@@ -338,5 +338,21 @@ def test_revealed_earlier_ignores_moves_to_later_blocks():
     res = repair.repair(doc, book, [])
     assert res.ok and repair.revealed_earlier(doc, res.doc, book.blocks) == []
     gone = copy.deepcopy(res.doc)
-    gone["anchors"] = [a for a in gone["anchors"] if a["id"] != "a5"]       # a5 no longer found: reaches nothing earlier
-    assert repair.revealed_earlier(res.doc, gone, book.blocks) == []
+    gone["anchors"] = [a for a in gone["anchors"] if a["id"] != "a5"]       # an anchor that disappears is reported
+    assert repair.revealed_earlier(res.doc, gone, book.blocks) == ["anchor a5 would be gone"]
+
+
+def test_a_repair_never_moves_an_anchor_earlier_even_when_no_item_hangs_on_it():
+    """Round 4: pictures and notes outside the index key on anchors. "lost" (hint 7, gates at 11) has nothing of the index
+    on it once the repair moves everything off; the mint at 8 goes after it and would pull it to 8."""
+    book = make_book()
+    doc = make_index(book)
+    doc["anchors"] = [anchor(book, 5), {"id": "lost", "fp": "0" * 16, "seq": 7}, anchor(book, 11)]
+    doc["coverage"]["through"] = "a11"
+    doc["relations"], doc["events"] = [], []
+    doc["entities"] = doc["entities"][:2]
+    doc["entities"][1]["facets"] = []
+    assert validate.check_index(doc, []) == []
+    res = repair.repair(doc, book, [])
+    assert not res.ok
+    assert any(p.startswith("anchor lost would be revealed at seq 8, earlier than before (11)") for p in res.problems), res.problems
