@@ -239,11 +239,19 @@ export function partLine(pr, status) {
   pr = pr || {};
   // Drawing pictures (the stage after the index, or an "Add pictures" run): "12 of 52 pictures".
   const art = Array.isArray(pr.art) ? pr.art : null;
-  if (art && (pr.last === "art" || pr.phase === "art" || !(Number(pr.chunks) > 0))) return `${Number(art[0]) || 0} of ${Number(art[1]) || 0} pictures`;
+  // The server leaves a total out while it holds back what lies past the reader's position: then the count alone ("12 pictures").
+  const count = (a) => (Number(a[1]) > 0 ? `${Number(a[0]) || 0} of ${Number(a[1])} pictures` : `${Number(a[0]) || 0} ${Number(a[0]) === 1 ? "picture" : "pictures"}`);
+  if (art && (pr.last === "art" || pr.phase === "art" || !(Number(pr.chunks) > 0))) return count(art);
   // A style previews run: "12 of 22 pictures" too.
-  if (Array.isArray(pr.previews)) return `${Number(pr.previews[0]) || 0} of ${Number(pr.previews[1]) || 0} pictures`;
+  if (Array.isArray(pr.previews)) return count(pr.previews);
   const n = Number(pr.chunks);
-  if (!Number.isFinite(n) || n <= 0) return "";
+  if (!Number.isFinite(n) || n <= 0) {
+    // No total of parts (held back): "part 3" while running, "3 parts" once some are finished, never "of 0".
+    const at = Number.isFinite(pr.index) ? pr.index : null;
+    if (status === "running" || status === "building") return at != null ? `part ${(pr.last === "chunk_done" ? at + 2 : at + 1)}` : "";
+    const done = at == null ? Number(pr.done) || 0 : pr.last === "chunk_done" ? at + 1 : at;
+    return done > 0 ? `${done} ${done === 1 ? "part" : "parts"}` : "";
+  }
   if (status === "done") return `${n} of ${n} parts`;
   const idx = Number.isFinite(pr.index) ? pr.index : null;
   // Finished parts: after `chunk_done` the part at `index` is done; after anything else that part (and its phase

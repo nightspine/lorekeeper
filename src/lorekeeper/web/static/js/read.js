@@ -150,7 +150,7 @@ export function createReading(ctx) {
 
   async function fetchChapter(q) {
     const gen = st.gen;
-    const r = await api.readChapter(ctx.key(), q);
+    const r = await api.readChapter(ctx.key(), { ...q, at: ctx.at?.() ?? null });
     if (gen !== st.gen) return null;
     return r;
   }

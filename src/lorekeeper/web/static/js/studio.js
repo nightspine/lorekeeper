@@ -806,18 +806,21 @@ export function mountStudio(root) {
 
     function paint() {
       clear(el.badge, statusBadge(m.status));
-      const pct = isSideJob(job) && m.art?.[1] ? (m.art[0] / m.art[1]) * 100
-        : m.wordsTotal ? (m.wordsDone / m.wordsTotal) * 100 : m.status === "done" ? 100 : 0;
-      clear(el.pct, pct >= 10 || pct === 0 ? Math.round(pct) : pct.toFixed(1), h("small", "%"));
+      // With no total (the server holds it back past the reader's position) there is no percentage, bar fill or "of N".
+      const known = isSideJob(job) ? m.art?.[1] > 0 : m.wordsTotal > 0;
+      const pct = known ? (isSideJob(job) ? (m.art[0] / m.art[1]) * 100 : (m.wordsDone / m.wordsTotal) * 100) : m.status === "done" ? 100 : 0;
+      if (known || m.status === "done") {
+        clear(el.pct, pct >= 10 || pct === 0 ? Math.round(pct) : pct.toFixed(1), h("small", "%"));
+        el.bar.setAttribute("aria-valuenow", String(Math.round(pct)));
+      } else { clear(el.pct); el.bar.removeAttribute("aria-valuenow"); }
       el.fill.style.width = `${pct}%`;
-      el.bar.setAttribute("aria-valuenow", String(Math.round(pct)));
       el.bar.classList.toggle("live", m.status === "running");
       // Every number on this line is for the whole run: time summed over its attempts, speed over every part done,
       // tokens and cost summed. Ollama's measured speed only guesses the time left before the first part is done.
       const tot = runTotals(m.tally, { now: Date.now() / 1000, live: ["running", "stopping"].includes(m.status) });
       const rate = tot.rate;
       const guess = rate || (appState.ollama?.throughput || {})[job.config.model] || 0;
-      const remaining = guess ? (m.wordsTotal - m.wordsDone) / guess : NaN;
+      const remaining = guess && m.wordsTotal > m.wordsDone ? (m.wordsTotal - m.wordsDone) / guess : NaN;
       const u = tot.usage;
       const cur = m.current;
       const describing = m.status === "running" && m.phase === "portraits" && m.portraits;
@@ -825,11 +828,12 @@ export function mountStudio(root) {
       // Drawing pictures: a count and the money spent on pictures, never what they show (that would reveal the book).
       const drawing = m.status === "running" && (m.phase === "art" || m.phase === "previews") && m.art;
       clear(el.where,
-        isSideJob(job) ? null : h("span", "Part ", h("b.num", m.chunks ? `${Math.min(m.chunkTimes.length + (m.status === "running" ? 1 : 0), m.chunks)} / ${m.chunks}` : "—")),
-        m.art && (drawing || isSideJob(job) || m.status !== "running") ? h("span", drawing ? "Drawing pictures " : "Pictures ", h("b.num", `${m.art[0]} of ${m.art[1]}`),
+        isSideJob(job) ? null : h("span", "Part ", h("b.num", m.chunks ? `${Math.min(m.chunkTimes.length + (m.status === "running" ? 1 : 0), m.chunks)} / ${m.chunks}`
+          : m.chunkTimes.length || m.status === "running" ? String(m.chunkTimes.length + (m.status === "running" ? 1 : 0)) : "—")),
+        m.art && (drawing || isSideJob(job) || m.status !== "running") ? h("span", drawing ? "Drawing pictures " : "Pictures ", h("b.num", m.art[1] > 0 ? `${m.art[0]} of ${m.art[1]}` : String(m.art[0])),
           m.art[2] ? [", ", h("b.num", `$${m.art[2].toFixed(m.art[2] < 1 ? 3 : 2)}`), " on pictures"] : null) : null,
-        describing && h("span", "Describing the cast ", h("b.num", `${m.portraits[0]} / ${m.portraits[1]}`), " chapters"),
-        arcing && h("span", "Writing book arcs ", h("b.num", `${m.arcs[0]} / ${m.arcs[1]}`), " chapters"),
+        describing && h("span", "Describing the cast ", h("b.num", m.portraits[1] > 0 ? `${m.portraits[0]} / ${m.portraits[1]}` : String(m.portraits[0])), " chapters"),
+        arcing && h("span", "Writing book arcs ", h("b.num", m.arcs[1] > 0 ? `${m.arcs[0]} / ${m.arcs[1]}` : String(m.arcs[0])), " chapters"),
         cur && m.status === "running" && !describing && !arcing && !drawing && mask(cur.chapter) && h("span", "Reading ", h("b", mask(cur.chapter))),
         tot.elapsed != null ? h("span", "Elapsed ", h("b.num", fmtDuration(tot.elapsed))) : null,
         m.status === "running" && !describing && !arcing && !drawing && !isSideJob(job) && h("span", "Remaining ", h("b.num", isFinite(remaining) ? `≈ ${fmtDuration(remaining)}` : (job.config.provider || "ollama") === "ollama" ? "estimating…" : "a few minutes")),
@@ -900,12 +904,12 @@ export function mountStudio(root) {
         case "queued": m.status = "queued"; m.keyNote = null; m.logs.push({ t: e.t, line: e.resume ? "queued to resume" : "queued" }); break;
         case "running": m.status = "running"; m.error = null; m.keyNote = null;
           m.logs.push({ t: e.t, line: e.resume ? "resuming from last checkpoint" : "running" }); break;
-        case "start": m.chunks = e.chunks; m.wordsTotal = e.words; m.wordsDone = e.words_done;
+        case "start": m.chunks = Number(e.chunks) || 0; m.wordsTotal = Number(e.words) || 0; m.wordsDone = Number(e.words_done) || 0;
           m.chunkTimes = m.chunkTimes.slice(0, e.done); break;
         case "chunk": m.current = e; m.phase = "extract"; break;
         case "phase": m.phase = e.phase; break;
-        case "portraits": m.phase = "portraits"; m.portraits = [e.done, e.total]; break;
-        case "arcs": m.phase = "arcs"; m.arcs = [e.done, e.total]; break;
+        case "portraits": m.phase = "portraits"; m.portraits = [Number(e.done) || 0, Number(e.total) || 0]; break;
+        case "arcs": m.phase = "arcs"; m.arcs = [Number(e.done) || 0, Number(e.total) || 0]; break;
         case "art": m.phase = "art"; m.art = [Number(e.done) || 0, Number(e.total) || 0, Number(e.cost) || 0]; break;
         // A style previews run: its pictures counted the same way (nothing of what they show).
         case "previews": m.phase = "previews"; m.art = [Number(e.done) || 0, Number(e.total) || 0, Number(e.cost) || 0]; break;
@@ -919,7 +923,7 @@ export function mountStudio(root) {
             while (el.feed.children.length > 120) el.feed.lastChild.remove();
             m.feed.push(...e.added);
           }
-          if (live) announce(`Part ${e.index + 1} of ${e.chunks} done: ${e.delta?.entities || 0} entries and ${e.delta?.facets || 0} details added.`);
+          if (live) announce(`Part ${e.index + 1}${e.chunks ? ` of ${e.chunks}` : ""} done: ${e.delta?.entities || 0} entries and ${e.delta?.facets || 0} details added.`);
           break;
         case "recap": m.recap = e.text; if (e.summary) m.summary = { chapter: e.chapter, text: e.summary }; break;
         case "log": m.logs.push({ t: e.t, line: e.line }); break;
