@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { atKey, cleanBookStyle, cleanPreviews, previewsLine, startStyle, styleSentence, switchProviders } =
+const { atKey, cleanBookStyle, isMissingRoute, cleanPreviews, previewsLine, startStyle, styleSentence, switchProviders } =
   await import(join(here, "../../src/lorekeeper/web/static/js/bookstyle.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
@@ -94,6 +94,18 @@ test("cleanPreviews: files of another shape, provider or style are left out", ()
   assert.deepEqual(r.providers, {});
   assert.equal(cleanPreviews(null), null);
   assert.equal(cleanPreviews(answer({ hidden: "yes" })).hidden, false);   // only true hides
+});
+
+test("isMissingRoute: an older server or a book with no pictures is silent, anything else is a failure", () => {
+  assert.equal(isMissingRoute({ status: 404 }), true);                        // no such route: an older server
+  assert.equal(isMissingRoute({ status: 404, code: "" }), true);
+  assert.equal(isMissingRoute({ status: 404, code: "no-edition" }), true);
+  assert.equal(isMissingRoute({ status: 404, code: "not-found" }), true);
+  assert.equal(isMissingRoute({ status: 500 }), false);                       // QA-034: the route's own server error
+  assert.equal(isMissingRoute({ status: 502, code: "x" }), false);
+  assert.equal(isMissingRoute({ status: 404, code: "other" }), false);
+  assert.equal(isMissingRoute(new TypeError("Failed to fetch")), false);      // a dropped connection
+  assert.equal(isMissingRoute(null), false);
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }

@@ -35,6 +35,7 @@ from fastapi import APIRouter, File, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
 from .. import art, images, llm
+from . import resize
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 MAX_NAME = 40
@@ -161,6 +162,7 @@ class StyleStore:
     def __init__(self, data_dir: Path) -> None:
         self.path = data_dir / "styles.json"
         self.dir = data_dir / "styles"
+        self.cache = data_dir / "art-cache" / "styles"   # resized copies of previews and reference pictures (`?w=`)
         self._lock = threading.Lock()
         self._sync(self._read())
 
@@ -246,6 +248,23 @@ class StyleStore:
         p = self.ref_file(slug, ref["ext"])
         return p if p.is_file() else None
 
+    def sized(self, slug: str, what: str, width: int) -> Path | None:
+        """A WebP copy of a saved style's `preview` or `reference` picture at `min(width, its width)`, made on first
+        request under `art-cache/styles/` and named by the file's current bytes (`resize.replace_copy`), so a new preview
+        or picture is never answered with the old one's copy. The original when no copy can be made; None without one."""
+        src = self.preview_path(slug) if what == "preview" else self.reference_path(slug)
+        if src is None or width not in resize.WIDTHS:
+            return src
+        return resize.replace_copy(src, self.cache, f"{slug}.{'pv' if what == 'preview' else 'ref'}", width)
+
+    def stamp(self, slug: str, what: str) -> str | None:
+        """The `v` the style list puts in that picture's URL (the preview's `created`, the reference's sha cut to 12)."""
+        s = self.saved(slug) if SLUG.fullmatch(slug or "") else None
+        row = (s or {}).get("preview" if what == "preview" else "reference")
+        if not isinstance(row, dict):
+            return None
+        return str(row.get("created")) if what == "preview" else str(row.get("sha") or "")[:12] or None
+
     def style_reference(self, slug: str) -> tuple[bytes, str, str] | None:
         """(bytes, mime, sha) of the picture sent with every drawing in this saved style, or None."""
         s = self.saved(slug) if SLUG.fullmatch(slug or "") else None
@@ -310,6 +329,8 @@ class StyleStore:
             self._write(data)
             for f in self._previews(slug):
                 f.unlink(missing_ok=True)
+            for f in self.cache.glob(f"{slug}.*.webp") if self.cache.is_dir() else ():
+                f.unlink(missing_ok=True)
 
     def _previews(self, slug: str) -> list[Path]:
         """The preview files of a style (`<slug>.<ext>`), never its reference picture (`<slug>.ref.<ext>`)."""
@@ -363,6 +384,8 @@ class StyleStore:
             self._write(store)
             for e in MIME:
                 self.ref_file(slug, e).unlink(missing_ok=True)
+            for f in self.cache.glob(f"{slug}.ref.*.webp") if self.cache.is_dir() else ():
+                f.unlink(missing_ok=True)       # its resized copies go with it
         return self.public(row)
 
     def set_preview(self, slug: str, data: bytes, mime: str, text: str, meta: dict) -> dict:
@@ -465,12 +488,25 @@ def router(store: StyleStore, image_model: Callable, vision_model: Callable | No
         except StyleError as e:
             return err(e)
 
-    @r.get("/api/styles/{slug}/reference")
-    def styles_reference_file(slug: str):
-        p = store.reference_path(slug)
+    def sized_file(slug: str, what: str, v: str | None, w: int | None, thumb: int | None):
+        """The original (`no-cache`, as it always was), or with `?w=` / `?thumb=1` a WebP copy, kept for good only while
+        `v` is the one the style list hands out now; an original standing in for a copy that could not be made is
+        `no-cache`."""
+        try:
+            width = resize.width_of(w, thumb)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=422)
+        p = store.sized(slug, what, width) if width else (store.preview_path(slug) if what == "preview" else store.reference_path(slug))
         if p is None:
-            return JSONResponse({"detail": "no reference picture"}, status_code=404)
-        return FileResponse(p, media_type=MIME[p.name.rsplit(".", 1)[1]], headers={"Cache-Control": "no-cache"})
+            return JSONResponse({"detail": "no preview" if what == "preview" else "no reference picture"}, status_code=404)
+        keep = bool(width) and resize.made(p, width, store.cache) and v is not None and v == store.stamp(slug, what)
+        return FileResponse(p, media_type=MIME[p.name.rsplit(".", 1)[1]],
+                            headers={"Cache-Control": "private, max-age=31536000, immutable" if keep else "no-cache",
+                                     "X-Content-Type-Options": "nosniff"})
+
+    @r.get("/api/styles/{slug}/reference")
+    def styles_reference_file(slug: str, v: str | None = None, w: int | None = None, thumb: int | None = None):
+        return sized_file(slug, "reference", v, w, thumb)
 
     @r.post("/api/styles/describe")
     async def styles_describe(file: UploadFile = File(...)):
@@ -517,11 +553,8 @@ def router(store: StyleStore, image_model: Callable, vision_model: Callable | No
         return {"deleted": slug}
 
     @r.get("/api/styles/{slug}/preview")
-    def styles_preview_file(slug: str):
-        p = store.preview_path(slug)
-        if p is None:
-            return JSONResponse({"detail": "no preview"}, status_code=404)
-        return FileResponse(p, media_type=MIME[p.suffix[1:]], headers={"Cache-Control": "no-cache"})
+    def styles_preview_file(slug: str, v: str | None = None, w: int | None = None, thumb: int | None = None):
+        return sized_file(slug, "preview", v, w, thumb)
 
     @r.post("/api/styles/{slug}/preview")
     async def styles_preview_draw(slug: str, request: Request):

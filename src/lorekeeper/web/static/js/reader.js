@@ -2,6 +2,7 @@ import { api } from "./api.js";
 import { claimHash, parseHash, pushParams, setParams } from "./app.js";
 import { entryTab, readEntry, TAB_NAMES, tabSwitchEntry, wayBack, wayBackLabel } from "./wayback.js";
 import { readingList, rememberReading } from "./reading.js";
+import { afterFailedSwitch, askAbout, chosenFinished, question, questionHint, rememberedFinished, rememberFinished, seedFromReading, startFinished } from "./finished.js";
 import { loadBookStyle, openBookStyle } from "./bookpreviews.js";
 import { announce, clear, describe, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
 import { view as gate } from "./gating.js";
@@ -268,7 +269,11 @@ export function mountReader(root) {
     ask.check();   // another index: nothing asked about the last one stays
     s.askPassage?.close(true);
     reading.reset();   // and nothing of the last one's text
+    // Which earlier books count: the address, else this book's remembered answer, else none until the reader says.
+    const askFin = settleFinished();
+    if (!askFin && s.finAsk && (s.finAsk.key !== key || s.finAsk.book !== s.book)) dropFinAsk();
     render();
+    if (askFin && !(s.finAsk && s.finAsk.key === key && s.finAsk.book === s.book)) askFinished();
     if (!preview) loadPictures(stale);   // pictures are an extra: they arrive after the page and repaint what shows them
     if (!preview) loadToc(key, stale);
     saveUrl();   // also puts the book at the top of the rail's Reading list (never a preview)
@@ -475,9 +480,77 @@ export function mountReader(root) {
     if (!s.series) return null;
     const order = s.series.orders[s.order];
     const before = order.slice(0, order.indexOf(s.book));
-    if (s.finished == null) return before;
-    const chosen = new Set(s.finished.split(",").filter(Boolean));
-    return before.filter((b) => chosen.has(b));
+    return chosenFinished(before, s.finished);   // no choice yet (s.finished null): none, until the reader says so
+  }
+
+  // ---- which earlier books the reader has finished: remembered per book, asked once (finished.js) ----------------
+  // No earlier book counts as read by default (SPEC §7.1). The address's `fin` wins; else the answer remembered for this
+  // book in `lk-finished`; else none, and the Reader asks once, only about earlier books whose index is here.
+  const store = (() => { try { return localStorage; } catch { return null; } })();
+  let seeded = false;
+  /** Settle s.finished for the book just loaded; true when the reader should be asked. */
+  function settleFinished() {
+    if (!s.series || preview) return false;
+    if (!seeded) {
+      // Readers from before the default changed: their ticks live in the Reading list's reopening addresses.
+      seeded = true;
+      seedFromReading(store, readingList(), (k) => s.lib.indexes.find((i) => i.key === k)?.series?.id || null);
+    }
+    const sid = s.series.id;
+    const r = startFinished({ address: s.finished, remembered: rememberedFinished(store, sid, s.book), askable: askableBooks() });
+    s.finished = r.fin;
+    if (r.remember) rememberFinished(store, sid, s.book, r.remember);
+    return r.ask;
+  }
+  /** The earlier books of the order whose index is here (finishing one with no index reveals nothing). */
+  function askableBooks() {
+    const order = s.series.orders[s.order] || [];
+    return askAbout(order.slice(0, Math.max(0, order.indexOf(s.book))), (k) => Boolean(s.seriesDocs.get(k)));
+  }
+  /** A change of the finished books (a box, the question): asks before dropping an edit form, then remembers and repaints. */
+  async function setFinished(keys, message = "Changing which books you have finished closes the form you were editing.") {
+    if (!(await okToMove(message))) return false;
+    if (disposed) return false;
+    s.finished = keys.join(",");
+    if (s.series) rememberFinished(store, s.series.id, s.book, keys);
+    paint(); saveUrl();
+    return true;
+  }
+  /** Ask once which earlier books the reader has read. Until it is answered the view counts none of them; Escape, Close
+   *  or the scrim count as none and are remembered, so it never comes back (the Finished boxes change it later). */
+  function askFinished() {
+    dropFinAsk();
+    const key = s.key, book = s.book;
+    const books = askableBooks().map((k) => ({ key: k, title: s.series.books.find((x) => x.key === k)?.title || k }));
+    if (!books.length) return;
+    const q = question(books, s.series.title || s.series.name);
+    const one = books.length === 1;
+    const boxes = one ? [] : books.map((b) => h("input", { type: "checkbox", value: b.key }));
+    const qa = { key, book, answered: false, cancelled: false, sheet: null };
+    const answer = (keys) => {
+      if (qa.answered) return;
+      qa.answered = true;
+      qa.sheet.close(true);
+      if (s.finAsk === qa) s.finAsk = null;
+      if (disposed || s.key !== key || s.book !== book) return;
+      setFinished(keys);
+    };
+    const yes = h("button.btn.primary", { type: "button", on: { click: () => answer(one ? [books[0].key] : boxes.filter((b) => b.checked).map((b) => b.value)) } }, q.yes);
+    const no = h(one ? "button.btn" : "button.btn.quiet", { type: "button", on: { click: () => answer([]) } }, q.no);
+    const content = h("div.fin-ask",
+      h("p.hint", questionHint(one)),
+      one ? null : h("div.fin-ask-books", { role: "group", "aria-label": "Earlier books" },
+        books.map((b, i) => h("label.fin-ask-book", boxes[i], h("span", b.title)))));
+    qa.sheet = sheet({ title: q.title, label: q.title, content, footer: [no, yes],
+      className: "fin-ask-sheet",
+      onClose: () => { if (!qa.cancelled) answer([]); } });
+    s.finAsk = qa;
+  }
+  /** Close the question without answering it (another book loads, the page goes): it is asked again next time. */
+  function dropFinAsk() {
+    const a = s.finAsk;
+    if (!a) return;
+    s.finAsk = null; a.cancelled = true; a.sheet.close(true);
   }
 
   function compute() {
@@ -1067,11 +1140,9 @@ export function mountReader(root) {
       const b = s.series.books.find((x) => x.key === k);
       const box = h("input", { type: "checkbox", checked: fin.has(k) });
       box.addEventListener("change", async () => {
-        if (!(await okToMove("Changing which books you have finished closes the form you were editing."))) { box.checked = !box.checked; return; }
         const now = new Set(finishedSet());
         box.checked ? now.add(k) : now.delete(k);
-        s.finished = [...now].join(",");
-        paint(); saveUrl();
+        if (!(await setFinished([...now]))) box.checked = !box.checked;
       });
       return h("label.chip", { style: { cursor: "pointer" } }, box, `Finished ${b?.title || k}`);
     });
@@ -1105,7 +1176,9 @@ export function mountReader(root) {
     if (!target || !(await okToMove())) return;
     const was = s.finished;
     s.finished = null;
-    if (await load(target.key, { book: k })) saveUrl(); else s.finished = was;
+    const started = loadSeq + 1;   // load() takes this number synchronously
+    if (await load(target.key, { book: k })) saveUrl();
+    else s.finished = afterFailedSwitch({ was, current: s.finished, started, now: loadSeq });   // never over a newer load's choice
   }
 
   /** "Last setting: a carriage." from the latest visible event with one, only when it lies in the chapter the position is in. */
@@ -1227,9 +1300,8 @@ export function mountReader(root) {
     const tab = (k, n = null) => [k, TAB_NAMES[k][0], n, TAB_NAMES[k][1]];
     const tabs = [tab("overview"), ...(canRead() ? [tab("read")] : []), tab("chapters", chapterGroups().length), tab("cast", castEntities().length),
       tab("timeline", v.events.length), tab("links", v.relations.length)];
-    // Ask needs a library key (not a community preview) and a model; opened by address it explains instead of hiding.
-    const askInfo = ask.available;
-    if (!preview && (s.tab === "ask" || (askInfo && (askInfo.available || askInfo.reason === "ollama-busy")))) tabs.push(tab("ask"));
+    // Ask needs a library key (not a community preview); with no model the tab stays and says what it needs.
+    if (!preview) tabs.push(tab("ask"));
     const keys = tabs.map((x) => x[0]);
     el.tabs.classList.toggle("five", tabs.length > 4);   // a phone has no room for the counts beside five names
     const select = (k, focus) => {
@@ -2975,7 +3047,7 @@ export function mountReader(root) {
     // Without the book file there is no section. It sits after the details, before Connections (read-only in edit mode too).
     if (s.map?.cum) {
       const seq = s.p >= 1 - 1e-12 ? s.map.cum.length - 1 : s.map.seqAt(s.p) - 1;
-      const sec = mentionsSection(s.key, id, seq, { immediate: !refresh, order: s.series ? s.order : null, fin: s.series ? s.finished : null, rev: revision() });
+      const sec = mentionsSection(s.key, id, seq, { immediate: !refresh, order: s.series ? s.order : null, fin: s.series ? (finishedSet() || []).join(",") : null, rev: revision() });
       const nextSec = body.querySelector('[data-jump="rels"], [data-jump="events"]')
         || [...body.querySelectorAll(".d-sec")].find((d) => /^(Connections|Appears in)/.test(d.querySelector(":scope > .eyebrow")?.textContent || ""))
         || body.querySelector(".drawer-foot");
@@ -3239,7 +3311,7 @@ export function mountReader(root) {
   import("./palette.js").then((m) => { if (!disposed) unregister = m.registerProvider("reader", paletteItems); }).catch((e) => { console.warn("palette provider", e); });
 
   return () => {
-    disposed = true; s.art.styleSheet?.close(true); s.art.lightbox?.close(); s.art.sheet?.opened.then((sh) => sh?.close(true)); if (s.mergeToast && s.mergeToast.host?.contains(s.mergeToast.node) !== false && s.mergeToast.node?.isConnected) toastedMerges.delete(s.mergeToast.auto.id); s.dropMergeToast?.(); ask.dispose(); s.askPassage?.close(true); reading.dispose(); dropPending(); unregister?.(); clearTimeout(s.autoTimer); clearTimeout(s.dupesTimer); closeDrawer({ focus: false }); clearTimeout(urlTimer); clearInterval(pollTimer); releaseHash(); try { history.scrollRestoration = "auto"; } catch {}
+    disposed = true; dropFinAsk(); s.art.styleSheet?.close(true); s.art.lightbox?.close(); s.art.sheet?.opened.then((sh) => sh?.close(true)); if (s.mergeToast && s.mergeToast.host?.contains(s.mergeToast.node) !== false && s.mergeToast.node?.isConnected) toastedMerges.delete(s.mergeToast.auto.id); s.dropMergeToast?.(); ask.dispose(); s.askPassage?.close(true); reading.dispose(); dropPending(); unregister?.(); clearTimeout(s.autoTimer); clearTimeout(s.dupesTimer); closeDrawer({ focus: false }); clearTimeout(urlTimer); clearInterval(pollTimer); releaseHash(); try { history.scrollRestoration = "auto"; } catch {}
     window.removeEventListener("resize", onResize);
     document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("focus", onVisible);
   };

@@ -341,8 +341,14 @@ function configure(target, book, ctx, fromJob = null) {
       }
       location.hash = `#/studio/job/${job.id}`;
     } catch (e) {
-      toast(e.message, "error");
       startBtn.disabled = false;
+      if (e.code === "no-key") {
+        // The key went between this form's paint and the click: the same sentence and link the form shows for a provider
+        // that isn't set up, in the estimate line beside Build, not only a toast that goes.
+        est.classList.add("why");
+        clear(est, e.message, " ", h("a", { href: "#/settings/cloud" }, "Open Settings"));
+        est.querySelector("a")?.focus();
+      } else toast(e.message, "error");
     }
   });
 
@@ -566,7 +572,9 @@ export function mountStudio(root) {
 
     const m = { status: job.status, chunks: 0, wordsTotal: 0, wordsDone: 0, current: null, phase: null, stats: {},
       chunkTimes: [], feed: [], recap: null, summary: null, logs: [], runStart: null, runWords: 0, runSeconds: 0, usage: null,
-      lastDelta: {}, error: job.error, firstT: null };
+      lastDelta: {}, error: job.error, firstT: null,
+      // "Add a Claude key in Settings to resume this run.": a run stopped (or refused) for a key that isn't set up.
+      keyNote: job.status === "stopped" ? job.report?.noKey?.detail || null : null };
 
     const el = {
       badge: h("span"), pct: h("div.progress-pct", "0", h("small", "%")), fill: h("div.fill"),
@@ -682,7 +690,12 @@ export function mountStudio(root) {
       } } }, icon("stop"), m.status === "queued" ? "Cancel" : "Stop"));
       if (m.status === "stopping") a.push(h("button.btn", { type: "button", disabled: true }, icon("clock"), "Stopping…"));
       if (["stopped", "interrupted", "failed"].includes(m.status)) a.push(h("button.btn.primary", { type: "button", on: { click: async () => {
-        try { await api.resumeJob(jobId); toast("Resuming"); } catch (e) { toast(e.message, "error"); }
+        try { await api.resumeJob(jobId); toast("Resuming"); }
+        catch (e) {
+          // A missing key leaves the run as it was; say which key, with the way to Settings, where it stays on screen.
+          if (e.code === "no-key") { m.keyNote = e.message; paint(); el.error.querySelector("a")?.focus(); }
+          else toast(e.message, "error");
+        }
       } } }, icon("refresh"), "Resume"));
       if (m.wordsDone > 0 || m.status === "done") {
         a.push(h(`a.btn${m.status === "done" ? ".primary" : ".quiet"}`, { "aria-label": `Read ${job.book_title}`, href: `#/reader?i=${encodeURIComponent(libraryKey(job))}` }, icon("book-open"), "Read"));
@@ -774,6 +787,8 @@ export function mountStudio(root) {
       clear(el.error, m.dupes ? h("div.notice.info.notice-gap", icon("layers"),
         h("div", h("b", `${m.dupes} ${m.dupes === 1 ? "pair of entries" : "pairs of entries"} may be the same person or thing. `),
           "The Reader offers to merge them once you've reached both, so this note doesn't name them.")) : null,
+      m.keyNote && m.status !== "queued" && m.status !== "running" && h("div.notice.warn.notice-gap", { role: "alert" }, icon("alert"),
+        h("div", h("b", "A key is missing. "), m.keyNote, " ", h("a", { href: "#/settings/cloud" }, "Open Settings"))),
       m.error && h("div.notice.warn.notice-gap", { role: "alert" }, icon("alert"), h("div", h("b", "This run failed. "), m.error)));
       paintActions();
     }
@@ -791,8 +806,8 @@ export function mountStudio(root) {
     function handle(e) {
       m.firstT = m.firstT || e.t;
       switch (e.type) {
-        case "queued": m.status = "queued"; m.logs.push({ t: e.t, line: e.resume ? "queued to resume" : "queued" }); break;
-        case "running": m.status = "running"; m.runStart = e.t; m.runWords = 0; m.runSeconds = 0; m.error = null;
+        case "queued": m.status = "queued"; m.keyNote = null; m.logs.push({ t: e.t, line: e.resume ? "queued to resume" : "queued" }); break;
+        case "running": m.status = "running"; m.runStart = e.t; m.runWords = 0; m.runSeconds = 0; m.error = null; m.keyNote = null;
           m.logs.push({ t: e.t, line: e.resume ? "resuming from last checkpoint" : "running" }); break;
         case "start": m.chunks = e.chunks; m.wordsTotal = e.words; m.wordsDone = e.words_done;
           m.chunkTimes = m.chunkTimes.slice(0, e.done); break;
@@ -822,7 +837,10 @@ export function mountStudio(root) {
           // Names stay out of this note: the run covers the whole book, the reader may not have.
           api.duplicates(libraryKey(job)).then((d) => { m.dupes = d.pairs.length; paint(); }).catch(() => {});
           refresh(); break;
-        case "stopped": m.status = "stopped"; if (live) toast("Run stopped. Resume any time."); refresh(); break;
+        case "stopped": m.status = "stopped";
+          if (e.reason === "no-key") { m.keyNote = e.detail || "Add the missing key in Settings to resume this run."; if (live) toast(m.keyNote, "error"); }
+          else if (live) toast("Run stopped. Resume any time.");
+          refresh(); break;
         case "failed": m.status = "failed"; m.error = e.error; m.logs.push({ t: e.t, line: `failed: ${e.error}` });
           if (live) toast(`Run failed: ${e.error}`, "error"); refresh(); break;
       }
@@ -837,7 +855,13 @@ export function mountStudio(root) {
     const sync = async () => {
       try {
         const j = await api.job(jobId);
-        if (j.status !== m.status) { m.status = j.status; m.error = j.error || m.error; schedule(); }
+        if (j.status !== m.status) {
+          m.status = j.status;
+          // Only a failed run shows an error: an older server's "failed for a missing key" now loads as stopped.
+          m.error = j.status === "failed" ? j.error || m.error : null;
+          if (j.status === "stopped" && j.report?.noKey?.detail) m.keyNote = j.report.noKey.detail;
+          schedule();
+        }
       } catch {}
     };
     setTimeout(() => { live = true; sync(); }, 1200);

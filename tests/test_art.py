@@ -5236,3 +5236,18 @@ def test_a_creatures_or_groups_earlier_picture_in_another_style_gets_its_own_lik
         got = note("portrait", other, frame=frame)
         assert got == f"{art.SAME_OF[frame]} " + art.LIKENESS_OF[frame].format(which="Reference picture 1 is", them="it")
         assert "face, hair" not in got and "never the drawing style" in got
+
+
+def test_a_runs_view_counts_every_earlier_book_though_gating_defaults_to_none():
+    # gating.view's `finished` defaults to none (SPEC §7.1); a run is not a reader, so Illustrator.view(finished=None) must
+    # still name every earlier book, and a reader's empty set must still hide them.
+    bk1, d1, bk2, d2 = series_docs()
+    il = art.Illustrator([art.Book(d1, None, Mem(), None, draw=False), art.Book(d2, bk2, Mem())], Text(), Image(), "ink",
+                         log=lambda *_: None, pause=0)
+    first = d2["anchors"][-1]["id"]
+    only_b1 = {e["id"] for e in d1["entities"]} - {e["id"] for e in d2["entities"]}
+    assert only_b1
+    run = {e["id"] for e in il.view(1, first)["entities"]}
+    assert only_b1 <= run
+    assert not only_b1 & {e["id"] for e in il.view(1, first, frozenset())["entities"]}
+    assert run == {e["id"] for e in il.view(1, first, frozenset({"b1"}))["entities"]}

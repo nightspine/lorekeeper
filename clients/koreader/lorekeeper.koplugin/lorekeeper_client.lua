@@ -28,6 +28,7 @@ local ROUTE_DISCOVERY = "/.well-known/lorekeeper"
 local ROUTE_LOOKUP = "/v0/lookup"
 local ROUTE_VIEW = "/v0/indexes/%s/view"
 local ROUTE_ENTITIES = "/v0/indexes/%s/entities"
+local ROUTE_SERIES = "/v0/series/%s"
 
 local Client = {}
 Client.__index = Client
@@ -117,22 +118,30 @@ function Client:lookup(file_hash, isbn)
     return self:get(ROUTE_LOOKUP .. qs({ { "fileHash", file_hash }, { "isbn", isbn } }))
 end
 
--- Sends the reader's position as a CREngine XPointer plus the edition's file hash.
--- GET /v0/indexes/{id}/view?xpointer=...&fileHash=...   (finished mode: the default)
+-- Sends the reader's position as a CREngine XPointer plus the edition's file hash, and the earlier
+-- series books the reader said they have read (`finished`, comma-joined; "" sends an empty list,
+-- nil sends nothing, for a book outside a series).
+-- GET /v0/indexes/{id}/view?xpointer=...&fileHash=...&finished=...   (finished mode: the default)
 -- `inclusive` is sent only when given (the selection fallback needs the other mode).
-function Client:view(index_id, xpointer, file_hash, inclusive)
+function Client:view(index_id, xpointer, file_hash, inclusive, finished)
     return self:get(ROUTE_VIEW:format(urlencode(index_id)) .. qs({
         { "xpointer", xpointer }, { "fileHash", file_hash },
-        { "inclusive", inclusive and "true" or nil },
+        { "inclusive", inclusive and "true" or nil }, { "finished", finished },
     }))
 end
 
--- Sends the selected text, the XPointer of the selection start and the file hash.
--- GET /v0/indexes/{id}/entities?name=...&xpointer=...&fileHash=...   (inclusive by default)
-function Client:entities(index_id, name, xpointer, file_hash)
+-- Sends the selected text, the XPointer of the selection start, the file hash and `finished` as above.
+-- GET /v0/indexes/{id}/entities?name=...&xpointer=...&fileHash=...&finished=...   (inclusive by default)
+function Client:entities(index_id, name, xpointer, file_hash, finished)
     return self:get(ROUTE_ENTITIES:format(urlencode(index_id)) .. qs({
-        { "name", name }, { "xpointer", xpointer }, { "fileHash", file_hash },
+        { "name", name }, { "xpointer", xpointer }, { "fileHash", file_hash }, { "finished", finished },
     }))
+end
+
+-- Sends only the series id: GET /v0/series/{id}. The manifest (book titles and reading orders) is
+-- position-independent, so it reveals nothing about the story.
+function Client:series(series_id)
+    return self:get(ROUTE_SERIES:format(urlencode(series_id)))
 end
 
 return Client
