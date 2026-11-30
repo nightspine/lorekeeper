@@ -1583,7 +1583,7 @@ export function mountReader(root) {
   function bookBanner(key, { summary = false } = {}) {
     const cov = bookCover(key), label = bookNoLabel(key);
     const img = cov ? h("img.banner-img", { src: cov, alt: "", loading: "lazy" }) : null;
-    if (img) img.addEventListener("error", () => img.remove());
+    if (img) img.addEventListener("error", () => { img.parentElement?.classList.remove("has-cover"); img.remove(); });
     return h(`${summary ? "summary" : "div"}.book-banner${cov ? ".has-cover" : ""}`, img,
       h("span.banner-text", label ? h("span.banner-no", label) : null, h("span.banner-title", bookTitleOf(key))),
       summary ? icon("chevron") : null);
