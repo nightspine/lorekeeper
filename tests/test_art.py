@@ -2244,6 +2244,22 @@ def test_unframed_and_reframed():
     assert art.reframed("event", old) == old                              # only portraits carry the frame
 
 
+def test_older_frames_are_still_recognised_and_styles_are_firm():
+    mid = art.PORTRAIT_FRAME_MID
+    assert mid.startswith("Close portrait") and mid not in (art.PORTRAIT_FRAME, art.PORTRAIT_FRAME_OLD)
+    assert art.unframed(f"{mid} A young woman. {art.PORTRAIT_CROP}") == "A young woman."
+    for frame in ("creature", "group"):
+        head, close = art.FRAME_WORDS[frame]
+        got = art.reframed("portrait", f"{mid} A wolf. {art.PORTRAIT_CROP} Ink. {art.NO_TEXT}", "Ink.", frame)
+        assert got == f"{head} A wolf. {close} Ink. {art.NO_TEXT}"      # opener and closing line both swapped
+    # a bust with the "Close portrait" opener gets the current frame, body and crop line as written
+    got = art.reframed("portrait", f"{mid} A man with a sword at the hip. {art.PORTRAIT_CROP} Ink. {art.NO_TEXT}", "Ink.")
+    assert got == f"{art.PORTRAIT_FRAME} A man with a sword at the hip. {art.PORTRAIT_CROP} Ink. {art.NO_TEXT}"
+    for slug, sentence in art.STYLES.items():
+        assert not art.style_faults(sentence), slug
+        assert not any(w in sentence.lower() for w in ("cinematic", "camera", "lens", "film"))
+
+
 def test_the_writer_states_age_only_as_the_material_gives_it():
     for system in (art.WRITER, art.PORTRAIT_WRITER):
         assert "three years back I was thirty-two" in system and "Never age a figure with words the material does not use" in system
@@ -5038,12 +5054,12 @@ def test_a_persons_portrait_is_byte_for_byte_what_it_was():
     # pinned from main before the frame followed the type: the writer's system text, its task line, the frame and crop, the
     # reference note, the writer's whole material and the assembled prompt of one portrait
     assert h(art.PORTRAIT_WRITER) == "d5a1ef100204b5a7" and h(art.TASKS["portrait"]) == "459ca36cbfd2fbb3"
-    assert h(art.PORTRAIT_FRAME + art.PORTRAIT_CROP) == "a1b1fd9583edcd6a" and h(art.SAME_FIGURE) == "e7e8daf03b31147e"
+    assert h(art.PORTRAIT_FRAME_MID + art.PORTRAIT_CROP) == "a1b1fd9583edcd6a" and h(art.SAME_FIGURE) == "e7e8daf03b31147e"
     il, t = fresh(style="anime")
     job = il.job("portrait", "mira", at="a11", looks="off")
     pr = il.make_prompt(job)
     assert h(t.systems[-1]) == "d5a1ef100204b5a7" and h(writer_calls(t)[-1]) == "b6561d3bc34cff01"
-    assert h(pr.text) == "f29eb08aab388550" and pr.shape == job.shape == "portrait" and il.frame_of(job) == "bust"
+    assert h(pr.text) == "85ac2b21a85a89ee" and pr.shape == job.shape == "portrait" and il.frame_of(job) == "bust"
     assert "frame" not in il.draw(job, pr)                    # a bust's record has no frame key, as every older one
 
 
@@ -5814,3 +5830,48 @@ def test_a_comic_panel_the_safe_strip_refuses_is_dropped_with_its_own_reason():
     il, t = fresh(d, bk, text_=Text(comic=lambda p: [PANEL, bad]))
     with pytest.raises(art.Dropped, match="name strip would corrupt the prompt"):
         il.make_prompt(il.job("comic", "Two", at="a8"))
+
+
+def test_retired_style_sentences_in_stored_prompts_behave_like_the_current_one():
+    assert set(art.RETIRED_STYLES) == set(art.STYLES)
+    for slug, cur in art.STYLES.items():
+        old = art.RETIRED_STYLES[slug][0]
+        assert old != cur and art.style_sentences(slug) == (cur, old) == art.style_sentences(cur)
+        assert old in art.style_sentences() and cur in art.style_sentences()
+        # same-prompt redraw: the code's sentence is the current one, for every kind, the body as written
+        for kind in ("event", "portrait", "place", "comic"):
+            got = art.reframed(kind, f"A grey mill. {old} {art.NO_TEXT}", cur)
+            assert got == f"A grey mill. {cur} {art.NO_TEXT}", (slug, kind)
+        assert art.reframed("event", f"A grey mill. {cur} {art.NO_TEXT}", cur) == f"A grey mill. {cur} {art.NO_TEXT}"
+    assert art.style_sentences("Pastel crayon.") == ("Pastel crayon.",)
+    custom = "A person's own words, in crayon."
+    assert art.reframed("event", f"A mill. {art.RETIRED_STYLES['ink'][0]} {art.NO_TEXT}", custom).count("Black ink") == 1  # not theirs to swap
+    # a retired sentence is swapped in a bust with the old frame too, the crop line going before it
+    old_ink = art.RETIRED_STYLES["ink"][0]
+    got = art.reframed("portrait", f"{art.PORTRAIT_FRAME_OLD} A woman. {old_ink} {art.NO_TEXT}", art.STYLES["ink"])
+    assert got == f"{art.PORTRAIT_FRAME} A woman. {art.PORTRAIT_CROP} {art.STYLES['ink']} {art.NO_TEXT}"
+
+
+def test_a_comic_with_a_retired_style_sentence_cuts_and_prefills_panels_like_a_current_one():
+    for slug in ("ink", "digital-art"):
+        cur, old = art.STYLES[slug], art.RETIRED_STYLES[slug][0]
+        panels = "Panel 1: A man at a gate. Panel 2: A woman in a hall."
+        texts = ["A man at a gate.", "A woman in a hall."]
+        for sentence in (cur, old):
+            prompt = f"{art.comic_frame(2)} {panels} {sentence} {art.COMIC_NO_TEXT}"
+            assert art.panel_texts(prompt, cur) == texts, (slug, sentence)
+            assert art.panel_texts(prompt, art.style_sentence(slug)) == texts
+
+
+def test_body_of_and_soften_strip_a_retired_style_sentence():
+    il, t = fresh(text_=Text(scene=lambda p: QUIET.replace("A small crowd stands", "A young woman stands") if "refused" in p else PORTRAIT_SCENE))
+    job = il.job("portrait", "mira", at="a11")
+    first = il.make_prompt(job)
+    cur, old = art.STYLES["ink"], art.RETIRED_STYLES["ink"][0]
+    assert first.style == cur
+    stored = first.text.replace(cur, old)
+    assert old in stored and cur not in stored
+    assert il._body_of(0, {"prompt": stored}) == il._body_of(0, {"prompt": first.text}) == art.unframed(first.body)
+    il.soften(job, stored, "safety")
+    w = writer_calls(t)[-1]
+    assert old not in w and art.PORTRAIT_CROP not in w and f'"{PORTRAIT_SCENE}"' in w

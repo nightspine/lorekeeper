@@ -2196,7 +2196,7 @@ def test_a_softened_prompt_keeps_the_first_look_only_when_the_refused_text_was_t
 def test_every_portrait_prompt_is_framed_at_mid_chest(env):
     env.key()
     run_set(env, portraits="all")
-    sent = [c["prompt"] for c in env.image.calls if c["prompt"].startswith("Close portrait")]
+    sent = [c["prompt"] for c in env.image.calls if c["prompt"].startswith("A head-and-shoulders picture")]
     assert sent and all(p.startswith(art.PORTRAIT_FRAME + " ") and f" {art.PORTRAIT_CROP} " in p for p in sent)
     portraits = [p for p in pictures(env) if p["kind"] == "portrait"]
     assert portraits and all(p["prompt"].startswith(art.PORTRAIT_FRAME) for p in portraits)
