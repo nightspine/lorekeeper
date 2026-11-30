@@ -1001,6 +1001,8 @@ def strip_looks(text: str, labels: set[str]) -> str:
                 return m.group(0)
             nxt = (rest[0] if rest else "x")
             art = m.group("art")
+            if not art and not re.search(r"\b(?:his|her|their|its|this|that|these|those|some|each|every|another)\s+$", seg[:m.start()], re.I):
+                return m.group(0)         # with no article, determiner or possessive before it, nothing is cut
             if not art:
                 return ""
             if art.lower() in ("a", "an"):
@@ -2746,7 +2748,7 @@ class Illustrator:
         `refs` (a scene's: the labels whose figure has a reference picture, `reference_looks`): a usable text that describes
         such a figure's hair, eyes, skin, face or build (or age by the body) gets the same one rewrite, naming the figure and
         the look ("rewritten: look words for a figure with a reference"); of the two texts the rewrite is kept when it has
-        fewer such figures' looks. A text still describing a look then has its hyphen look adjectives before a noun cut by
+        fewer such figures' looks. A text still describing a look then has its hyphen look adjectives before a person word cut by
         code (`strip_looks`, "fixed: look words cut for a figure with a reference" when none is left); anything else stays
         in the text and is counted ("kept: look words for a figure with a reference"). Look words never drop a text, or the
         picture."""

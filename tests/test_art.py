@@ -5649,3 +5649,9 @@ def test_a_hyphen_look_is_cut_only_before_a_person_word_and_a_bare_look_word_onl
     assert looks("Figure A is balding.", {"A"}) == {"A": ["hair"]}
     assert looks("Figure A has a bald head.", {"A"}) == {"A": ["hair"]}
     assert looks("Figure A, a muscular woman, waits.", {"A"}) == {"A": ["build"]}
+
+
+def test_a_hyphen_look_with_no_article_determiner_or_possessive_before_it_is_kept():
+    strip = art.strip_looks
+    assert strip("Figure A meets dark-haired man at the gate.", {"A"}) == "Figure A meets dark-haired man at the gate."
+    assert strip("Figure A meets his dark-haired man at the gate.", {"A"}) == "Figure A meets his man at the gate."
