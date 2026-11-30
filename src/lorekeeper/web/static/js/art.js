@@ -86,6 +86,7 @@ export const setArtDefaults = (d) => write("lk-art-defaults", JSON.stringify({ .
 
 export { lightboxHides, refParts, sheetWorld, unfinishedSources, visibleArt, visibleAt, visibleWorld } from "./artgate.js";
 import { refParts } from "./artgate.js";
+import { withPosition } from "./serverat.js";
 import { fallbackWidth, SIZES, sizedUrl, srcsetFor, variantUrl } from "./artsrc.js";
 export { SIZES };
 
@@ -311,9 +312,11 @@ export function imageLine(p, quality = "standard", model = null) {
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 /** The file of one picture, from the API only. `textHash` and `style` are the art set's (checked by the caller against the
  *  index's own edition); the id must look like an id. Null when anything is off: no picture rather than a guessed URL. */
-export function artUrl(rec, textHash, style, { w = 0 } = {}) {
+export function artUrl(rec, textHash, style, { w = 0, at = null, key = null } = {}) {
   if (!rec || !ID_RE.test(rec.id || "") || typeof textHash !== "string" || !textHash || typeof style !== "string" || !style) return null;
-  const base = `/api/art/${encodeURIComponent(textHash)}/${encodeURIComponent(style)}/${encodeURIComponent(rec.id)}`;
+  // The file carries the position its manifest was fetched at, so the server never depends on a held one (and the URL is
+  // the same for one position, which keeps the browser's cache right).
+  const base = withPosition(`/api/art/${encodeURIComponent(textHash)}/${encodeURIComponent(style)}/${encodeURIComponent(rec.id)}`, at, key);
   return w ? variantUrl(base, w) : base;
 }
 /** An <img> for a picture: alt is the caption (a chapter title or an entry name, never the prompt), lazy and async.
