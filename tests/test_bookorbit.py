@@ -634,3 +634,26 @@ def test_upload_says_when_the_book_was_already_here(client, tmp_path):
     assert again.json()["id"] == first.json()["id"]
     other = client.post("/api/books", files={"file": ("b.epub", make_epub(tmp_path / "b.epub", "Another Book").read_bytes())})
     assert other.json()["existing"] is False
+
+
+def test_a_write_to_an_older_version_never_makes_it_the_default(client, tmp_path):
+    # Two complete versions of one book and no pinned default: the Library shows the one made last. A backfill, a repair
+    # or a hand edit that stamps `provenance.updated` on the older one must not switch the book to it.
+    up = client.post("/api/books", files={"file": ("b.epub", make_epub(tmp_path / "b.epub").read_bytes())}).json()
+    key = f"up:{up['id']}"
+    for _ in range(2):
+        wait_done(client, client.post("/api/jobs", json={"config": {"catalog_key": key}}).json()["id"])
+    e = client.get(f"/api/catalog/books/{key}").json()
+    assert len(e["versions"]) == 2
+    files = sorted((client.data / "indexes").glob("*.lore.json"))
+    docs = [json.loads(f.read_text()) for f in files]
+    docs[0]["provenance"]["created"] = "2026-01-01T00:00:00Z"
+    docs[1]["provenance"]["created"] = "2026-02-01T00:00:00Z"
+    for f, d in zip(files, docs):
+        d["provenance"]["updated"] = d["provenance"]["created"]
+        f.write_text(json.dumps(d))
+    newer = next(v["key"] for v in client.get(f"/api/catalog/books/{key}").json()["versions"] if files[1].stem in v["key"])
+    assert client.get(f"/api/catalog/books/{key}").json()["default"] == newer
+    docs[0]["provenance"]["updated"] = "2099-01-01T00:00:00Z"     # a later write to the older version
+    files[0].write_text(json.dumps(docs[0]))
+    assert client.get(f"/api/catalog/books/{key}").json()["default"] == newer

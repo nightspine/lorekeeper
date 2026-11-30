@@ -1435,3 +1435,164 @@ def test_a_resumed_name_is_never_slid_onto_a_relative_sentence(tmp_path):
     g._guard_names()
     got = {n["value"]: g.seq_of[n["from"]] for n in g.entities["arthur"]["names"]}
     assert got["Lord Godalming"] == g.snap_forward(7) and g.entities["arthur"]["from"] == g.anchor(3)
+
+
+# ---- another person's name is never an alias (QA-010, QA-011) ---------------------------------------------------
+
+WESTENRA_CH1 = ["Lucy Westenra wrote that she was well and that the sea air had done her good.",             # seq 1
+                "Her mother Mrs. Westenra is not strong, and the doctor has asked that she be spared.",       # seq 2
+                "Nobody at the house had slept well for two nights and the doctor looked grey and tired.",    # seq 3
+                "The weather at the coast was fine and the two girls walked out every single day.",           # seq 4
+                "The evening came down over the harbour and the lamps were lit along the whole quay."]        # seq 5
+WESTENRA_CH2 = ["In the morning Mrs. Westenra came down to breakfast and asked for the post at once.",       # seq 7
+                "The post was late and the girls were sent down to the village to see about it."]           # seq 8
+
+
+def _westenra(tmp_path, llm):
+    return _harker(tmp_path, llm, ch1=WESTENRA_CH1, ch2=WESTENRA_CH2)
+
+
+def test_a_mothers_titled_name_is_not_an_alias_when_the_book_called_her_the_mothers_elsewhere(tmp_path):
+    # The claim cites the paragraph that only says "Mrs. Westenra"; the book called her Lucy's mother two
+    # paragraphs earlier. The entry holds a full name with that surname, so the title is a relative's.
+    new = [{"name": "Lucy Westenra", "type": "person", "p": 1, "desc": "", "desc_p": 1}]
+    claim = [{"id": "Lucy Westenra", "name": "Mrs. Westenra", "p": 2}]
+    g = _westenra(tmp_path, NameScript(new=new, names=[]))
+    g.process(generate.Chunk(0, 0, 5))                 # chapter one: Lucy, and "her mother Mrs. Westenra"
+    g.llm.names = claim
+    g.process(generate.Chunk(1, 6, 8))                 # a later part cites a paragraph that only says "Mrs. Westenra"
+    assert [n["value"] for n in g.entities["lucy-westenra"]["names"]] == ["Lucy Westenra"]
+    assert g.stats["dropped: name of a relative"] == 1
+
+
+def test_a_titled_surname_is_kept_when_the_book_never_calls_it_a_relatives(tmp_path):
+    ch1 = ["Lucy Westenra wrote that she was well and that the sea air had done her good.",
+           "Nobody at the house had slept well for two nights and the doctor looked grey and tired."]
+    ch2 = ["In the morning Miss Westenra came down to breakfast and asked for the post at once."]
+    path = make_epub(tmp_path / "w.epub", ch1=ch1, ch2=ch2)
+    new = [{"name": "Lucy Westenra", "type": "person", "p": 1, "desc": "", "desc_p": 1}]
+    claim = [{"id": "Lucy Westenra", "name": "Miss Westenra", "p": 4}]
+    g = generate.Generator(epub.read(path), NameScript(new=new, names=claim), generate.Options(verify=False), path, lambda m: None)
+    g.process(generate.Chunk(0, 0, 4))
+    assert {n["value"] for n in g.entities["lucy-westenra"]["names"]} == {"Lucy Westenra", "Miss Westenra"}
+
+
+def _titled_everywhere(tmp_path, entry, intro, title, kind_text):
+    ch1 = [f"{entry} wrote that all was well and that the sea air had done good to everybody there.",
+           intro,
+           "Nobody at the house had slept well for two nights and the doctor looked grey and tired."]
+    ch2 = [kind_text]
+    path = make_epub(tmp_path / "t.epub", ch1=ch1, ch2=ch2)
+    new = [{"name": entry, "type": "person", "p": 1, "desc": "", "desc_p": 1}]
+    claim = [{"id": entry, "name": title, "p": 2}]
+    g = generate.Generator(epub.read(path), NameScript(new=new, names=claim), generate.Options(verify=False), path, lambda m: None)
+    g.process(generate.Chunk(0, 0, 3))
+    g.process(generate.Chunk(1, 4, 5))
+    return g
+
+
+def test_a_wifes_married_title_is_her_own_name_not_a_relatives(tmp_path):
+    # "his wife, Mrs. Harker" is Mina under her married name, wherever the book says it.
+    g = _titled_everywhere(tmp_path, "Mina Harker", "Jonathan smiled at the door. His wife, Mrs. Harker, was there beside him.",
+                           "Mrs. Harker", "Mrs. Harker came down to breakfast and asked for the post at once.")
+    assert {n["value"] for n in g.entities["mina-harker"]["names"]} == {"Mina Harker", "Mrs. Harker"}
+    assert g.stats["dropped: name of a relative"] == 0
+
+
+def test_a_sons_title_is_his_own_name_but_a_mothers_is_not(tmp_path):
+    g = _titled_everywhere(tmp_path, "Arthur Holmwood", "Lord Godalming was ill. His son, Mr. Holmwood, arrived before noon and sat with them.",
+                           "Mr. Holmwood", "Mr. Holmwood came down to breakfast and asked for the post at once.")
+    assert "Mr. Holmwood" in {n["value"] for n in g.entities["arthur-holmwood"]["names"]}
+
+
+QUINCEY_CH1 = ["Arthur Holmwood wrote that he was well and that the sea air had done him good.",              # seq 1
+               "Mr. Quincey P. Morris came in from the road and sat down by the fire with the others.",      # seq 2
+               "Nobody at the house had slept well for two nights and the doctor looked grey and tired."]     # seq 3
+QUINCEY_CH2 = ["Many weeks later Dr. Seward wrote to Arthur and Jack signed the letter at the very end.",    # seq 5
+               "The weather at the coast was fine and the two girls walked out every single day."]         # seq 6
+
+
+def _quincey(tmp_path, llm):
+    return _harker(tmp_path, llm, ch1=QUINCEY_CH1, ch2=QUINCEY_CH2)
+
+
+def test_another_persons_full_name_is_not_an_alias_and_gets_its_own_entry(tmp_path):
+    # The checker passes "Mr. Quincey P. Morris" as a name of Arthur; the passage uses it for a second man.
+    new = [{"name": "Arthur Holmwood", "type": "person", "p": 1, "desc": "", "desc_p": 1}]
+    claim = [{"id": "Arthur Holmwood", "name": "Mr. Quincey P. Morris", "p": 2}]
+    g = _quincey(tmp_path, NameScript(new=new, names=claim))
+    g.process(generate.Chunk(0, 0, 3))
+    assert [n["value"] for n in g.entities["arthur-holmwood"]["names"]] == ["Arthur Holmwood"]
+    assert g.stats["dropped: another person's name"] == 1
+    # Not lost: he is an entry of his own, introduced where the text first uses the name.
+    own = g.entities["mr-quincey-p-morris"]
+    assert [n["value"] for n in own["names"]] == ["Mr. Quincey P. Morris"] and g.seq_of[own["from"]] == 2
+
+
+def test_a_bare_given_name_beside_the_entrys_own_name_is_another_persons(tmp_path):
+    # "Arthur and Jack": the model offers "Jack" for Arthur from a sentence that uses both as two people.
+    new = [{"name": "Arthur Holmwood", "type": "person", "p": 1, "desc": "", "desc_p": 1}]
+    g = _quincey(tmp_path, NameScript(new=new))
+    g.process(generate.Chunk(0, 0, 3))
+    g.llm.names = [{"id": "Arthur Holmwood", "name": "Jack", "p": 1}]
+    g.process(generate.Chunk(1, 5, 6))
+    assert [n["value"] for n in g.entities["arthur-holmwood"]["names"]] == ["Arthur Holmwood"]
+    assert g.stats["dropped: another person's name"] == 1
+
+
+def test_a_bare_given_name_that_opens_another_entrys_full_name_is_not_an_alias(tmp_path):
+    ch1 = ["Arthur Holmwood wrote that he was well and that the sea air had done him good.",
+           "Jack Seward came in from the road and sat down by the fire with the others.",
+           "Nobody at the house had slept well for two nights and the doctor looked grey and tired."]
+    ch2 = ["Many weeks later the doctor wrote that Jack was at the asylum and well enough."]
+    g = _harker(tmp_path, NameScript(new=[{"name": "Arthur Holmwood", "type": "person", "p": 1, "desc": "", "desc_p": 1},
+                                           {"name": "Jack Seward", "type": "person", "p": 2, "desc": "", "desc_p": 2}]),
+                ch1=ch1, ch2=ch2)
+    g.process(generate.Chunk(0, 0, 3))
+    g.llm.names = [{"id": "Arthur Holmwood", "name": "Jack", "p": 1}]
+    g.process(generate.Chunk(1, 5, 5))
+    assert [n["value"] for n in g.entities["arthur-holmwood"]["names"]] == ["Arthur Holmwood"]
+    assert g.stats["dropped: another person's name"] == 1
+
+
+def test_a_title_the_text_gives_the_person_is_still_accepted(tmp_path):
+    ch1 = ["Arthur Holmwood wrote that he was well and that the sea air had done him good.",
+           "Lord Godalming came in from the road and sat down by the fire with the others.",
+           "Nobody at the house had slept well for two nights and the doctor looked grey and tired."]
+    ch2 = ["Many weeks later the doctor wrote that all was quiet at the old house on the hill."]
+    g = _harker(tmp_path, NameScript(new=[{"name": "Arthur Holmwood", "type": "person", "p": 1, "desc": "", "desc_p": 1}],
+                                     names=[{"id": "Arthur Holmwood", "name": "Lord Godalming", "p": 2}]), ch1=ch1, ch2=ch2)
+    g.process(generate.Chunk(0, 0, 3))
+    assert {n["value"] for n in g.entities["arthur-holmwood"]["names"]} == {"Arthur Holmwood", "Lord Godalming"}
+    assert "dropped: another person's name" not in g.stats
+
+
+CREDITS_FRONT = ("Title Page", ["The Lighthouse by Henry Lamb, published in London by the Harbour Press.",
+                                "To my dear friend Orla Finch, who read every page of it."])
+CREDITS_CH1 = ["Alice Marlow came to the lighthouse in the grey light of a cold and windy morning.",   # seq 4
+               "She was met at the door by the keeper, a tall and silent man called Ezra Pike."]    # seq 5
+
+
+def _credits(tmp_path, new):
+    path = make_epub(tmp_path / "c.epub", ch1=CREDITS_CH1, ch2=["Orla Finch rowed out to the rock at noon and landed there."],
+                     front=CREDITS_FRONT)
+    book = epub.read(path)
+    return generate.Generator(book, NameScript(new=new), generate.Options(verify=False), path, lambda m: None), book
+
+
+def test_the_books_credits_are_not_cast(tmp_path):
+    new = [{"name": "Henry Lamb", "type": "person", "p": 1, "desc": "The listed author.", "desc_p": 1},
+           {"name": "Orla Finch", "type": "person", "p": 2, "desc": "The dedicatee.", "desc_p": 2}]
+    g, book = _credits(tmp_path, new)
+    front = [b.seq for b in book.blocks if "Harbour Press" in b.raw or "dear friend" in b.raw]
+    g.process(generate.Chunk(-1, front[0], front[-1]))
+    assert not g.entities and g.stats["dropped: book credits, not cast"] == 2
+
+
+def test_a_person_named_in_the_dedication_and_in_the_story_is_cast_from_the_story(tmp_path):
+    new = [{"name": "Orla Finch", "type": "person", "p": 1, "desc": "", "desc_p": 1}]
+    g, book = _credits(tmp_path, new)
+    story = next(b.seq for b in book.blocks if b.raw.startswith("Orla Finch rowed"))
+    g.process(generate.Chunk(1, story, story))
+    assert g.seq_of[g.entities["orla-finch"]["from"]] == story
+    assert "dropped: book credits, not cast" not in g.stats

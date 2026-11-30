@@ -453,3 +453,84 @@ def test_a_recorded_merge_with_changed_ids_finds_its_people_by_name(tmp_path):
            {"keepNames": ["Dior"], "dropNames": ["Dior LaChance"]})
     assert ed.reapply(path) == {"applied": 1, "skipped": 0}
     assert sorted(e["id"] for e in json.loads(path.read_text())["entities"]) == ["a", "dior"]
+
+
+def test_an_entry_holding_two_people_is_never_merged_automatically(seen_identity, client, tmp_path):
+    ix = _index([_ent("arthur", ["Arthur Holmwood", "Mr. Quincey P. Morris", "Quincey Morris"], "a1"),
+                 _ent("mr-holmwood", ["Mr. Arthur Holmwood"], "a3")])
+    p = tmp_path / "data" / "indexes" / "q.lore.json"
+    p.write_text(json.dumps(ix))
+    key = "generated--q.lore"
+    ident = seen_identity[0]
+    gid, _ = ident.group(key)
+    from lorekeeper import merge as merge_mod
+
+    def seed(st):
+        st["judgeVersion"] = merge_mod.JUDGE_VERSION
+        st.setdefault("verdicts", {}).setdefault(gid, {})["arthur|mr-holmwood"] = "same"
+    ident.catalog.update_state(seed)
+    assert ident.auto_merge(key) == {"merged": 0}
+    assert len(json.loads(p.read_text())["entities"]) == 2
+    pair_ = next(q for q in ident.duplicates(key)["pairs"] if q["drop"] == "mr-holmwood")
+    assert pair_["sure"] is False and pair_["caution"]
+
+
+def _auto(seen_identity, tmp_path, ents, verdict, stem):
+    ix = _index([_ent(i, ns, a) for i, ns, a in ents])
+    p = tmp_path / "data" / "indexes" / f"{stem}.lore.json"
+    p.write_text(json.dumps(ix))
+    key = f"generated--{stem}.lore"
+    ident = seen_identity[0]
+    gid, _ = ident.group(key)
+    from lorekeeper import merge as merge_mod
+
+    def seed(st):
+        st["judgeVersion"] = merge_mod.JUDGE_VERSION
+        st.setdefault("verdicts", {}).setdefault(gid, {})[f"{ents[0][0]}|{ents[1][0]}"] = verdict
+    ident.catalog.update_state(seed)
+    ident.auto_merge(key)
+    return len(json.loads(p.read_text())["entities"]), ident, key
+
+
+def test_a_judged_same_titled_surname_pair_still_merges_automatically(seen_identity, client, tmp_path):
+    # Professor Snape / Severus Snape, Dr. Seward / John Seward: the judge read both entries and said same.
+    n, ident, key = _auto(seen_identity, tmp_path, [("snape", ["Severus Snape"], "a1"), ("prof", ["Professor Snape"], "a3")], "same", "snape")
+    assert n == 1
+    n, _, _ = _auto(seen_identity, tmp_path, [("john", ["John Seward"], "a1"), ("dr", ["Dr. Seward"], "a3")], "same", "seward")
+    assert n == 1
+
+
+def test_the_relative_shape_merges_only_on_a_same_verdict(seen_identity, client, tmp_path):
+    ents = [("mary", ["Mary Morstan", "Miss Morstan"], "a1"), ("captain", ["Captain Morstan"], "a3")]
+    n, ident, key = _auto(seen_identity, tmp_path, ents, "different", "morstan-d")
+    assert n == 2
+    # Accepted: with "same" it merges, as before; the judge's reading of both entries is the guard here.
+    n, _, _ = _auto(seen_identity, tmp_path, ents, "same", "morstan-s")
+    assert n == 1
+
+
+def test_a_union_conflict_is_never_merged_automatically(seen_identity, client, tmp_path):
+    """"Edmund Hale" and "Nedley Brook" share only the alias "Ned": no verdict merges two full names."""
+    ents = [("edmund", ["Edmund Hale", "Ned"], "a1"), ("nedley", ["Nedley Brook", "Ned"], "a3")]
+    n, ident, key = _auto(seen_identity, tmp_path, ents, "same", "ned")
+    assert n == 2
+    pair_ = next(q for q in ident.duplicates(key)["pairs"] if q["drop"] == "nedley")
+    assert pair_["sure"] is False and pair_["cautionKind"] == "two-people"
+
+
+def test_a_proposal_is_cautioned_from_the_names_of_every_book(seen_identity, client, tmp_path):
+    """Book 1's entry holds two people; book 2's copy holds one name. The caution reads both."""
+    one = _index([_ent("arthur", ["Arthur Holmwood", "Quincey Morris"], "a1"), _ent("art", ["Art"], "a2")])
+    two = _index([_ent("arthur", ["Arthur Holmwood"], "a1"), _ent("art", ["Art"], "a2")])
+    ident = seen_identity[0]
+    items = [{"source": "generated", "doc": one, "key": "k1"}, {"source": "generated", "doc": two, "key": "k2"}]
+    ident.group = lambda key: ("g", items)
+    ident._candidates = lambda gid, its: []
+    ident._proposals = lambda gid, docs: [{"keep": "arthur", "drop": "art"}]
+    ident.verdicts = lambda gid: {"arthur|art": "same"}
+    ident._busy = lambda its: False
+    ident._texted = lambda gid: {}
+    ident._tried.add("g")
+    out = ident.duplicates("any")
+    p = next(q for q in out["pairs"] if q["drop"] == "art")
+    assert p["sure"] is False and p["cautionKind"] == "two-people"

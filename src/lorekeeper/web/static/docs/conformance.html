@@ -67,6 +67,9 @@ uv run lorekeeper validate book1.json book2.json --series series.json --epub boo
 <p>Older indexes can be fixed without a model. It moves each early name forward to its first use and changes nothing else. It prints what it would do unless you pass <code>--write</code>, which keeps a backup first.</p>
 <pre><code>uv run lorekeeper repair-names my-book.lore.json --epub my-book.epub            # dry run
 uv run lorekeeper repair-names my-book.lore.json --epub my-book.epub --write    # backup, then write</code></pre>
+<p>Entries that went wrong can be fixed the same way, also without a model: <code>repair-identity</code> splits another person's names off an entry, moves a relative's titled name (a mother's "Mrs. Westenra" on her daughter) out, and removes the book's credits from the cast. It too prints what it would do unless you pass <code>--write</code>.</p>
+<pre><code>uv run lorekeeper repair-identity my-book.lore.json --epub my-book.epub            # dry run
+uv run lorekeeper repair-identity my-book.lore.json --epub my-book.epub --write    # backup, then write</code></pre>
 
 </main>
 </div>

@@ -160,9 +160,12 @@ class Identity:
         have = {frozenset((p["keep"], p["drop"])) for p in pairs} | self.distinct(gid)
         alive = {e["id"]: e for d in docs for e in d.get("entities", [])}
         proposed = self._proposals(gid, docs)
+        all_names = merge._entities(docs)   # every name an entry has in any book of the series
         for q in proposed or []:
             if frozenset((q["keep"], q["drop"])) not in have and q["keep"] in alive and q["drop"] in alive:
+                kind = merge.caution_kind(all_names[q["keep"]]["names"], all_names[q["drop"]]["names"])
                 pairs.append({**q, "sure": False, "reason": "described alike",
+                              **({"caution": merge.CAUTIONS[kind], "cautionKind": kind} if kind else {}),
                               "keepNames": [n["value"] for n in alive[q["keep"]]["names"]],
                               "dropNames": [n["value"] for n in alive[q["drop"]]["names"]], "ranked": []})
         verdicts = self.verdicts(gid)
@@ -170,7 +173,7 @@ class Identity:
             v = verdicts.get(f"{p['keep']}|{p['drop']}")
             p["verdict"] = v
             if v:   # a model's reading of both entries beats name rules alone
-                p["sure"] = v == "same"
+                p["sure"] = v == "same" and p.get("cautionKind") != "two-people"
         pairs = [p for p in pairs if p["verdict"] != "different"]   # judged two things: nothing to ask
         model = self.checker()
         unjudged = sum(p["verdict"] is None for p in pairs)
@@ -298,7 +301,9 @@ class Identity:
             if p["sure"] and rsn != "described alike":   # a group that all match one another is folded into one entry
                 stars.setdefault(p["keep"], []).append(p["drop"])
             if verdicts.get(k) == "same" and not hidden.get(k) \
-                    and auto_ok(rsn, ents[p["keep"]]["names"], ents[p["drop"]]["names"]):
+                    and auto_ok(rsn, ents[p["keep"]]["names"], ents[p["drop"]]["names"]) \
+                    and not (ents[p["keep"]]["type"] == "person"
+                         and merge.caution_kind(ents[p["keep"]]["names"], ents[p["drop"]]["names"]) == "two-people"):
                 good[(p["keep"], p["drop"])] = k
         for keep, drops in stars.items():
             edges |= {frozenset((x, y)) for x in drops for y in drops if x != y}
