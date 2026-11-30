@@ -16,7 +16,7 @@ import { setAppbarTitle } from "./app.js";
 import { clear, describe, h, icon, scrollPageBy, sheet, tidyTitle, typeTag } from "./dom.js";
 import { ALWAYS, WITH_TOGGLE, litForms, litSpans, matcher } from "./readnames.js";
 import { artImg, SIZES as ART_SIZES } from "./art.js";
-import { END, figureAspect, figureMode, figureSpot, inlineMoments, noteReveals, positionAt } from "./keymoments.js";
+import { END, figureAspect, figureMode, figureSpot, inlineMoments, noteReveals, plateAfter, positionAt } from "./keymoments.js";
 import { escapeGoesBack } from "./wayback.js";
 
 const PREFS_KEY = "lk-read-prefs";
@@ -455,8 +455,11 @@ export function createReading(ctx) {
   // so it comes in as the reader crosses into the next chapter, and scrolling up a little to look at it does not move the
   // position back (it is not a paragraph). At the chapter's start it could only be seen by going back into the chapter,
   // which takes it away again. A plate anchored past its chapter's end (at its own recap's anchor, often the next
-  // chapter's first long paragraph) goes right after that anchor block instead, captioned with its chapter: it is revealed
-  // only once the reader is past the anchor, so at the chapter's end, above the anchor, it could never be on screen.
+  // chapter's first long paragraph) goes after the block that follows that anchor block instead (keymoments.js
+  // plateAfter; at that chapter's end when the anchor is its last block), captioned with its chapter: it is revealed only
+  // once the reader is past the anchor, so at its own chapter's end, above the anchor, it could never be on screen, and
+  // right after the anchor it would leave as soon as it came fully into view (the anchor crossing the top line moves the
+  // position back before it). A plate whose following block is still to come waits for it.
   /** `fresh`: the chapter was just put in the page (a chapter put above the reader is kept in place by its caller). */
   function paintPlates(c, { fresh = false } = {}) {
     const m = map();
@@ -470,16 +473,20 @@ export function createReading(ctx) {
     const comics = shown && ctx.comics ? ctx.comics(c.n) : [];
     // At this chapter's end: plates drawn for it whose anchor is inside it (else, unplaced, those anchored in it).
     const pics = [...spots].filter(([p, sp]) => (sp ? sp.at === "end" && inC(sp.chapter.start) : inChapter(p.rec.from))).map(([p]) => p);
-    // After an anchor block of this chapter, one group per block, only for blocks already in the page.
+    // Anchored in this chapter past their own: one group per anchor block, after the block that follows it (else at this
+    // chapter's end), only once that block is in the page.
+    const seqs = c.blocks.map((x) => x.seq);
     const at = new Map();
     for (const [p, sp] of spots) {
       if (!sp || sp.at !== "after" || !inC(sp.seq)) continue;
-      const b = c.blocks.find((x) => x.seq === sp.seq);
-      if (!b) continue;
-      if (!at.has(sp.seq)) at.set(sp.seq, { b, sp, pics: [] });
+      const to = plateAfter(sp.seq, seqs, !c.rest.length);
+      if (to == null) continue;
+      const b = to === END ? null : c.blocks.find((x) => x.seq === to);
+      if (!b && to !== END) continue;
+      if (!at.has(sp.seq)) at.set(sp.seq, { b, to, sp, pics: [] });
       at.get(sp.seq).pics.push(p);
     }
-    const key = pics.map((p) => p.rec.id).join(",") + "|" + [...at].map(([q, g]) => `${q}:${g.pics.map((p) => p.rec.id).join(",")}`).join(";")
+    const key = pics.map((p) => p.rec.id).join(",") + "|" + [...at].map(([q, g]) => `${q}>${g.to}:${g.pics.map((p) => p.rec.id).join(",")}`).join(";")
       + "|" + comics.map((p) => p.rec.id).join(",");
     if (st.plateKey.get(c.n) === key || (key === "||" && !c.plates.firstChild && !c.atPlates?.length)) { st.plateKey.set(c.n, key); return; }
     st.plateKey.set(c.n, key);
@@ -489,12 +496,18 @@ export function createReading(ctx) {
     const own = pics.length && pics.every((p) => [p.rec.from, ...(Array.isArray(p.rec.sources) ? p.rec.sources : [])].every(inChapter));
     const node = pics.length ? ctx.platesNode(pics, title) : null;
     const comic = comics.length && ctx.comicNode ? ctx.comicNode(comics, title) : null;
-    const inline = [...at.values()].map((g) => ({ b: g.b, el: h("div.read-plates.read-plates-at", { dataset: { at: String(g.b.seq) } },
+    const inline = [...at.values()].map((g) => ({ b: g.b, el: h("div.read-plates.read-plates-at", { dataset: { at: String(g.sp.seq), after: String(g.to) } },
       ctx.platesNode(g.pics, g.sp.title || g.sp.name || title), g.sp.name ? h("p.read-plate-note", `From ${g.sp.name}.`) : null) }));
     const paint = () => {
       clear(c.plates, node, node && own ? h("p.read-plate-note", "Drawn from this chapter, up to where you are.") : null, comic);
       for (const el of c.atPlates || []) el.remove();
-      c.atPlates = inline.map((x) => { x.b.el.after(x.el); return x.el; });
+      // Several groups after one place keep their anchors' order; END is after the chapter-end plates.
+      const last = new Map();
+      c.atPlates = inline.map((x) => {
+        const ref = last.get(x.b) || (x.b ? x.b.el : c.plates);
+        ref.after(x.el); last.set(x.b, x.el);
+        return x.el;
+      });
     };
     if (fresh) paint(); else keepPlace(paint);
   }
