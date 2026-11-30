@@ -981,7 +981,9 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             raise HTTPException(400, str(ex)) from ex
         with bo_lock:
             new._save = session_saver(made["gen"])
-            if bo["gen"] == made["gen"]:
+            # A request in the gap may already have built a client from the new session: keep that one, so there is
+            # never a second client (and a second refresh) for the same token.
+            if bo["gen"] == made["gen"] and bo["client"] is None:
                 bo["client"] = new
         catalog.set_bookorbit_libraries(None)   # a new connection: the user picks libraries again
         return sync()
