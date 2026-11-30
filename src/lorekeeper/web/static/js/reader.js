@@ -657,11 +657,20 @@ export function mountReader(root) {
   }
   const chevronDown = () => glyph(["m6 9 6 6 6-6"]);
   const dots = () => glyph(["c5,12", "c12,12", "c19,12"]);
-  /** The chapter the ruler names: a span beside the track on desktop, the Jump button's text on a phone. */
-  function setChap(text) {
+  /** The chapter the ruler names: a span beside the track on desktop, the Jump button's text on a phone. `restChap` is
+   *  the label for the position itself, set only by the paint at the position; it alone feeds the `title` attributes
+   *  (so a title cut short stays readable by hover, long press or the Jump sheet). Hovering the track changes the
+   *  visible text only (`showChap`), never a title, and leaving it puts `restChap` back. */
+  let restChap = "";
+  function showChap(text) {
     el.chap.textContent = text;
-    el.chap.title = text;   // a title cut short with an ellipsis stays readable by hover, long press or the Jump sheet
-    if (el.chapText) { el.chapText.textContent = text; if (el.jumpBtn) el.jumpBtn.title = text; }
+    if (el.chapText) el.chapText.textContent = text;
+  }
+  function setChap(text) {
+    restChap = text;
+    showChap(text);
+    el.chap.title = text;
+    if (el.jumpBtn) el.jumpBtn.title = text;
   }
   let top = null;   // the one Reader sheet that is open (Jump, More, series)
   function openSheet(opts) {
@@ -752,14 +761,13 @@ export function mountReader(root) {
       const r = el.range.getBoundingClientRect();
       const at = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
       const c = s.map.chapterAt(at);
-      setChap(c ? tidyTitle(c.title) : "Before the first chapter");
+      showChap(c ? tidyTitle(c.title) : "Before the first chapter");
       el.chap.classList.add("hovering");
     });
     el.range.addEventListener("pointerleave", () => {
       if (!el.chap.classList.contains("hovering")) return;
       el.chap.classList.remove("hovering");
-      const ch = s.map.chapterAt(s.p);
-      setChap(ch ? tidyTitle(ch.title) : el.chap.title);
+      showChap(restChap);
     });
     // Dragging past where Book Orbit says you are stops at that line; letting go there asks first (moveTo).
     el.range.addEventListener("input", () => {
@@ -1045,6 +1053,8 @@ export function mountReader(root) {
       bs[i].tabIndex = -1; bs[to].tabIndex = 0; bs[to].focus();
     } } }, list.map((c) => h("li", h("button.step-tick", { type: "button", tabindex: "-1", on: { click: () => moveTo(c.to) } }))));
     markTicks(ol);
+    // A row that was hidden (the steps row sits out on the Overview) has no width until its tab shows it: centre then.
+    if (typeof ResizeObserver === "function") new ResizeObserver(() => centerTick(ol)).observe(ol);
     return ol;
   }
   function markTicks(ol) {
@@ -1065,13 +1075,14 @@ export function mountReader(root) {
       b.setAttribute("aria-label", t.label);
     });
     // On a phone the row scrolls inside itself when its 44px slots do not fit: keep the chapter being read in view.
-    if (moved || !ol.dataset.seen) requestAnimationFrame(() => {
-      const cur = bs[focusAt];
-      if (!cur || ol.scrollWidth <= ol.clientWidth) return;
-      ol.dataset.seen = "1";
-      const o = ol.getBoundingClientRect(), c = cur.getBoundingClientRect();
-      ol.scrollLeft += c.left - o.left - (o.width - c.width) / 2;
-    });
+    ol._cur = bs[focusAt];
+    if (moved) requestAnimationFrame(() => centerTick(ol));
+  }
+  function centerTick(ol) {
+    const cur = ol._cur;
+    if (!cur || !ol.clientWidth || ol.scrollWidth <= ol.clientWidth) return;
+    const o = ol.getBoundingClientRect(), c = cur.getBoundingClientRect();
+    ol.scrollLeft += c.left - o.left - (o.width - c.width) / 2;
   }
   /** The steps row under the ruler, painted on every position change without rebuilding the ticks. */
   function paintSteps() {
@@ -1214,7 +1225,6 @@ export function mountReader(root) {
     el.hint.textContent = el.hint.hidden ? "" : "Tap the last chapter you finished, or drag the slider to where you are. Everything below updates to what you've read, and nothing further.";
     const ch = s.map.chapterAt(s.p);
     setChap(ch ? tidyTitle(ch.title) : anchor ? `after paragraph ${anchor}` : "before the first reveal");
-    el.chap.title = el.chap.textContent;
     paintSource();
     paintLastSetting();
     paintSteps();
