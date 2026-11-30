@@ -328,7 +328,7 @@ details.history .fact-list { padding-bottom: var(--space-3); }
 .jump-btn, .series-line { display: none; }
 .more-btn { display: inline-grid; }   /* it sits in the app bar's slot, which only a phone shows */
 @media (max-width: 640px) {
-  .reader { --ruler-h: 88px; --tabs-h: 48px; }
+  .reader { --ruler-h: 88px; --tabs-h: 52px; }
   /* No head row on a phone: the app bar has the title; Edit and Switch book are in the overflow on the ruler. */
   .rd-head { display: none; }
   /* The ruler is two lines under the app bar: the percentage, the chapter (a button into the Jump sheet) and the step
@@ -358,13 +358,13 @@ details.history .fact-list { padding-bottom: var(--space-3); }
   .series-line:focus-visible { outline: 2px solid var(--beacon); outline-offset: -2px; }
   /* The tabs are a segmented control pinned under the ruler. */
   .rd-list { padding: 0 16px 32px; }
-  .rd-list > .view-tabs { position: sticky; top: calc(var(--topbar-h) + var(--ruler-h)); z-index: 25; margin: 0 -16px; padding: 6px 12px; min-height: var(--tabs-h); background: var(--bg); border-bottom: 1px solid var(--line); }
+  .rd-list > .view-tabs { position: sticky; top: calc(var(--topbar-h) + var(--ruler-h)); z-index: 25; margin: 0 -16px; padding: 4px 12px; min-height: var(--tabs-h); background: var(--bg); border-bottom: 1px solid var(--line); }
   .reader.wide .rd-list > .view-tabs { margin-left: 0; margin-right: 0; }
   /* Up to seven short names: an even row that fills the width, each name its own width with the same room around it; when
      they do not fit (large text) the row scrolls sideways inside itself, never the page, the selected tab kept in view. */
   .rd-list > .view-tabs { display: flex; gap: 0; padding-left: 6px; padding-right: 6px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
   .rd-list > .view-tabs::-webkit-scrollbar { display: none; }
-  .rd-list > .view-tabs button { flex: 1 0 auto; padding: 0 5px; font-size: 14px; letter-spacing: -.005em; }
+  .rd-list > .view-tabs button { flex: 1 0 auto; min-height: 44px; padding: 0 5px; font-size: 14px; letter-spacing: -.005em; }
   .dup-sides { grid-template-columns: minmax(0, 1fr); }
   /* 16px keeps iOS Safari from zooming the page when a field is focused */
   .reader input:not([type=checkbox]):not([type=radio]):not([type=range]), .reader select, .reader textarea,
@@ -486,14 +486,14 @@ details.history .fact-list { padding-bottom: var(--space-3); }
 @keyframes drawer-up { from { transform: translateY(100%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { dialog.drawer[open] { animation: none; } }
 @media (max-width: 640px) {
-  /* Cast filters: search on its own line, the type chips as one row that scrolls sideways, then the sort. */
+  /* Cast filters: search on its own line, the type chips (wrapping), then the sort. */
   .filters { min-width: 0; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
   .filters .search { flex: 1 1 0; min-width: 0; max-width: none; }
   .filters .sort-select { order: 1; flex: none; width: auto; max-width: 176px; margin: 0; font-size: 16px; }
-  .filters .type-chips { order: 2; }
+  .filters .type-chips { order: 2; flex: 1 1 100%; overflow: visible; }
   .filters .input, .filters .select { font-size: 16px; }
-  .type-chips { display: flex; gap: 16px; width: 100%; min-width: 0; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap;
-    -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent); mask-image: linear-gradient(to right, black calc(100% - 24px), transparent); }
+  /* The chips wrap onto a second line rather than leave "Groups" behind a sideways scroll nobody sees; each is 44px tall. */
+  .type-chips { display: flex; gap: 0 16px; width: 100%; min-width: 0; overflow: visible; flex-wrap: wrap; }
   .type-chips > * { flex: none; }
 }
 
@@ -683,6 +683,12 @@ ol.ov-chapters { list-style: none; margin: 0; padding: 0; display: grid; grid-te
 @container (max-width: 760px) {
   .ov-hero { grid-template-columns: minmax(0, 1fr); }
 }
+/* Tablet widths: the sentence about where you are gets a line of its own and wraps, instead of being cut to "You haven't started Chapt…". */
+@media (min-width: 641px) and (max-width: 900px) {
+  .steps { flex-wrap: wrap; }
+  .step-where { flex: 1 1 100%; width: auto; white-space: normal; overflow: visible; }
+  .ruler .chap { width: clamp(12ch, 24vw, 26ch); }
+}
 /* On the Overview the spoiler card carries the steps, so the row under the ruler steps aside. */
 .reader.on-overview .steps { display: none; }
 .ov-chapter.long .ov-ch-recap { -webkit-line-clamp: 8; line-clamp: 8; }
@@ -694,7 +700,13 @@ ol.ov-chapters { list-style: none; margin: 0; padding: 0; display: grid; grid-te
   .steps { flex-wrap: wrap; gap: 8px 10px; padding: 10px 16px 12px; }
   .step-where { flex: 1 1 100%; width: auto; font-size: var(--text-s); white-space: normal; }
   .step-track { flex: 1 1 100%; min-width: 0; }
-  ol.step-ticks { height: 32px; }
+  /* Each chapter is a 44px slot with the same thin bar inside it; when they do not fit the row scrolls inside itself
+     (markTicks keeps the chapter being read in view), never the page. */
+  ol.step-ticks { height: 44px; gap: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  ol.step-ticks::-webkit-scrollbar { display: none; }
+  ol.step-ticks li { flex: 1 0 44px; }
+  .step-tick::before { left: 10px; right: 10px; }
+  .step-tick:focus-visible { outline-offset: -3px; }
   .step-acts { flex: 1 1 100%; }
   .step-acts .btn { min-height: 44px; }
   .step-finish { flex: 1 1 auto; font-size: var(--text-s); }
@@ -711,9 +723,9 @@ ol.ov-chapters { list-style: none; margin: 0; padding: 0; display: grid; grid-te
   /* Overview: the picture is a band at the top, the text and the card under it. */
   .overview { gap: 28px; padding-top: 2px; }
   .ov-hero { display: grid; gap: 14px; min-height: 0; margin: 0 -16px; padding: 0 16px 4px; border-radius: 0; background: none; }
-  .ov-hero.has-img { padding-top: 150px; }
-  .ov-hero-img { height: 230px; bottom: auto; }
-  .ov-hero.has-img::after { inset: 0 0 auto; height: 232px; background: linear-gradient(0deg, var(--bg) 0, color-mix(in srgb, var(--bg) 55%, transparent) 45%, transparent 100%); }
+  .ov-hero.has-img { padding-top: 104px; }
+  .ov-hero-img { height: 170px; bottom: auto; }
+  .ov-hero.has-img::after { inset: 0 0 auto; height: 172px; background: linear-gradient(0deg, var(--bg) 0, color-mix(in srgb, var(--bg) 55%, transparent) 45%, transparent 100%); }
   .ov-hero h2.ov-title { font-size: 26px; }
   .ov-chapter.long .ov-ch-recap { -webkit-line-clamp: 3; line-clamp: 3; }
   .ov-story { font-size: var(--text-base); }
@@ -729,7 +741,7 @@ ol.ov-chapters { list-style: none; margin: 0; padding: 0; display: grid; grid-te
   .ov-chapter { grid-template-columns: minmax(0, 1fr); padding: 12px 0; }
   .ov-chapter.has-pic { grid-template-columns: 104px minmax(0, 1fr); gap: 12px; align-items: start; }
   .ov-sec-head .linkish { min-height: 44px; display: inline-flex; align-items: center; }
-  .ov-more { min-height: 40px; }
+  .ov-more { min-height: 44px; }
 }
 
 /* Edit mode: choosing a name and merging by hand */
@@ -750,7 +762,9 @@ li.cast-edit .cast-merge { flex: none; }
 .merge-counts { margin: 4px 0 0; }
 @media (max-width: 640px) {
   .name-list .use-name { min-height: 44px; }
-  li.cast-edit .cast-merge { min-height: 44px; }
+  /* Edit mode's per-row Merge is the layers icon alone on a phone (its name is the button's aria-label), 44px square. */
+  li.cast-edit .cast-merge { width: 44px; min-height: 44px; padding: 0; justify-content: center; }
+  li.cast-edit .cast-merge .merge-label { display: none; }
   .merge-name .dup-opt { min-height: 44px; }
 }
 
