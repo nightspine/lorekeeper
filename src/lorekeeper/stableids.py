@@ -35,9 +35,12 @@ from . import merge, text
 
 PERSONLIKE = {"person", "creature"}
 WINDOW = 15            # blocks between two events' anchors that can still be one event
-EVENT_FLOOR = 0.3     # content-word overlap below which two events are never the same
-EVENT_SCORE = 0.4     # combined score needed
+EVENT_FLOOR = 0.4     # content-word overlap below which two events are never the same
+EVENT_SCORE = 0.45    # combined score needed
 FACET_FLOOR = 0.4
+LABEL_FLOOR = 0.5      # word overlap of two tie labels that are one tie
+RECAP_FLOOR = 0.15     # word overlap of two chapter recap parts that are one part (0.0 to 0.14 were other parts on the QA data)
+STORY_RECAP_FLOOR = 0.3  # a story-so-far recap grows with the book, so it must say much the same
 MARGIN = 0.1           # the best match must beat the next one by this much, from both sides
 
 # Every field of the index schema that holds an id this pass may rename, as "section.field" paths
@@ -57,6 +60,34 @@ NOT_RENAMED = {
 
 _STEM = re.compile(r"(?:ing|ed|es|s)$")
 _NUM = re.compile(r"^(.*)\.(\d+)$")
+_NUMP = re.compile(r"^(.*\.(?:portrait|arc))-(\d+)$")   # portraits.py and arcs.py: `book.entity.portrait-2`, `book.entity.arc-1`
+
+
+def _split(i: str) -> tuple[str, int] | None:
+    """(prefix, counter) of an id shaped `<prefix>.<n>` or `<prefix>.portrait-<n>` / `<prefix>.arc-<n>`."""
+    m = _NUMP.match(i) or _NUM.match(i)
+    return (m.group(1), int(m.group(2))) if m else None
+
+
+def _join(prefix: str, n: int) -> str:
+    return f"{prefix}-{n}" if prefix.endswith((".portrait", ".arc")) else f"{prefix}.{n}"
+
+
+def _scheme(f: dict, base: str) -> str:
+    """The prefix a facet's counter runs under for an entity whose id is `base` (`book.entity`)."""
+    if ".portrait-" in f["id"]:
+        return base + ".portrait"
+    if f.get("kind") == "arc" or ".arc-" in f["id"]:
+        return base + ".arc"
+    return base
+
+
+def _in_scope(scope: str | None, f: dict) -> bool:
+    if scope == "portraits":
+        return ".portrait-" in f["id"]
+    if scope == "arcs":
+        return f.get("kind") == "arc"
+    return True
 
 
 def _stem(w: str) -> str:
@@ -106,16 +137,43 @@ def _assign(rows: list, cols: list, score: Callable[[object, object], float], fl
 
 # ---- entities -------------------------------------------------------------------------------
 
-def _evidence(a: str, b: str, family: set[str], person: bool) -> bool:
+def _evidence(a: str, b: str, family: set[str], person: bool, others: Callable[[str], bool]) -> bool:
     """Two names that are one proper name of one person or thing: both proper (not a title or descriptor),
-    the same by the merge name rules, and not just a family surname."""
+    the same by the merge name rules, and not just a family surname. A titled form ("Mrs. Van Helsing") is
+    evidence only against a name with the same title, and a tail form ("Van Helsing" for "Abraham Van
+    Helsing") only when nobody else in either document carries that surname (`others(surname)`)."""
     if not (merge.proper_name(a) and merge.proper_name(b)):
+        return False
+    ta, tb = merge._titles(a), merge._titles(b)
+    if (ta or tb) and set(ta) != set(tb):
         return False
     for n in (a, b):
         c = merge.core(n)
         if len(c) == 1 and c[0] in family:
             return False
-    return merge.extends(a, b, person=person)
+    if not merge.extends(a, b, person=person):
+        return False
+    x, y = merge.core(a), merge.core(b)
+    short, long_ = (x, y) if len(x) <= len(y) else (y, x)
+    if person and len(short) < len(long_) and long_[-len(short):] == short and others(short[-1]):
+        return False
+    return True
+
+
+def _carriers(docs: list[dict]) -> Callable[[dict, dict], Callable[[str], bool]]:
+    """For a surname: does any person other than the two being compared carry it, in either document?"""
+    seen: dict[str, set[tuple[int, str]]] = defaultdict(set)
+    for side, d in enumerate(docs):
+        for e in d.get("entities", []):
+            if e["type"] in PERSONLIKE:
+                for n in _names(e):
+                    c = merge.core(n)
+                    if c and (len(c) > 1 or merge._titles(n)):
+                        seen[c[-1]].add((side, e["id"]))
+
+    def for_pair(e: dict, p: dict) -> Callable[[str], bool]:
+        return lambda surname: bool(seen.get(surname, set()) - {(0, e["id"]), (1, p["id"])})
+    return for_pair
 
 
 def match_entities(new: list[dict], prev: list[dict], *, protected: set[str], distinct: frozenset | set,
@@ -136,6 +194,7 @@ def match_entities(new: list[dict], prev: list[dict], *, protected: set[str], di
             taken.add(p["id"])
     free_prev = [p for p in prev if p["id"] not in taken]
     fits: dict[str, list[str]] = {}
+    carry = _carriers([{"entities": new}, {"entities": prev}])
     for e in new:
         if e["id"] in out or e["id"] in protected:
             continue
@@ -143,7 +202,8 @@ def match_entities(new: list[dict], prev: list[dict], *, protected: set[str], di
         for p in prev:
             if not _kind_ok(e["type"], p["type"]) or frozenset((e["id"], p["id"])) in distinct:
                 continue
-            if any(_evidence(a, b, family, e["type"] in PERSONLIKE) for a in _names(e) for b in _names(p)):
+            others = carry(e, p)
+            if any(_evidence(a, b, family, e["type"] in PERSONLIKE, others) for a in _names(e) for b in _names(p)):
                 hits.append(p["id"])
         fits[e["id"]] = hits
     claimed = Counter(h[0] for h in fits.values() if len(h) == 1)
@@ -214,12 +274,10 @@ def match_relations(new: list[dict], prev: list[dict], emap: dict[str, str]) -> 
     out = {}
     for k, ns in groups_n.items():
         ps = groups_p.get(k, [])
-        if len(ns) == 1 and len(ps) == 1:
-            out[ns[0]] = ps[0]
-        elif ns and ps:   # several ties of one kind between two: only a tie worded alike is the same one
+        if ns and ps:   # a tie is the same one only when worded alike: "fiancée of" never takes "wife of"'s id
             lw = {id(x): _content(x["label"]) | {x["label"].lower()} for x in [*(new[i] for i in ns), *(prev[j] for j in ps)]}
             got = _assign([new[i] for i in ns], [prev[j] for j in ps],
-                          lambda a, b: 1.0 if a["label"].lower() == b["label"].lower() else _jaccard(lw[id(a)], lw[id(b)]), 0.5)
+                          lambda a, b: 1.0 if a["label"].lower() == b["label"].lower() else _jaccard(lw[id(a)], lw[id(b)]), LABEL_FLOOR)
             out.update({ns[i]: ps[j] for i, j in got.items()})
     return out
 
@@ -236,8 +294,10 @@ def match_recaps(new: list[dict], prev: list[dict]) -> dict[int, int]:
     out = {}
     for k, ns in gn.items():
         ps = gp.get(k, [])
-        if ns and len(ns) == len(ps):   # parts of one chapter keep their order
-            out.update(zip(ns, ps))
+        if ns and len(ns) == len(ps):   # parts of one chapter keep their order, when they still say much the same
+            out.update({i: j for i, j in zip(ns, ps)
+                        if _jaccard(_content(new[i]["text"]), _content(prev[j]["text"]))
+                        >= (RECAP_FLOOR if new[i].get("scope") == "chapter" else STORY_RECAP_FLOOR)})
     return out
 
 
@@ -247,15 +307,15 @@ def _numbered(ids: Iterable[str]) -> dict[str, int]:
     """prefix → highest counter among ids shaped `<prefix>.<n>`."""
     top: dict[str, int] = {}
     for i in ids:
-        m = _NUM.match(i)
+        m = _split(i)
         if m:
-            top[m.group(1)] = max(top.get(m.group(1), 0), int(m.group(2)))
+            top[m[0]] = max(top.get(m[0], 0), m[1])
     return top
 
 
 def _prefix(i: str) -> str | None:
-    m = _NUM.match(i)
-    return m.group(1) if m else None
+    m = _split(i)
+    return m[0] if m else None
 
 
 def _ids(doc: dict) -> set[str]:
@@ -267,10 +327,14 @@ def _ids(doc: dict) -> set[str]:
 
 
 def stabilize(new_doc: dict, previous_doc: dict | None, *, prior: Iterable[dict] = (),
-              distinct: Iterable = frozenset()) -> tuple[dict, dict]:
+              distinct: Iterable = frozenset(), scope: str | None = None) -> tuple[dict, dict]:
     """Rename `new_doc`'s ids to the ones `previous_doc` (an earlier build of the same edition) used for
     the same things. Returns (a new document, a report). Nothing but id strings changes. Without a
-    previous version, ids are only checked for clashes (none can clash, so nothing changes)."""
+    previous version, ids are only checked for clashes (none can clash, so nothing changes).
+
+    `scope` `"portraits"` or `"arcs"` is for the stages that write those facets after the build: only they
+    are matched (to the previous version's by entity and wording) or numbered above its highest; every other
+    id stays as it is."""
     doc = copy.deepcopy(new_doc)
     prev = previous_doc or {"entities": [], "relations": [], "events": [], "recaps": [], "anchors": []}
     distinct = {frozenset(p) for p in distinct}
@@ -281,7 +345,7 @@ def stabilize(new_doc: dict, previous_doc: dict | None, *, prior: Iterable[dict]
     book = doc.get("id", "")
 
     # entities
-    emap = match_entities(doc["entities"], prev["entities"], protected=protected, distinct=distinct, family=family)
+    emap = {} if scope else match_entities(doc["entities"], prev["entities"], protected=protected, distinct=distinct, family=family)
     prev_ids = _ids(prev)
     used = set(emap.values()) | protected
     final_e: dict[str, str] = {}
@@ -294,7 +358,7 @@ def stabilize(new_doc: dict, previous_doc: dict | None, *, prior: Iterable[dict]
         old = e["id"]
         if old in final_e:
             continue
-        if old in protected or (old not in retired_e and old not in used):
+        if scope or old in protected or (old not in retired_e and old not in used):
             final_e[old] = old
             used.add(old)
             continue
@@ -315,13 +379,14 @@ def stabilize(new_doc: dict, previous_doc: dict | None, *, prior: Iterable[dict]
     pending: list[tuple[str, dict]] = []   # (final entity id, facet) that need a fresh id
     for e in doc["entities"]:
         fin = final_e[e["id"]]
-        p = prev_by_id.get(fin) if (e["id"] in emap or e["id"] in protected) else None
-        facets = e["facets"]
-        got = match_facets(facets, p["facets"]) if p else {}
+        p = prev_by_id.get(fin) if (scope or e["id"] in emap or e["id"] in protected) else None
+        facets = [f for f in e["facets"] if _in_scope(scope, f)]
+        got = match_facets(facets, [f for f in p["facets"] if _in_scope(scope, f)]) if p else {}
+        pfacets = [f for f in p["facets"] if _in_scope(scope, f)] if p else []
         for i, f in enumerate(facets):
             facet_total += 1
             if i in got:
-                fmap[f["id"]] = p["facets"][got[i]]["id"]
+                fmap[f["id"]] = pfacets[got[i]]["id"]
                 used_f.add(fmap[f["id"]])
                 matched_f.add(f["id"])
                 facet_kept += 1
@@ -330,24 +395,27 @@ def stabilize(new_doc: dict, previous_doc: dict | None, *, prior: Iterable[dict]
         for f in e["facets"]:
             if f["id"] in fmap:
                 continue
+            if not _in_scope(scope, f):
+                fmap[f["id"]] = f["id"]
+                used_f.add(f["id"])
+                continue
             pending.append((fin, f))
     prev_top = _numbered(prev_ids)
     top_f = _numbered(prev_ids | {f["id"] for e in doc["entities"] for f in e["facets"]})
     retired_f = prev_ids
     for fin, f in pending:
         old = f["id"]
-        want = f"{book}.{fin}."
-        m = _NUM.match(old)
+        pre = _scheme(f, f"{book}.{fin}")
+        m = _split(old)
         if old not in retired_f and old not in used_f and (
-                (m and m.group(1) == f"{book}.{fin}" and int(m.group(2)) > prev_top.get(m.group(1), 0)) or (not m and old.startswith(want))):
+                (m and m[0] == pre and m[1] > prev_top.get(pre, 0)) or (not m and old.startswith(f"{book}.{fin}."))):
             fmap[old] = old
             used_f.add(old)
             continue
-        pre = f"{book}.{fin}"
         top_f[pre] = top_f.get(pre, 0) + 1
-        while f"{pre}.{top_f[pre]}" in used_f or f"{pre}.{top_f[pre]}" in retired_f:
+        while _join(pre, top_f[pre]) in used_f or _join(pre, top_f[pre]) in retired_f:
             top_f[pre] += 1
-        fmap[old] = f"{pre}.{top_f[pre]}"
+        fmap[old] = _join(pre, top_f[pre])
         used_f.add(fmap[old])
 
     simple: dict[str, dict[str, str]] = {}
@@ -374,7 +442,7 @@ def stabilize(new_doc: dict, previous_doc: dict | None, *, prior: Iterable[dict]
                 continue
             pre = _prefix(old)
             # an id the previous version could have used (a counter at or below its highest) is never handed on
-            if old not in retired and old not in used_i and (pre is None or int(_NUM.match(old).group(2)) > prev_top.get(pre, 0)):
+            if old not in retired and old not in used_i and (pre is None or _split(old)[1] > prev_top.get(pre, 0)):
                 mp[old] = old
                 used_i.add(old)
                 continue
@@ -389,9 +457,14 @@ def stabilize(new_doc: dict, previous_doc: dict | None, *, prior: Iterable[dict]
         matched_ids[kind] = {prev_items[j]["id"] for j in matched.values()}
         counts[kind] = (len(matched), len(items))
 
-    renumber("events", doc["events"], match_events(doc["events"], prev["events"], doc, prev, final_e), prev["events"])
-    renumber("relations", doc["relations"], match_relations(doc["relations"], prev["relations"], final_e), prev["relations"])
-    renumber("recaps", doc["recaps"], match_recaps(doc["recaps"], prev["recaps"]), prev["recaps"])
+    if scope:
+        for kind in ("events", "relations", "recaps"):
+            simple[kind] = {x["id"]: x["id"] for x in doc[kind]}
+            matched_before[kind], matched_ids[kind], counts[kind] = set(), set(), (0, len(doc[kind]))
+    else:
+        renumber("events", doc["events"], match_events(doc["events"], prev["events"], doc, prev, final_e), prev["events"])
+        renumber("relations", doc["relations"], match_relations(doc["relations"], prev["relations"], final_e), prev["relations"])
+        renumber("recaps", doc["recaps"], match_recaps(doc["recaps"], prev["recaps"]), prev["recaps"])
 
     # apply every rename at once
     for e in doc["entities"]:

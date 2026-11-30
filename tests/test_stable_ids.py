@@ -177,7 +177,7 @@ def test_facet_replaces_follow_the_rename():
 
 def test_relations_and_recaps_keep_the_previous_id_when_one_to_one():
     rel = lambda i, label: {"id": i, "src": "a", "dst": "b", "label": label, "from": "toc01.para05", "basis": "stated", "evidence": ["toc01.para05"]}  # noqa: E731
-    rc = lambda i, t: {"id": i, "from": "toc01.para09", "text": "x", "evidence": ["toc01.para09"], "scope": "chapter", "title": t}  # noqa: E731
+    rc = lambda i, t: {"id": i, "from": "toc01.para09", "text": "Harker travels to the castle in the Carpathians and meets the Count.", "evidence": ["toc01.para09"], "scope": "chapter", "title": t}  # noqa: E731
     es = [ent("a", ["Aaron Vale"]), ent("b", ["Bella Crane"])]
     prev = doc(es, relations=[rel("book.rel.3", "ally of")], recaps=[rc("book.chapter.5", "Chapter One")])
     new = doc(copy.deepcopy(es), relations=[rel("book.rel.1", "ally of")], recaps=[rc("book.chapter.1", "Chapter One"), rc("book.chapter.2", "Chapter Two")])
@@ -216,10 +216,10 @@ def strip_ids(d):
 def scenario():
     prev = doc([ent("van-helsing", ["Van Helsing"], facets=[("book.van-helsing.1", "A Dutch physician.")]), ent("lucy", ["Lucy"])],
                events=[ev("book.ev.1", "toc01.para05", "Van Helsing examines Lucy and finds no cause.", ["van-helsing", "lucy"])],
-               recaps=[{"id": "book.chapter.1", "from": "toc01.para09", "text": "t", "evidence": ["toc01.para09"], "scope": "chapter", "title": "One"}])
+               recaps=[{"id": "book.chapter.1", "from": "toc01.para09", "text": "Harker travels to the castle in the Carpathians and meets the Count.", "evidence": ["toc01.para09"], "scope": "chapter", "title": "One"}])
     new = doc([ent("abraham-van-helsing", ["Abraham Van Helsing"], facets=[("book.abraham-van-helsing.1", "A Dutch physician.")]), ent("lucy", ["Lucy"])],
               events=[ev("book.ev.4", "toc01.para05", "Van Helsing examines Lucy and finds no cause of it.", ["abraham-van-helsing", "lucy"])],
-              recaps=[{"id": "book.chapter.9", "from": "toc01.para09", "text": "t", "evidence": ["toc01.para09"], "scope": "chapter", "title": "One"}])
+              recaps=[{"id": "book.chapter.9", "from": "toc01.para09", "text": "Harker travels to the castle in the Carpathians and meets the Count.", "evidence": ["toc01.para09"], "scope": "chapter", "title": "One"}])
     return new, prev
 
 
@@ -285,7 +285,7 @@ def test_every_renamed_field_is_actually_rewritten():
     prev = doc([ent("pv", ["Aaron Vale"], facets=[("book.pv.1", "Old facet text here")]), ent("pl", ["Old Place"], "place")],
                events=[ev("book.ev.1", "toc01.para05", "Old event text about things", ["pv"])],
                relations=[{"id": "book.rel.1", "src": "pv", "dst": "pl", "label": "at", "from": "toc01.para05", "basis": "stated", "evidence": ["toc01.para05"]}],
-               recaps=[{"id": "book.chapter.1", "from": "toc01.para09", "text": "t", "evidence": ["toc01.para09"], "scope": "chapter", "title": "One"}])
+               recaps=[{"id": "book.chapter.1", "from": "toc01.para09", "text": "Harker travels to the castle in the Carpathians and meets the Count.", "evidence": ["toc01.para09"], "scope": "chapter", "title": "One"}])
     new = doc([ent("nv", ["Aaron Vale"], facets=[("book.nv.1", "Old facet text here"),
                                                  ("book.nv.2", "Newer facet", {"replaces": ["book.nv.1"]})]),
                ent("npl", ["Old Place"], "place")],
@@ -293,7 +293,7 @@ def test_every_renamed_field_is_actually_rewritten():
               relations=[{"id": "book.rel.9", "src": "nv", "dst": "npl", "label": "at", "from": "toc01.para05", "basis": "stated", "evidence": ["toc01.para05"]},
                          {"id": "book.rel.10", "src": "nv", "dst": "npl", "label": "left", "from": "toc01.para06", "basis": "stated",
                           "evidence": ["toc01.para06"], "replaces": ["book.rel.9"]}],
-              recaps=[{"id": "book.chapter.9", "from": "toc01.para09", "text": "t", "evidence": ["toc01.para09"], "scope": "chapter", "title": "One"}])
+              recaps=[{"id": "book.chapter.9", "from": "toc01.para09", "text": "Harker travels to the castle in the Carpathians and meets the Count.", "evidence": ["toc01.para09"], "scope": "chapter", "title": "One"}])
     out, _ = stabilize(new, prev)
     assert ids(out, "entities") == ["pv", "pl"] and out["events"][0]["id"] == "book.ev.1"
     assert out["events"][0]["entities"] == ["pv"] and out["events"][0]["setting"]["place"] == "pl"
@@ -369,3 +369,73 @@ def test_generate_keeps_the_previous_versions_ids_and_logs_it(tmp_path):
     logs.clear()
     generate.run(epub.read(path), FakeLLM(), generate.Options(previous=other), path, tmp_path / "third.lore.json", log=logs.append)
     assert any("another edition" in line for line in logs)
+
+
+def test_a_titled_wife_never_takes_the_husbands_id():
+    prev = doc([ent("abraham-van-helsing", ["Abraham Van Helsing"])])
+    wife_only = doc([ent("mrs-van-helsing", ["Mrs. Van Helsing"]), ent("the-professor", ["the Professor"])])
+    out, rep = stabilize(wife_only, prev)
+    assert "abraham-van-helsing" not in ids(out, "entities") and rep["kept"]["entities"][0] == 0
+
+
+def test_husband_and_wife_both_present_each_keep_their_own_id():
+    prev = doc([ent("van-helsing", ["Abraham Van Helsing", "Van Helsing"]), ent("mrs-van-helsing", ["Mrs. Van Helsing"])])
+    new = doc([ent("abraham-van-helsing", ["Abraham Van Helsing", "Van Helsing"]), ent("madam-helsing", ["Mrs. Van Helsing"])])
+    out, _ = stabilize(new, prev)
+    assert ids(out, "entities") == ["van-helsing", "mrs-van-helsing"]
+
+
+def test_a_tail_form_is_evidence_only_when_nobody_else_carries_the_surname():
+    prev = doc([ent("abraham-van-helsing", ["Abraham Van Helsing"])])
+    alone = doc([ent("van-helsing", ["Van Helsing"])])
+    assert ids(stabilize(alone, prev)[0], "entities") == ["abraham-van-helsing"]
+    crowded = doc([ent("van-helsing", ["Van Helsing"]), ent("lena-van-helsing", ["Lena Van Helsing"])])
+    assert "abraham-van-helsing" not in ids(stabilize(crowded, prev)[0], "entities")
+    elsewhere = doc([ent("van-helsing", ["Van Helsing"])])
+    prev2 = doc([ent("abraham-van-helsing", ["Abraham Van Helsing"]), ent("lena-van-helsing", ["Lena Van Helsing"])])
+    assert "abraham-van-helsing" not in ids(stabilize(elsewhere, prev2)[0], "entities")
+
+
+def test_a_chapter_part_that_says_something_else_gets_a_fresh_id():
+    rc = lambda i, t: {"id": i, "from": "toc01.para09", "text": t, "evidence": ["toc01.para09"], "scope": "chapter", "title": "One"}  # noqa: E731
+    prev = doc([], recaps=[rc("book.chapter.1", "Harker travels east by train and reaches Bistritz.")])
+    same = doc([], recaps=[rc("book.chapter.4", "Harker travels east by train and arrives at Bistritz.")])
+    other = doc([], recaps=[rc("book.chapter.4", "Lucy sleepwalks to the churchyard above Whitby harbour.")])
+    assert ids(stabilize(same, prev)[0], "recaps") == ["book.chapter.1"]
+    assert ids(stabilize(other, prev)[0], "recaps") == ["book.chapter.4"] or ids(stabilize(other, prev)[0], "recaps") == ["book.chapter.5"]
+    assert "book.chapter.1" not in ids(stabilize(other, prev)[0], "recaps")
+
+
+def test_a_single_tie_of_a_kind_is_the_same_only_when_worded_alike():
+    es = [ent("a", ["Aaron Vale"]), ent("b", ["Bella Crane"])]
+    rel = lambda i, label: {"id": i, "src": "a", "dst": "b", "label": label, "kind": "romance", "from": "toc01.para05", "basis": "stated", "evidence": ["toc01.para05"]}  # noqa: E731
+    prev = doc(es, relations=[rel("book.rel.1", "fiancée of")])
+    assert ids(stabilize(doc(copy.deepcopy(es), relations=[rel("book.rel.5", "wife of")]), prev)[0], "relations") == ["book.rel.5"]
+    assert ids(stabilize(doc(copy.deepcopy(es), relations=[rel("book.rel.5", "Fiancée of")]), prev)[0], "relations") == ["book.rel.1"]
+
+
+def test_portraits_and_arcs_written_after_the_build_follow_the_previous_ids():
+    e = lambda facets: ent("lucy", ["Lucy"], facets=facets)  # noqa: E731
+    p = lambda i, t, **x: (i, t, x)  # noqa: E731
+    prev = doc([e([p("book.lucy.1", "A cheerful young woman."),
+                   p("book.lucy.portrait-1", "Lucy is a cheerful young woman with fair hair.", kind="profile"),
+                   p("book.lucy.portrait-2", "Lucy is pale and weak, with two small wounds on her throat.", kind="profile"),
+                   p("book.lucy.arc-1", "Lucy falls ill and is attacked at night in Whitby.", kind="arc")])])
+    new = doc([e([p("book.lucy.1", "A cheerful young woman."),
+                  p("book.lucy.portrait-1", "Lucy is pale and weak, with two small wounds on her throat.", kind="profile"),
+                  p("book.lucy.portrait-2", "Lucy rises as an Un-Dead woman with sharp teeth and a cruel smile.", kind="profile"),
+                  p("book.lucy.arc-1", "Lucy falls ill and is attacked at night in Whitby by the Count.", kind="arc")])])
+    out, _ = stabilize(new, prev, scope="portraits")
+    got = {f["text"][:12]: f["id"] for f in out["entities"][0]["facets"]}
+    assert got["Lucy is pale"] == "book.lucy.portrait-2" and got["Lucy rises a"] == "book.lucy.portrait-3"
+    assert got["A cheerful y"] == "book.lucy.1"
+    assert got["Lucy falls i"] == "book.lucy.arc-1"       # arcs untouched by the portraits pass
+    out2, _ = stabilize(new, prev, scope="arcs")
+    assert [f["id"] for f in out2["entities"][0]["facets"] if f.get("kind") == "arc"] == ["book.lucy.arc-1"]
+    assert [f["id"] for f in out2["entities"][0]["facets"] if ".portrait-" in f["id"]] == ["book.lucy.portrait-1", "book.lucy.portrait-2"]
+    # a changed arc that no longer reads alike gets a number above the previous highest
+    new["entities"][0]["facets"][-1]["text"] = "Lucy dies and is buried in the tomb at Kingstead."
+    out3, _ = stabilize(new, prev, scope="arcs")
+    assert out3["entities"][0]["facets"][-1]["id"] == "book.lucy.arc-2"
+    again, _ = stabilize(out, prev, scope="portraits")
+    assert again == out

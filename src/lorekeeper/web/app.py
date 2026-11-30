@@ -315,7 +315,12 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         else:
             rel = Path(job.output).relative_to(data_dir / "indexes").with_suffix("").as_posix()
             gid = f"generated--{rel.replace('/', '--')}"
-        return identity.distinct(gid)
+        pairs = set(identity.distinct(gid))
+        if not sid:   # a standalone book's pairs live under the key of the version they were marked on
+            got = catalog.previous_version(job.config.get("catalog_key", ""), job.book_id, job.output)
+            if got:
+                pairs |= set(identity.distinct(got[0]))
+        return pairs
 
     def pick_model(tier: str = "cheap") -> dict:
         """The model for small jobs over the whole cast (pairs, questions): the first configured cloud

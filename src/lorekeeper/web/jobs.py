@@ -21,7 +21,7 @@ import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from .. import art as artmod, arcs as book_arcs, bookkind, epub, generate, llm, portraits, text, validate
+from .. import art as artmod, arcs as book_arcs, bookkind, epub, generate, llm, portraits, stableids, text, validate
 from ..chapters import numbering
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
@@ -1301,6 +1301,25 @@ class JobManager:
         except Exception:  # noqa: BLE001 - ids not kept is the old behaviour, never a failed build
             return None
 
+    def _keep_ids(self, job: Job, opts, scope: str) -> None:
+        """Portraits and arcs are written after the build: give their facets the previous version's ids too
+        (stableids, `scope`). A failure leaves the index as the stage wrote it."""
+        if not opts.previous:
+            return
+        try:
+            out = Path(job.output)
+            d = json.loads(out.read_text())
+            if not stableids.same_edition(d, opts.previous):
+                return
+            d, rep = stableids.stabilize(d, opts.previous, prior=opts.prior, distinct=opts.distinct, scope=scope)
+            tmp = out.with_suffix(".tmp")
+            tmp.write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+            tmp.replace(out)
+            kept, total = rep["kept"]["facets"]
+            self._emit(job, {"type": "log", "line": f"kept ids: {kept} of {total} {scope}"})
+        except Exception as e:  # noqa: BLE001
+            self._emit(job, {"type": "log", "line": f"kept ids: not applied to {scope} ({type(e).__name__}: {e})"})
+
     def _run(self, job: Job) -> None:
         flag = self.stop_flags[job.id] = threading.Event()
         job.status, job.started = "running", job.started or _now()
@@ -1358,10 +1377,12 @@ class JobManager:
                                   on_event=on_event, should_stop=flag.is_set)
             if not report.get("stopped") and c.get("portraits", True):
                 report["portraits"] = self._portraits(job, book, opts.prior, flag)
+                self._keep_ids(job, opts, "portraits")
             if not report.get("stopped") and self.after_run is not None:
                 report["edits"] = self._reapply_edits(job)
             if not report.get("stopped") and c.get("arcs", True):   # last: arcs tell the events as the person edited them
                 report["arcs"] = self._arcs(job, book, opts.prior, flag)
+                self._keep_ids(job, opts, "arcs")
             if not report.get("stopped") and c.get("art"):   # after arcs: pictures read the finished index
                 self._finish_art(job, report, book, opts.prior, flag)
                 return
