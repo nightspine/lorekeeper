@@ -3,9 +3,11 @@
 // Opens the Reader on a series book with the address at 50% and an earlier book unfinished, and a Book Orbit /position stub
 // that answers 3% only after the interactions are done (and not before 4 s). Before the answer it dismisses and answers the
 // earlier-books question, ticks and unticks Finished, changes the reading order, opens Draw, a style preview and Ask (Index and
-// book, Book only), the Read tab, an entry and Runs, recording every request. It fails if any request URL or body carries a
-// position above 0.03, or finished=all for the book being read. After the answer it makes one deliberate move (to 40%) and
-// checks that the new position is used.
+// book, Book only), the Read tab, an entry (its mentions) and Runs, recording every request. A second pass turns on Edit, opens an entry
+// and "Add a detail" (its reveal line and "Change"), types into the form, lets the answer arrive while the form holds text (the sync
+// parks), and confirms "Discard what you wrote?" through a Finished box. The checks go on through the answer. It fails if any request URL or body carries a
+// position above 0.03 (a `p`, a `seq` on any route, an anchor id, a chapter more than one past the position), or finished=all for
+// the book being read, until the deliberate move it makes last (to 40%, then back to 2%); after each it checks the new position is used.
 //
 //   node tests/browser/sweep_position.mjs                       # server on :8861, the QA copy of the library
 //   LK=http://localhost:8765 KEY=<index key> PW=<dir holding playwright> node tests/browser/sweep_position.mjs
@@ -39,14 +41,20 @@ const cum = []; let tot = 0;
 for (const w of ed?.blockWords || []) { tot += w; cum.push(tot); }
 const anchorFrac = new Map((doc.anchors || []).filter((a) => Number.isInteger(a.seq) && cum[a.seq] != null).map((a) => [a.id, cum[a.seq] / tot]));
 
+const toc = await (await fetch(`${LK}/api/library/${encodeURIComponent(KEY)}/read/toc?finished=all`)).json();
+const rows = (toc.chapters || toc || []).map((c) => ({ n: c.n, from: (cum[Math.max(0, c.firstSeq - 1)] ?? 0) / (tot || 1) }));
+const here = rows.filter((c) => c.from <= LIMIT + 1e-9).at(-1)?.n ?? 1;   // the chapter the position is in; the next one may be read ahead
 const requests = [];       // { t, phase, method, url, body }
 let phase = "before";
+const WATCHED = new Set(["before", "after-wait", "form"]);   // every phase up to the deliberate move
 const violations = [];
 function check(r) {
   const bad = [];
   const u = new URL(r.url);
   const seq = u.searchParams.get("seq");
-  if (seq != null && /\/read$/.test(u.pathname) && cum.length && (cum[Math.max(0, +seq - 1)] ?? 0) / tot > LIMIT + 1e-9) bad.push(`seq=${seq} (a block past ${LIMIT})`);
+  if (seq != null && Number.isFinite(+seq) && cum.length && (cum[Math.max(0, +seq - 1)] ?? 0) / tot > LIMIT + 1e-9) bad.push(`seq=${seq} (a block past ${LIMIT})`);
+  const ch = u.searchParams.get("chapter");
+  if (ch != null && /\/read$/.test(u.pathname) && +ch > here + 1) bad.push(`chapter=${ch} (more than one past chapter ${here})`);
   const p = u.searchParams.get("p");
   if (p != null && p !== "" && Number.isFinite(+p) && +p > LIMIT + 1e-9) bad.push(`p=${p}`);
   if (p != null && anchorFrac.has(p) && anchorFrac.get(p) > LIMIT + 1e-9) bad.push(`anchor ${p}`);
@@ -73,7 +81,7 @@ function check(r) {
 
 const browser = await chromium.launch();
 let exit = 0;
-const did = [], skipped = [];
+const did = [], skipped = [], marks = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const t0 = Date.now();
@@ -81,17 +89,20 @@ try {
     if (!/\/api\//.test(rq.url())) return;
     const r = { t: Date.now() - t0, phase, method: rq.method(), url: rq.url(), body: rq.postData() };
     requests.push(r);
-    if (phase === "before") { const bad = check(r); if (bad.length) violations.push({ ...r, bad }); }
+    if (WATCHED.has(phase)) { const bad = check(r); if (bad.length) violations.push({ ...r, bad }); }
   });
-  let release; const released = new Promise((res) => { release = res; });
+  let gate = null;
+  const newGate = () => { let release; const promise = new Promise((res) => { release = res; }); gate = { promise, release }; };
+  newGate();
+  const release = () => gate.release();
   let answerAt = 0;
   await page.route(`**/api/library/${KEY}/position`, async (route) => {
     const asked = Date.now();
-    await Promise.all([sleep(4000), released]);
+    await Promise.all([sleep(4000), gate.promise]);
     answerAt = Date.now();
     await route.fulfill({ json: { synced: true, source: "bookorbit", finished: false, p: LIMIT, percentage: 3, basis: "percentage", updatedAt: "t1", seq: null } });
   });
-  const step = async (name, fn) => { try { const r = await fn(); (r === false ? skipped : did).push(name); } catch (e) { skipped.push(`${name} (${String(e.message).split("\n")[0]})`); } };
+  const step = async (name, fn) => { try { const r = await fn(); (r === false ? skipped : did).push(name); } catch (e) { skipped.push(`${name} (${String(e.message).split("\n")[0]})`); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/fail-${skipped.length}.png` }).catch(() => {}); } };
   const click = async (loc, ms = 2500) => { const n = await loc.count(); if (!n) return false; await loc.first().click({ timeout: ms }); await sleep(400); return true; };
   const wait = (ms) => sleep(ms);
 
@@ -107,7 +118,7 @@ try {
     await route.fulfill({ response: res, json: j });
   });
   await page.route(/\/art\/(prompt|soften|draw)$/, (route) => route.fulfill({ status: 409, json: { detail: "stub", code: "no-image-key" } }));
-  const open = async () => { await page.goto(`${LK}/#/reader?i=${encodeURIComponent(KEY)}&p=${ADDRESS}`); await page.waitForSelector("#tab-cast", { timeout: 25000 }); await wait(600); };
+  const open = async () => { newGate(); await page.goto(`${LK}/#/reader?i=${encodeURIComponent(KEY)}&p=${ADDRESS}`); await page.waitForSelector("#tab-cast", { timeout: 25000 }); await wait(600); };
   await open();
   // The earlier-books question: dismissed with Escape; then asked again (the answer cleared) and answered with a box and Done.
   await step("earlier-books question: dismiss", async () => { if (!(await page.locator(".fin-ask-sheet").count())) return false; await page.keyboard.press("Escape"); await wait(600); });
@@ -156,6 +167,32 @@ try {
   phase = "after-wait";
   release();
   await wait(2500);
+  // Second pass: a form with typed text when the answer arrives (the sync parks), then a discard through a Finished box.
+  phase = "form";
+  await open();
+  await step("Edit: entry, Add a detail, Change the reveal line, type", async () => {
+    await page.waitForFunction(() => { const b = document.querySelector(".edit-toggle"); return b && !b.disabled; }, null, { timeout: 20000 });
+    await click(page.locator(".edit-toggle")); await wait(800);
+    await click(page.locator("#tab-cast")); await wait(500);
+    if (!(await click(page.locator("#panel-view li").first(), 3000))) return false;
+    await wait(1000);
+    if (!(await click(page.getByRole("button", { name: "Add a detail" })))) return false;
+    await wait(1200);                                         // the form's reveal line asks for the paragraph it points at
+    await click(page.locator(".reveal-line button.linkish")); await wait(1200);   // "Change" asks for the paragraphs around it
+    await click(page.locator("dialog[open] button", { hasText: "Later" })); await wait(800);                   // and "Later" for the next ones
+    await click(page.locator("dialog[open] button", { hasText: "Cancel" })); await wait(500);
+    await page.locator(".edit-form textarea").first().click({ timeout: 4000 }); await page.keyboard.type("typed before the answer");   // typed, not filled: the form marks itself dirty on key input
+    marks.push(`typed at ${Date.now() - t0}`);
+    marks.push(`form: ${await page.evaluate(() => [...document.querySelectorAll(".edit-form, .editing-title")].map((f) => `${f.className}:dirty=${f.dataset.dirty || ""}:${[...f.querySelectorAll("textarea")].map((t) => t.value.slice(0, 10)).join("/")}`).join(" | ") || "none")}`);
+  });
+  marks.push(`release at ${Date.now() - t0}`);
+  release();                                                 // the answer arrives with the form holding text: the reply parks
+  await wait(2500);
+  await step("Finished box with a dirty form: discard", async () => {
+    if (!(await click(page.locator("label.chip").last()))) return false;
+    if (!(await click(page.getByRole("button", { name: "Discard" })))) return false;
+    await wait(2500);
+  });
   // The deliberate move (percent field), then the new position must be used.
   phase = "move";
   const pct = page.locator("input.pct-input").first();
@@ -165,22 +202,29 @@ try {
     await wait(3500);
   }
   else skipped.push("final move: percent field not found");
+  // And back: a move to an earlier position is reported and asked again at that position.
+  phase = "back";
+  if (await pct.count()) { await pct.fill("2"); await pct.press("Enter"); await wait(3500); }
+  const backReqs = requests.filter((r) => r.phase === "back");
+  const usedBack = backReqs.some((r) => { const p = new URL(r.url).searchParams.get("p"); let b = null; try { b = JSON.parse(r.body || "null"); } catch {} return (p && Math.abs(+p - 0.02) < 0.006) || (b && Math.abs(b.p - 0.02) < 0.006); });
   const after = requests.filter((r) => r.phase === "move" && /\/(art\?|read\/toc|editions\/)/.test(r.url) || (r.phase === "move" && r.method === "PUT" && /reading/.test(r.url)));
   const used = after.some((r) => { const p = new URL(r.url).searchParams.get("p"); let b = null; try { b = JSON.parse(r.body || "null"); } catch {} return (p && Math.abs(+p - MOVE_TO / 1000) < 0.006) || (b && Math.abs(b.p - MOVE_TO / 1000) < 0.006); });
 
   console.log(`requests recorded: ${requests.length}; the answer came ${answerAt ? ((answerAt - t0) / 1000).toFixed(1) + " s in" : "never"}`);
   console.log(`did: ${did.join("; ")}`);
+  console.log(`marks: ${marks.join(", ")}`);
   if (skipped.length) console.log(`skipped: ${skipped.join("; ")}`);
-  const withP = requests.filter((r) => r.phase === "before" && /[?&]p=|reading|ask|previews|art\/prompt/.test(r.url + (r.body || "")));
-  console.log(`requests with a position before the answer (${withP.length}):`);
+  const withP = requests.filter((r) => WATCHED.has(r.phase) && /[?&]p=|reading|ask|previews|art\/prompt/.test(r.url + (r.body || "")));
+  console.log(`requests with a position up to the deliberate move (${withP.length}):`);
   for (const r of withP) console.log(`  ${String(r.t).padStart(6)} ${r.method.padEnd(4)} ${short(r.url)}${r.body ? "  " + r.body.slice(0, 80) : ""}`);
   if (violations.length) {
     exit = 1;
-    console.log(`FAIL: ${violations.length} request(s) went past ${LIMIT} before the answer:`);
+    console.log(`FAIL: ${violations.length} request(s) went past ${LIMIT} before the deliberate move:`);
     for (const v of violations) console.log(`  ${v.method} ${short(v.url)} ${v.body ? v.body.slice(0, 100) : ""}  -> ${v.bad.join(", ")}`);
   }
+  if (!usedBack) { exit = 1; console.log("FAIL: after the move back to 2% no request used it"); }
   if (!used) { exit = 1; console.log(`FAIL: after the deliberate move to 40% no request used it`); }
   else console.log(`after the move: ${after.map((r) => short(r.url)).join("\n  ")}`);
-  if (!exit) console.log("OK: nothing past 3% was asked before the answer; the move to 40% was used.");
+  if (!exit) console.log("OK: nothing past 3% was asked before the deliberate move; the move to 40% and back to 2% were used.");
 } finally { await browser.close(); }
 process.exit(exit);

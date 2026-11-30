@@ -380,8 +380,8 @@ export function mountReader(root) {
   // Every deliberate change of what the view reveals (the position, the finished earlier books, the reading order,
   // the series book) goes through okToMove first; see the handoff for the list of call sites.
   let pendingMove = null, asking = null;
-  // A parked Book Orbit reply that is dropped is answered (the person's own position stands): the load's cap ends with it.
-  const dropPending = () => { if (pendingMove) { pendingMove = null; liftBoot(); } };
+  // A parked Book Orbit reply that is dropped leaves the cap where it is (min(cap, synced)): only a move of the position ends it.
+  const dropPending = () => { pendingMove = null; };
   /** Resolves true when the change may go ahead (nothing typed, or the person discards it). A deliberate change
    *  also drops a waiting sync: the person has just said where they are. */
   function okToMove(message = "Moving your position closes the form you were editing.") {
@@ -993,7 +993,7 @@ export function mountReader(root) {
     mergeWith({ key: s.key, view: s.view, id, onChanged: reloadAfterMerge });
   } } }, icon("layers"), "Same as another entry…"));
   const editor = createEditor({
-    key: () => s.key, hash: () => s.hash, chapters: () => s.map.chapters, seqAt: () => s.map.seqAt(s.p),
+    key: () => s.key, hash: () => s.hash, chapters: () => s.map.chapters, seqAt: () => s.map.seqAt(sendP()), at: () => serverAt(),
     docs: () => currentIndexes(), view: () => s.view, book: () => s.book,
     // The quiet line under an entry's names: the chapter holding a paragraph, by the book's own number.
     // A chapter after the position by its number only (chaptershown.js), as everywhere in the Reader.
@@ -2766,7 +2766,8 @@ export function mountReader(root) {
   /** The Picture style sheet is offered for a book of this server with its book file (never a community preview). */
   const canBookStyle = () => !preview && s.art.hasBookStyle === true && Boolean(s.hash && s.map?.exact);
   /** Where the reader is, for the book's previews: the frontier anchor and the finished books (none before the first anchor). */
-  const previewsAt = () => { const p = s.map.frontier(sendP()); return p == null ? null : { p, finished: s.series ? finishedSet() || [] : [] }; };
+  // Always an explicit position (p=0 before the first anchor), so the server never falls back to an older held one.
+  const previewsAt = () => ({ p: s.map.frontier(sendP()) ?? 0, finished: s.series ? finishedSet() || [] : [] });
   function openStyleSheet() {
     s.art.styleSheet?.close(true);
     const at = previewsAt();
@@ -3231,7 +3232,8 @@ export function mountReader(root) {
     // "Where it comes up": counted by the server from the book text, through the last block the reader has finished.
     // Without the book file there is no section. It sits after the details, before Connections (read-only in edit mode too).
     if (s.map?.cum) {
-      const seq = s.p >= 1 - 1e-12 ? s.map.cum.length - 1 : s.map.seqAt(s.p) - 1;
+      const pp = sendP();   // the capped position until the sync has answered
+      const seq = pp >= 1 - 1e-12 ? s.map.cum.length - 1 : s.map.seqAt(pp) - 1;
       const sec = mentionsSection(s.key, id, seq, { immediate: !refresh, order: s.series ? s.order : null, fin: s.series ? (finishedSet() || []).join(",") : null, rev: revision() });
       const nextSec = body.querySelector('[data-jump="rels"], [data-jump="events"]')
         || [...body.querySelectorAll(".d-sec")].find((d) => /^(Connections|Appears in)/.test(d.querySelector(":scope > .eyebrow")?.textContent || ""))
@@ -3344,7 +3346,7 @@ export function mountReader(root) {
    *  the book is every block), or null without its exact map. Passages the server sent all lie before it. */
   function askFrontierSeq() {
     if (!canRead() || !s.map.cum) return null;
-    return s.p >= 1 - 1e-12 ? s.map.cum.length : s.map.seqAt(s.p);
+    return sendP() >= 1 - 1e-12 ? s.map.cum.length : s.map.seqAt(sendP());
   }
   /** A passage of the book being read is labelled by the book's own chapter number (the chapter map), else the server's
    *  number, else its title; an earlier book's carries that book's short title. */
