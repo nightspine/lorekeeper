@@ -7,7 +7,7 @@ import { loadBookStyle, openBookStyle } from "./bookpreviews.js";
 import { announce, clear, describe, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
 import { view as gate } from "./gating.js";
 import { artChapterKeys, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
-import { chapterCount, hereStep, nextName, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
+import { chapterCount, hereStep, mapTieCount, nextName, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
 import { bookNo, confirmDialog, cover, modal } from "./build.js";
 import { mergeWith, openPairs, reviewDuplicates, visiblePairs } from "./dupes.js";
 import { renderConnections } from "./graph.js";
@@ -1309,7 +1309,7 @@ export function mountReader(root) {
     // The short names are for a phone, where all four tabs share one row without scrolling sideways.
     const tab = (k, n = null) => [k, TAB_NAMES[k][0], n, TAB_NAMES[k][1]];
     const tabs = [tab("overview"), ...(canRead() ? [tab("read")] : []), tab("chapters", chapterTabCount()), tab("cast", castEntities().length),
-      tab("timeline", timelineTabCount()), tab("links", castView().relations.length)];
+      tab("timeline", timelineTabCount()), tab("links", linksTabCount())];
     // Ask needs a library key (not a community preview); with no model the tab stays and says what it needs.
     if (!preview) tabs.push(tab("ask"));
     const keys = tabs.map((x) => x[0]);
@@ -1770,6 +1770,12 @@ export function mountReader(root) {
     const { rows, earlierBooks } = chapterListing(groups);
     return chapterCount(rows.length, s.chSeries ? earlierBooks.map((b) => earlierRows(b, groups.filter((g) => g.book === b)).length) : [], s.chSeries);
   }
+  /** The Connections tab's count: the ties the map draws (people and creatures; places and things with that switch on). */
+  function linksTabCount() {
+    const cv = castView();
+    const types = new Map(cv.entities.map((e) => [e.id, e.type]));
+    return mapTieCount(cv.relations, (id) => types.get(id), Boolean(s.graph.things));
+  }
   /** The Timeline tab's count: the events it shows under its chips (small moments hidden unless asked for). */
   const timelineTabCount = () => timelineShown(s.view.events, { turns: s.tlTurns, minor: s.tlMinor }).length;
 
@@ -2151,7 +2157,7 @@ export function mountReader(root) {
     if (s.series && r.book !== s.book) return { where: `in ${bookShort(r.book)}`, isNew: false };
     const at = s.map.anchorPos(r.from);
     const ch = Number.isFinite(at) ? s.map.chapterAt(Math.max(0, at - 1e-9)) : null;
-    const here = s.map.chapterAt(s.p);
+    const here = hereChapter();   // the chapter the Connections legend names "New in …" (steps.js hereStep)
     return { where: ch ? `in ${shortChapter(ch)}` : null, isNew: Boolean(here && ch && ch.start === here.start) };
   }
 
@@ -2177,7 +2183,7 @@ export function mountReader(root) {
   }
 
   function paintLinks() {
-    const here = s.map.chapterAt(s.p);
+    const here = hereChapter();
     renderConnections(el.panel, {
       view: castView(), types: s.types, gs: s.graph,
       chapterMentions: chapterGroups().map((g) => mentions(g.parts.join(" ")).map((e) => e.id)),

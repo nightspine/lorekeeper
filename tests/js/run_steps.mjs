@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { chapterCount, hereStep, nextName, statedAge, timelineShown, stepList, stepName, stepState, tickInfo, whereText } = await import(join(here, "../../src/lorekeeper/web/static/js/steps.js"));
+const { chapterCount, hereStep, mapTieCount, nextName, statedAge, timelineShown, stepList, stepName, stepState, tickInfo, whereText } = await import(join(here, "../../src/lorekeeper/web/static/js/steps.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -159,6 +159,16 @@ test("the Chapters count is this book's rows, plus the earlier books' only when 
   assert.equal(chapterCount(23, [40], false), 23);
   assert.equal(chapterCount(23, [40, 12], true), 75);
   assert.equal(chapterCount(0, [], true), 0);
+});
+
+test("the Connections count is the ties the map draws: people and creatures, places and things only when asked", () => {
+  const types = { mina: "person", drac: "person", wolf: "creature", castle: "place", box: "thing" };
+  const rels = [{ src: "mina", dst: "drac" }, { src: "drac", dst: "wolf" }, { src: "drac", dst: "castle" }, { src: "box", dst: "castle" },
+    { src: "mina", dst: "ghost" }];   // an entity not in the view is never counted
+  const typeOf = (id) => types[id];
+  assert.equal(mapTieCount(rels, typeOf), 2);
+  assert.equal(mapTieCount(rels, typeOf, true), 4);
+  assert.equal(mapTieCount([], typeOf, true), 0);
 });
 
 test("age: the profile's first sentence about the entry", () => {

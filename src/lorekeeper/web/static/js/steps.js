@@ -119,6 +119,12 @@ export function timelineShown(events, { turns = false, minor = false } = {}) {
 export const chapterCount = (current, earlier = [], wholeSeries = false) =>
   current + (wholeSeries ? earlier.reduce((n, k) => n + k, 0) : 0);
 
+const CAST_TYPES = new Set(["person", "creature"]);
+/** The Connections tab's count: the ties its map draws by default, those between people and creatures; ties to places,
+ *  groups and things only with "Places & things" on. `typeOf(id)` gives an entity's type (undefined: not in the view). */
+export const mapTieCount = (relations, typeOf, things = false) =>
+  relations.filter((r) => things ? typeOf(r.src) && typeOf(r.dst) : CAST_TYPES.has(typeOf(r.src)) && CAST_TYPES.has(typeOf(r.dst))).length;
+
 // ---- the entry's Age tile ---------------------------------------------------------------------
 
 const NUM = "(?:\\d{1,3}|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-(?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)";
