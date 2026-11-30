@@ -146,10 +146,19 @@ FIGURE_NOTE = ("Take each labelled figure's face, hair, colouring and build from
                "the description: dress them as it says for this moment, not as their reference picture shows them.")
 # a scene's spare reference slots after its labelled figures (`Illustrator(place_refs=True)`; off by default,
 # since a 20-scene bench showed no setting gain and the scene copying the place picture's framing or props):
-# the picture of the place it happens at, then of the things it shows, each with what to take from it (never in the prompt)
-PLACE_NOTE = ("Reference picture {n} is the place where the scene happens: take from it only the look of the place itself "
-              "(buildings, landform, materials and colour), never its framing, viewpoint or composition, and nothing of any "
-              "people or objects shown in it. The scene keeps its own time of day, weather, season and light, as the description gives them.")
+# the picture of the place it happens at, then of the things it shows, each with what to take from it (never in the prompt).
+# Both guides say to give each reference one role and to say how the inputs combine (Google: reference images, relationship,
+# new scenario; OpenAI: each input by number and purpose, which elements come from where) and Google to ask for what is wanted
+# rather than what is not, so the note names the picture's one job (what the place is made of and how it looks), puts the
+# camera and layout in the description, and says what stays out. The place picture is sent as its centre detail
+# (`place_detail`), so no whole composition goes with the words. On 20 scenes (framing copied, objects copied): the old note
+# and the whole picture 5 and 8, this note and the whole picture 2 and 5, this note and the detail 0 and 2.
+PLACE_NOTE = ("Reference picture {n} is a record of the place where the scene happens. Use it only for what the place's buildings "
+              "and ground are made of and how they look: material, colour, age and style. Draw the place from a new viewpoint: the "
+              "camera position, distance and layout come from the description, so no building or landmark stands where it stands "
+              "in the reference. Leave out of the scene any people, and any objects or props, that appear in the reference; the "
+              "description says what is in the scene. The scene keeps its own time of day, weather, season and light, as the "
+              "description gives them.")
 THING_NOTE = "Reference picture {n} is {name}, a thing in the scene: take from it only its design, never its size or placement."
 OTHER_STYLE = " It is drawn in another style: never take its drawing style, medium, line or colour treatment."
 SETTING_KINDS = ("place", "thing")     # the picture kinds a spare slot takes, in this order
@@ -1837,6 +1846,22 @@ def mime_of(data: bytes) -> str | None:
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
     return None
+
+
+def place_detail(data: bytes) -> bytes:
+    """The middle half of each side of a place picture, in its own format: the detail a scene's place note asks for, with no
+    whole composition (viewpoint, where the landmarks stand) to repeat. The bytes unchanged when Pillow is missing or the file
+    cannot be read."""
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(data))
+        fmt = im.format or "PNG"
+        w, h = im.size
+        out = io.BytesIO()
+        im.crop((w // 4, h // 4, w - w // 4, h - h // 4)).save(out, fmt, **({"quality": 92} if fmt in ("JPEG", "WEBP") else {}))
+        return out.getvalue()
+    except Exception:  # noqa: BLE001
+        return data
 
 
 def size_of(data: bytes) -> tuple[int | None, int | None]:
@@ -5623,7 +5648,7 @@ class Illustrator:
                 if len(got) >= MAX_REFERENCES:
                     break
                 if r.get("kind") in SETTING_KINDS and r.get("target") not in taken and (data := self.reference_bytes(j, r)):
-                    got.append((j, r, data))
+                    got.append((j, r, place_detail(data) if r["kind"] == "place" else data))
                     labels.append(None)
             return got, labels, figures
         return [(j, r, d) for j, r in pr.references if (d := self.reference_bytes(j, r))][:images.MAX_REFERENCES], None, None
