@@ -42,6 +42,19 @@ class Where:
         return {"where": where, "place": place}
 
 
+REAL_STORY_RULE = {"test_a_cast_list_is_no_evidence_for_a_tie", "test_a_prologue_before_the_first_chapter_is_story_and_is_sent",
+                   "test_a_short_section_then_back_matter_title_then_chapter_one_leaves_chapter_one_story",
+                   "test_text_before_the_first_toc_entry_is_not_story", "test_an_event_in_a_prologue_is_asked_and_one_in_a_cast_list_is_not"}
+
+
+@pytest.fixture(autouse=True)
+def short_test_books_are_story(request, monkeypatch):
+    """The test EPUBs' chapters are a few words long, which the build's 60-word rule would call front matter; the
+    tests of that rule itself keep it."""
+    if request.node.name not in REAL_STORY_RULE:
+        monkeypatch.setattr(backfill, "not_story", lambda book: set())
+
+
 @pytest.fixture
 def indexed(book_path, tmp_path):
     ix, _, _ = _run(book_path, tmp_path)
@@ -531,3 +544,65 @@ def test_a_tie_the_checker_calls_a_moment_is_dropped(with_group):
     ties = {"Ezra Pike": [lambda pre: {"group": "keepers", "para": _para(pre, "quiet"), "label": "member of"}]}
     res = backfill.backfill_groups(doc, epub.read(bp), Groups(ties, moments=True))
     assert res["added"] == 0 and res["dropped"]["dropped: an action, not a tie"] == 1
+
+
+def _sections_book(sections):
+    """sections: [(title or None, [paragraph...])]; None = text before the first toc entry."""
+    from lorekeeper import text
+    blocks, chapters = [], []
+    for sp, (title, paras) in enumerate(sections):
+        if title is not None:
+            chapters.append(epub.Chapter(title, len(blocks)))
+        for raw in paras:
+            blocks.append(epub.Block(seq=len(blocks), spine=sp, words=text.words(raw), raw=raw))
+    return type("B", (), {"blocks": blocks, "chapters": chapters, "path": None, "docs": None})()
+
+
+LONG = "Ezra Pike of the Keepers " + "walked on through the wet and the dark " * 8      # over 60 words
+STORY = ["The road was long and Ezra Pike walked it alone until the rain came down hard."] * 3
+
+
+def _synthetic_book(head="Dramatis Personae"):
+    return _sections_book([(head, [LONG]), ("Chapter I", STORY + ["filler " * 30])])
+
+
+def _pike():
+    return {"entities": [{"id": "ezra-pike", "type": "person", "from": "a1", "names": [{"value": "Ezra Pike", "from": "a1"}], "facets": []},
+                         {"id": "keepers", "type": "group", "from": "a1", "names": [{"value": "the Keepers", "from": "a1"}], "facets": []}],
+            "anchors": [], "events": [], "relations": []}
+
+
+def test_a_cast_list_is_no_evidence_for_a_tie():
+    items = backfill.plan_groups(_pike(), _synthetic_book())
+    assert [i["eid"] for i in items] == ["ezra-pike"]
+    assert 0 not in items[0]["seqs"] and items[0]["seqs"]      # the cast list's block is never sent
+    assert 0 in backfill.not_story(_synthetic_book())
+
+
+def test_a_prologue_before_the_first_chapter_is_story_and_is_sent():
+    book = _synthetic_book("Prologue")
+    assert backfill.not_story(book) == set()
+    assert 0 in backfill.plan_groups(_pike(), book)[0]["seqs"]
+
+
+def test_a_short_section_then_back_matter_title_then_chapter_one_leaves_chapter_one_story():
+    book = _sections_book([("Epigraph", ["Short words."]), ("Excerpt from the next book", [LONG]), ("Chapter I", STORY + ["filler " * 30])])
+    assert backfill.not_story(book) == {0, 1}        # the build's latch: nothing began before the excerpt; chapter one is story
+    assert 2 in backfill.plan_groups(_pike(), book)[0]["seqs"]
+
+
+def test_text_before_the_first_toc_entry_is_not_story():
+    book = _sections_book([(None, [LONG]), ("Chapter I", STORY + ["filler " * 30])])
+    assert backfill.not_story(book) == {0}
+    assert 0 not in backfill.plan_groups(_pike(), book)[0]["seqs"]
+
+
+def test_an_event_in_a_prologue_is_asked_and_one_in_a_cast_list_is_not():
+    from lorekeeper import anchors, text
+    for head, asked in (("Prologue", True), ("Dramatis Personae", False)):
+        book = _synthetic_book(head)
+        fp = text.fingerprint(book.blocks[0].words)
+        doc = {"anchors": [{"id": "a0", "fp": fp, "seq": 0}], "entities": [],
+               "events": [{"id": "e1", "summary": "Pike is sworn.", "from": "a0", "evidence": ["a0"]}]}
+        assert anchors.resolve(doc["anchors"], book.blocks).get("a0") == 0
+        assert bool(backfill.plan(doc, book)) is asked
