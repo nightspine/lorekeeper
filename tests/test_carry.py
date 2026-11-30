@@ -166,16 +166,51 @@ def test_the_picture_pipeline_uses_the_carried_place_only_when_visible_and_only_
     assert il.job("plate", "Two").event["id"] in ("e4", "e5") and tag(w, "setting_entry") == MILL_NOW
 
 
-def test_the_carried_place_follows_the_readers_finished_books_like_an_own_link():
+def test_the_best_match_over_every_revealed_place_decides_not_each_place_alone():
+    d = index([ev(1, 7, place="rose", setting="the rose garden"), ev(2, 8, "They reach the Rose Garden.")])
+    d["entities"].append({**ent("rose", "the Rose Garden", "place", "a0"), "names": [{"value": "the Rose Garden", "kind": "primary", "from": "a0"}]})
+    d["entities"].append({**ent("rose2", "Rose Garden", "place", "a0"), "names": [{"value": "Rose", "kind": "primary", "from": "a0"}]})
+    seqs = {a["id"]: a["seq"] for a in d["anchors"]}
+    assert carry.carry_places(d, seqs, blocks_of(*PARAS), STARTS) == {"e2": "rose"}
+
+
+def test_a_container_that_only_wraps_text_is_no_separator(tmp_path):
+    def epub_of(body):
+        opf = ('<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="u">'
+               '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="u">x</dc:identifier><dc:title>T</dc:title></metadata>'
+               '<manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>')
+        path = tmp_path / f"w{abs(hash(body))}.epub"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("mimetype", "application/epub+zip")
+            z.writestr("META-INF/container.xml", '<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">'
+                       '<rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+            z.writestr("content.opf", opf)
+            z.writestr("a.xhtml", f'<html xmlns="http://www.w3.org/1999/xhtml"><body>{body}</body></html>')
+        return epub.read(path)
+    one, two = "<p>Alpha beta gamma delta epsilon zeta eta theta.</p>", "<p>Iota kappa lambda mu nu xi omicron pi rho.</p>"
+    assert carry.separators(epub_of(one + "<ul><li>" + two + "</li></ul>")) == set()          # a list item holding a paragraph
+    assert carry.separators(epub_of(one + "<ul><li></li></ul>" + two)) == {0}               # an empty one still separates
+    div = '<div class="p">Alpha beta gamma delta epsilon zeta eta theta and more words follow here.</div>'
+    assert carry.separators(epub_of("<div class='wrap'>" + div * 3 + "</div>")) == set()    # Calibre divs in a wordless wrapper
+    assert carry.separators(epub_of(one + "<p>* * *</p>" + two)) == {0}
+
+
+def test_a_link_to_an_earlier_books_place_starts_a_chain_and_the_view_decides_at_use():
     from .test_art import series_docs, MILL_THEN
     bk1, d1, bk2, d2 = series_docs()
     d1["entities"][2]["facets"] = [{"id": "b1.mill.p", "kind": "profile", "from": "a0", "basis": "stated", "evidence": ["a0"], "text": MILL_THEN}]
-    d2["events"][0]["setting"] = {"text": "the mill door", "place": "mill"}
-    t = Text(picks=lambda s: True)
-    il = art.Illustrator([art.Book(d1, bk1, Mem(), None, draw=False), art.Book(d2, bk2, Mem())], t, Image(), "ink",
-                         portraits="all", workers=1, log=lambda *_: None, pause=0)
-    carried = il._carried(1)
-    for e in d2["events"][1:]:
-        if e["id"] in carried:
-            pr = il.make_prompt(il.job("event", e["id"], at=e["from"], finished=set()))
-            assert "<setting_entry" not in writer_calls(t)[-1] and pr.inherits == []
+    d2["events"][0]["setting"] = {"text": "the mill door", "place": "mill"}    # book 1's place, not in this document
+    d2["events"][1]["from"] = d2["events"][0]["from"].replace("a1", "a2")           # the second event: same chapter, no setting
+    d2["events"][1]["evidence"] = [d2["events"][1]["from"]]
+
+    def prompt(finished):
+        t = Text(picks=lambda s: True)
+        il = art.Illustrator([art.Book(d1, bk1, Mem(), None, draw=False), art.Book(d2, bk2, Mem())], t, Image(), "ink",
+                             portraits="all", workers=1, log=lambda *_: None, pause=0)
+        assert il._carried(1) == {"e2": "mill"}
+        pr = il.make_prompt(il.job("event", "e2", at=d2["events"][1]["from"], finished=finished))
+        return writer_calls(t)[-1], pr
+    w, pr = prompt({"b1"})
+    assert tag(w, "setting_entry") == MILL_THEN and "b1" in pr.inherits
+    w, pr = prompt(set())
+    assert "<setting_entry" not in w and "slate roof" not in w and pr.inherits == []

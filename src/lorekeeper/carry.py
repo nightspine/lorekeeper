@@ -21,11 +21,17 @@ class _SepParser(epub._BlockParser):
     def __init__(self, block_tags) -> None:
         super().__init__(block_tags)
         self.hr: list[int] = []
+        self.span: dict[int, int] = {}      # block order -> the last block order started inside it
 
     def handle_starttag(self, tag, attrs):
         if tag == "hr" and not self._skip:
             self.hr.append(self._order)
         super().handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if tag in self._block_tags and self._stack and tag not in epub.SKIP_TAGS:
+            self.span[self._stack[-1][0]] = self._order - 1
+        super().handle_endtag(tag)
 
     def handle_startendtag(self, tag, attrs):
         if tag == "hr" and not self._skip:
@@ -56,7 +62,9 @@ def separators(book: epub.Book, counts: Counter | None = None) -> set[int]:
             p.feed(source)
             p.close()
             kept = [o for o, raw in p.blocks if text.words(raw)]
-            marks = [(o + 1, "wordless") for o, raw in p.blocks if not text.words(raw)] + [(o, "hr") for o in p.hr]
+            # a wordless block that only wraps a later kept block (a list item, a wrapper div) separates nothing
+            wraps = lambda o: any(o < k <= p.span.get(o, o) for k in kept)
+            marks = [(o + 1, "wordless") for o, raw in p.blocks if not text.words(raw) and not wraps(o)] + [(o, "hr") for o in p.hr]
             for m, kind in marks:
                 n = bisect_right([o for o in kept], m - 1)      # kept blocks of the document before the mark
                 s = doc.first + n - 1                            # the block before it; doc.first - 1 at the start
@@ -87,6 +95,7 @@ def carry_places(doc: dict, seq_of: dict[str, int], blocks, chapter_starts: list
             for e in doc.get("entities", [])]
     events = [(ords[e["from"]], k, e) for k, e in enumerate(doc.get("events", [])) if e.get("from") in ords and e["from"] in seq_of]
     events.sort(key=lambda t: (t[0], t[1]))
+    here = {e[0] for e in ents}
     heads = [b.seq for b in blocks if is_scene_break(b.raw, len(b.words))]
     cut = sorted(breaks)
     starts = sorted(chapter_starts)
@@ -94,7 +103,7 @@ def carry_places(doc: dict, seq_of: dict[str, int], blocks, chapter_starts: list
     prev: tuple[dict, str | None] | None = None        # the previous event and its place, own or carried
     for at, _, ev in events:
         own = (ev.get("setting") or {}).get("place")
-        place: str | None = own if own and any(i == own for i, *_ in ents) else None
+        place: str | None = own or None          # a place of an earlier book counts too: the view at use time decides
         if prev and prev[1] and not ev.get("setting"):
             d, p = prev
             sd, se = seq_of[d["from"]], seq_of[ev["from"]]
@@ -105,12 +114,12 @@ def carry_places(doc: dict, seq_of: dict[str, int], blocks, chapter_starts: list
                 stop = "break"
             else:
                 seen = [(eid, pl, [v for v, f in names if f <= at]) for eid, pl, ef, names in ents if ef <= at]
-                if not any(eid == p for eid, pl, n in seen):
+                if p in here and not any(eid == p for eid, pl, n in seen):
                     stop = "not revealed"              # a link the place's own names do not yet back at E: never carried
                 else:
                     others = [x for eid, pl, n in seen if not pl for x in n]
-                    summary = ev.get("summary", "")
-                    if any(match_place(summary, [(eid, n)], others) == eid for eid, pl, n in seen if pl and eid != p and n):
+                    named = match_place(ev.get("summary", ""), [(eid, n) for eid, pl, n in seen if pl and n], others)
+                    if named and named != p:         # one call over every revealed place, P included: the best match decides
                         stop = "named another place"
             if stop:
                 if stats is not None:
