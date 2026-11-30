@@ -131,8 +131,8 @@ FIGURE_NOTE = ("Take each labelled figure's face, hair, colouring and build from
 # a scene's spare reference slots after its labelled figures (`Illustrator(place_refs=True)`, the default):
 # the picture of the place it happens at, then of the things it shows, each with what to take from it (never in the prompt)
 PLACE_NOTE = ("Reference picture {n} is the place where the scene happens: take from it only the look of the place itself "
-              "(architecture, landscape, materials, colour and light), never its framing, viewpoint or composition, and nothing "
-              "of any people or objects shown in it.")
+              "(buildings, landform, materials and colour), never its framing, viewpoint or composition, and nothing of any "
+              "people or objects shown in it. The scene keeps its own time of day, weather, season and light, as the description gives them.")
 THING_NOTE = "Reference picture {n} is {name}, a thing in the scene: take from it only its design, never its size or placement."
 OTHER_STYLE = " It is drawn in another style: never take its drawing style, medium, line or colour treatment."
 SETTING_KINDS = ("place", "thing")     # the picture kinds a spare slot takes, in this order
