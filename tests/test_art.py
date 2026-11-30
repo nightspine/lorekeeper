@@ -179,15 +179,15 @@ class Text:
             if self.compare == "fail":
                 raise RuntimeError("the cheap model is down")
             return {"changed": bool(self.compare(old, new) if callable(self.compare) else self.compare)}
-        if "Answer three questions with the numbers" in prompt:
+        if "Answer two questions with the numbers" in prompt:
             self.face_calls += 1
             if self.faces is False:
                 raise RuntimeError("the cheap model is down")
-            out = {"face": [], "late": [], "aged": []}
+            out = {"face": [], "late": []}
             for n, t in re.findall(r"^(\d+)\. (?:\[[^\]]*\] )?(.*)$", prompt.split("\n\n", 1)[1], re.M):
                 got = self.faces(t) if self.faces else ({"face"} if self.look(t) else set()) | (
-                    {"late"} if self.change(t) else set()) | ({"aged"} if "older" in t else set())
-                for k in got:
+                    {"late"} if self.change(t) else set())
+                for k in got & {"face", "late"}:
                     out[k].append(int(n))
             return out
         if system in WRITERS:
@@ -5986,16 +5986,14 @@ def facet(eid, i, at, txt, prefix="bk"):
     return {"id": f"{prefix}.{eid}.f{i}", "from": at, "basis": "stated", "evidence": [at], "text": txt}
 
 
-def face_sort(late=("scar", "lost"), aged=("older", "aged forty")):
-    """The scripted face facts: a sentence is a face fact when it says hair, eye(s), skin or aged; late and aged by words."""
+def face_sort(late=("scar", "lost")):
+    """The scripted face facts: a sentence is a face fact when it says hair, eye(s), skin or aged; late by words."""
     def f(t):
         out = set()
         if re.search(r"\b(hair|eyes?|skin|aged)\b", t):
             out.add("face")
         if any(w in t for w in late):
             out.add("late")
-        if any(w in t for w in aged):
-            out.add("aged")
         return out
     return f
 
@@ -6016,13 +6014,13 @@ def face_il(d=None, bk=None, text_=None, image=None, sink=None, faces="cast", **
     return il
 
 
-def test_the_first_face_uses_every_face_fact_that_is_not_news():
+def test_the_first_face_uses_only_the_not_news_face_facts_of_the_first_appearance_chapter():
     il = face_il()
     chain = il.face_plan("mira", make=True)
     assert len(chain) == 1
     texts = [f["text"] for f in chain[0]["facts"]]
-    # late is news and never on a face, in the first chapter or not; grey eyes told later are not news: used
-    assert texts == ["Mira has dark braided hair.", "Mira has grey eyes."]
+    # late is news and never on a face; grey eyes told in a later chapter are never used (nothing past the first chapter's end)
+    assert texts == ["Mira has dark braided hair."]
     assert chain[0]["facts"][0] == {"item": "bk.mira.f1", "book": "bk", "text": "Mira has dark braided hair."}
     assert "carries a heavy basket" not in " ".join(texts)
 
@@ -6089,36 +6087,32 @@ def test_a_face_is_never_a_scene_reference_whatever_kinds_are_asked_for():
     assert il.references(port, ["mira"]) == [] and il.references(scene, ["mira"], figures=[{"label": "A", "entity": "mira"}]) == []
 
 
-def test_a_second_face_comes_from_an_aged_sentence_or_an_age_three_years_apart_and_only_then():
-    def two(d1_extra, d2_extra):
-        bk1, d1, bk2, d2 = series_docs()
-        mira1 = next(e for e in d1["entities"] if e["id"] == "mira")
-        mira1["facets"] = [facet("mira", 1, "a1", "Mira has dark braided hair.")] + d1_extra
-        mira2 = next(e for e in d2["entities"] if e["id"] == "mira")
-        mira2["facets"] = d2_extra
-        il = art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort(late=("scar",))), Image(), "ink",
-                             portraits=None, faces="cast", workers=1, log=lambda *_: None, pause=0)
-        return il.face_plan("mira", make=True)
-    # an `aged` sentence of the second book
-    chain = two([], [facet("mira", 9, "b2.a3", "Mira is older and her hair is grey.", "b2")])
+def two_books(first, second):
+    bk1, d1, bk2, d2 = series_docs()
+    next(e for e in d1["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 1, "a1", t) for t in first]
+    next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 9, "b2.a2", t, "b2") for t in second]
+    return art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort(late=("scar",))), Image(), "ink",
+                           portraits=None, faces="cast", workers=1, log=lambda *_: None, pause=0)
+
+
+def test_a_second_face_only_comes_from_a_stated_age_three_years_apart_and_adds_only_the_age_sentences():
+    ages = ["Mira is aged nineteen with dark hair."]
+    chain = two_books(ages, ["Mira is aged twenty-three.", "Mira has golden hair."]).face_plan("mira", make=True)
     assert [(c["bi"], c["anchor"]) for c in chain] == [(0, "a0"), (1, "b2.a0")]
-    assert [f["text"] for f in chain[1]["facts"]] == ["Mira has dark braided hair.", "Mira is older and her hair is grey."]
-    # a stated age 3 or more years from the first face's
-    chain = two([facet("mira", 2, "a1", "Mira is aged nineteen with dark hair.")],
-                [facet("mira", 9, "b2.a3", "Mira is aged twenty-three with dark hair.", "b2")])
-    assert [c["bi"] for c in chain] == [0, 1] and chain[1]["facts"][-1]["text"].startswith("Mira is aged twenty-three")
-    # two years apart, no aged sentence: one face
-    chain = two([facet("mira", 2, "a1", "Mira is aged nineteen with dark hair.")],
-                [facet("mira", 9, "b2.a3", "Mira is aged twenty-one with dark hair.", "b2")])
-    assert [c["bi"] for c in chain] == [0]
-    # nothing about her face in the second book at all
-    assert [c["bi"] for c in two([], [facet("mira", 9, "b2.a3", "Mira walks to the well.", "b2")])] == [0]
+    # a transformation never changes the face: the new age is added, the golden hair is not
+    assert [f["text"] for f in chain[1]["facts"]] == ["Mira is aged nineteen with dark hair.", "Mira is aged twenty-three."]
+    # two years apart: one face; a plain description of another look, an age-less book, a late age sentence: one face
+    for second in (["Mira is aged twenty-one."], ["Mira has golden hair and grey eyes."], ["Mira is older and her hair is grey."],
+                   ["Mira is aged thirty, with a scar over her hair."]):
+        assert [c["bi"] for c in two_books(ages, second).face_plan("mira", make=True)] == [0], second
+    # no stated age on the first face: nothing to compare with
+    assert [c["bi"] for c in two_books(["Mira has dark braided hair."], ["Mira is aged thirty."]).face_plan("mira", make=True)] == [0]
 
 
 def test_a_second_face_sends_the_first_face_as_its_only_reference_and_says_it_is_the_same_person_older():
     bk1, d1, bk2, d2 = series_docs()
-    next(e for e in d1["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 1, "a1", "Mira has dark braided hair.")]
-    next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 9, "b2.a3", "Mira is older and her hair is grey.", "b2")]
+    next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 9, "b2.a3", "Mira is aged forty.", "b2")]
+    next(e for e in d1["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 1, "a1", "Mira is aged nineteen with dark hair.")]
     im = Image()
     il = art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort()), im, "ink", portraits=None,
                          faces="cast", workers=1, log=lambda *_: None, pause=0)
@@ -6129,7 +6123,7 @@ def test_a_second_face_sends_the_first_face_as_its_only_reference_and_says_it_is
     assert im.calls[1]["references"] == [il.books[0].b.sink.files[first["file"]]] and art.SAME_FACE in im.calls[1]["note"]
     assert il.job("face", "mira", bi=1, at="b2.a0").anchor == "b2.a0"
     assert il.job("face", "mira", bi=1, at="b2.a0").anchor == "b2.a0" and il.job("face", "mira", bi=0).anchor == "a0"
-    assert il.job("face", "mira", bi=1).facts[-1]["text"].startswith("Mira is older")
+    assert il.job("face", "mira", bi=1).facts[-1]["text"] == "Mira is aged forty."
 
 
 def test_two_ids_are_two_faces_with_their_own_facts_and_no_shared_reference():
@@ -6232,10 +6226,10 @@ def test_illustrate_command_takes_faces_and_defaults_to_none(tmp_path, monkeypat
 
 
 def test_a_face_facts_reply_without_all_three_lists_is_a_failed_call_and_caches_nothing():
-    for bad in ({}, {"face": [1]}, {"face": [1], "late": [], "aged": ["x"]}, {"face": [True], "late": [], "aged": []}):
+    for bad in ({}, {"face": [1]}, {"face": [1], "late": ["x"]}, {"face": [True], "late": []}):
         class Short(Text):
             def complete(self, system, prompt, schema, prefix=None):
-                if "Answer three questions with the numbers" in prompt:
+                if "Answer two questions with the numbers" in prompt:
                     return bad
                 return super().complete(system, prompt, schema, prefix)
         il = face_il(text_=Short())
@@ -6251,56 +6245,21 @@ def test_a_face_facts_reply_without_all_three_lists_is_a_failed_call_and_caches_
     assert il2.face_plan("mira", make=True)[0]["facts"] and t.face_calls == 1
 
 
-def test_a_stated_age_opens_a_second_face_but_never_adds_a_late_sentence():
-    bk1, d1, bk2, d2 = series_docs()
-    next(e for e in d1["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 1, "a1", "Mira is aged nineteen with dark hair.")]
-    next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [
-        facet("mira", 9, "b2.a3", "Mira is aged twenty-three, the scar from the ambush across the eye she lost, with grey hair.", "b2"),
-        facet("mira", 8, "b2.a2", "Mira looks older with silver hair.", "b2")]
-    il = art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort(late=("scar",))), Image(), "ink",
-                         portraits=None, faces="cast", workers=1, log=lambda *_: None, pause=0)
+def test_facts_across_books_nothing_from_a_later_book_reaches_the_first_face():
+    il = two_books(["Mira has dark braided hair."], ["Mira has a scar across her skin.", "Mira has freckled skin."])
     chain = il.face_plan("mira", make=True)
-    assert [c["bi"] for c in chain] == [0, 1]
-    assert [f["text"] for f in chain[1]["facts"]] == ["Mira is aged nineteen with dark hair.", "Mira looks older with silver hair."]
-    # the age alone opens nothing when no sentence is left to add: the late age sentence is never a fact
-    d2["entities"][0]["facets"] = d2["entities"][0]["facets"][:1]
-    il = art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort(late=("scar",))), Image(), "ink",
-                         portraits=None, faces="cast", workers=1, log=lambda *_: None, pause=0)
-    assert [c["bi"] for c in il.face_plan("mira", make=True)] == [0]
+    assert [f["text"] for f in chain[0]["facts"]] == ["Mira has dark braided hair."] and len(chain) == 1
 
 
-def test_facts_across_books_a_late_later_sentence_is_out_and_a_non_late_later_one_is_in():
-    bk1, d1, bk2, d2 = series_docs()
-    next(e for e in d1["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 1, "a1", "Mira has dark braided hair.")]
-    next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [
-        facet("mira", 8, "b2.a2", "Mira has a scar across her skin.", "b2"), facet("mira", 9, "b2.a3", "Mira has freckled skin.", "b2")]
-    il = art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort(late=("scar",))), Image(), "ink",
-                         portraits=None, faces="cast", workers=1, log=lambda *_: None, pause=0)
-    chain = il.face_plan("mira", make=True)
-    assert [f["text"] for f in chain[0]["facts"]] == ["Mira has dark braided hair.", "Mira has freckled skin."] and len(chain) == 1
-
-
-def test_a_later_age_in_the_first_book_is_not_on_the_first_face_and_the_gap_is_from_the_latest_age():
+def test_a_later_age_in_the_first_book_is_not_on_the_first_face_and_the_gap_is_from_the_latest_age_on_it():
     bk = book(("One", CH1), ("Two", CH2))
     d = face_doc(bk)
     next(e for e in d["entities"] if e["id"] == "mira")["facets"] = [
         facet("mira", 1, "a1", "Mira is aged sixteen with dark hair."), facet("mira", 2, "a8", "Mira is aged thirty with grey hair.")]
-    il = face_il(d, bk)
-    assert [f["text"] for f in il.face_plan("mira", make=True)[0]["facts"]] == ["Mira is aged sixteen with dark hair."]
-
-    def chain(book2_age):
-        bk1, d1, bk2, d2 = series_docs()
-        next(e for e in d1["entities"] if e["id"] == "mira")["facets"] = [
-            facet("mira", 1, "a1", "Mira is aged sixteen with dark hair."), facet("mira", 2, "a2", "Mira is aged thirty with dark hair.")]
-        next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [
-            facet("mira", 9, "b2.a3", f"Mira is aged {book2_age} with grey hair.", "b2")]
-        il = art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort()), Image(), "ink",
-                             portraits=None, faces="cast", workers=1, log=lambda *_: None, pause=0)
-        return il.face_plan("mira", make=True)
-    # both ages are in the first chapter: the latest on the face is thirty, so thirty-four (4 on) opens a second face and
-    # thirty-two (2 on, though 16 on from sixteen) does not
-    assert [c["bi"] for c in chain("thirty-four")] == [0, 1]
-    assert [c["bi"] for c in chain("thirty-two")] == [0]
+    assert [f["text"] for f in face_il(d, bk).face_plan("mira", make=True)[0]["facts"]] == ["Mira is aged sixteen with dark hair."]
+    both = ["Mira is aged sixteen with dark hair.", "Mira is aged thirty with dark hair."]
+    assert [c["bi"] for c in two_books(both, ["Mira is aged thirty-four."]).face_plan("mira", make=True)] == [0, 1]
+    assert [c["bi"] for c in two_books(both, ["Mira is aged thirty-two."]).face_plan("mira", make=True)] == [0]
 
 
 def test_a_face_is_never_a_likeness_from_another_style_set():
@@ -6324,7 +6283,7 @@ def test_later_batches_of_face_facts_see_the_first_description_as_context(monkey
     t = Text(faces=face_sort())
     il = face_il(text_=t)
     il.face_plan("mira", make=True)
-    calls = [p for p in t.prompts if "Answer three questions with the numbers" in p]
+    calls = [p for p in t.prompts if "Answer two questions with the numbers" in p]
     assert len(calls) == 3 and "how Mira was first described" not in calls[0]
     assert all("- Mira has dark braided hair." in p.split("\n\n")[0] + p for p in calls[1:])
     head = calls[1].split("1. ")[0]
@@ -6341,7 +6300,8 @@ def test_the_series_faces_bench_draws_faces_from_the_index_alone_and_writes_the_
     spec.loader.exec_module(bench)
     bk1, d1, bk2, d2 = series_docs()
     next(e for e in d1["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 1, "a1", "Mira has dark braided hair.")]
-    next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 9, "b2.a3", "Mira is older and her hair is grey.", "b2")]
+    next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 9, "b2.a3", "Mira is aged forty.", "b2")]
+    next(e for e in d1["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 1, "a1", "Mira is aged nineteen with dark hair.")]
     paths = []
     for n, d in enumerate((d1, d2)):
         paths.append(tmp_path / f"b{n}.lore.json")
@@ -6356,12 +6316,12 @@ def test_the_series_faces_bench_draws_faces_from_the_index_alone_and_writes_the_
     rep = json.loads((tmp_path / "out" / "report.json").read_text())
     mira = [f for f in rep["faces"] if f["entity"] == "mira"]
     assert [(f["bookIndex"], f["anchor"]) for f in mira] == [(0, "a0"), (1, "b2.a0")]
-    assert mira[1]["facts"][-1] == "Mira is older and her hair is grey." and mira[0]["prompt"].startswith(art.FACE_FRAME)
+    assert mira[1]["facts"][-1] == "Mira is aged forty." and mira[0]["prompt"].startswith(art.FACE_FRAME)
     assert all((tmp_path / "out" / f["file"]).is_file() and f["cost"] == 0.04 for f in mira)
     oren = [f for f in rep["faces"] if f["entity"] == "oren"]
     assert len(oren) == 1 and oren[0]["facts"] and rep["imageCost"] == pytest.approx(0.04 * len(rep["faces"]))
     sheet = (tmp_path / "out" / "contact.html").read_text()
-    assert "existing portrait" in sheet and "existing/mira-first.png" in sheet and "Mira is older and her hair is grey." in sheet
+    assert "existing portrait" in sheet and "existing/mira-first.png" in sheet and "Mira is aged forty." in sheet
     assert (tmp_path / "out" / "existing" / "mira-first.png").is_file() and len(im.calls) == len(rep["faces"])
     a.entities = "nobody"
     assert bench.run(a, t, t, t, im) == 2

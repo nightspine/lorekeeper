@@ -293,14 +293,15 @@ LOOK_ITEM_CHARS = 300
 # apparent age), which of those are news when told (a change, a reveal) and which say it is older or changed in face since an
 # earlier book. Numbers only come back; nothing the call writes reaches a prompt.
 FACE_FACTS = """Below are the notes a reader's companion keeps on one entry of a novel series, {name} ({kind}), split into numbered
-sentences, each marked with the book it comes from. Answer three questions with the numbers of sentences.
-"face": which sentences state how {name}'s face looks to the eye: face, hair, eyes, skin, the build of the face, or the age
-they look. A sentence that states some of this among other things counts. Leave out sentences only about what they do, think,
-say, wear, carry or own, their rank, history, ties or character, and sentences about how someone else looks.
-"late": of those, which are news when they are told, not how they have always looked: a new scar, a lost eye, a disguise
+sentences, each marked with the book it comes from. Answer two questions with the numbers of sentences.
+"face": which sentences state something visible about {name}'s face, hair, eyes, skin, or the age they look? Count only what
+an illustrator could draw from the sentence about the head: the face, its features and marks, the hair, the eyes, the skin
+and the apparent age. A sentence that states some of this among other things counts for the part that does. Do not count
+manner, temperament, voice, expression as a trait, clothing, gear, build below the neck, role, rank, history, ties,
+what they do, think, say or own, or how someone else looks.
+"late": of those, which are news when they are told, not how {name} has always looked: a new scar, a lost eye, a disguise
 dropped, an identity revealed, a body or face that changed.
-"aged": which sentences state that {name} is older or has changed in face since an earlier book.
-Each answer is a list of numbers, in order; leave a list empty when none fits. Always answer all three lists.
+Each answer is a list of numbers, in order; leave a list empty when none fits. Always answer both lists.
 {context}
 {sentences}"""
 FACE_FACTS_CONTEXT = """
@@ -308,9 +309,9 @@ For context only, these sentences are how {name} was first described. They are n
 sentence below that tells something new about {name}'s face, or a change from them, is "late":
 {first}
 """
-FACE_FACTS_SCHEMA = {"type": "object", "required": ["face", "late", "aged"], "properties": {
-    "face": {"type": "array", "items": {"type": "integer"}}, "late": {"type": "array", "items": {"type": "integer"}},
-    "aged": {"type": "array", "items": {"type": "integer"}}}}
+FACE_FACTS_SCHEMA = {"type": "object", "required": ["face", "late"], "properties": {
+    "face": {"type": "array", "items": {"type": "integer"}}, "late": {"type": "array", "items": {"type": "integer"}}}}
+FACE_LISTS = ("face", "late")
 AGE_GAP = 3        # a stated age this many years from the previous face's gives a character a second face
 
 _AGE_NUM = (r"(?:\d{1,3}|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-(?:one|two|three|four|five|six|seven|eight|nine))?"
@@ -4307,26 +4308,37 @@ class Illustrator:
 
     def _face_table(self, eid: str, upto: int | None = None) -> list[dict]:
         """The entity's own sentences across the books of the run (to book `upto`), in reading order, each distinct sentence
-        once with every place it occurs: [{"text", "bi", "book", "item", "refs": ["<book key>/<item id>#<n>", ...]}]; `bi`,
-        `book` and `item` are its first place. Only its own facets and profiles, never an arc, a turning point or another
-        entity's items."""
+        once with every place it occurs: [{"text", "bi", "book", "item", "refs": ["<book key>/<item id>#<n>", ...], "froms":
+        [(book index, anchor of its item), ...]}]; `bi`, `book` and `item` are its first place. Only its own facets and
+        profiles, never an arc, a turning point or another entity's items."""
         out: dict[str, dict] = {}
         for j in range(len(self.books) if upto is None else upto + 1):
             if eid not in self.books[j].ents:
                 continue
             for it in self._look_items(j, eid):
                 for n, sent in enumerate(self._sentences(it["text"])):
-                    row = out.setdefault(sent, {"text": sent, "bi": j, "book": self._bkey(j), "item": it["id"], "refs": []})
+                    row = out.setdefault(sent, {"text": sent, "bi": j, "book": self._bkey(j), "item": it["id"], "refs": [], "froms": []})
                     row["refs"].append(f"{self._bkey(j)}/{it['id']}#{n}")
+                    row["froms"].append((j, it["from"]))
         return list(out.values())
 
+    def _by_chapter_end(self, k: int, eid: str, row: dict) -> bool:
+        """Whether a sentence occurs in an item of book k whose `from` is at or before the end of the chapter of the entity's
+        first appearance in that book (the whole book's text of it is not read for a face: nothing later)."""
+        b = self.books[k]
+        anchor = self._appears(k, eid)
+        ch = b.chapter_of(anchor)
+        limit = ch["hi"] if ch else b.seq_of[anchor]
+        return any(j == k and b.seq_of[a] <= limit for j, a in row["froms"])
+
     def face_facts(self, eid: str, make: bool = False) -> dict[str, list[str]] | None:
-        """{"face": [refs], "late": [refs], "aged": [refs]} for the entity's own sentences across the series (`_face_table`),
-        from the cache in the art set of its first book (`faceFacts[eid] = {"key", "picks"}`, keyed by a hash of the items'
-        ids and texts, so a rebuilt index is asked again and a resume makes no call); a ref is "<book key>/<item id>#<n>". On a
-        miss, with `make`, one cheap call per LOOK_SENTENCE_BATCH distinct sentences on the picker (counted in the cap and as
-        choosing calls) that only returns numbers; else None, and None when a call fails (nothing is cached). An entity with no
-        sentences has {"face": [], "late": [], "aged": []}. Nothing the call writes reaches a prompt."""
+        """{"face": [refs], "late": [refs]} for the entity's own sentences across the series (`_face_table`), from the cache in
+        the art set of its first book (`faceFacts[eid] = {"key", "picks"}`, keyed by a hash of the items' ids and texts, so a
+        rebuilt index is asked again and a resume makes no call); a ref is "<book key>/<item id>#<n>". On a miss, with `make`,
+        one cheap call per LOOK_SENTENCE_BATCH distinct sentences on the picker (counted in the cap and as choosing calls) that
+        only returns numbers: the sentences that state something visible of the face, and which of those are news; else None,
+        and None when a call fails or a reply lacks a list (nothing is cached). An entity with no sentences has empty lists.
+        Nothing the call writes reaches a prompt."""
         f = self._first_book(eid)
         if f is None:
             return None
@@ -4337,11 +4349,11 @@ class Illustrator:
             got = self.man[f].setdefault("faceFacts", {}).get(eid)
             picks_ = got.get("picks") if isinstance(got, dict) else None
             if isinstance(got, dict) and got.get("key") == key and isinstance(picks_, dict) \
-                    and all(isinstance(picks_.get(k), list) for k in ("face", "late", "aged")):   # one lacking a list is a miss
-                return {k: [str(x) for x in picks_[k]] for k in ("face", "late", "aged")}
+                    and all(isinstance(picks_.get(k), list) for k in FACE_LISTS):   # one lacking a list is a miss
+                return {k: [str(x) for x in picks_[k]] for k in FACE_LISTS}
             return None
         if not table:
-            return {"face": [], "late": [], "aged": []}
+            return {k: [] for k in FACE_LISTS}
         if (got := fresh()) is not None or not make:
             return got
         with self._class_lock:
@@ -4350,9 +4362,8 @@ class Illustrator:
             e = self.books[f].ents[eid]
             name = e["names"][0]["value"]
             multi = len(self.books) > 1
-            picks: dict[str, list[str]] = {"face": [], "late": [], "aged": []}
-            anchor = self._appears(f, eid)
-            first = [r["text"][:LOOK_SENTENCE_CHARS] for r in table if self._in_first_chapter(f, eid, r, anchor)]
+            picks: dict[str, list[str]] = {k: [] for k in FACE_LISTS}
+            first = [r["text"][:LOOK_SENTENCE_CHARS] for r in table if self._by_chapter_end(f, eid, r)]
             for at in range(0, len(table), LOOK_SENTENCE_BATCH):
                 batch = table[at:at + LOOK_SENTENCE_BATCH]
                 lines = "\n".join(f"{n}. " + (f"[{self.books[r['bi']].doc['work']['title']}] " if multi else "")
@@ -4364,13 +4375,13 @@ class Illustrator:
                 except TextFailed as err:      # all or nothing: a partial pick would look like a full one
                     self.log(f"  face facts of {eid}: text model failed ({err.detail})")
                     return None
-                # a reply counts only with all three lists, each of integers: a refusal, a cut-off ({}) or a short answer is a
+                # a reply counts only with both lists, each of integers: a refusal, a cut-off ({}) or a short answer is a
                 # failed call, never an empty pick
                 if not all(isinstance(out.get(k), list) and all(isinstance(x, int) and not isinstance(x, bool) for x in out[k])
-                           for k in ("face", "late", "aged")):
-                    self.log(f"  face facts of {eid}: the reply did not hold the three lists")
+                           for k in FACE_LISTS):
+                    self.log(f"  face facts of {eid}: the reply did not hold both lists")
                     return None
-                for k in ("face", "late", "aged"):
+                for k in FACE_LISTS:
                     for n in out[k]:
                         if 1 <= n <= len(batch):
                             for ref in batch[n - 1]["refs"]:
@@ -4382,30 +4393,22 @@ class Illustrator:
                 self._save(f)
             return picks
 
-    def _in_first_chapter(self, f: int, eid: str, row: dict, anchor: str) -> bool:
-        """Whether a sentence's first place is an item of book f in the chapter of the entity's first appearance `anchor`."""
-        if row["bi"] != f:
-            return False
-        b = self.books[f]
-        at = next(x["from"] for x in self.items(f, eid) if x["id"] == row["item"])
-        ch, c = b.chapter_of(anchor), b.chapter_of(at)
-        return (ch["n"] == c["n"]) if ch and c else b.ord_of[at] <= b.ord_of[anchor]
-
     def _fact(self, row: dict) -> dict:
         return {"item": row["item"], "book": row["book"], "text": row["text"]}
 
     def face_plan(self, eid: str, make: bool = False) -> list[dict] | None:
         """The faces of an entity, in reading order: [{"bi", "anchor", "facts"}], the first face at the entity's first
-        appearance in the first book of the run that lists it and a later one only in a book that says the character changed.
-        `facts` is the sentences each is written from, [{"item", "book", "text"}], or None while the face facts are not made
-        (`make` False and nothing cached: only the first face is planned). None when the face-facts call fails.
+        appearance in the first book of the run that lists it and a later one only in a book where a stated age says it has
+        aged. `facts` is the sentences each is written from, [{"item", "book", "text"}], or None while the face facts are not
+        made (`make` False and nothing cached: only the first face is planned). None when the face-facts call fails.
 
-        The first face's facts: the `face` sentences, from any book of the run, that are neither `late` nor `aged` (a late
-        sentence is news and never on a face, whatever chapter it is in), and that state no age unless they are in the first
-        appearance's chapter (a later age is how old they are then). A later book B gets a face when one of its
-        sentences is `aged`, or its stated age differs by AGE_GAP years or more from the previous face's; its facts are the
-        previous face's and the book's `face` sentences that are not `late` (an `aged` one only when it is also a `face` one);
-        a stated age only opens the face, it never adds a sentence. The age compared is the latest on the previous face."""
+        The first face's facts: the `face` sentences that are not `late`, from items of the first book whose `from` is at or
+        before the end of the chapter of the entity's first appearance; nothing later, from any book. A later book B gets a
+        face only when a stated age (`stated_age`) in the same kind of sentences of B (`face`, not `late`, from items of B up to
+        the end of the chapter of the entity's first appearance in B) differs by AGE_GAP years or more from the latest stated
+        age on the previous face; its facts are the previous face's plus only B's sentences that state that new age (no other fact of B: a story
+        transformation never changes the face). Code decides; no model flags it.
+        At most one face per book."""
         f = self._first_book(eid)
         if f is None:
             return []
@@ -4415,51 +4418,29 @@ class Illustrator:
         first = {"bi": f, "anchor": self._appears(f, eid), "facts": None}
         if picks is None:
             return [first]
-        face, late, aged = set(picks["face"]), set(picks["late"]), set(picks["aged"])
+        face, late = set(picks["face"]), set(picks["late"])
         table = self._face_table(eid)
-        b = self.books[f]
-        rows = [r for r in table if set(r["refs"]) & face]
-        # a `late` or `aged` sentence is never on a face; a sentence that states an age is on the first face only when it is
-        # in the first appearance's chapter (a later age is how old they are then)
-        facts = [r for r in rows if not (set(r["refs"]) & (late | aged))
-                 and (not _AGE_RX.search(r["text"]) or self._in_first_chapter(f, eid, r, first["anchor"]))]
-        first["facts"] = [self._fact(r) for r in facts]
+
+        def chosen(k: int) -> list[dict]:
+            bk = self._bkey(k) + "/"
+            return [r for r in table if {x for x in r["refs"] if x.startswith(bk)} & face
+                    and not {x for x in r["refs"] if x.startswith(bk)} & late and self._by_chapter_end(k, eid, r)]
+        first["facts"] = [self._fact(r) for r in chosen(f)]
         chain, prev = [first], first["facts"]
         for k in range(f + 1, len(self.books)):
             if eid not in self.books[k].ents:
                 continue
-            bk = self._bkey(k) + "/"
-            here = lambda r: {x for x in r["refs"] if x.startswith(bk)}      # noqa: E731 - its places in book k
-            mine = [r for r in self._face_table(eid, k) if here(r)]
-            said = any(here(r) & aged for r in mine)
-            now = self._age_in(k, eid)
+            aged = [(a, r) for r in chosen(k) if (a := age_years(stated_age(r["text"], [r["text"]]))) is not None]
+            now = aged[-1][0] if aged else None
             before = next((a for a in (age_years(stated_age(x["text"], [x["text"]])) for x in reversed(prev)) if a is not None), None)
-            moved = now is not None and before is not None and abs(now - before) >= AGE_GAP
-            if not (said or moved):
+            if now is None or before is None or abs(now - before) < AGE_GAP:
                 continue
-            new = list(prev)
-            seen = {x["text"] for x in new}
-            for r in mine:
-                refs = here(r)
-                # only a `face` sentence of this book that is not `late`; an `aged` one counts only as a face sentence too, and a
-                # stated age never adds a sentence (it only opens the face)
-                if r["text"] not in seen and refs & face and not refs & late:
-                    new.append(self._fact(r))
-                    seen.add(r["text"])
-            if new == prev:
-                continue
+            # a story transformation never changes the face: only the sentences that state the new age are added
+            seen = {x["text"] for x in prev}
+            new = prev + [self._fact(r) for a, r in aged if a == now and r["text"] not in seen]
             chain.append({"bi": k, "anchor": self._appears(k, eid), "facts": new})
             prev = new
         return chain
-
-    def _age_in(self, bi: int, eid: str) -> int | None:
-        """The age in years book bi's own text states for the entity (`stated_age`, the first item in reading order that states
-        one), else None."""
-        for it in self._look_items(bi, eid):
-            phrase = stated_age(it["text"], [it["text"]])
-            if (n := age_years(phrase)) is not None:
-                return n
-        return None
 
     def _face_cast(self) -> list[str]:
         """Who gets a face: with `faces="cast"` the recurring cast of any book of the run (`main_cast`, which this does not
