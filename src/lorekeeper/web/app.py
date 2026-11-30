@@ -975,8 +975,9 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     @app.get("/api/catalog")
     def catalog_all(request: Request, build: bool = False):
         entries = catalog.entries()
-        if not build:       # no `why` (it quotes titles) and the running builds go through the run gate
-            entries = [gated_job_entry(kind_only(e), request, None, None, None) for e in entries]
+        # the running build is the run's progress, which the choosing-chapters exception does not reach (SPEC §7.5);
+        # `why` quotes titles and goes only to the build form
+        entries = [gated_job_entry(e if build else kind_only(e), request, None, None, None) for e in entries]
         return {"books": entries, "series": catalog.series(entries), "bookorbit": bo_status()}
 
     @app.get("/api/catalog/books/{key}")
@@ -1002,8 +1003,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if chapters and not full:
             # The build form (`build=1`) chooses sections and needs titles; anyone else gets what the position allows.
             chapters = shown_chapters(request, meta, [v["key"] for v in e["versions"]], p, finished, chapters)
-        if not full:
-            e = gated_job_entry(kind_only(e), request, p, finished, read)
+        e = gated_job_entry(e if full else kind_only(e), request, p, finished, read)
         return {**e, "seriesInfo": series, "runs": sorted(runs, key=lambda j: -j["created"]),
                 "chapters": chapters,
                 "preflight": catalog.preflight(key)}
@@ -1580,7 +1580,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         return body
 
     @app.get("/api/library/{key}/mentions")
-    def library_mentions(key: str, entity: str, seq: int, order: str | None = None, fin: str | None = None):
+    def library_mentions(key: str, entity: str, request: Request, seq: int | None = None, order: str | None = None,
+                         fin: str | None = None):
         """Where an entry comes up, chapter by chapter, counted from the book's text and only up to block `seq`
         (the last finished block, counted: names are gated inclusively there).
         Names are the ones the Reader's view shows at that position, gated by the same helpers as `/v0` and the
@@ -1599,6 +1600,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             raise HTTPException(404, "book file for this index not found")
         p = library.edition_path(ed["textHash"])
         book = parsed(p)
+        # The position the Reader last reported also holds the chart back (SPEC §7.5): a `seq` that is absent or ahead of it
+        # gives way to the last finished block there (the block being read does not count).
+        rc = reach_of(request, [key], None, None, item["doc"])
+        if rc.p is not None and not rc.whole:
+            last = max(0, block_at(book, item["doc"], rc.p) - 1)
+            seq = last if seq is None else min(seq, last)
+        if seq is None:
+            raise HTTPException(422, "seq is needed when no position has been reported")
         if not 0 <= seq < len(book.blocks):
             raise HTTPException(422, "seq is outside the book")
         pos = protocol.make_position(block=str(seq), textHash=ed["textHash"], inclusive="true",
@@ -2806,13 +2815,15 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         # only (`title` null, `reached` false), never its title (the rule every place a chapter is named follows).
         # Without `until` the position is the request's (`p`, `finished`) or the held one, and unknown means every chapter is
         # unread; `build=1`, the tool choosing chapters (SPEC §7.5's one exception), gets the titles whole.
+        front_p = None        # the reader's frontier, for the recount below
         if build:
             reach = None
         elif until is not None:
-            reach = reach_seq(ctx, query_position(ctx, until))
+            front_p = query_position(ctx, until)
+            reach = reach_seq(ctx, front_p)
         else:
             rc = reach_of(request, [key], p, None, ctx["doc"])      # `finished` here is the entity run's own
-            held_p = rc.p
+            held_p = front_p = rc.p
             if rc.whole:
                 reach = None
             elif rc.p is None:
@@ -2824,10 +2835,11 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     reach = -1
         il, image, _ = illustrator(ctx, art_style(style), quality, provider, model, text_needed=False, portraits=cast,
                                    cfg=ecfg)
-        if reach is not None and not ecfg and held_p is not None:
-            # the reached chapter that holds the position counts only what lies at or before it (SPEC §7.5)
+        if reach is not None and front_p is not None and il.until is None:
+            # the reached chapter that holds the position counts only what lies at or before it (SPEC §7.5); an entity run
+            # that sent no `until` is limited by the reader's frontier too
             try:
-                _, at_anchor = art_position(ctx, {"p": held_p})
+                _, at_anchor = art_position(ctx, {"p": front_p})
             except ArtRefusal:
                 at_anchor = None
             ords_ = il.books[-1].ord_of
@@ -3994,8 +4006,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 "bookStyle": book_style_json(h)}
 
     @app.get("/api/previews/{text_hash}/{provider}/{slug}")
-    def preview_file(text_hash: str, provider: str, slug: str, p: str | None = None, v: str | None = None,
-                     w: int | None = None, thumb: int | None = None):
+    def preview_file(text_hash: str, provider: str, slug: str, request: Request, p: str | None = None,
+                     v: str | None = None, w: int | None = None, thumb: int | None = None):
         """A preview's file, only when listed and only when the previews GET would show its scene (`preview_shown`): an
         opening scene still in the opening as the book reads now, or a scene reached at `p`, checked against each index of
         that edition (any one that shows it will do). 404 otherwise, as for a file not listed. `?w=` and `?thumb=1` give
@@ -4012,10 +4024,11 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 if it["doc"].get("kind") != "index" or artstore.text_hash(it["doc"]) != text_hash:
                     continue
                 ctx = {"item": it, "doc": it["doc"], "hash": text_hash}
+                pi = with_held(request, it["key"], ctx, p, None)[0]       # else the position the Reader reported
                 try:
-                    upto, reach = preview_upto(ctx, p, None)
+                    upto, reach = preview_upto(ctx, pi, None)
                 except ArtRefusal:
-                    upto, reach = None, (None if p is None else -1)    # a position this index can't place reaches nothing
+                    upto, reach = None, (None if pi is None else -1)    # a position this index can't place reaches nothing
                 try:
                     il = preview_il(ctx, need=False)
                 except Exception:           # noqa: BLE001 - an index that can't be read never opens the gate
@@ -4128,8 +4141,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     jobs.after_build = after_build
 
     @app.get("/api/library/{key}/art/{pid}/before")
-    def art_before(key: str, pid: str, p: str | None = None, finished: str | None = None, w: int | None = None,
-                   thumb: int | None = None):
+    def art_before(key: str, pid: str, request: Request, p: str | None = None, finished: str | None = None,
+                   w: int | None = None, thumb: int | None = None):
         """The picture a fix (or a redraw) replaced with `pid`: the file the journal entry that filed `pid` kept for its
         undo, served only while that entry is live (not undone) and with the gate of the picture itself (`p`, the reader's
         position, and `finished`, "key,key" of the earlier books they finished; both optional, as the check route's).
@@ -4138,6 +4151,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         width = served_width(w, thumb)
         try:
             ctx = art_index(key)
+            p, finished = with_held(request, key, ctx, p, finished)       # a position the Reader reported counts too
             slug_, rec = art_record(ctx, pid)
             fin = art_finished(ctx, {"finished": None if finished is None else
                                      [k for k in finished.split(",") if k.strip()]})
@@ -4160,6 +4174,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             art_gate(ctx, il, rec, gate, fin)
             art_gate(ctx, il, old, gate, fin)
         except ArtRefusal as e:
+            if e.code == "not-visible":      # an image past the position is simply not found
+                return art_error(404, "no-before", "There is no earlier picture to show.")
             return art_error(e.status, e.code, e.detail, e.why)
         mime = old.get("mime") if old.get("mime") in ("image/png", "image/jpeg", "image/webp") else "image/png"
         if width:   # the replaced picture's id is the hash of its bytes, so its copy is the one that set's route would make
@@ -4377,13 +4393,30 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         return out
 
     @app.get("/api/editions/{text_hash}/blocks")
-    def edition_blocks(text_hash: str, seq: int = 0, before: int = 2, after: int = 2, i: str | None = None):
-        """A passage of the book around paragraph `seq`, for choosing a reveal point by hand."""
-        p = library.edition_path(text_hash)
-        if p is None:
+    def edition_blocks(text_hash: str, request: Request, seq: int = 0, before: int = 2, after: int = 2,
+                       i: str | None = None, p: str | None = None, finished: str | None = None, edit: bool = False):
+        """A passage of the book around paragraph `seq`, for choosing a reveal point by hand. The chapter's title is its
+        name at the reader's position (`p`, `finished`, else the held one; SPEC §7.5), and paragraphs after that position
+        are left out, unless `edit=1`: the editing screen of an index built here, where a person must reach any paragraph to
+        anchor something there (it still names an unread chapter by number only)."""
+        path_ = library.edition_path(text_hash)
+        if path_ is None:
             raise HTTPException(404, "book file for this edition not found")
         doc = (library.get(i) or {}).get("doc") if i else None
-        return editor.passage(parsed(p), seq, before, after, doc=doc)
+        book = parsed(path_)
+        out = editor.passage(book, seq, before, after, doc=doc)
+        reach = reach_of(request, [i] if i else (lambda: keys_of_hash(text_hash, request)), p, finished, doc)
+        at = at_of(reach, book, doc)
+        if at == "all":
+            return out
+        if out.get("chapter"):
+            rows = book_rows(path_, book)
+            names = name_chapters(rows, book, at)
+            out["chapter"] = {**out["chapter"], "title": names[out["chapter"]["n"] - 1]["title"]}
+        if not edit:
+            last = at["seq"] if isinstance(at, dict) else -1
+            out["blocks"] = [b for b in out["blocks"] if b["seq"] <= last]
+        return out
 
     # ---- community indexes ------------------------------------------------------------------------
 
