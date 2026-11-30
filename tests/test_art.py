@@ -5677,6 +5677,7 @@ def test_a_portrait_place_thing_comic_and_portrait_soften_are_not_checked_for_lo
     bk, d = comic_doc()
     panel = lambda p: [f"{PANEL} Figure A, a dark-haired man with green eyes, waits." for _ in re.findall(r'<moment n="(\d+)"', p)]  # noqa: E731
     il, t = fresh(d, bk, Text(comic=panel))
+    il.portraits = None                   # no portraits owed: only the page is written
     pr = il.make_prompt(il.job("comic", "Two", at="a9"))
     assert "dark-haired" in pr.body and len(t.prompts) == 1 and not any("look words" in k for k in il.report.dropped)
 
