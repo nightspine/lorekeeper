@@ -8,6 +8,7 @@ import { choiceSentence, composePrompt, promptParts, restyle, squash } from "./a
 import { cleanPanels, panelCaptions } from "./artgate.js";
 import { shapeFor } from "./artkind.js";
 import { confirmDialog } from "./build.js";
+import { deleteMessage, deleteTitle, UNDO_LINGER } from "./artremoved.js";
 import { startStyle } from "./bookstyle.js";
 import { clear, foldList, h, icon, loading, sheet, showModalLocked, closeLocked, toast } from "./dom.js";
 import { galleryName, gallerySentence, loadStyles, savedStyle, styleRow } from "./styles.js";
@@ -829,7 +830,8 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
     const id = r?.undo ?? r?.journal ?? null;
     // While the lightbox is open its own stack; after it closed, the modal it was opened from (the entry drawer, a sheet),
     // since a modal makes the page's stack unreachable.
-    toast(done, "ok", { host: dlg.open ? toasts : modalToasts(), action: id ? { label: "Undo", run: async () => {
+    if (done !== "Picture deleted" && it.rec?.id) it.drewNow = it.rec.id;   // the Delete confirm says so for this version
+    toast(done, "ok", { host: dlg.open ? toasts : modalToasts(), linger: id ? UNDO_LINGER : null, action: id ? { label: "Undo", run: async () => {
       if (dlg.open) close();   // the picture on screen is the one being undone
       try { await api.undo(it.key, id); forgetArt(it.key); toast("Undone", "ok", { host: modalToasts() }); onChanged?.(); } catch (e) { toast(e.message, "error", { host: modalToasts() }); }
     } } : null });
@@ -881,7 +883,7 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
     note.focus();
   }
   async function remove(it) {
-    if (!(await confirmDialog({ title: "Delete this picture?", message: "It goes from this art set. Undo brings it back.", confirmLabel: "Delete" }))) return;
+    if (!(await confirmDialog({ title: deleteTitle(it.caption, it.rec?.kind), message: deleteMessage(it.drewNow && it.drewNow === it.rec?.id), confirmLabel: "Delete" }))) return;
     try {
       const r = await api.artDelete(it.key, it.rec.id);
       forgetArt(it.key);

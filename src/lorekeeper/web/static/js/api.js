@@ -234,6 +234,13 @@ export const api = {
    *  `text` and the provider's `reason`; answers the prompt route's shape. */
   artSoften: (key, body, signal) => request("POST", `/api/library/${encodeURIComponent(key)}/art/soften`, body, { signal }),
   artDraw: (key, body, signal) => request("POST", `/api/library/${encodeURIComponent(key)}/art/draw`, body, { signal }),
+  /** Pictures taken out that can still be restored (newest first, gated by the position). Null on an older server. */
+  artRemoved: async (key, at = null) => {
+    const q = new URLSearchParams(atPairs(at, key)).toString();
+    const res = await fetch(`/api/library/${encodeURIComponent(key)}/art/removed${q ? `?${q}` : ""}`);
+    if (!res.ok) return null;
+    return res.json();
+  },
   artDelete: (key, id) => request("DELETE", `/api/library/${encodeURIComponent(key)}/art/${encodeURIComponent(id)}`),
   /** Draw the saved prompt again. The record's own reference pictures (`userRefs`) go again unless `refs` is given
    *  ([{ sha, note? }], [] for none). */
