@@ -8,7 +8,7 @@ import { openShare } from "./community.js";
 import { clear, crumbs, fmtInt, h, icon, loadError, loading, STATUS_LABEL, toast } from "./dom.js";
 import { rowAction } from "./library.js";
 import { chapterShown, placed } from "./chaptershown.js";
-import { reachOf, titlesRevealed } from "./reading.js";
+import { reachOf, readingList, titlesRevealed } from "./reading.js";
 import { titlesToggle } from "./chaptertitles.js";
 
 const when = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
@@ -163,6 +163,11 @@ export function mountBook(root) {
     loadArt(d.key).then((a) => { if (a?.styles?.length && btn.isConnected) btn.querySelector(".lbl").textContent = "More pictures"; });
     return btn;
   }
+  /** Where the person is in this book (the Reading list's position), for the server: chapters past it come back by number only. */
+  function readerAt(key) {
+    const p = readingList().find((e) => e.key === key)?.p;
+    return Number.isFinite(p) ? { p, finished: p >= 0.9999 ? ["all"] : [] } : {};
+  }
   function openPictures(d, b) {
     const m = modal("Add pictures", { width: 640 });
     // The chapter rows: a chapter past where the person is by its number only, until "Show chapter titles" (the same
@@ -174,7 +179,7 @@ export function mountBook(root) {
     let start = null, sending = false;
     const err = h("p.hint.field-error", { role: "alert" });
     const form = picturesForm({ always: true, idPrefix: "bk-art", chapters: true, chapterName,
-      titlesControl: titlesToggle(b.localId, () => form.renameChapters()), book: d.key, bookStyle: loadBookStyle(d.key).then((x) => x?.style || null), estimate: (q) => api.artEstimate({ key: d.key, build: 1, ...q }),
+      titlesControl: titlesToggle(b.localId, () => form.renameChapters()), book: d.key, bookStyle: loadBookStyle(d.key).then((x) => x?.style || null), estimate: (q) => api.artEstimate({ key: d.key, ...readerAt(d.key), ...q }),
       onChange: () => { if (start && !sending) { start.disabled = off(); err.textContent = ""; } } });
     // Off until the image providers are known and there is one, and while the choices draw nothing.
     const off = () => Boolean(form.reason() || !form.ready());
