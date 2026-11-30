@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.39.3](https://github.com/nightspine/lorekeeper/compare/v0.39.2...v0.39.3) (2026-11-30)
+
+
+### Features
+
+* one face portrait per character per series (pipeline and CLI) ([#261](https://github.com/nightspine/lorekeeper/issues/261)) ([5d2c38c](https://github.com/nightspine/lorekeeper/commit/5d2c38c105ea8299f1f09b8cd033c99ba75f55c5))
+
+
+### Bug Fixes
+
+* a picture drawn from a chapter row shows in that row, and removed pictures can be restored from the book page ([#263](https://github.com/nightspine/lorekeeper/issues/263)) ([10cccf7](https://github.com/nightspine/lorekeeper/commit/10cccf7fb141a2c342b2eda51dc6bc84e0f38aa0))
+
+
+### Miscellaneous Chores
+
+* release 0.39.3, a patch while the faces feature waits for its server and Reader parts ([#264](https://github.com/nightspine/lorekeeper/issues/264)) ([651c894](https://github.com/nightspine/lorekeeper/commit/651c894586a9d0550aacc4694f9dd4f80b1084b9))
+
 ## [0.39.2](https://github.com/nightspine/lorekeeper/compare/v0.39.1...v0.39.2) (2026-11-30)
 
 
