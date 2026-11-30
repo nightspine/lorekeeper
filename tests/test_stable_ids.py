@@ -336,3 +336,36 @@ def test_a_stabilized_real_index_keeps_the_previous_ids_and_still_validates():
         from lorekeeper import epub
         book = epub.read(EPUB)
         assert [str(e) for e in validate.check_against_book(out, book.blocks, chapters=book.chapters) if e.level == "error"] == []
+
+
+def test_generate_keeps_the_previous_versions_ids_and_logs_it(tmp_path):
+    import re
+
+    from lorekeeper import epub, generate
+
+    from .test_generate import FakeLLM, make_epub
+    path = make_epub(tmp_path / "lighthouse.epub")
+    first = tmp_path / "first.lore.json"
+    generate.run(epub.read(path), FakeLLM(), generate.Options(), path, first, log=lambda m: None)
+    # an earlier version with other ids for the same things
+    text = first.read_text().replace("ezra-pike", "pike-the-keeper")
+    text = re.sub(r'\.ev\.(\d+)"', lambda m: f'.ev.{int(m.group(1)) + 40}"', text)
+    prev = json.loads(text)
+    logs = []
+    second = tmp_path / "second.lore.json"
+    generate.run(epub.read(path), FakeLLM(), generate.Options(previous=prev), path, second, log=logs.append)
+    doc = json.loads(second.read_text())
+    assert "pike-the-keeper" in ids(doc, "entities") and "ezra-pike" not in ids(doc, "entities")
+    assert ids(doc, "events") == ids(prev, "events")
+    assert any(line.startswith("kept ids: ") and "events" in line for line in logs)
+    assert [str(e) for e in validate.check_index(doc) if e.level == "error"] == []
+    # without it the run is what it always was
+    plain = tmp_path / "plain.lore.json"
+    generate.run(epub.read(path), FakeLLM(), generate.Options(), path, plain, log=lambda m: None)
+    assert "ezra-pike" in ids(json.loads(plain.read_text()), "entities")
+    # a different edition is left alone
+    other = json.loads(text)
+    other["editions"][0]["textHash"] = "0" * 64
+    logs.clear()
+    generate.run(epub.read(path), FakeLLM(), generate.Options(previous=other), path, tmp_path / "third.lore.json", log=logs.append)
+    assert any("another edition" in line for line in logs)
