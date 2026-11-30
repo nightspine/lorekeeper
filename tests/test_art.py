@@ -3881,28 +3881,80 @@ def test_a_clean_picture_is_checked_and_kept_as_it_is():
     assert "checked: 2 pictures" in rep.lines()
 
 
-def test_a_faulty_picture_is_fixed_once_and_never_checked_again():
+def test_a_faulty_picture_is_confirmed_by_a_second_check_then_fixed_once():
     eye = Seeing(faults=[HEAD])
     il, rep, sink, t, im = run(cheap_text=eye, check=True, portraits=False)
     plates = pics(sink)
-    assert rep.drawn == 2 and rep.fixed == 2 and len(eye.looked) == 2 and len(fixes(im)) == 2 and len(im.calls) == 4
+    # each picture: the first check, the second check that confirms it, one fix, one verification, never a third check
+    assert rep.drawn == 2 and rep.fixed == 2 and len(eye.looked) == 4 and len(fixes(im)) == 2 and len(im.calls) == 4
     for p in plates:
+        v = next(v for v in eye.verified if v[1][1] == sink.files[p["file"]])      # its verification: the original, then the fix
+        first_bytes = v[1][0]
+        assert [d for _, ds in eye.looked for d in ds].count(first_bytes) == 2       # checked twice, the fix never checked
         first = next(c for c in im.calls if c["prompt"] == p["prompt"])
-        fix = next(c for c in fixes(im) if c["references"] == [eye.looked[plates.index(p)][1][0]])
+        fix = next(c for c in fixes(im) if c["references"] == [first_bytes])
         assert first["references"] == [] and fix["shape"] == p["shape"] and fix["quality"] == p["quality"]
         assert "- the woman at the gate: the head is far too small for the body and robe." in fix["prompt"]
         assert fix["prompt"].endswith(art.NO_TEXT) and fix["note"] == ""
         assert p["prompt"].startswith(SCENE)                                          # the prompt is unchanged
-        assert p["check"] == {"faults": [HEAD], "fixed": True, "verified": ALL_FIXED_1}
+        assert p["check"] == {"faults": [HEAD], "fixed": True, "confirmed": True, "verified": ALL_FIXED_1}
         assert p["fixes"][-1]["verified"] == ALL_FIXED_1
         assert [f["faults"] for f in p["fixes"]] == [[HEAD]] and p["fixes"][0]["cost"] == 0.052   # the edit and its verification
-        first_bytes = eye.looked[plates.index(p)][1][0]
         assert p["cost"] == pytest.approx(0.102) and sink.files[p["file"]] != first_bytes     # the fixed picture is filed
-        assert eye.verified[plates.index(p)][1] == [first_bytes, sink.files[p["file"]]]      # the original first, then the fix
-        assert "1. the woman at the gate: the head is far too small" in eye.verified[plates.index(p)][0]
+        assert "1. the woman at the gate: the head is far too small" in v[0]
         assert p["id"] == "p" + __import__("hashlib").sha256(sink.files[p["file"]]).hexdigest()[:8]
     assert sink.m["cost"] == pytest.approx(0.204) and rep.cost == pytest.approx(0.20)      # the report: images only
     assert "  2 x fixed: drawing fault" in rep.lines()
+
+
+def _checks_in_turn(*answers):
+    """A `faults` function for Seeing: the n-th check of a picture answers answers[n] (the last one repeats)."""
+    seen = {}
+
+    def faults(prompt, data):
+        n = seen[data] = seen.get(data, -1) + 1
+        got = answers[min(n, len(answers) - 1)]
+        if isinstance(got, Exception):
+            raise got
+        return got
+    return faults
+
+
+def test_a_major_fault_the_second_check_does_not_find_is_not_fixed():
+    eye = Seeing(faults=_checks_in_turn([HEAD], []))
+    il, rep, sink, t, im = run(cheap_text=eye, check=True, portraits=False)
+    assert rep.drawn == 2 and rep.fixed == 0 and not fixes(im) and len(eye.looked) == 4 and not eye.verified
+    assert rep.checks["not fixed: fault not confirmed"] == 2
+    for p in pics(sink):
+        assert p["check"] == {"faults": [HEAD], "fixed": False, "confirmed": False} and "fixes" not in p
+
+
+def test_a_second_check_that_finds_only_a_minor_fault_does_not_confirm():
+    minor = {**HEAD, "severity": "minor"}
+    eye = Seeing(faults=_checks_in_turn([HEAD], [minor]))
+    il, rep, sink, t, im = run(cheap_text=eye, check=True, portraits=False)
+    assert rep.fixed == 0 and rep.checks["not fixed: fault not confirmed"] == 2 and not fixes(im)
+
+
+def test_a_second_check_that_fails_fixes_with_the_first_checks_faults():
+    eye = Seeing(faults=_checks_in_turn([HEAD], RuntimeError("down")))
+    il, rep, sink, t, im = run(cheap_text=eye, check=True, portraits=False)
+    assert rep.fixed == 2 and len(fixes(im)) == 2 and not rep.checks["not fixed: fault not confirmed"]
+    assert rep.checks["not checked: check failed"] == 2
+    assert all(p["check"]["fixed"] and "confirmed" not in p["check"] for p in pics(sink))
+
+
+def test_the_second_check_sends_its_own_fix_lines_to_the_image_model():
+    first = {**HEAD, "fix": "the woman's head sits naturally on her shoulders"}
+    second = {**HEAD, "what": "the head is tiny", "fix": "the woman's head is in proportion with her shoulders"}
+    eye = Seeing(faults=_checks_in_turn([first], [second]))
+    il, rep, sink, t, im = run(cheap_text=eye, check=True, portraits=False)
+    assert rep.fixed == 2
+    for c in fixes(im):
+        assert "- the woman at the gate: the woman's head is in proportion with her shoulders." in c["prompt"]
+        assert "head is tiny" not in c["prompt"] and "naturally" not in c["prompt"]
+    for p in pics(sink):
+        assert p["fixes"][-1]["faults"][0]["fix"] == second["fix"]
 
 
 def test_a_failed_or_blind_check_leaves_the_picture_as_it_is():
@@ -6354,3 +6406,52 @@ def test_a_legacy_face_in_another_style_set_is_a_likeness_portrait():
     il2, _ = fresh(d, bk, books=[art.Book(d, bk, Mem(), likeness={"oil": oil})])
     got = il2.likeness_picture("mira", (0, 11))
     assert got and got[1]["id"] == rec["id"] and got[1]["kind"] == "portrait"
+
+
+def test_a_faults_fix_is_kept_cut_at_a_word_and_never_made_up():
+    long = "the hand rests on the notebook with five clearly separate fingers " * 6
+    got = art.clean_faults([{"what": "a", "fix": "  the head   sits naturally. "}, {"what": "b", "fix": long}, {"what": "c"},
+                            {"what": "d", "fix": ""}, {"what": "e", "fix": 7}])
+    assert got[0]["fix"] == "the head sits naturally"
+    assert len(got[1]["fix"]) <= art.FAULT_CHARS and got[1]["fix"].endswith("fingers") and not got[1]["fix"].endswith(" ")
+    assert all("fix" not in f for f in got[2:])                 # a missing one is not invented
+
+
+def test_the_check_schema_and_prompt_ask_for_the_state_wanted():
+    assert "fix" in art.ANATOMY_SCHEMA["properties"]["faults"]["items"]["required"]
+    assert '"fix"' in art.ANATOMY and "never by a name" in art.ANATOMY
+
+
+def test_the_check_returns_fix_with_each_fault():
+    eye = Seeing(faults=[{**HEAD, "fix": "the woman's head sits in proportion to her shoulders"}])
+    c = art.check_picture(eye, b"x", "image/png", "p")
+    assert c.faults[0]["fix"] == "the woman's head sits in proportion to her shoulders" and c.faults[0]["what"] == HEAD["what"]
+
+
+def test_the_fix_prompt_sends_the_state_wanted_else_the_problem():
+    with_fix = {**HEAD, "fix": "the woman's head sits in proportion to her shoulders"}
+    text = art.fix_prompt([with_fix, {**HEAD, "where": "the man", "what": "the left hand has six fingers"}])
+    assert "- the woman at the gate: the woman's head sits in proportion to her shoulders." in text
+    assert "far too small" not in text                                   # the problem is not sent when the state is
+    assert "- the man: the left hand has six fingers." in text           # a line with no fix is as it was
+    writing = {"what": "a letter A is drawn beside the head", "fix": "the bare wall beside the head", "where": "the man",
+               "severity": "major", "kind": "text"}
+    assert "- the man: the bare wall beside the head. Remove it and paint over what was behind it." in art.fix_prompt([writing])
+
+
+def test_the_verifier_is_given_the_state_wanted_and_the_problem():
+    eye = Seeing()
+    f = {**HEAD, "fix": "the woman's head sits in proportion to her shoulders"}
+    art.verify_fix(eye, (b"a", "image/png"), (b"b", "image/png"), [f, {**HEAD, "where": "", "what": "a hand has six fingers"}])
+    asked = eye.verified[0][0]
+    assert "1. the woman at the gate: the woman's head sits in proportion to her shoulders (the problem it had: the head is far too small for the body and robe)" in asked
+    assert "2. a hand has six fingers" in asked and "problem it had: a hand" not in asked
+    assert "state wanted" in art.VERIFY_FIX
+
+
+def test_a_hand_fix_records_fix_in_its_faults(tmp_path):
+    f = {**HEAD, "fix": "the woman's head sits in proportion to her shoulders"}
+    il, rep, sink, t, im = run(cheap_text=Seeing(), check=False, portraits=False)
+    new = il.fix(pics(sink)[0], [f])
+    assert new["fixes"][-1]["faults"][0]["fix"] == f["fix"]
+    assert f["fix"] in fixes(im)[-1]["prompt"]

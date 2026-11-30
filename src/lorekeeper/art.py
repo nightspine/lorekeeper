@@ -1210,6 +1210,8 @@ Judge how things are drawn, not whether the picture follows the prompt: a thing 
 Report what a careful viewer would find wrong on a second look. A fault you can point to is reported even when it is small. "severity" is "major" for a fault a reader notices at a glance: a wrong number of heads, limbs, hands or fingers, bodies merged, a melted or doubled face, a joint bent backwards, an object through a body, a broken or doubled object in the middle of the picture; it is major even when the figure is small in the picture. It is "minor" when it takes a second look: a grip that does not quite close, a slightly wrong proportion, a small object a little out of shape.
 
 Every fault has a "kind": "drawing" for the body, face and object faults, "text" for writing, "style" for the style. For each fault, "what" is a short phrase of at most about 150 characters saying what is wrong, written so it can be handed to the image model as something to correct ("the head is far too small for the body and robe", "the left hand has six fingers", "a letter A is drawn beside the man's head", "the picture is a photograph, not an ink drawing"), and "where" names the figure or object by how it looks or by its label from the prompt ("figure B, the robed man on the right"), never by a name. At most 6 faults, the most visible first. A picture with none of these faults gets an empty list.
+
+For each fault, "fix" is what that part looks like when it is drawn right: the state the image model should draw instead, in plain positive words, at most about 150 characters, by how the figure looks or its label, never by a name ("the falling youth's head sits naturally on his shoulders", "the man's left hand has five fingers and grips the collar", "the picture is an ink drawing", "the wall behind the man is bare"). It says what is there, not what is wrong or what to avoid; for writing in the picture, the bare surface it was painted over.
 Return "figures", then "faults"."""
 ANATOMY_SCHEMA = {"type": "object", "required": ["figures", "faults"], "properties": {
     "figures": {"type": "array", "items": {
@@ -1217,8 +1219,8 @@ ANATOMY_SCHEMA = {"type": "object", "required": ["figures", "faults"], "properti
         "properties": {"where": {"type": "string"}, "heads": {"type": "integer"}, "arms": {"type": "integer"},
                        "hands": {"type": "integer"}, "legs": {"type": "integer"}}}},
     "faults": {"type": "array", "items": {
-        "type": "object", "required": ["what", "where", "severity", "kind"],
-        "properties": {"what": {"type": "string"}, "where": {"type": "string"},
+        "type": "object", "required": ["what", "fix", "where", "severity", "kind"],
+        "properties": {"what": {"type": "string"}, "fix": {"type": "string"}, "where": {"type": "string"},
                        "severity": {"type": "string", "enum": ["major", "minor"]},
                        "kind": {"type": "string", "enum": ["drawing", "text", "style"]}}}}}}
 ANATOMY_PROMPT = """The picture above was drawn from this prompt (context only: what it asks for is not a fault):
@@ -1291,7 +1293,7 @@ MAX_DIFFERS = 3
 
 @dataclass
 class Check:
-    """What the check found: `faults` [{"what", "where", "severity", "kind"}] (empty: clean), `checked` False when the call failed or
+    """What the check found: `faults` [{"what", "fix"?, "where", "severity", "kind"}] (empty: clean; `fix` the state wanted), `checked` False when the call failed or
     the model cannot see pictures (`why` says which), never a fault. `cost` is the call's, in USD."""
     faults: list[dict]
     checked: bool = True
@@ -1318,7 +1320,9 @@ def clean_faults(raw, limit: int = MAX_FAULTS) -> list[dict]:
     """A list of faults as code keeps them: each {"what", "where", "severity", "kind"} with whitespace collapsed and cut to
     FAULT_CHARS and WHERE_CHARS at a word boundary (`_cut_words`), one with no "what" left out, at most `limit`. A missing or
     unknown severity is "major", so an older client's list and a person's own lines are fixed in full; a missing or unknown
-    kind is "drawing" (a body or an object drawn wrong, as before), the others being "text" and "style" (KINDS)."""
+    kind is "drawing" (a body or an object drawn wrong, as before), the others being "text" and "style" (KINDS). A "fix" (the
+    state wanted) is kept when there is one, cut the same way; a missing one is not made up, so an older list and a person's own
+    lines work as they did."""
     out = []
     for f in raw if isinstance(raw, list) else []:
         if not isinstance(f, dict):
@@ -1327,8 +1331,9 @@ def clean_faults(raw, limit: int = MAX_FAULTS) -> list[dict]:
         where = _cut_words(f.get("where"), WHERE_CHARS)
         severity = f.get("severity") if f.get("severity") in SEVERITIES else "major"
         kind = f.get("kind") if f.get("kind") in KINDS else "drawing"
+        fix = _cut_words(f["fix"], FAULT_CHARS) if isinstance(f.get("fix"), str) else ""
         if what and len(out) < limit:
-            out.append({"what": what, "where": where, "severity": severity, "kind": kind})
+            out.append({"what": what, **({"fix": fix} if fix else {}), "where": where, "severity": severity, "kind": kind})
     return out
 
 
@@ -1467,6 +1472,7 @@ VERIFY_FIX = """You check whether an image model fixed a picture. Picture 1 is t
 
 Compare the two pictures closely. Be strict: image models often send a picture back with nothing corrected, or with the fault moved, or only half put right.
 - For each listed fault, by its number "n", say whether picture 2 fixes it: "yes" when the part is now drawn right, "partly" when it is better but still visibly wrong, "no" when it is as wrong as before or wrong in a new way.
+- An item may give the state wanted and, in brackets, the problem the original had: judge each by whether picture 2 now shows the state wanted. The same words apply: "yes", "partly" and "no".
 - An item worded "The change asked for: ..." is the person's own request: judge it by its number like a fault, "yes" when picture 2 shows the change, "partly" when it shows some of it, "no" when it does not.
 - "changed": true only when picture 2 visibly differs from picture 1 where the faults are (or where the change asked for is). A picture that is the same, or differs only in noise, sharpness or colour, has not changed.
 - A listed fault about letters or writing is fixed when picture 2 shows no such writing any more ("no" when it is still there). A listed fault about the picture's style is fixed when picture 2 now looks like the style named (an ink drawing, an oil painting), "partly" when it is closer but still not.
@@ -1513,6 +1519,11 @@ class Verdict:
                 "results": [dict(r) for r in self.results], "new": [dict(f) for f in self.new]}
 
 
+def _item_text(f: dict) -> str:
+    """One fault as the verifier reads it: the state wanted with the problem it had in brackets, else the problem alone."""
+    return f"{f['fix']} (the problem it had: {f['what']})" if f.get("fix") else f["what"]
+
+
 def verify_fix(model, before: tuple[bytes, str], after: tuple[bytes, str], faults: list[dict], note: str = "") -> Verdict:
     """One call on `model` (a text model that sees pictures) with both pictures, the original first, under VERIFY_FIX: was
     each fault put right? A `note` is one more item, the last ("The change asked for: <note>"), judged yes, partly or no
@@ -1531,7 +1542,7 @@ def verify_fix(model, before: tuple[bytes, str], after: tuple[bytes, str], fault
                        "the picture came back as it was")
     if model is None:
         return Verdict([], False, [], False, 0.0, "no model to verify with")
-    lines = [f"{i}. {f['where']}: {f['what']}" if f["where"] else f"{i}. {f['what']}" for i, f in enumerate(faults, 1)]
+    lines = [f"{i}. " + (f"{f['where']}: " if f["where"] else "") + _item_text(f) for i, f in enumerate(faults, 1)]
     asked = ("The faults it was asked to correct:\n" + "\n".join(lines)) if lines else "No faults were listed."
     if note:
         asked += f"\n{'Also judge' if lines else 'Judge'} this item:\n{items}. The change asked for: {note}"
@@ -1564,9 +1575,11 @@ class FixUnchanged(Exception):
 
 
 def _fault_line(f: dict) -> str:
-    """One fault as the image model reads it: "- figure B, the robed man: the head is far too small." A "text" fault also says
+    """One fault as the image model reads it: "- figure B, the robed man: the head sits naturally on the shoulders." (its `fix`,
+    the state wanted; else `what`, the problem: "the head is far too small"). A "text" fault also says
     to remove the writing and paint over it (an edit has no other way to know a letter is to go, not to be kept)."""
-    line = f"- {f['where']}: {f['what']}." if f["where"] else f"- {f['what']}."
+    said = f.get("fix") or f["what"]       # the state wanted when the check gave one, else the problem
+    line = f"- {f['where']}: {said}." if f["where"] else f"- {said}."
     return line + " Remove it and paint over what was behind it." if f.get("kind") == "text" else line
 
 
@@ -3718,7 +3731,10 @@ class Illustrator:
             if self._check_estimate() > 0 and price > 0:
                 rate = max(FIX_RATE if self.check and not self.no_vision else 0.0,
                            FIDELITY_FIX_RATE if self.fidelity and not self.fidelity_blind else 0.0)
-                price = price * (1 + rate) + self._check_estimate() + rate * self._verify_estimate()
+                # a fix of a drawing fault is confirmed by a second drawing check first
+                again = FIX_RATE if self.check and not self.no_vision else 0.0
+                price = (price * (1 + rate) + self._check_estimate() * (1 + again)
+                         + rate * self._verify_estimate())
             if self.cap is not None and price > 0:
                 n = max(0, int((self.cap - self._spent() - self.reserved) / price + 1e-9))
                 room = n if room is None else min(room, n)
@@ -6290,7 +6306,11 @@ class Illustrator:
                     text: str | None = None) -> tuple[images.Drawn, dict]:
         """The automatic check of a picture just drawn (`check`): `held` is what was reserved for the check, given back once
         it is done. A picture with major faults gets one fix of those (minor ones are only recorded) if the cap leaves room
-        for it and its verification ("skipped: fix, cap reached" else), then the verification: a fix that changed nothing
+        for it and its verification ("skipped: fix, cap reached" else). A check is noisy, so before a fix the picture is
+        checked once more by the same checker: only a second check that also finds a major fault goes on, and its major
+        faults are what is fixed (they carry `fix`); one that finds none keeps the picture ("not fixed: fault not confirmed",
+        `check` {faults: the first check's, fixed: false, confirmed: false}); a second check that fails goes on with the first
+        check's faults. Only the drawing check's faults are confirmed so: the fidelity pair (`fidelity`) is its own confirm. Then the verification: a fix that changed nothing
         keeps the first picture ("not fixed: the fix changed nothing"), any other is filed, never checked again. Returns
         (the picture to file, what its record gains: `check` {faults, fixed, and `verified` after a verification}, and on a
         fix `fixes` and the cost of both calls). A clean or unchecked picture gains nothing."""
@@ -6310,7 +6330,8 @@ class Illustrator:
         if not c.checked and not fid_filed:
             return pic, priced
         info = {"faults": [*c.faults, *fid_filed], "fixed": False, **({"fidelity": {"runs": 2, "cost": round(fid_cost, 6)}} if fid_cost else {})}
-        major = [f for f in c.faults if f["severity"] == "major"] + fid_send
+        drawn_major = [f for f in c.faults if f["severity"] == "major"]
+        major = drawn_major + fid_send
         if not major:
             return pic, {"check": info, **priced}
         image, prov, name = self.image_for(job.kind)
@@ -6318,12 +6339,30 @@ class Illustrator:
         # input, so its fix is held at more than the picture cost
         price = llm.image_price(prov, name, quality, pr.shape) or (pic.cost or self.last_cost) * FIX_UNPRICED
         vprice = self._verify_estimate()
-        if not self._hold(price + vprice):
+        cprice = self._check_estimate() if drawn_major else 0.0
+        if not self._hold(cprice + price + vprice):
             with self.lock:
                 self.report.checks["skipped: fix, cap reached"] += 1
             return pic, {"check": info, **priced}
         try:
             try:
+                if drawn_major:
+                    try:
+                        again = self.check_picture(pic.data, pic.mime or "image/png", sent_text, bi=job.bi)
+                    finally:
+                        self._unhold(cprice)
+                    if again.checked:
+                        drawn_major = [f for f in again.faults if f["severity"] == "major"]
+                        if not drawn_major:
+                            with self.lock:
+                                self.report.checks["not fixed: fault not confirmed"] += 1
+                            self.log(f"    {job.kind} {job.target}: a second check found no major fault")
+                            info = {**info, "confirmed": False}
+                            if not fid_send:
+                                return pic, {"check": info, **priced}
+                        else:
+                            info = {**info, "faults": [*again.faults, *fid_filed], "confirmed": True}
+                    major = drawn_major + fid_send
                 # a fidelity fault is asked for as the state wanted ("fix"), as the probe did; the record keeps both
                 asked = [{**f, "what": f.get("fix") or f["what"]} if f["kind"] in FIDELITY_KINDS else f for f in major]
                 fixed = self._draw_fix(image, pic.data, pic.mime or "image/png", asked, "", pr.shape, quality,

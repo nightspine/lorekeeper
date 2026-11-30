@@ -196,10 +196,10 @@ def test_the_sheets_draw_can_check_and_fix_once(env, eye):
     r = env.c.post(f"/api/library/{KEY}/art/draw", json={**body, "check": True})
     assert r.status_code == 200, r.text
     rec = r.json()
-    assert rec["check"] == {"faults": [HEAD], "fixed": True, "verified": rec["fixes"][-1]["verified"]} and len(rec["fixes"]) == 1
+    assert rec["check"] == {"faults": [HEAD], "fixed": True, "confirmed": True, "verified": rec["fixes"][-1]["verified"]} and len(rec["fixes"]) == 1
     assert rec["fixes"][-1]["verified"]["fixed"] == 1
     assert rec["prompt"] == body["prompt"]               # the person's words are not rewritten
-    assert len(eye.looked) == 1                           # never checked again
+    assert len(eye.looked) == 2                           # the check and its confirmation, never a third
     n = len(eye.looked)
     plain = env.c.post(f"/api/library/{KEY}/art/draw", json={**body, "target": "e6"}).json()
     assert "check" not in plain and len(eye.looked) == n  # off unless asked
@@ -222,7 +222,7 @@ def test_a_run_with_check_checks_every_picture_and_reports_it(env, monkeypatch):
     done = run_set(env, portraits=False, check=True)
     assert done["status"] == "done", done["error"]
     rep = done["report"]["art"]
-    assert rep["checked"] == rep["drawn"] > 0 and rep["fixed"] == rep["drawn"] and rep["fix_refused"] == 0
+    assert rep["checked"] == 2 * rep["drawn"] > 0 and rep["fixed"] == rep["drawn"] and rep["fix_refused"] == 0
     assert all(p["check"]["fixed"] for p in pictures(env))
     assert "pictures: checked:" in (env.data / "jobs" / f"{done['id']}.events.jsonl").read_text()
 
