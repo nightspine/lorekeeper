@@ -144,7 +144,7 @@ def test_a_portrait_is_never_checked_for_fidelity():
 def test_a_blind_fidelity_model_stops_the_check_for_the_run():
     eye = Fidel(runs=[[fault()]], blind=True)
     il, rep, sink, t, im = run(cheap_text=eye, fidelity=True, portraits=False)
-    assert rep.drawn == 2 and not content_fixes(im) and il.no_vision
+    assert rep.drawn == 2 and not content_fixes(im) and il.fidelity_blind and not il.no_vision
 
 
 # ---- the estimate and the cap
@@ -228,3 +228,93 @@ def test_a_run_with_fidelity_checks_every_scene(env, fid):
     assert rep["fixed"] == rep["drawn"] > 0 and len(fid.fid) == 2 * rep["drawn"]
     off = run_set(env, portraits=False)
     assert off["status"] == "done"
+
+
+# ---- the review's five fixes (review-prompt-engineer-1)
+
+def test_fidelity_calls_are_counted_apart_from_pictures_checked():
+    eye = Fidel(runs=[[]])
+    il, rep, sink, t, im = run(cheap_text=eye, fidelity=True, portraits=False)
+    assert rep.drawn == 2 and rep.checked == 0 and rep.fidelity_checked == 4
+    assert not any(line.startswith("checked: ") for line in rep.lines()) and "checked against the passage: 4 calls" in rep.lines()
+    eye = Fidel(runs=[[]])
+    il, rep, sink, t, im = run(cheap_text=eye, check=True, fidelity=True, portraits=False)
+    assert rep.checked == 2 and rep.fidelity_checked == 4 and "checked: 2 pictures" in rep.lines()    # pictures, not calls
+
+
+def test_a_brace_in_the_book_text_or_the_prompt_is_only_text():
+    msg = art.fidelity_prompt("{moment} and }", "{passage}", "{prompt {x}", "\n- figure A is Mira")
+    assert "{moment} and }" in msg and "{passage}" in msg and "{prompt {x}" in msg
+    eye = Fidel(runs=[[fault()]])
+    c = art.check_fidelity(eye, b"png", "image/png", "A {brace}", "a } stray { brace", "prompt with {braces}", {"A": "Mira"})
+    assert c.checked and c.faults and "a } stray { brace" in eye.fid[0][0]
+
+
+def test_a_stop_gives_no_second_fidelity_call_and_no_fix():
+    class Stops(Fidel):
+        il = None
+
+        def complete(self, system, prompt, schema, prefix=None, images=()):
+            got = super().complete(system, prompt, schema, prefix, images)
+            if system == art.FIDELITY:
+                self.il.stop = "stopped by request"     # the person pressed Stop during the first call
+            return got
+    eye = Stops(runs=[[fault()]])
+    bk = book(("One", CH1), ("Two", CH2))
+    il = art.Illustrator([art.Book(base_doc(bk), bk, Mem())], Text(), Image(), "ink", portraits=False, log=lambda *_: None,
+                         pause=0, cheap_text=eye, fidelity=True)
+    eye.il = il
+    job = il.job("event", "e5")
+    rec = il.draw(job, prompt=il.make_prompt(job))
+    assert len(eye.fid) == 1 and rec is not None and "fixes" not in rec and not il.image.calls[1:]
+
+
+def test_the_fidelity_model_is_cancelled_by_a_stop_in_a_run(env, fid):
+    env.key()
+    run_set(env, portraits=False, fidelity=True)
+    assert callable(fid.cancel)           # `JobManager._art` hands it the run's stop flag as it does every other model
+
+
+def test_a_blind_fidelity_model_switches_off_only_the_fidelity_check():
+    seeing = Seeing(faults=[])
+    blind = Fidel(blind=True)
+    il, rep, sink, t, im = run(cheap_text=seeing, check=True, fidelity=True, fidelity_checker=blind, portraits=False)
+    assert rep.drawn == 2 and il.fidelity_blind and not il.no_vision          # the drawing check is not switched off
+    assert len(seeing.looked) == 2                                            # every picture still checked for drawing faults
+    assert rep.checks["not checked against the passage: the model cannot see pictures"] == 1 and not blind.fid
+
+
+def test_a_blind_picker_does_not_stop_the_fidelity_check():
+    eye = Fidel(runs=[[]])
+    picker = Seeing(blind=True)
+    il, rep, sink, t, im = run(cheap_text=picker, check=True, fidelity=True, fidelity_checker=eye, portraits=False)
+    assert il.no_vision and not il.fidelity_blind and rep.fidelity_checked == 4
+
+
+def test_the_estimate_counts_one_fix_per_picture_when_both_checks_are_on(env, fid, monkeypatch):
+    env.key()
+    q = {"key": KEY, "style": "ink", "level": "main"}
+    monkeypatch.setattr(jobs_mod.JobManager, "text_choice", lambda self, tier="cheap", jp=None: ("claude", "claude-haiku-5-5"))
+    both = env.c.get("/api/art/estimate", params={**q, "check": "true", "fidelity": "true"}).json()
+    only = env.c.get("/api/art/estimate", params={**q, "check": "true"}).json()
+    scene = llm.image_price("gemini", both["model"], "standard", "landscape")
+    extra_rate = max(0.0, art.FIDELITY_FIX_RATE - art.FIX_RATE)
+    n = only["plates"]
+    expect = n * (2 * both["fidelity"]["each"] + extra_rate * both["fidelity"]["verify"]) + extra_rate * n * scene
+    assert both["price"] - only["price"] == pytest.approx(expect, abs=1e-3)
+    assert both["price"] - only["price"] < n * (2 * both["fidelity"]["each"] + art.FIDELITY_FIX_RATE * (both["fidelity"]["verify"] + scene))
+
+
+def test_a_recap_anchored_on_the_next_chapters_second_block_never_reaches_an_earlier_picture():
+    bk = book(("One", CH1), ("Two", CH2))
+    d = base_doc(bk)
+    from tests.test_art import recap
+    late = recap(1, 7, "One")            # how a generated recap sits: on the next chapter's second block
+    late["text"] = "SENTINEL the whole of chapter one told after the fact."
+    d["recaps"] = [late, recap(2, 11, "Two")]
+    il, _ = fresh(d, bk)
+    job = il.job("event", "e2")          # the middle of chapter One, before the recap's anchor
+    mat = il.fidelity_material(job, il.make_prompt(job))
+    assert "SENTINEL" not in mat["moment"] and "SENTINEL" not in mat["passage"]
+    job = il.job("event", "e5")          # chapter Two: the recap of One is not its own chapter so far either
+    assert "SENTINEL" not in il.fidelity_material(job, il.make_prompt(job))["moment"]

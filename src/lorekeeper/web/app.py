@@ -2492,8 +2492,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     if total is None:
                         return None
                     # two checks per scene or plate, and for the share expected to be fixed one fix and its verification
-                    return round(total + n_plates * (2 * fone + artmod.FIDELITY_FIX_RATE * fverify)
-                                 + artmod.FIDELITY_FIX_RATE * n_plates * (each[0] or 0), 4)
+                    # a picture is fixed at most once, whichever check found the fault (the cap holds max of the two rates): with
+                    # the drawing check on, only what the fidelity rate adds to its fixes is new
+                    extra = max(0.0, artmod.FIDELITY_FIX_RATE - (artmod.FIX_RATE if check_ else 0.0))
+                    return round(total + n_plates * (2 * fone + extra * fverify) + extra * n_plates * (each[0] or 0), 4)
                 fid_ = {"each": round(fone, 6), "verify": round(fverify, 6), "fixRate": artmod.FIDELITY_FIX_RATE,
                         "price": None if price is None else round(with_fidelity(price, plates) - price, 4),
                         "priceMax": None if price_max is None else round(with_fidelity(price_max, plates) - price_max, 4),

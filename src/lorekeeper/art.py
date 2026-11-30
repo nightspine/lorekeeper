@@ -1298,13 +1298,13 @@ FIDELITY_SCHEMA = {"type": "object", "required": ["stock", "faults"], "propertie
         "properties": {"what": {"type": "string"}, "fix": {"type": "string"}, "where": {"type": "string"},
                        "severity": {"type": "string", "enum": ["major", "minor"]},
                        "kind": {"type": "string", "enum": list(FIDELITY_KINDS)}}}}}}
-FIDELITY_PROMPT = """<moment>{moment}</moment>
-<passage>{passage}</passage>
-<prompt>{prompt}</prompt>
-Who the figures are (for you only; the image model never sees names):{names}
-The picture above is the drawing.
+def fidelity_prompt(moment: str, passage: str, prompt: str, names: str) -> str:
+    """The message sent with the picture, joined (never `str.format`, so a brace in the book's text or the prompt is only text)."""
+    return ("<moment>" + moment + "</moment>\n<passage>" + passage + "</passage>\n<prompt>" + prompt + "</prompt>\n"
+            "Who the figures are (for you only; the image model never sees names):" + names + "\n"
+            "The picture above is the drawing.\n\nTake stock, then list the faults, if any.")
 
-Take stock, then list the faults, if any."""
+
 FIDELITY_PASSAGE_WORDS = 350   # the cited passage sent with the moment
 FIDELITY_MAX_FIXED = 3         # confirmed major faults one fix is given
 # Measured 2026-11-30 on Sonnet 5.5 (40 scenes): $0.0111 a call; held with a margin
@@ -1337,9 +1337,9 @@ def check_fidelity(model, data: bytes, mime: str, moment: str, passage: str, pro
     before = _cost_of(model)
     names_text = "".join(f"\n- figure {k} is {v}" for k, v in (names or {}).items() if v) or " none labelled"
     try:
-        out = _seeing_call(model, FIDELITY, FIDELITY_PROMPT.format(
-            moment=" ".join(str(moment or "").split()), passage=" ".join(str(passage or "").split()),
-            prompt=" ".join(str(prompt or "").split())[:CHECK_PROMPT_CHARS], names=names_text), FIDELITY_SCHEMA, [(data, mime)])
+        out = _seeing_call(model, FIDELITY, fidelity_prompt(
+            " ".join(str(moment or "").split()), " ".join(str(passage or "").split()),
+            " ".join(str(prompt or "").split())[:CHECK_PROMPT_CHARS], names_text), FIDELITY_SCHEMA, [(data, mime)])
     except (llm.NoVision, llm.Cancelled):
         raise
     except Exception as e:      # noqa: BLE001 - a failed check leaves the picture as it is
@@ -2071,6 +2071,7 @@ class Report:
     reasons: list[dict] = field(default_factory=list)
     dropped: Counter = field(default_factory=Counter)   # parts of a text fixed by code (a name replaced by a role...)
     checked: int = 0            # pictures the drawing-fault check looked at (`Illustrator(check=True)`)
+    fidelity_checked: int = 0   # fidelity calls that answered (two for each scene or plate, `Illustrator(fidelity=True)`)
     fixed: int = 0              # pictures fixed after the check found a fault ("fixed: drawing fault")
     fix_refused: int = 0        # fixes the provider declined (the first picture kept)
     checks: Counter = field(default_factory=Counter)    # the other outcomes of the check and the fix, by reason
@@ -2095,6 +2096,8 @@ class Report:
             out.append(f"checked: {self.checked} pictures")
             out += [f"  {n} x {why}" for why, n in (("fixed: drawing fault", self.fixed), ("fix refused", self.fix_refused),
                                                     *sorted(self.checks.items())) if n]
+        if self.fidelity_checked:
+            out.append(f"checked against the passage: {self.fidelity_checked} calls")
         out += [f"  - {r['target']}: {r['reason']}" for r in self.reasons]
         return out
 
@@ -2596,6 +2599,7 @@ class Illustrator:
         self.fidelity = fidelity
         self.fidelity_checker = fidelity_checker if fidelity_checker is not None else self.checker
         self.describer = describer
+        self.fidelity_blind = ""       # why the fidelity model cannot see pictures: no more fidelity checks this run (the drawing check goes on)
         self.no_vision = ""            # why the picker cannot see pictures, once a call said so: no more checks this run
         self.portrait_text = portrait_text if portrait_text is not None else text
         self.portrait_image = portrait_image if portrait_image is not None else image
@@ -3529,8 +3533,9 @@ class Illustrator:
                                   llm.image_price(self.portrait_provider, self.portrait_model, self.quality_for("portrait"),
                                                   "portrait")) if p]
             price = min(prices) if prices else self.last_cost
-            if (self.check or self.fidelity) and not self.no_vision and price > 0:
-                rate = max(FIX_RATE if self.check else 0.0, FIDELITY_FIX_RATE if self.fidelity else 0.0)
+            if self._check_estimate() > 0 and price > 0:
+                rate = max(FIX_RATE if self.check and not self.no_vision else 0.0,
+                           FIDELITY_FIX_RATE if self.fidelity and not self.fidelity_blind else 0.0)
                 price = price * (1 + rate) + self._check_estimate() + rate * self._verify_estimate()
             if self.cap is not None and price > 0:
                 n = max(0, int((self.cap - self._spent() - self.reserved) / price + 1e-9))
@@ -5286,11 +5291,11 @@ class Illustrator:
         """What the cap reserves for the checks of one picture: with `check`, one drawing-fault check (CHECK_TOKENS at the
         picker's price, else CHECK_FALLBACK); with `fidelity`, two fidelity checks (`_fidelity_estimate`)."""
         total = 0.0
-        if self.check:
+        if self.check and not self.no_vision:
             ref = model_ref(self.checker) or {}
             price = check_price(ref.get("provider"), ref.get("model"))
             total += CHECK_FALLBACK if price is None else price
-        return total + (2 * self._fidelity_estimate() if self.fidelity else 0.0)
+        return total + (2 * self._fidelity_estimate() if self.fidelity and not self.fidelity_blind else 0.0)
 
     def _fidelity_estimate(self) -> float:
         """What the cap reserves for one fidelity check: FIDELITY_TOKENS at its model's price, else CHECK_FALLBACK."""
@@ -5336,22 +5341,31 @@ class Illustrator:
         """The fidelity check of a picture just drawn, run twice. Returns (the faults to file: the first run's, with a major
         only when the second run also found a major of its kind; the faults the fix is given: those confirmed majors, at most
         FIDELITY_MAX_FIXED; what both calls cost). Both runs unchecked, or a kind other than a scene or plate, give nothing. A
-        model that cannot see pictures stops this check for the run, as it stops the drawing-fault check."""
-        if job.kind not in ("event", "plate") or self.no_vision:
+        model that cannot see pictures stops this check for the run (`fidelity_blind`), and only this check. After a stop there is
+        no second call, so nothing is fixed."""
+        if job.kind not in ("event", "plate") or self.fidelity_blind:
             return [], [], 0.0
         mat = self.fidelity_material(job, pr)
         runs, cost = [], 0.0
         for _ in range(2):
+            if self.stop:       # a stop (or the cap) ends the pair: no second call, so no fix for what one run found
+                break
             try:
                 c = check_fidelity(self.fidelity_checker, pic.data, pic.mime or "image/png", mat["moment"], mat["passage"], text,
                                    mat["names"])
             except llm.NoVision as e:
-                self._blind(e)
+                with self.lock:         # this model alone: the drawing-fault check goes on
+                    first = not self.fidelity_blind
+                    self.fidelity_blind = str(e)[:200] or "cannot see pictures"
+                    if first:
+                        self.report.checks["not checked against the passage: the model cannot see pictures"] += 1
+                if first:
+                    self.log(f"    pictures are not checked against the passage: {self.fidelity_blind}")
                 break
             cost += c.cost
             with self.lock:
                 if c.checked:
-                    self.report.checked += 1
+                    self.report.fidelity_checked += 1
                 else:
                     self.report.checks["not checked: check failed"] += 1
             if not c.checked:
@@ -5650,7 +5664,7 @@ class Illustrator:
             # the text the picture was drawn from, as sent and stored (with the described lines of the person's pictures)
             c = self.check_picture(pic.data, pic.mime or "image/png", sent_text, bi=job.bi) if self.check else Check([], True)
             # then, with `fidelity`, the picture against its moment (twice); what both runs find goes to the same fix
-            if self.fidelity and not self.no_vision:
+            if self.fidelity and not self.fidelity_blind:
                 fid_filed, fid_send, fid_cost = self._fidelity(job, pr, pic, sent_text, job.bi)
         finally:
             self._unhold(held)
@@ -5924,7 +5938,7 @@ class Illustrator:
         quality = self.quality_for(job.kind)
         price = llm.image_price(prov, name, quality, pr.shape) or 0.0
         softened = retried = False
-        held = self._check_estimate() if (self.check or self.fidelity) and not self.no_vision else 0.0
+        held = self._check_estimate()
         # a portrait version is compared with the one before it (two pictures in, a verdict out) and may be drawn once more
         dheld = (price or self.last_cost) + 2 * self._verify_estimate() if self.drift_check and job.kind == "portrait" and job.change and takes and not self.no_vision else 0.0
         # the style's own picture, sent last with every drawing in this set; an image model that takes no pictures is not

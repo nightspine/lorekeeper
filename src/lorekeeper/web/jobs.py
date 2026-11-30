@@ -991,8 +991,9 @@ class JobManager:
             if self.art_store is None:
                 raise RuntimeError("no art store")
             self._emit(job, {"type": "phase", "phase": "art"})
-            for m in (text_model, portrait_text, picker, image, portrait_image):
-                m.cancel = flag.is_set
+            for m in (text_model, portrait_text, picker, image, portrait_image, fid_model):
+                if m is not None:
+                    m.cancel = flag.is_set
             store = self.art_store
             slug, style = store.resolve(h, cfg["style"])    # one set per slug: "Ink" draws into the "ink" set
             books, sets = [], []    # sets: (text hash, slug) of every set the run draws into, this book's last
@@ -1053,7 +1054,7 @@ class JobManager:
         out = {"drawn": rep.drawn, "refused": rep.refused, "skipped": dict(rep.skipped), "cost_usd": round(rep.cost, 4),
                "text_cost_usd": round(rep.text_cost, 4), "text_costs": dict(rep.text_costs), "stopped": rep.stopped,
                "reasons": rep.reasons[:200], "style": slug, "textHash": h,
-               "checked": rep.checked, "fixed": rep.fixed, "fix_refused": rep.fix_refused, "checks": dict(rep.checks)}
+               "checked": rep.checked, "fidelity_checked": rep.fidelity_checked, "fixed": rep.fixed, "fix_refused": rep.fix_refused, "checks": dict(rep.checks)}
         self._emit(job, {"type": "art", "done": il.done, "total": il.total, "cost": round(rep.cost + rep.text_cost, 4)})
         for line in rep.lines()[:40]:
             self._emit(job, {"type": "log", "line": f"pictures: {line.strip()}"})
