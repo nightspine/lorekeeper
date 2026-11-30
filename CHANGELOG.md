@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.39.1](https://github.com/nightspine/lorekeeper/compare/v0.39.0...v0.39.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* a write to an older version never makes it the book's default ([#254](https://github.com/nightspine/lorekeeper/issues/254)) ([7281723](https://github.com/nightspine/lorekeeper/commit/7281723e5e1c77da8846035f06b04b073e5a679a))
+* pictures drawn against another version of a book's index reach their entry, and old event pictures never show on the wrong event (QA-037) ([#242](https://github.com/nightspine/lorekeeper/issues/242)) ([aeccbb8](https://github.com/nightspine/lorekeeper/commit/aeccbb8fa4825cb095b3601c4468c962ab63ae25))
+* the backfills read story sections only, never a cast list or other front matter ([#256](https://github.com/nightspine/lorekeeper/issues/256)) ([3489040](https://github.com/nightspine/lorekeeper/commit/34890408df468355abe8cfd43b54233f05fab836))
+
 ## [0.39.0](https://github.com/nightspine/lorekeeper/compare/v0.38.1...v0.39.0) (2026-11-30)
 
 
