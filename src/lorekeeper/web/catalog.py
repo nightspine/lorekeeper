@@ -212,7 +212,11 @@ class Catalog:
                     v["complete"] = True    # every story section is covered; only front/back matter is not
             default = st["defaults"].get(e["key"])
             if not any(v["key"] == default for v in e["versions"]):
-                ranked = sorted(e["versions"], key=lambda v: (v["complete"], v.get("coverage") or 0, v["source"] != "community", v.get("updated") or ""),
+                # ties go to the version made last (`created`), not the one written last: a backfill, a repair or a hand
+                # edit stamps `updated` and must not change which version the Library shows; `updated` only breaks a tie
+                # on `created` (a publisher's new version of one community index)
+                ranked = sorted(e["versions"], key=lambda v: (v["complete"], v.get("coverage") or 0, v["source"] != "community", v.get("created") or "",
+                                                         v.get("updated") or ""),
                                 reverse=True)
                 default = ranked[0]["key"] if ranked else None
             e["default"] = default
@@ -258,7 +262,8 @@ class Catalog:
                  "complete": bool(doc.get("coverage", {}).get("complete")),
                  "bookKind": doc.get("bookKind"),
                  "throughSeq": seqs.get(doc.get("coverage", {}).get("through")),
-                 "updated": prov.get("updated") or prov.get("created"), **stats,
+                 "updated": prov.get("updated") or prov.get("created"),
+                 "created": prov.get("created") or prov.get("updated"), **stats,
                  "review": ((prov.get("review") or [{}])[-1] or {}).get("status")}
             if community:
                 v["sharedBy"] = str(community.get("listing", "")).split("/")[0]
@@ -328,7 +333,7 @@ class Catalog:
 
     def previous_version(self, key: str, book_id: str | None = None, output: str | None = None) -> tuple[str, dict] | None:
         """(library key, document) of the index a rebuild of this book replaces: the default version, else the
-        newest, among those whose edition with this book's text is `builtFrom: true` (never the file being
+        newest made (`created`), among those whose edition with this book's text is `builtFrom: true` (never the file being
         written). Its ids are kept (stableids.py)."""
         entries = self.entries()
         e = next((x for x in entries if x["key"] == key), None) or \
@@ -344,7 +349,7 @@ class Catalog:
         mine = [v for v in e["versions"] if v["key"] in scan and exact(v)
                 and (out is None or Path(scan[v["key"]]["path"]).resolve() != out)]
         pick = next((v for v in mine if v["key"] == e["default"]), None) or \
-            max(mine, key=lambda v: v.get("updated") or "", default=None)
+            max(mine, key=lambda v: (v.get("created") or "", v.get("updated") or ""), default=None)
         return (pick["key"], scan[pick["key"]]["doc"]) if pick else None
 
     def previous_index(self, key: str, book_id: str | None = None, output: str | None = None) -> dict | None:
