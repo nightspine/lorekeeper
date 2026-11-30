@@ -1417,6 +1417,33 @@ def test_the_estimate_counts_portraits_of_the_main_cast_by_default(env):
     assert env.c.get("/api/art/estimate", params={"key": KEY, "portraits": "some"}).json()["code"] == "bad-config"
 
 
+def test_the_estimate_counts_and_prices_a_recurring_character_the_old_cast_left_out(env):
+    env.key()
+
+    def est():
+        r = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "level": "none", "portraits": "main"})
+        assert r.status_code == 200, r.text
+        return r.json()
+    before = est()
+    # Ada is named by three non-minor events of a book of eight: no share of the book's events is needed any more, and she has
+    # a description but no profile
+    d = env.doc
+    ada = dict(d["entities"][0], id="ada", names=[dict(d["entities"][0]["names"][0], value="Ada")],
+               facets=[{"id": "bk.ada.f1", "from": "a3", "basis": "stated", "evidence": ["a3"], "text": "A small girl with red hair."}])
+    d["entities"].append(ada)
+    for k in range(3):
+        d["events"].append(dict(d["events"][0], id=f"ea{k}", summary=f"Ada does something that changes the story {k}.",
+                                entities=["ada"], kind="plot"))
+    env.index.write_text(json.dumps(d))
+    after = est()
+    assert after["portraits"] == before["portraits"] + 1 and after["pictures"] == after["portraits"]
+    each = llm.image_price("gemini", GEMINI, after["portraitQuality"], "portrait")
+    assert each and after["price"] == pytest.approx(after["portraits"] * each, abs=1e-3)       # priced, not free
+    assert after["price"] > before["price"]
+    # a version after the first is compared with the one before it, and a share are drawn again: the estimate adds both
+    assert art.version_calls_price("gemini", None) == art.FALLBACK_VERSION_CALLS
+
+
 # ---- which chapters get pictures, and portraits only
 
 
@@ -1543,7 +1570,9 @@ def test_the_estimate_gives_a_range_while_looks_are_unchecked(env):
     assert 0 < extra and got["portraitsMax"] <= got["portraits"] * art.MAX_VERSIONS
     assert got["picturesMax"] == got["pictures"] + extra and got["plates"] + got["portraitsMax"] == got["picturesMax"]
     each = llm.image_price("gemini", GEMINI, "standard", "portrait")
-    assert got["priceMax"] == pytest.approx(got["price"] + extra * each)
+    # every extra portrait is a version: its picture, its two small calls and the share drawn once more
+    more = each + art.version_calls_price("gemini", llm.PROVIDERS["gemini"]["cheap"]) + art.DRIFT_RATE * each
+    assert got["priceMax"] == pytest.approx(got["price"] + extra * more, abs=1e-3)
     run_set(env, portraits="all")                                              # the run checks every entity's looks
     after = env.c.get("/api/art/estimate", params=q).json()
     assert (after["picturesMax"], after["portraitsMax"], after["priceMax"]) == \

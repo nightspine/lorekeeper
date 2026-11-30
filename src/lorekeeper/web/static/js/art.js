@@ -2010,7 +2010,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
         radio("level", "none", "No chapter pictures"))),
       chField,
       h("div.field", h("span.label", "Portraits"), h("div.prows", { role: "radiogroup", "aria-label": "Portraits" },
-        radio("cast", "main", "Main characters", "The characters the story is most about, up to 12 a book."),
+        radio("cast", "main", "Main characters", "The recurring characters, up to 30 a book."),
         radio("cast", "all", "Everyone with a part"),
         radio("cast", "none", "No portraits"))),
       h("div.field", h("span.label", "Quality"), h("div.seg", { role: "group", "aria-label": "Quality" },
