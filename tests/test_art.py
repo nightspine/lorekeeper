@@ -6016,13 +6016,13 @@ def face_il(d=None, bk=None, text_=None, image=None, sink=None, faces="cast", **
     return il
 
 
-def test_the_first_face_uses_the_first_chapter_facts_and_every_other_fact_that_is_not_news():
+def test_the_first_face_uses_every_face_fact_that_is_not_news():
     il = face_il()
     chain = il.face_plan("mira", make=True)
     assert len(chain) == 1
     texts = [f["text"] for f in chain[0]["facts"]]
-    # the scar is news but told in the first chapter: used; the lost eye is news told later: never; grey eyes later: used
-    assert texts == ["Mira has dark braided hair.", "Mira has a long scar across one eye.", "Mira has grey eyes."]
+    # late is news and never on a face, in the first chapter or not; grey eyes told later are not news: used
+    assert texts == ["Mira has dark braided hair.", "Mira has grey eyes."]
     assert chain[0]["facts"][0] == {"item": "bk.mira.f1", "book": "bk", "text": "Mira has dark braided hair."}
     assert "carries a heavy basket" not in " ".join(texts)
 
@@ -6229,3 +6229,89 @@ def test_illustrate_command_takes_faces_and_defaults_to_none(tmp_path, monkeypat
     assert not im.calls
     cli.main(["illustrate", str(idx), "--epub", "x.epub", "--level", "none", "--no-portraits", "--faces", "all"])
     assert im.calls and all(c["prompt"].startswith(art.FACE_FRAME) for c in im.calls)
+
+
+def test_a_face_facts_reply_without_all_three_lists_is_a_failed_call_and_caches_nothing():
+    for bad in ({}, {"face": [1]}, {"face": [1], "late": [], "aged": ["x"]}, {"face": [True], "late": [], "aged": []}):
+        class Short(Text):
+            def complete(self, system, prompt, schema, prefix=None):
+                if "Answer three questions with the numbers" in prompt:
+                    return bad
+                return super().complete(system, prompt, schema, prefix)
+        il = face_il(text_=Short())
+        assert il.face_plan("mira", make=True) is None and not il.man[0]["faceFacts"]
+        with pytest.raises(art.TextFailed):
+            il.job("face", "mira")
+    il = face_il()
+    il.face_plan("mira", make=True)
+    del il.man[0]["faceFacts"]["mira"]["picks"]["late"]          # a stored pick lacking a list is a miss
+    il._save(0)
+    t = Text(faces=face_sort())
+    il2 = face_il(text_=t, sink=il.books[0].b.sink)
+    assert il2.face_plan("mira", make=True)[0]["facts"] and t.face_calls == 1
+
+
+def test_a_stated_age_opens_a_second_face_but_never_adds_a_late_sentence():
+    bk1, d1, bk2, d2 = series_docs()
+    next(e for e in d1["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 1, "a1", "Mira is aged nineteen with dark hair.")]
+    next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [
+        facet("mira", 9, "b2.a3", "Mira is aged twenty-three, the scar from the ambush across the eye she lost, with grey hair.", "b2"),
+        facet("mira", 8, "b2.a2", "Mira looks older with silver hair.", "b2")]
+    il = art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort(late=("scar",))), Image(), "ink",
+                         portraits=None, faces="cast", workers=1, log=lambda *_: None, pause=0)
+    chain = il.face_plan("mira", make=True)
+    assert [c["bi"] for c in chain] == [0, 1]
+    assert [f["text"] for f in chain[1]["facts"]] == ["Mira is aged nineteen with dark hair.", "Mira looks older with silver hair."]
+    # the age alone opens nothing when no sentence is left to add: the late age sentence is never a fact
+    d2["entities"][0]["facets"] = d2["entities"][0]["facets"][:1]
+    il = art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort(late=("scar",))), Image(), "ink",
+                         portraits=None, faces="cast", workers=1, log=lambda *_: None, pause=0)
+    assert [c["bi"] for c in il.face_plan("mira", make=True)] == [0]
+
+
+def test_facts_across_books_a_late_later_sentence_is_out_and_a_non_late_later_one_is_in():
+    bk1, d1, bk2, d2 = series_docs()
+    next(e for e in d1["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 1, "a1", "Mira has dark braided hair.")]
+    next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [
+        facet("mira", 8, "b2.a2", "Mira has a scar across her skin.", "b2"), facet("mira", 9, "b2.a3", "Mira has freckled skin.", "b2")]
+    il = art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort(late=("scar",))), Image(), "ink",
+                         portraits=None, faces="cast", workers=1, log=lambda *_: None, pause=0)
+    chain = il.face_plan("mira", make=True)
+    assert [f["text"] for f in chain[0]["facts"]] == ["Mira has dark braided hair.", "Mira has freckled skin."] and len(chain) == 1
+
+
+def test_a_later_age_in_the_first_book_is_not_on_the_first_face_and_the_gap_is_from_the_latest_age():
+    bk = book(("One", CH1), ("Two", CH2))
+    d = face_doc(bk)
+    next(e for e in d["entities"] if e["id"] == "mira")["facets"] = [
+        facet("mira", 1, "a1", "Mira is aged sixteen with dark hair."), facet("mira", 2, "a8", "Mira is aged thirty with grey hair.")]
+    il = face_il(d, bk)
+    assert [f["text"] for f in il.face_plan("mira", make=True)[0]["facts"]] == ["Mira is aged sixteen with dark hair."]
+
+
+def test_a_face_is_never_a_likeness_from_another_style_set():
+    bk = book(("One", CH1), ("Two", CH2))
+    other = Mem()
+    rec = lambda kind: {"id": "x", "kind": kind, "target": "mira", "from": "a1", "notes": art.NOTE_VERSION, "file": "x.png"}   # noqa: E731
+    other.m = {**art.blank("", "oil-painting"), "pictures": [rec("face")]}
+    il = art.Illustrator([art.Book(face_doc(bk), bk, Mem(), "main", likeness={"oil-painting": other})], Text(faces=face_sort()), Image(),
+                         "ink", portraits=None, faces="cast", workers=1, log=lambda *_: None, pause=0)
+    pos = (0, il.books[0].ord_of["a11"])
+    for kinds in (("face",), ("portrait", "face"), art.ENTITY_KINDS):
+        assert il.likeness_picture("mira", pos, kinds=kinds) is None and il._picture("mira", pos, kinds) is None
+    other.m["pictures"] = [rec("portrait")]
+    il = art.Illustrator([art.Book(face_doc(bk), bk, Mem(), "main", likeness={"oil-painting": other})], Text(), Image(), "ink",
+                         portraits=None, workers=1, log=lambda *_: None, pause=0)
+    assert il.likeness_picture("mira", pos, kinds=("portrait", "face"))[1]["kind"] == "portrait"     # the harness does find one
+
+
+def test_later_batches_of_face_facts_see_the_first_description_as_context(monkeypatch):
+    monkeypatch.setattr(art, "LOOK_SENTENCE_BATCH", 2)
+    t = Text(faces=face_sort())
+    il = face_il(text_=t)
+    il.face_plan("mira", make=True)
+    calls = [p for p in t.prompts if "Answer three questions with the numbers" in p]
+    assert len(calls) == 3 and "how Mira was first described" not in calls[0]
+    assert all("- Mira has dark braided hair." in p.split("\n\n")[0] + p for p in calls[1:])
+    head = calls[1].split("1. ")[0]
+    assert "how Mira was first described" in head and "not numbered" in head

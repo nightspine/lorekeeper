@@ -300,10 +300,15 @@ say, wear, carry or own, their rank, history, ties or character, and sentences a
 "late": of those, which are news when they are told, not how they have always looked: a new scar, a lost eye, a disguise
 dropped, an identity revealed, a body or face that changed.
 "aged": which sentences state that {name} is older or has changed in face since an earlier book.
-Each answer is a list of numbers, in order; leave a list empty when none fits.
-
+Each answer is a list of numbers, in order; leave a list empty when none fits. Always answer all three lists.
+{context}
 {sentences}"""
-FACE_FACTS_SCHEMA = {"type": "object", "required": ["face"], "properties": {
+FACE_FACTS_CONTEXT = """
+For context only, these sentences are how {name} was first described. They are not numbered and are not to be answered; a
+sentence below that tells something new about {name}'s face, or a change from them, is "late":
+{first}
+"""
+FACE_FACTS_SCHEMA = {"type": "object", "required": ["face", "late", "aged"], "properties": {
     "face": {"type": "array", "items": {"type": "integer"}}, "late": {"type": "array", "items": {"type": "integer"}},
     "aged": {"type": "array", "items": {"type": "integer"}}}}
 AGE_GAP = 3        # a stated age this many years from the previous face's gives a character a second face
@@ -4330,8 +4335,10 @@ class Illustrator:
 
         def fresh() -> dict | None:
             got = self.man[f].setdefault("faceFacts", {}).get(eid)
-            if isinstance(got, dict) and got.get("key") == key:
-                return {k: [str(x) for x in (got.get("picks") or {}).get(k, [])] for k in ("face", "late", "aged")}
+            picks_ = got.get("picks") if isinstance(got, dict) else None
+            if isinstance(got, dict) and got.get("key") == key and isinstance(picks_, dict) \
+                    and all(isinstance(picks_.get(k), list) for k in ("face", "late", "aged")):   # one lacking a list is a miss
+                return {k: [str(x) for x in picks_[k]] for k in ("face", "late", "aged")}
             return None
         if not table:
             return {"face": [], "late": [], "aged": []}
@@ -4344,24 +4351,27 @@ class Illustrator:
             name = e["names"][0]["value"]
             multi = len(self.books) > 1
             picks: dict[str, list[str]] = {"face": [], "late": [], "aged": []}
+            anchor = self._appears(f, eid)
+            first = [r["text"][:LOOK_SENTENCE_CHARS] for r in table if self._in_first_chapter(f, eid, r, anchor)]
             for at in range(0, len(table), LOOK_SENTENCE_BATCH):
                 batch = table[at:at + LOOK_SENTENCE_BATCH]
                 lines = "\n".join(f"{n}. " + (f"[{self.books[r['bi']].doc['work']['title']}] " if multi else "")
                                   + r["text"][:LOOK_SENTENCE_CHARS] for n, r in enumerate(batch, 1))
+                context = FACE_FACTS_CONTEXT.format(name=name, first="\n".join("- " + x for x in first)) if at and first else ""
                 try:
-                    out = self._complete(FACE_FACTS.format(name=name, kind=P.KINDS.get(e["type"], e["type"]), sentences=lines),
-                                         FACE_FACTS_SCHEMA)
+                    out = self._complete(FACE_FACTS.format(name=name, kind=P.KINDS.get(e["type"], e["type"]), context=context,
+                                                           sentences=lines), FACE_FACTS_SCHEMA)
                 except TextFailed as err:      # all or nothing: a partial pick would look like a full one
                     self.log(f"  face facts of {eid}: text model failed ({err.detail})")
                     return None
+                # a reply counts only with all three lists, each of integers: a refusal, a cut-off ({}) or a short answer is a
+                # failed call, never an empty pick
+                if not all(isinstance(out.get(k), list) and all(isinstance(x, int) and not isinstance(x, bool) for x in out[k])
+                           for k in ("face", "late", "aged")):
+                    self.log(f"  face facts of {eid}: the reply did not hold the three lists")
+                    return None
                 for k in ("face", "late", "aged"):
-                    for x in out.get(k) or [] if isinstance(out.get(k), list) else []:
-                        if isinstance(x, bool) or not isinstance(x, (int, str)):
-                            continue
-                        try:
-                            n = int(x)
-                        except ValueError:
-                            continue
+                    for n in out[k]:
                         if 1 <= n <= len(batch):
                             for ref in batch[n - 1]["refs"]:
                                 if ref not in picks[k]:
@@ -4372,6 +4382,15 @@ class Illustrator:
                 self._save(f)
             return picks
 
+    def _in_first_chapter(self, f: int, eid: str, row: dict, anchor: str) -> bool:
+        """Whether a sentence's first place is an item of book f in the chapter of the entity's first appearance `anchor`."""
+        if row["bi"] != f:
+            return False
+        b = self.books[f]
+        at = next(x["from"] for x in self.items(f, eid) if x["id"] == row["item"])
+        ch, c = b.chapter_of(anchor), b.chapter_of(at)
+        return (ch["n"] == c["n"]) if ch and c else b.ord_of[at] <= b.ord_of[anchor]
+
     def _fact(self, row: dict) -> dict:
         return {"item": row["item"], "book": row["book"], "text": row["text"]}
 
@@ -4381,11 +4400,12 @@ class Illustrator:
         `facts` is the sentences each is written from, [{"item", "book", "text"}], or None while the face facts are not made
         (`make` False and nothing cached: only the first face is planned). None when the face-facts call fails.
 
-        The first face's facts: the `face` sentences of the first appearance's chapter in the first book (late or not), and
-        every other `face` sentence that is neither `late` nor `aged` (a change since an earlier book is not how they first looked), from any
-        book of the run, except one that states an age in a later book (how old they are there). A later book B gets a face when one of its
+        The first face's facts: the `face` sentences, from any book of the run, that are neither `late` nor `aged` (a late
+        sentence is news and never on a face, whatever chapter it is in), and that state no age unless they are in the first
+        appearance's chapter (a later age is how old they are then). A later book B gets a face when one of its
         sentences is `aged`, or its stated age differs by AGE_GAP years or more from the previous face's; its facts are the
-        previous face's, the book's `face` sentences that are not `late` (or are `aged`), and the sentences stating its age."""
+        previous face's and the book's `face` sentences that are not `late` (an `aged` one only when it is also a `face` one);
+        a stated age only opens the face, it never adds a sentence. The age compared is the latest on the previous face."""
         f = self._first_book(eid)
         if f is None:
             return []
@@ -4398,17 +4418,11 @@ class Illustrator:
         face, late, aged = set(picks["face"]), set(picks["late"]), set(picks["aged"])
         table = self._face_table(eid)
         b = self.books[f]
-        ch = b.chapter_of(first["anchor"])
-
-        def in_first(row: dict) -> bool:
-            if row["bi"] != f:
-                return False
-            at = next(x["from"] for x in self.items(f, eid) if x["id"] == row["item"])
-            c = b.chapter_of(at)
-            return (ch["n"] == c["n"]) if ch and c else b.ord_of[at] <= b.ord_of[first["anchor"]]
         rows = [r for r in table if set(r["refs"]) & face]
-        # a later book's stated age is how old they are there, not how they first looked
-        facts = [r for r in rows if in_first(r) or (not (set(r["refs"]) <= (late | aged)) and (r["bi"] == f or not _AGE_RX.search(r["text"])))]
+        # a `late` or `aged` sentence is never on a face; a sentence that states an age is on the first face only when it is
+        # in the first appearance's chapter (a later age is how old they are then)
+        facts = [r for r in rows if not (set(r["refs"]) & (late | aged))
+                 and (not _AGE_RX.search(r["text"]) or self._in_first_chapter(f, eid, r, first["anchor"]))]
         first["facts"] = [self._fact(r) for r in facts]
         chain, prev = [first], first["facts"]
         for k in range(f + 1, len(self.books)):
@@ -4419,7 +4433,7 @@ class Illustrator:
             mine = [r for r in self._face_table(eid, k) if here(r)]
             said = any(here(r) & aged for r in mine)
             now = self._age_in(k, eid)
-            before = next((a for a in (age_years(stated_age(x["text"], [x["text"]])) for x in prev) if a is not None), None)
+            before = next((a for a in (age_years(stated_age(x["text"], [x["text"]])) for x in reversed(prev)) if a is not None), None)
             moved = now is not None and before is not None and abs(now - before) >= AGE_GAP
             if not (said or moved):
                 continue
@@ -4427,8 +4441,9 @@ class Illustrator:
             seen = {x["text"] for x in new}
             for r in mine:
                 refs = here(r)
-                state = moved and bool(_AGE_RX.search(r["text"]))
-                if r["text"] not in seen and ((refs & face and (not refs <= late or refs & aged)) or refs & aged or state):
+                # only a `face` sentence of this book that is not `late`; an `aged` one counts only as a face sentence too, and a
+                # stated age never adds a sentence (it only opens the face)
+                if r["text"] not in seen and refs & face and not refs & late:
                     new.append(self._fact(r))
                     seen.add(r["text"])
             if new == prev:
@@ -4565,8 +4580,9 @@ class Illustrator:
         """(book, record) of the entity's latest current picture in the edition's other style sets (`Book.likeness`), for a
         figure with none in this set: drawn from NOTE_VERSION material, at or (strict) before `pos`, of a book `finished`
         allows, never one drawn for a reader with fewer books; the latest anchor wins, then the most recently drawn. The
-        record is a copy carrying `set`, the slug its file is read from."""
+        record is a copy carrying `set`, the slug its file is read from. Never a face."""
         best = None
+        kinds = tuple(k for k in kinds if k not in FACE_KINDS)
         for j in range(pos[0] + 1):
             for slug, _, lm in self.like[j]:
                 for r in lm.get("pictures", []):
@@ -4581,7 +4597,8 @@ class Illustrator:
 
     def _picture(self, eid: str, pos: tuple[int, int], kinds=ENTITY_KINDS, strict: bool = False,
                  finished: frozenset[str] | None = None) -> tuple[int, dict] | None:
-        """A reference of the entity: its current picture in this set, else its likeness from another style's set."""
+        """A reference of the entity: its current picture in this set, else its likeness from another style's set. Never a face."""
+        kinds = tuple(k for k in kinds if k not in FACE_KINDS)
         return (self.latest_picture(eid, pos, kinds, strict, finished, current=True)
                 or self.likeness_picture(eid, pos, kinds, strict, finished))
 
