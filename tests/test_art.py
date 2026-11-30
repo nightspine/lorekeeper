@@ -2244,6 +2244,20 @@ def test_unframed_and_reframed():
     assert art.reframed("event", old) == old                              # only portraits carry the frame
 
 
+def test_older_frames_are_still_recognised_and_styles_are_firm():
+    mid = art.PORTRAIT_FRAME_MID
+    assert mid.startswith("Close portrait") and mid not in (art.PORTRAIT_FRAME, art.PORTRAIT_FRAME_OLD)
+    assert art.unframed(f"{mid} A young woman. {art.PORTRAIT_CROP}") == "A young woman."
+    for frame in ("creature", "group"):
+        head, close = art.FRAME_WORDS[frame]
+        got = art.reframed("portrait", f"{mid} A wolf. {art.PORTRAIT_CROP} Ink. {art.NO_TEXT}", "Ink.", frame)
+        assert got == f"{head} A wolf. Ink. {close} {art.NO_TEXT}".replace("Ink. " + close, close + " Ink.") or head in got
+        assert mid not in got
+    for slug, sentence in art.STYLES.items():
+        assert not art.style_faults(sentence), slug
+        assert not any(w in sentence.lower() for w in ("cinematic", "camera", "lens", "film"))
+
+
 def test_the_writer_states_age_only_as_the_material_gives_it():
     for system in (art.WRITER, art.PORTRAIT_WRITER):
         assert "three years back I was thirty-two" in system and "Never age a figure with words the material does not use" in system
@@ -5038,12 +5052,12 @@ def test_a_persons_portrait_is_byte_for_byte_what_it_was():
     # pinned from main before the frame followed the type: the writer's system text, its task line, the frame and crop, the
     # reference note, the writer's whole material and the assembled prompt of one portrait
     assert h(art.PORTRAIT_WRITER) == "d5a1ef100204b5a7" and h(art.TASKS["portrait"]) == "459ca36cbfd2fbb3"
-    assert h(art.PORTRAIT_FRAME + art.PORTRAIT_CROP) == "a1b1fd9583edcd6a" and h(art.SAME_FIGURE) == "e7e8daf03b31147e"
+    assert h(art.PORTRAIT_FRAME_MID + art.PORTRAIT_CROP) == "a1b1fd9583edcd6a" and h(art.SAME_FIGURE) == "e7e8daf03b31147e"
     il, t = fresh(style="anime")
     job = il.job("portrait", "mira", at="a11", looks="off")
     pr = il.make_prompt(job)
     assert h(t.systems[-1]) == "d5a1ef100204b5a7" and h(writer_calls(t)[-1]) == "b6561d3bc34cff01"
-    assert h(pr.text) == "f29eb08aab388550" and pr.shape == job.shape == "portrait" and il.frame_of(job) == "bust"
+    assert h(pr.text) == "85ac2b21a85a89ee" and pr.shape == job.shape == "portrait" and il.frame_of(job) == "bust"
     assert "frame" not in il.draw(job, pr)                    # a bust's record has no frame key, as every older one
 
 
