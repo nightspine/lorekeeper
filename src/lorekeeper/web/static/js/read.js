@@ -13,7 +13,7 @@
 
 import { api } from "./api.js";
 import { setAppbarTitle } from "./app.js";
-import { clear, describe, h, icon, sheet, tidyTitle, typeTag } from "./dom.js";
+import { clear, describe, h, icon, scrollPageBy, sheet, tidyTitle, typeTag } from "./dom.js";
 import { ALWAYS, WITH_TOGGLE, litForms, litSpans, matcher } from "./readnames.js";
 import { artImg, SIZES as ART_SIZES } from "./art.js";
 import { figureAspect, figureMode, figureSpot, inlineMoments, noteReveals } from "./keymoments.js";
@@ -147,7 +147,7 @@ export function createReading(ctx) {
     fn();
     if (ref && ref.isConnected) {
       const d = ref.getBoundingClientRect().top - before;
-      if (Math.abs(d) > 0.5) window.scrollBy(0, d);
+      if (Math.abs(d) > 0.5) scrollPageBy(d);   // also under an open sheet (the Aa menu on a phone pins the page)
     }
   }
 
@@ -823,7 +823,7 @@ export function createReading(ctx) {
     // The column changed width (the entry pane opened, the window was resized): the block being read stays where it was.
     if (!st.active || st.topSeq == null) return;
     const b = chapterOfSeq(st.topSeq)?.blocks.find((x) => x.seq === st.topSeq);
-    if (b && st.topY != null) { const d = b.el.getBoundingClientRect().top - st.topY; if (Math.abs(d) > 0.5) window.scrollBy(0, d); }
+    if (b && st.topY != null) { const d = b.el.getBoundingClientRect().top - st.topY; if (Math.abs(d) > 0.5) scrollPageBy(d); }
     placeCard();
   }) : null;
   function activate() {
