@@ -34,8 +34,8 @@ def the_epub(tmp_path) -> epub.Book:
 def test_toc_is_the_readers_chapter_map(client, tmp_path):
     key = book_with(client, tmp_path, front=True)
     book = the_epub(tmp_path)
-    toc = client.get(f"/api/library/{key}/read/toc").json()
-    meta = client.get(f"/api/editions/{json.loads(next((tmp_path / 'data').rglob('*.lore.json')).read_text())['editions'][0]['textHash']}").json()
+    toc = client.get(f"/api/library/{key}/read/toc?finished=all").json()
+    meta = client.get(f"/api/editions/{json.loads(next((tmp_path / 'data').rglob('*.lore.json')).read_text())['editions'][0]['textHash']}?build=1").json()
     # Same numbering and titles as the chapter map the Reader's chapter select is built from.
     assert [(c["n"], c["title"], c["firstSeq"]) for c in toc["chapters"]] == [(c["n"], c["title"], c["start"]) for c in meta["chapters"]]
     assert [c["words"] for c in toc["chapters"]] == [c["words"] for c in meta["chapters"]]
@@ -54,7 +54,7 @@ def test_toc_is_the_readers_chapter_map(client, tmp_path):
 def test_a_chapter_is_exactly_the_epubs_blocks_in_its_range(client, tmp_path):
     key = book_with(client, tmp_path, front=True)
     book = the_epub(tmp_path)
-    toc = client.get(f"/api/library/{key}/read/toc").json()["chapters"]
+    toc = client.get(f"/api/library/{key}/read/toc?finished=all").json()["chapters"]
     for c in toc:
         r = client.get(f"/api/library/{key}/read", params={"chapter": c["n"]})
         assert r.status_code == 200, r.text
@@ -80,7 +80,7 @@ def test_headings_are_marked_and_short_blocks_kept(client, tmp_path):
 
 def test_seq_finds_the_chapter_holding_the_block(client, tmp_path):
     key = book_with(client, tmp_path, front=True)
-    toc = client.get(f"/api/library/{key}/read/toc").json()["chapters"]
+    toc = client.get(f"/api/library/{key}/read/toc?finished=all").json()["chapters"]
     for c in toc:
         for seq in {c["firstSeq"], c["lastSeq"], (c["firstSeq"] + c["lastSeq"]) // 2}:
             got = client.get(f"/api/library/{key}/read", params={"seq": seq}).json()
@@ -90,7 +90,7 @@ def test_seq_finds_the_chapter_holding_the_block(client, tmp_path):
 
 def test_refusals(client, tmp_path):
     key = book_with(client, tmp_path, front=False)
-    last = client.get(f"/api/library/{key}/read/toc").json()["chapters"][-1]
+    last = client.get(f"/api/library/{key}/read/toc?finished=all").json()["chapters"][-1]
     read = lambda **q: client.get(f"/api/library/{key}/read", params=q)  # noqa: E731
     assert read(chapter=0).status_code == 404 and read(chapter=0).json()["code"] == "no-chapter"
     assert read(chapter=last["n"] + 1).status_code == 404
@@ -98,11 +98,11 @@ def test_refusals(client, tmp_path):
     assert read().status_code == 422
     assert read(chapter="two").status_code == 422
     assert client.get("/api/library/nope/read", params={"chapter": 1}).json()["code"] == "not-found"
-    assert client.get("/api/library/nope/read/toc").status_code == 404
+    assert client.get("/api/library/nope/read/toc?finished=all").status_code == 404
     # Without the EPUB on disk there is no text to read.
     for p in (tmp_path / "data").rglob("*.epub"):
         p.unlink()
-    for r in (read(chapter=1), client.get(f"/api/library/{key}/read/toc")):
+    for r in (read(chapter=1), client.get(f"/api/library/{key}/read/toc?finished=all")):
         assert r.status_code == 404 and r.json()["code"] == "no-book-file"
 
 
@@ -121,7 +121,7 @@ def test_sign_in_is_required(tmp_path):
     app = web_app.create_app(tmp_path / "data", [], [], ollama_url="http://127.0.0.1:9",
                              allowed_hosts=("testserver",), log=lambda *_: None)
     with TestClient(app) as c:
-        for path in ("/api/library/x/read?chapter=1", "/api/library/x/read/toc"):
+        for path in ("/api/library/x/read?chapter=1", "/api/library/x/read/toc?finished=all"):
             r = c.get(path)
             assert r.status_code == 401 and r.json() == {"detail": "Sign in required"}
 
@@ -133,7 +133,7 @@ def test_dracula(tmp_path):
     with TestClient(app) as c:
         key = next(i["key"] for i in c.get("/api/library").json()["indexes"] if i["source"] == "examples")
         book = epub.read(path)
-        toc = c.get(f"/api/library/{key}/read/toc").json()["chapters"]
+        toc = c.get(f"/api/library/{key}/read/toc?finished=all").json()["chapters"]
         assert len(toc) == len(book.chapters)
         ch = next(t for t in toc if t["title"].startswith("CHAPTER I "))
         assert ch["n"] == 4 and ch["firstSeq"] == 41   # the chapter select's numbering: Chapter I is toc entry 4
