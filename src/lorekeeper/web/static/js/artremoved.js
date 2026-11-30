@@ -74,3 +74,12 @@ export function removedAt(reach, finished = []) {
   if (reach && Number.isFinite(reach.p)) return { p: reach.p, finished: Array.isArray(finished) ? [...finished] : [] };
   return null;
 }
+
+/**
+ * The series id and series book key the Reader remembers finished earlier books under (`lk-finished`, `<series id>/<book>`),
+ * for the index `key`, from the library list. null for a standalone index. The index key itself is never that book key.
+ */
+export function finishedMemoryKey(indexes, key) {
+  const s = (Array.isArray(indexes) ? indexes : []).find((i) => i && i.key === key)?.series;
+  return s && typeof s.id === "string" && typeof s.book === "string" && s.id && s.book ? { seriesId: s.id, book: s.book } : null;
+}

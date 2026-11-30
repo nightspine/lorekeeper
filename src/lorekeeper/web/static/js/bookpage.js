@@ -4,7 +4,7 @@ import { parseHash, setAppbarTitle } from "./app.js";
 import { bookNo, buildDialog, builtWith, cover, modal, NO_EPUB, numWord, startBuild, statusChip } from "./build.js";
 import { picturesForm } from "./art.js";
 import { loadBookStyle, pictureStyleRow } from "./bookpreviews.js";
-import { cleanRemoved, removedAgo, removedAt, removedCaption } from "./artremoved.js";
+import { cleanRemoved, removedAgo, finishedMemoryKey, removedAt, removedCaption } from "./artremoved.js";
 import { rememberedFinished } from "./finished.js";
 import { withPosition } from "./serverat.js";
 import { openShare } from "./community.js";
@@ -17,13 +17,20 @@ import { titlesToggle } from "./chaptertitles.js";
 const when = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 const KIND_LABEL = { fiction: "Fiction", "non-fiction": "Non-fiction", "self-help": "Self-help" };
 /** "Recently removed pictures": a row under Picture style, only when the server lists something. Restore is the undo route. */
-function removedRow(key, at, seriesId) {
+function removedRow(key, at) {
   const box = h("div.rm-wrap");
   let gone = false;
   // The position is the Reading list's, turned into the server's query; unknown: nothing is asked and nothing shown.
-  const pos = removedAt(at, rememberedFinished(window.localStorage, seriesId, key) || []);
+  let pos = null;
   async function load() {
-    if (!pos) return;
+    if (!removedAt(at)) return;
+    if (!pos) {
+      // the earlier books this browser marked finished are kept under the series id and the series book key (as the Reader does)
+      let mem = null;
+      try { mem = finishedMemoryKey((await api.library())?.indexes, key); } catch { mem = null; }
+      if (gone) return;
+      pos = removedAt(at, mem ? rememberedFinished(window.localStorage, mem.seriesId, mem.book) || [] : []);
+    }
     let list = [];
     try { const r = await api.artRemoved(key, pos); list = cleanRemoved(r, key); } catch { list = []; }
     if (gone) return;
@@ -99,7 +106,7 @@ export function mountBook(root) {
     previews?.dispose();
     previews = d ? pictureStyleRow(d.key, row) : null;
     removed?.dispose();
-    removed = d ? removedRow(d.key, at, b.seriesInfo?.id) : null;
+    removed = d ? removedRow(d.key, at) : null;
 
     const seriesForm = b.source === "upload" ? (() => {
       const name = h("input.input", { id: "s-name", value: b.series?.name || "", placeholder: "Series name, e.g. Sherlock Holmes", "aria-label": "Series name" });
