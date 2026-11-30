@@ -8,3 +8,5 @@ Third-party libraries, vendored so the app works offline. d3 and graphology are 
 | marked.min.js | marked | 15.0.12 | MIT |
 
 Fetched from cdnjs (d3) and jsDelivr (graphology, marked). To update, download the same files at the new version.
+
+`foliate/` holds foliate-js (MIT) and its build of zip.js (BSD-3-Clause), the EPUB engine of the Reader's Book view; see `foliate/README.md` for the pinned commit.

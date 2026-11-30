@@ -27,6 +27,9 @@ const SIZES = [15, 16, 17, 18, 19, 20, 21, 22];
 const LINES = { tight: ["Compact", 1.45], normal: ["Normal", 1.65], loose: ["Loose", 1.85] };
 const WIDTHS = { narrow: ["Narrow", "32em"], medium: ["Medium", "38em"], wide: ["Wide", "46em"] };
 const FIGURES = { all: ["Pictures and moments to draw"], pictures: ["Pictures only"], none: ["None"] };
+// The Book view (bookview.js, a preview): the EPUB itself in pages through foliate-js. Scroll stays the default.
+const READERS = { scroll: ["Scroll"], book: ["Book (preview)"] };
+const FLOWS = { paginated: ["Pages"], scrolled: ["Scrolled"] };
 function readPrefs() {
   try { const v = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
@@ -62,10 +65,12 @@ export function createReading(ctx) {
   // For tests only: with window.__lkTest set before the page loads, the time each piece of work takes is kept.
   const times = window.__lkTest ? (window.__lkTest.readTimes = []) : null;
   const timed = (name, fn) => (times ? (...a) => { const t = performance.now(); try { return fn(...a); } finally { times.push([name, performance.now() - t, t]); } } : fn);
-  const prefs = { size: null, line: "normal", font: "serif", width: "medium", places: false, figures: "all", ...readPrefs() };
+  const prefs = { size: null, line: "normal", font: "serif", width: "medium", places: false, figures: "all", reader: "scroll", flow: "paginated", ...readPrefs() };
   const root = h("div.read-view", { dataset: { font: prefs.font } });
   const flow = h("div.read-flow", { role: "document", "aria-label": "Book text" });
   const status = h("div.read-status");
+  // The Book view's place: foliate's element goes in it while Book is chosen (made on activating, gone on leaving).
+  const bookHost = h("div.book-host", { hidden: true, role: "document", "aria-label": "Book pages" });
   const barTrack = h("span.read-track", { "aria-hidden": "true" }, h("span.read-fill"));
   const barPct = h("span.read-pct");
   const barLeft = h("span.read-left");
@@ -79,7 +84,7 @@ export function createReading(ctx) {
   // A button with an explicit tabindex: Safari leaves links and plain buttons out of the Tab order by default.
   const skip = h("button.read-skip", { type: "button", tabindex: "0", on: { click: () => backBtn.focus({ preventScroll: true }) } }, "Skip the text to the reading controls");
   const bar = h("div.read-bar", barTrack, h("div.read-bar-row", backBtn, h("p.read-progress", { "aria-live": "off" }, barPct, barLeft), jumpBtn, aaBtn));
-  root.append(skip, status, flow, bar);
+  root.append(skip, status, flow, bookHost, bar);
   function paintBack() {
     const w = ctx.wayBack?.();
     backBtn.hidden = !w;
@@ -93,6 +98,9 @@ export function createReading(ctx) {
     active: false, chapters: [], loading: new Set(), topSeq: null, myP: null, moving: null, wantP: null,
     lightKey: null, forms: [], re: null, owners: new Map(), card: null, lastView: null, plateKey: new Map(), gen: 0,
     timer: 0, last: 0, topY: null, pending: null, failed: null, total: 0, appbar: null,
+    // The Book view: the open foliate view (bookview.js), which mode is active, and a counter so a slow open that was
+    // left (another tab, Scroll chosen again) never mounts.
+    book: null, mode: null, bookGen: 0,
     // Pictures in the text: the figure of each event shown ({ el, sig }), the block each was put after (kept for the
     // session, so a figure never moves once placed), the boxes after blocks, and whether the last move was the reader
     // scrolling on (a figure revealed then goes below the screen, never above the line being read).
@@ -107,9 +115,18 @@ export function createReading(ctx) {
     root.style.setProperty("--read-lh", String((LINES[prefs.line] || LINES.normal)[1]));
     root.style.setProperty("--read-width", (WIDTHS[prefs.width] || WIDTHS.medium)[1]);
     root.dataset.font = prefs.font === "sans" ? "sans" : "serif";
+    layoutBook();
   }
   applyPrefs();
   function setPref(k, v) {
+    if (k === "reader" || k === "flow") {
+      const was = isBook();
+      prefs[k] = v; savePrefs(prefs);
+      if (k === "reader" && st.active && was !== isBook()) { leave({ keepMenu: true }); activate(); }
+      else if (k === "flow" && st.book) { st.book.setFlow(bookFlow()); layoutBook(); }
+      return;
+    }
+    if (isBook() && st.active) { prefs[k] = v; savePrefs(prefs); applyPrefs(); return; }
     keepPlace(() => { prefs[k] = v; savePrefs(prefs); applyPrefs(); });
     if (k === "places") { st.lightKey = null; relight(); }
     if (k === "figures") { for (const c of st.chapters) paintPlates(c); paintFigures(); }
@@ -357,6 +374,7 @@ export function createReading(ctx) {
   }
   /** The Reader's position moved by another way (the ruler, a step, Jump, a Book Orbit sync, a refusal): go there. */
   function follow() {
+    if (st.mode === "book") { followBook(); return; }
     const p = ctx.p();
     st.myP = p;
     st.reading = false;   // a jump: what it reveals goes one paragraph after its anchor
@@ -375,8 +393,8 @@ export function createReading(ctx) {
     return positionAt(seq, totalBlocks(), m.blockStart(seq), m.blockEnd(seq), ctx.line());
   }
   /** The exact block the reader was at, so reopening (whose address rounds the position) finds the same paragraph. */
-  function rememberAt(seq) {
-    try { const all = readAt(); all[ctx.key()] = { seq, p: map().blockStart(seq) }; localStorage.setItem(AT_KEY, JSON.stringify(all)); } catch {}
+  function rememberAt(seq, cfi = null) {
+    try { const all = readAt(); all[ctx.key()] = { seq, p: map().blockStart(seq), ...(cfi ? { cfi } : {}) }; localStorage.setItem(AT_KEY, JSON.stringify(all)); } catch {}
   }
   function startSeq() {
     const p = ctx.p();
@@ -753,7 +771,7 @@ export function createReading(ctx) {
     barPct.textContent = `${p >= 0.995 && p < 1 ? 99 : Math.floor(p * 100)}% of the book`;
     const m = map();
     const seq = st.topSeq;
-    const c = seq != null ? chapterOfSeq(seq) : null;
+    const c = seq != null ? (st.mode === "book" ? mapChapterOf(seq) : chapterOfSeq(seq)) : null;
     let left = "";
     if (c && m?.cum) {
       const words = m.cum[c.lastSeq] - (seq > 0 ? m.cum[seq - 1] : 0);
@@ -764,6 +782,122 @@ export function createReading(ctx) {
     // The same name as the divider and the ruler: a chapter the position has not entered is only its number.
     const title = c ? dividerName(c) : null;
     if (st.active && phone()) setAppbarTitle(title);
+  }
+
+  // ---- the Book view (a preview: the EPUB in pages, bookview.js) --------------------------------------------------
+  // The same position rules as the scroll: the block being read is handed to the Reader through `commit` (so a move
+  // past Book Orbit's line asks first and a refused one brings the pages back), `lk-read-at` keeps {seq, p, cfi} so a
+  // reload opens on the same page, and any other move (ruler, steps, Jump, a sync) sends the pages there.
+  const isBook = () => prefs.reader === "book";
+  /** Pages on a phone always; scrolled when chosen on a larger screen. */
+  const bookFlow = () => (prefs.flow === "scrolled" && !phone() ? "scrolled" : "paginated");
+  /** The map chapter holding `seq`, shaped as the read route's chapters ({n, title, firstSeq, lastSeq}). */
+  function mapChapterOf(seq) {
+    const chs = map()?.chapters || [];
+    let i = -1;
+    for (let k = 0; k < chs.length; k++) if (chs[k].start <= seq) i = k; else break;
+    if (i < 0) return null;
+    return { n: i + 1, title: chs[i].title, firstSeq: chs[i].start, lastSeq: (chs[i + 1]?.start ?? totalBlocks()) - 1 };
+  }
+  /** The theme's colours, read from the app's tokens so the pages follow dark and light. */
+  function bookColors() {
+    const cs = getComputedStyle(document.documentElement);
+    const v = (k, d) => cs.getPropertyValue(k).trim() || d;
+    const light = document.documentElement.dataset.theme === "light";
+    return { scheme: light ? "light" : "dark", bg: v("--bg", light ? "#F6F7F9" : "#0C0E12"), text: v("--text", light ? "#11161D" : "#E7EAEF"),
+      link: v("--beacon", light ? "#076A63" : "#5CE1D6"), line: v("--line-2", "rgba(127,127,127,.3)") };
+  }
+  /** The book's box fills the screen between the pinned bars and the progress line; foliate takes the Aa values. */
+  function sizeBook() {
+    const top = topLine();
+    const tabbar = phone() ? (document.querySelector(".tabbar")?.getBoundingClientRect().height || 0) : 0;
+    const barH = bar.getBoundingClientRect().height || 44;
+    bookHost.style.height = `${Math.max(240, window.innerHeight - top - barH - tabbar)}px`;
+  }
+  function layoutBook() {
+    if (!st.book) return;
+    sizeBook();
+    const size = SIZES.includes(prefs.size) ? prefs.size : phone() ? 17 : 18;
+    const em = parseFloat((WIDTHS[prefs.width] || WIDTHS.medium)[1]);
+    const font = prefs.font === "sans" ? "Manrope, system-ui, sans-serif" : getComputedStyle(root).getPropertyValue("--font-book").trim() || "Georgia, serif";
+    st.book.setLayout({ margin: phone() ? 20 : 36, gap: phone() ? 7 : 6, maxInline: Math.round(em * size), columns: phone() ? 1 : 2,
+      css: st.bookCss({ size, lh: (LINES[prefs.line] || LINES.normal)[1], font, colors: bookColors() }) });
+  }
+  /** Bring the book's box to the top line, under the pinned bars (the page around it does not move after). */
+  function placeBook() {
+    const y = bookHost.getBoundingClientRect().top + window.scrollY - topLine();
+    if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, Math.max(0, y));
+  }
+  async function openBook(seq) {
+    const gen = ++st.bookGen;
+    clear(status, h("p.read-loading", "Opening the book…"));
+    let mod, view;
+    try {
+      mod = await import("./bookview.js");
+      view = await mod.createBookView({
+        key: ctx.key(), host: bookHost, flow: bookFlow(),
+        onMove: (s) => onBookMove(s),
+        onKey: (ev) => onKey(ev),
+      });
+    } catch (e) {
+      if (gen === st.bookGen && st.active) showError(e, () => openBook(st.topSeq ?? seq));
+      return;
+    }
+    if (gen !== st.bookGen || !st.active || st.mode !== "book") { view.destroy(); return; }
+    st.book = view; st.bookCss = mod.bookCss;
+    clear(status);
+    layoutBook();
+    placeBook();
+    // A move made while it opened (a Book Orbit sync, the ruler) wins over the place it was asked to open at.
+    const at = st.topSeq ?? seq;
+    await view.open(at, readAt()[ctx.key()]);
+    if (st.book !== view) return;
+    if (st.topSeq !== at) { followBook(); return; }   // moved again while the page was found
+    rememberAt(at, view.cfi());
+  }
+  /** The reader turned a page (or scrolled): the block on screen is the position, as the scroll's top block is. */
+  function onBookMove(seq) {
+    if (!st.active || st.mode !== "book") return;
+    if (seq === st.topSeq) { rememberAt(seq, st.book?.cfi()); return; }
+    st.topSeq = seq;
+    rememberAt(seq, st.book?.cfi());
+    commit(readP(seq));
+    paintBar();
+  }
+  /** The Reader moved by another way, or refused a page turn: the pages go to the block at its position. */
+  function followBook() {
+    const p = ctx.p();
+    st.myP = p;
+    const m = map();
+    const seq = p >= 1 - 1e-12 ? totalBlocks() : m.seqAt(p);
+    if (seq == null) return;
+    st.topSeq = seq;
+    paintBar();
+    st.book?.goTo(seq).then(() => { if (st.book && st.topSeq === seq) rememberAt(seq, st.book.cfi()); });
+  }
+  const onBookResize = () => { if (st.mode === "book") { layoutBook(); } };
+  const themeWatch = typeof MutationObserver === "function" ? new MutationObserver(() => { if (st.mode === "book") layoutBook(); }) : null;
+  function activateBook(seq) {
+    st.mode = "book";
+    root.classList.add("is-book");
+    flow.hidden = true;
+    bookHost.hidden = false;
+    window.addEventListener("resize", onBookResize);
+    themeWatch?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    sizeBook();
+    placeBook();
+    openBook(seq);
+  }
+  function leaveBook() {
+    st.bookGen++;
+    st.book?.destroy();
+    st.book = null;
+    bookHost.replaceChildren();
+    bookHost.hidden = true;
+    flow.hidden = false;
+    root.classList.remove("is-book");
+    window.removeEventListener("resize", onBookResize);
+    themeWatch?.disconnect();
   }
 
   // ---- the Aa menu -------------------------------------------------------------------------------
@@ -778,15 +912,29 @@ export function createReading(ctx) {
     const sizeOut = h("output.read-size-out", `${size()}px`);
     const step = (d) => { const n = Math.min(22, Math.max(15, size() + d)); setPref("size", n); sizeOut.textContent = `${n}px`; };
     const places = h("input#read-places", { type: "checkbox", checked: Boolean(prefs.places), on: { change: (ev) => setPref("places", ev.target.checked) } });
-    return h("div.read-prefs",
+    const book = isBook();
+    // Choosing Scroll or Book changes which rows apply: the menu is drawn again, focus kept on the choice made.
+    const panel = h("div.read-prefs",
+      h("div.read-pref", h("span.read-pref-label", "Reader"),
+        h("div.read-seg", { role: "group", "aria-label": "Reader" }, Object.entries(READERS).map(([v, [text]]) =>
+          h("button.read-seg-btn", { type: "button", "aria-pressed": String(prefs.reader === v || (v === "scroll" && !book)), on: { click: () => {
+            setPref("reader", v);
+            const next = prefsPanel();
+            panel.replaceWith(next);
+            placePrefs();
+            [...next.querySelectorAll(".read-seg-btn")].find((x) => x.textContent === text)?.focus({ preventScroll: true });
+          } } }, text)))),
+      book && !phone() ? seg("Book layout", FLOWS, "flow") : null,
       h("div.read-pref", h("span.read-pref-label", "Text size"), h("div.read-size",
         h("button.btn.quiet.read-size-btn", { type: "button", "aria-label": "Smaller text", on: { click: () => step(-1) } }, "A−"), sizeOut,
         h("button.btn.quiet.read-size-btn", { type: "button", "aria-label": "Larger text", on: { click: () => step(1) } }, "A+"))),
       seg("Typeface", { serif: ["Book serif"], sans: ["Manrope"] }, "font"),
       seg("Line spacing", LINES, "line"),
       seg("Width", WIDTHS, "width"),
-      h("label.read-pref.read-check", { for: "read-places" }, places, h("span", "Light places and groups")),
-      figuresPref());
+      book ? null : h("label.read-pref.read-check", { for: "read-places" }, places, h("span", "Light places and groups")),
+      book ? null : figuresPref(),
+      book ? h("p.read-pref-note", "The book's own pages, a preview. Names and pictures stay in Scroll for now.") : null);
+    return panel;
   }
   /** "Pictures in the text": the label over its three choices (they are long, so they wrap rather than widen the menu). */
   function figuresPref() {
@@ -809,12 +957,18 @@ export function createReading(ctx) {
     root.append(pop);
     st.prefsPop = pop;
     aaBtn.setAttribute("aria-expanded", "true");
+    placePrefs();
+    pop.querySelector(".rd-card-name").focus({ preventScroll: true });
+  }
+  /** Above the Aa button, its right edge with the button's. */
+  function placePrefs() {
+    const pop = st.prefsPop;
+    if (!pop) return;
     const b = aaBtn.getBoundingClientRect(), box = root.getBoundingClientRect();
     const w = Math.min(340, box.width - 16);
     pop.style.width = `${w}px`;
     pop.style.left = `${Math.max(8, b.right - box.left - w)}px`;
     pop.style.top = `${b.top - box.top - pop.offsetHeight - 8}px`;
-    pop.querySelector(".rd-card-name").focus({ preventScroll: true });
   }
   function closePrefs(focus = false) {
     st.prefsPop?.remove(); st.prefsPop = null;
@@ -842,6 +996,17 @@ export function createReading(ctx) {
     }
     const t = ev.target;
     if (document.querySelector("dialog[open]") || t.closest?.("input, textarea, select, [contenteditable], .rd-card, .entry-pane, .read-bar")) return;
+    if (st.mode === "book") {
+      if (ev.key === " " && t.closest?.("button, a, [role='button'], summary")) return;
+      // The arrows keep their meaning elsewhere in the Reader (the tabs, the steps): they turn pages only from the pages
+      // themselves or with nothing focused.
+      const onPage = t === document.body || t === document.documentElement || t.ownerDocument !== document || bookHost.contains(t);
+      const go = { PageDown: "next", PageUp: "prev", " ": ev.shiftKey ? "prev" : "next", ...(onPage ? { ArrowRight: "right", ArrowLeft: "left" } : {}) }[ev.key];
+      if (!go || !st.book) return;
+      ev.preventDefault();
+      st.book[go]();
+      return;
+    }
     const page = Math.max(80, bottomLine() - topLine() - 48);
     const by = { PageDown: page, PageUp: -page, " ": ev.shiftKey ? -page : page }[ev.key];
     if (by == null) return;
@@ -858,10 +1023,32 @@ export function createReading(ctx) {
     if (b && st.topY != null) { const d = b.el.getBoundingClientRect().top - st.topY; if (Math.abs(d) > 0.5) scrollPageBy(d); }
     placeCard();
   }) : null;
+  /** The position to open at, put just inside the remembered block quietly when the address rounded it (readP). */
+  function startAt() {
+    const seq = startSeq();
+    st.topSeq = seq; st.myP = ctx.p();
+    // The remembered block, when the address rounded the position into the block before it: the position is put just
+    // inside that block (readP: a millionth in, or its start at Book Orbit's line) quietly, not a move by hand, so a Book
+    // Orbit sync still applies.
+    const exact = seq < totalBlocks() ? readP(seq) : 1;
+    const line = ctx.line();
+    if (map().seqAt(ctx.p()) !== seq && seq < totalBlocks() && Math.abs(exact - ctx.p()) < 0.0011 && (line == null || exact <= line + 1e-9)) { st.myP = exact; queueMicrotask(() => { const l = ctx.line(); if (st.active && st.myP === exact && (l == null || exact <= l + 1e-9)) ctx.settle(exact); }); }
+    return seq;
+  }
   function activate() {
     st.active = true;
     st.appbar = document.getElementById("appbar-title")?.textContent ?? null;
     document.documentElement.classList.add("lk-reading");
+    if (isBook()) {
+      document.addEventListener("keydown", onKey);
+      document.addEventListener("pointerdown", onPrefsDown, true);
+      applyPrefs();
+      activateBook(startAt());
+      paintBar();
+      paintBack();
+      return;
+    }
+    st.mode = "scroll";
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("scrollend", onScrollEnd);
     window.addEventListener("popstate", onPop);
@@ -873,14 +1060,7 @@ export function createReading(ctx) {
     applyPrefs();
     st.lightKey = null; st.lastView = null;
     relight();
-    const seq = startSeq();
-    st.topSeq = seq; st.myP = ctx.p();
-    // The remembered block, when the address rounded the position into the block before it: the position is put just
-    // inside that block (readP: a millionth in, or its start at Book Orbit's line) quietly, not a move by hand, so a Book
-    // Orbit sync still applies.
-    const exact = seq < totalBlocks() ? readP(seq) : 1;
-    const line = ctx.line();
-    if (map().seqAt(ctx.p()) !== seq && seq < totalBlocks() && Math.abs(exact - ctx.p()) < 0.0011 && (line == null || exact <= line + 1e-9)) { st.myP = exact; queueMicrotask(() => { const l = ctx.line(); if (st.active && st.myP === exact && (l == null || exact <= l + 1e-9)) ctx.settle(exact); }); }
+    const seq = startAt();
     const loaded = chapterOfSeq(seq);
     st.reading = false;   // what is shown on coming back goes one paragraph after its anchor
     if (loaded) { requestAnimationFrame(() => { if (st.active) {
@@ -892,11 +1072,13 @@ export function createReading(ctx) {
     paintBar();
     paintBack();
   }
-  function leave() {
+  function leave({ keepMenu = false } = {}) {
     if (!st.active) return;
     st.active = false;
+    if (st.mode === "book") leaveBook();
+    st.mode = null;
     clearTimeout(st.timer); st.timer = 0;
-    closeCard(false); closePrefs();
+    closeCard(false); if (!keepMenu) closePrefs();
     document.documentElement.classList.remove("lk-reading");
     window.removeEventListener("scroll", onScroll);
     window.removeEventListener("scrollend", onScrollEnd);
@@ -917,6 +1099,12 @@ export function createReading(ctx) {
       for (const n of [...host.childNodes]) if (n !== root) n.remove();
       if (root.parentNode !== host) host.append(root);
       if (!st.active) { activate(); return; }
+      if (st.mode === "book") {
+        if (st.myP != null && Math.abs(ctx.p() - st.myP) > 1e-9 && !st.moving) followBook();
+        paintBar();
+        paintBack();
+        return;
+      }
       if (st.myP != null && Math.abs(ctx.p() - st.myP) > 1e-9 && !st.moving) follow();
       relight();
       paintDividers();
