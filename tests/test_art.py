@@ -2189,10 +2189,13 @@ def test_a_portrait_is_a_likeness_with_the_framing_put_first_by_code():
         pr = il.make_prompt(il.job(kind, target, at="a11"))
         assert t.systems == [art.PLACE_WRITER if kind == "place" else art.SCENE_WRITER] and art.PORTRAIT_FRAME not in pr.text, kind
     # the checks take a portrait's own word range: a 150-word portrait is too long, a scene of that length is not
-    long_ = " ".join(["A tall man with a grey coat stands still."] * 17)
+    long_ = "A tall man with a grey coat " + " ".join(["stands still"] * 75) + "."       # one sentence: nothing to cut
     il, t = fresh(text_=Text(scene=long_))
     with pytest.raises(art.Dropped, match="too long"):
         il.make_prompt(il.job("portrait", "mira", at="a11"))
+    il, t = fresh(text_=Text(scene=" ".join(["A tall man with a grey coat stands still."] * 17)))   # many: cut to the range
+    assert il.make_prompt(il.job("portrait", "mira", at="a11")).body.count("stands still.") == 12   # cut to the 110-word range, framed
+    assert il.report.dropped["fixed: long rewrite trimmed"] == 1
     il, t = fresh(text_=Text(scene=" ".join(["A tall man with a grey coat stands by the gate."] * 14)))
     assert il.make_prompt(il.job("event", "e5", at="a11")).body
 
@@ -5655,3 +5658,88 @@ def test_a_hyphen_look_with_no_article_determiner_or_possessive_before_it_is_kep
     strip = art.strip_looks
     assert strip("Figure A meets dark-haired man at the gate.", {"A"}) == "Figure A meets dark-haired man at the gate."
     assert strip("Figure A meets his dark-haired man at the gate.", {"A"}) == "Figure A meets his man at the gate."
+
+
+# ---- a name strip never files a spliced text (audit finding 8)
+
+def _answers(*texts):
+    """A scene writer that answers each call with the next text (the last one again after that)."""
+    calls = []
+
+    def scene(prompt):
+        calls.append(prompt)
+        return texts[min(len(calls) - 1, len(texts) - 1)]
+    return scene, calls
+
+
+LONG_REWRITE = SCENE + " The light shifts. The wheel turns slowly. " + " ".join(["Mist hangs low over the quiet yard."] * 20)
+NAMED = SCENE + " Figure B, Oren, an elderly miller, stands at the gate. The elderly Oren waits by the mill wheel in soft light."
+
+
+def test_a_rewrite_that_only_runs_long_is_trimmed_not_replaced_by_the_stripped_first_draft():
+    # the audit's shape: the first draft names someone, the clean rewrite is over the word limit
+    scene, calls = _answers(NAMED, LONG_REWRITE)
+    il, t = fresh(text_=Text(scene=scene))
+    pr = il.make_prompt(il.job("plate", "Two", at="a11"))
+    assert len(calls) == 2 and "figure" not in pr.body.lower() and "Oren" not in pr.body
+    assert art._words(pr.body) <= art.SCENE_WORDS[1] and pr.body.startswith("A woman with a basket")
+    assert il.report.dropped["fixed: long rewrite trimmed"] == 1 and not il.report.dropped["fixed: name replaced by a role"]
+
+
+def test_a_long_rewrite_that_cannot_be_trimmed_is_asked_once_more_shorter():
+    one = " ".join(["word"] * 180) + "."                   # a single sentence: nothing whole to cut
+    scene, calls = _answers(NAMED, one, SCENE)
+    il, t = fresh(text_=Text(scene=scene))
+    pr = il.make_prompt(il.job("plate", "Two", at="a11"))
+    assert len(calls) == 3 and "too long: 180 words" in calls[2] and pr.body == SCENE
+    assert il.report.dropped["rewritten: shorter"] == 1
+
+
+def test_trim_cuts_whole_sentences_from_the_end_only():
+    cut = art.Illustrator._trim("One two three. Four five six. Seven eight nine.", (1, 6))
+    assert cut == "One two three. Four five six."
+    assert art.Illustrator._trim("Only one sentence here that is long.", (1, 3)) == ""
+    assert art.Illustrator._trim("Short. Also short.", (1, 10)) == ""          # nothing to cut
+
+
+def test_a_trim_that_would_lose_a_figure_label_is_not_used():
+    # the label lives in the last sentence: the cut text loses it, so the one "shorter" call follows
+    long_ = SCENE + " " + " ".join(["Mist hangs low over the quiet yard."] * 20) + " Figure A, a young woman, waits."
+    scene, calls = _answers(SCENE + " Figure A, a young woman, waits. Oren is here.", long_, SCENE + " Figure A, a young woman, waits.")
+    il, t = fresh(text_=Text(scene=scene))
+    il.names[0]  # the books' names are loaded
+    check = art.Illustrator._label_check({"A"})
+    got, why, _ = il._write_full("P", 0, "a11", "", art.SCENE_WORDS, check=check)
+    assert why == "" and "Figure A" in got and len(calls) == 3
+    assert il.report.dropped["rewritten: shorter"] == 1 and not il.report.dropped["fixed: long rewrite trimmed"]
+
+
+@pytest.mark.parametrize("raw, want", [
+    ("Figure B, Oren, a physician, waits.", "Figure B, a physician, waits."),
+    ("Figure B (Oren) waits at the gate.", "Figure B waits at the gate."),
+    ("The elderly Oren waits. An old stooped Mira nods.", "The elderly figure waits. An old stooped figure nods."),
+    ("Beside Oren a woman waits.", "Beside the figure a woman waits."),
+    ("The woman watches Oren.", "The woman watches the figure."),
+])
+def test_strip_reads_well_beside_labels_and_adjectives(raw, want):
+    names = names_for([ent("mira", "Mira", frm="a2"), ent("oren", "Oren", frm="a2")])
+    out = names.strip(raw)
+    assert out == want and not names.find(out) and not art._Names.spliced(out)
+
+
+def test_spliced_finds_what_a_strip_must_never_leave():
+    for bad in ("Figure B, the figure, a physician", "the elderly the figure", "Figure B the figure waits", "the figure the figure",
+                "a man waits 's door"):
+        assert art._Names.spliced(bad), bad
+    for good in ("the figure, the figure's helper", "a man beside the figure", "the old man watches the figure", "Figure B waits"):
+        assert not art._Names.spliced(good), good
+
+
+def test_a_text_the_strip_would_corrupt_is_dropped_with_its_own_line(monkeypatch):
+    # a strip that cannot be made safe drops the picture: here the strip is forced to leave a splice behind
+    monkeypatch.setattr(art._Names, "strip", lambda self, text, attributive=False: text.replace("Oren", "the figure").replace("Figure B, ", "Figure B, the figure, "))
+    scene, calls = _answers(NAMED, NAMED)
+    il, t = fresh(text_=Text(scene=scene))
+    with pytest.raises(art.Dropped, match="name strip would corrupt the prompt"):
+        il.make_prompt(il.job("plate", "Two", at="a11"))
+    assert not il.report.dropped["fixed: name replaced by a role"]
