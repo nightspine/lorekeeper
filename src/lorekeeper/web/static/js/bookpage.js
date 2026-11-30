@@ -1,6 +1,6 @@
 // The book page and the series page: a breadcrumb, a compact head, label / value rows on hairlines, and tables.
 import { api } from "./api.js";
-import { parseHash } from "./app.js";
+import { parseHash, setAppbarTitle } from "./app.js";
 import { bookNo, buildDialog, builtWith, cover, modal, NO_EPUB, numWord, startBuild, statusChip } from "./build.js";
 import { loadArt, picturesForm } from "./art.js";
 import { loadBookStyle, pictureStyleRow } from "./bookpreviews.js";
@@ -77,6 +77,7 @@ export function mountBook(root) {
       : h(`button.btn${d ? "" : ".primary"}`, { type: "button", disabled: !b.canBuild, on: { click: () => startBuild(b) } },
         b.versions.length ? "Rebuild index" : "Build index");
 
+    setAppbarTitle(b.title);
     clear(wrap,
       crumbs([{ label: "Library", href: "#/library" },
         ...(b.seriesInfo ? [{ label: b.seriesInfo.name, href: `#/series/${encodeURIComponent(b.seriesInfo.id)}` }] : []),
