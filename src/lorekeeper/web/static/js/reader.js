@@ -21,7 +21,7 @@ import { createAsk, passageBlocks, passageLabel, passageOpenable } from "./ask.j
 import { createReading } from "./read.js";
 import { variantUrl } from "./artsrc.js";
 import { currentAt, WHOLE } from "./serverat.js";
-import { artImg, artOn, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt } from "./art.js";
+import { artImg, artOn, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageModels, imageProviders, modelProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt } from "./art.js";
 import { pictureNoun } from "./artkind.js";
 
 const TYPES = ["person", "creature", "place", "group", "object", "concept", "term"];
@@ -166,7 +166,7 @@ export function mountReader(root) {
     comics: (n) => readComics(n),
     comicNode: (pics, title) => comicNode(pics, title),
     picturesOn: () => Boolean(s.art.on),   // the head row's Pictures switch: off, the text has no figure or placeholder
-    canDrawMoments: () => !preview && !s.edit && s.art.on && s.art.canDraw && Boolean(s.art.hasProvider),
+    canDrawMoments: () => !preview && !s.edit && s.art.on && s.art.canDraw && imageSetUp(),
     drawMoment: (id) => readDrawMoment(id),
     openEntry: (id, from) => openDrawer(id, { from }),
     canAsk: () => !preview && Boolean(ask.available?.available), ask: (text) => showAsk({ text }),
@@ -200,6 +200,21 @@ export function mountReader(root) {
       s.readEvs = { view: s.view, map: s.map, list };
     }
     return chapters ? s.readEvs.list.filter((ev) => chapters.has(ev.chapter)) : s.readEvs.list;
+  }
+  /** An image provider is set up: one that can draw now, or one with a key whose check fails (the picture sheet then says
+   *  what the key needs, as it does from the Timeline). Asked once per page; the text repaints when the answer comes. */
+  function imageSetUp() {
+    if (s.art.hasProvider) return true;
+    if (s.art.imageSetUp === undefined) {
+      s.art.imageSetUp = false;
+      modelProviders().then((x) => {
+        const set = x.image.length > 0 || x.broken.some((p) => imageModels(p).length > 0);
+        if (disposed || !set) return;
+        s.art.imageSetUp = true;
+        if (s.tab === "read") repaintPictures();
+      }).catch(() => {});
+    }
+    return s.art.imageSetUp;
   }
   /** An event's visible pictures in the book being read, in the order the Timeline takes its latest from. */
   const readEventPictures = (id) => visiblePictures().filter((p) => p.rec.kind === "event" && p.rec.target === id && (!s.series || p.book === s.book));

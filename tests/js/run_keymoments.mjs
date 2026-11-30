@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { KEY_CAP, KEY_GAP_BLOCKS, figureAspect, figureMode, figureSpot, inlineMoments, keyMoments } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
+const { KEY_CAP, KEY_GAP_BLOCKS, figureAspect, figureMode, figureSpot, inlineMoments, keyMoments, noteReveals } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -150,6 +150,37 @@ test("figureSpot: revealed while reading, the first boundary below the screen af
   assert.equal(figureSpot(12, null, true, 90), 90);
   assert.equal(figureSpot(12, null, true, null), 12);
   assert.equal(figureSpot(null, 40, true, 90), null);
+});
+
+test("noteReveals: an event the scroll reveals keeps that mark until its picture comes, a moment read before does not", () => {
+  const log = new Map();
+  const a = ev("a", "turn", 10), b = ev("b", "turn", 51);
+  // At load (not reading): what is visible was not revealed by scrolling.
+  noteReveals(log, [a], { reading: false, fromSeq: null });
+  assert.equal(log.get("a"), false);
+  // The reader scrolls from block 49 past block 51: b is revealed by the scroll.
+  noteReveals(log, [a, b], { reading: true, fromSeq: 49 });
+  assert.equal(log.get("b"), true);
+  // A later paint (the art set came back with b's picture; the position is now at block 53): b keeps its mark, and a,
+  // read long before, stays unmarked even though the reader is scrolling.
+  noteReveals(log, [a, b], { reading: true, fromSeq: 53 });
+  assert.equal(log.get("b"), true);
+  assert.equal(log.get("a"), false);
+  // This is the decision read.js makes with figureSpot: b below the screen, a after its anchor.
+  assert.equal(figureSpot(b.seq, 60, log.get("b"), 90), 60);
+  assert.equal(figureSpot(a.seq, 60, log.get("a"), 90), 10);
+});
+
+test("noteReveals: moving back forgets an event; seen again after a jump it is not marked", () => {
+  const log = new Map();
+  const b = ev("b", "turn", 51);
+  noteReveals(log, [b], { reading: true, fromSeq: 49 });
+  noteReveals(log, [], { reading: true, fromSeq: 60 });
+  assert.equal(log.has("b"), false);
+  noteReveals(log, [b], { reading: false, fromSeq: 40 });
+  assert.equal(log.get("b"), false);
+  // No previous paint: never marked.
+  assert.equal(noteReveals(new Map(), [b], { reading: true, fromSeq: null }).get("b"), false);
 });
 
 test("figureAspect: the record's own size, else its shape, else landscape", () => {

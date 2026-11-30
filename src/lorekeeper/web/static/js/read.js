@@ -16,7 +16,7 @@ import { setAppbarTitle } from "./app.js";
 import { clear, describe, h, icon, sheet, tidyTitle, typeTag } from "./dom.js";
 import { ALWAYS, WITH_TOGGLE, litForms, litSpans, matcher } from "./readnames.js";
 import { artImg, SIZES as ART_SIZES } from "./art.js";
-import { figureAspect, figureMode, figureSpot, inlineMoments } from "./keymoments.js";
+import { figureAspect, figureMode, figureSpot, inlineMoments, noteReveals } from "./keymoments.js";
 import { escapeGoesBack } from "./wayback.js";
 
 const PREFS_KEY = "lk-read-prefs";
@@ -96,7 +96,7 @@ export function createReading(ctx) {
     // Pictures in the text: the figure of each event shown ({ el, sig }), the block each was put after (kept for the
     // session, so a figure never moves once placed), the boxes after blocks, and whether the last move was the reader
     // scrolling on (a figure revealed then goes below the screen, never above the line being read).
-    figs: new Map(), spots: new Map(), figBoxes: new Map(), reading: false, figList: [],
+    figs: new Map(), spots: new Map(), figBoxes: new Map(), reading: false, figList: [], revealed: new Map(),
   };
 
   // ---- preferences -------------------------------------------------------------------------------
@@ -226,7 +226,7 @@ export function createReading(ctx) {
   async function openAt(seq) {
     st.gen++;
     st.chapters = []; st.plateKey = new Map(); st.loading.clear(); st.pending = null; st.reading = false;
-    st.figs = new Map(); st.spots = new Map(); st.figBoxes = new Map(); st.figList = [];
+    st.figs = new Map(); st.spots = new Map(); st.figBoxes = new Map(); st.figList = []; st.revealed = new Map();
     clear(flow);
     clear(status, h("p.read-loading", "Opening the book…"));
     const total = totalBlocks();
@@ -559,8 +559,11 @@ export function createReading(ctx) {
     if (!st.chapters.length || !ctx.moments) return;
     const mode = figureMode(prefs.figures);
     let want = [];
+    const evs = ctx.moments(new Set(st.chapters.map((c) => c.n)));
+    // Which of the visible events the reader's scroll revealed (their anchor at or past the block the position was in at
+    // the last paint), noted when each is first seen and kept, since its picture may come later than the event.
+    noteReveals(st.revealed, evs, { reading: st.reading, fromSeq: st.paintedSeq });
     if (mode !== "none") {
-      const evs = ctx.moments(new Set(st.chapters.map((c) => c.n)));
       const byId = new Map(evs.map((ev) => [ev.id, ev]));
       const pics = new Map();
       for (const ev of evs) { const p = ctx.eventPictures(ev.id); if (p.length) pics.set(ev.id, p); }
@@ -576,10 +579,9 @@ export function createReading(ctx) {
     // Where each goes: its kept place, else by the rule (once its anchor block is in the page).
     let below, refocus = null;
     const groups = new Map();
-    // Revealed by this scroll: its anchor lies at or past the block the position was in at the last paint (a picture or
-    // the draw button arriving later for a moment read long ago goes right after its anchor, kept in place).
-    const fromSeq = st.paintedSeq;
-    const now = (w) => st.reading && fromSeq != null && w.seq >= fromSeq;
+    // Revealed by scrolling on: below the screen. Anything else (at load, after a jump, a picture or the draw button
+    // arriving for a moment read long ago) goes right after its anchor, kept in place.
+    const now = (w) => st.reading && st.revealed.get(w.id) === true;
     for (const w of want) {
       let after = st.spots.get(w.id);
       if (after == null) {
@@ -898,9 +900,10 @@ export function createReading(ctx) {
       leave();
       st.gen++;
       st.chapters = []; st.plateKey = new Map(); st.lightKey = null; st.lastView = null; st.topSeq = null; st.myP = null; st.ords = null;
-      st.figs = new Map(); st.spots = new Map(); st.figBoxes = new Map(); st.figList = []; st.reading = false;
+      st.figs = new Map(); st.spots = new Map(); st.figBoxes = new Map(); st.figList = []; st.reading = false; st.revealed = new Map();
       clear(flow); clear(status);
     },
     dispose() { this.reset(); root.remove(); },
   };
 }
+

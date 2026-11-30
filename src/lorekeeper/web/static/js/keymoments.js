@@ -103,6 +103,25 @@ export function figureSpot(anchorSeq, belowSeq, whileReading, lastSeq = null) {
   return finite(lastSeq) ? Math.max(anchorSeq, lastSeq) : anchorSeq;
 }
 
+/**
+ * How each visible event was revealed, kept across paints: `log` is a Map(event id -> true when the reader's scroll
+ * revealed it). An event seen for the first time is marked revealed by scrolling when the last move was the reader
+ * scrolling on (`reading`) and its anchor block is at or past `fromSeq`, the block the position was in at the previous
+ * paint. The mark is kept while the event stays visible, so a picture that arrives later (the server sends a picture only
+ * once the position reaches it, a moment after the scroll) is placed the same way; an event no longer given is forgotten.
+ * Returns the same Map.
+ */
+export function noteReveals(log, events, { reading = false, fromSeq = null } = {}) {
+  const now = new Set();
+  for (const ev of Array.isArray(events) ? events : []) {
+    if (!ev || typeof ev.id !== "string") continue;
+    now.add(ev.id);
+    if (!log.has(ev.id)) log.set(ev.id, Boolean(reading) && finite(fromSeq) && finite(ev.seq) && ev.seq >= fromSeq);
+  }
+  for (const id of [...log.keys()]) if (!now.has(id)) log.delete(id);
+  return log;
+}
+
 const SHAPES = { landscape: [16, 9], portrait: [3, 4], square: [1, 1] };
 /** A picture record's box as "w / h" for CSS aspect-ratio: its own width and height, else its shape's, else landscape. */
 export function figureAspect(rec) {
