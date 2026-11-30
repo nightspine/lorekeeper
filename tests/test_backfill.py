@@ -371,24 +371,30 @@ def test_role_other_is_dropped_and_the_role_reaches_the_claim(with_group):
         d = json.loads(json.dumps(doc))
         res = backfill.backfill_groups(d, epub.read(bp), m := Groups(ties))
         assert res["added"] == 1 and f"Ezra Pike {words} the Keepers" in m.checks[0][0]
-        assert d["relations"][-1]["label"] == "Laerd of"                  # the label stays as the model wrote it
+        assert d["relations"][-1]["label"] == {"leader": "leader of", "former member": "former member of", "member": "member of"}[role]
+        assert 'labelled "Laerd of"' in m.checks[0][0]                    # the model's phrase is only context for the check
     ties = {"Ezra Pike": [lambda p: {"group": "keepers", "para": _para(p, "quiet"), "label": "member of", "role": "friend"}]}
     assert backfill.backfill_groups(json.loads(json.dumps(doc)), epub.read(bp), Groups(ties))["dropped"]["dropped: not membership"] == 1
 
 
-def test_a_kin_label_a_long_label_and_an_unoffered_group_are_dropped(with_group):
+def test_a_kin_label_and_an_unoffered_group_are_dropped(with_group):
     path, doc, bp, tmp = with_group
-    p = lambda w: (lambda pre: _para(pre, w))  # noqa: E731
     model = Groups({"Ezra Pike": [lambda pre: {"group": "keepers", "para": _para(pre, "quiet"), "label": "son of"},
-                                  lambda pre: {"group": "keepers", "para": _para(pre, "quiet"), "label": "one two three four five six"},
-                                  lambda pre: {"group": "keepers", "para": _para(pre, "quiet"), "label": "not a member of"},
                                   lambda pre: {"group": "nobody", "para": _para(pre, "quiet"), "label": "member of"},
                                   lambda pre: {"group": "keepers", "para": 99, "label": "member of"}]})
     res = backfill.backfill_groups(doc, epub.read(bp), model)
     assert res["added"] == 0 and res["changed"] is False
-    assert res["dropped"]["dropped: family label, not membership"] == 1 and res["dropped"]["dropped: not a tie"] == 2
+    assert res["dropped"]["dropped: family label, not membership"] == 1
     assert res["dropped"]["dropped: group not offered or paragraph invalid"] == 2
     assert model.checks == []                                 # none of them reached the check
+
+
+def test_the_label_comes_from_the_role_not_the_models_words(with_group):
+    path, doc, bp, tmp = with_group
+    ties = {"Ezra Pike": [lambda p: {"group": "keepers", "para": _para(p, "quiet"), "role": "leader",
+                                     "label": "proclaimed liathe, led the whole of it for a long time"}]}
+    res = backfill.backfill_groups(doc, epub.read(bp), Groups(ties))
+    assert res["added"] == 1 and doc["relations"][-1]["label"] == "leader of"
 
 
 @pytest.mark.parametrize("label", ["daughter of", "wife of the Keepers", "servant of", "mother"])

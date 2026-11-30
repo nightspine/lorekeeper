@@ -30,7 +30,6 @@ TOK_PER_WORD = 1.35
 PERSON_WORDS = 900         # most of the paragraphs about a person that are sent
 OVERHEAD_WORDS = len((generate.SYSTEM + generate.VERIFY).split())   # the fact-check's own instruction, each check
 SYSTEM_WORDS = len(generate.SYSTEM.split())
-MAX_GROUP_LABEL_WORDS = 5   # "member of", "a Gold", "pupil of"; longer is a sentence about the person
 GROUP_CHECK_RATE = 0.2     # share of people the estimate assumes get a tie to check
 
 ASK = """Event: {event}
@@ -54,6 +53,7 @@ CLAIM = ('(setting, cited at paragraph {n}) At paragraph {n} of this passage the
          'place: whether the passage states or clearly implies the scene is there at that point. The event itself is not on trial.')
 
 ROLES = ("member", "former member", "leader", "other")
+ROLE_LABEL = {"member": "member of", "former member": "former member of", "leader": "leader of"}   # what the Reader shows
 CLAIM_ROLE = {"member": "is a member of", "former member": "was a member of", "leader": "leads, and so belongs to,"}
 
 ASK_GROUPS = """Person or creature: {names}
@@ -68,7 +68,7 @@ answer an empty list when none.
 For each tie give "group" (the id from the list), "para" (the number of the paragraph that states it), "role" and "label".
 "role" is "member" (belongs to it now), "former member", "leader" (leads it, which makes them part of it: "Laerd of
 the Dyvok") or "other" (anything else: fought, served, founded without belonging, descends from, was raised by, commands
-a group of its own, only met or opposed it). "label" is only how they belong, at most 4 words ("member of", "a Gold", "pupil of", "former member of"). The label is never a sentence,
+a group of its own, only met or opposed it). "label" is the words the passage uses for how they belong (it is not shown, only checked), at most 4 words ("member of", "a Gold", "pupil of", "former member of"). The label is never a sentence,
 never about someone else, never what they did. When a paragraph only says they fought, served, met, visited or opposed
 the group, or the group is only named near them, give no tie. One group per tie: when two entries on the list are the
 same body under two names, give only the one the passage uses.
@@ -83,7 +83,6 @@ GROUPS_SCHEMA = generate._obj({"ties": generate._ARR(generate._obj(
 # A label that says kinship or a role under someone is not membership of a group.
 KIN_LABEL_WORDS = set(generate.KIN_WORDS) | {"child", "children", "sibling", "twin", "ward", "guardian", "parent", "grandchild",
                                               "grandson", "granddaughter", "stepson", "stepdaughter", "kin", "wed"}
-NEGATIONS = {"not", "never", "non", "no", "nor", "neither", "isn't", "wasn't"}
 _WORD = re.compile(r"[a-zé']+")
 
 
@@ -495,12 +494,6 @@ def backfill_groups(doc: dict, book, model, *, checker=None, price: tuple | None
             label = " ".join(str(t.get("label") or "member of").split()).strip(" .,;:")
             if not label:
                 label = "member of"
-            if len(text.words(label)) > min(generate.MAX_TIE_WORDS, MAX_GROUP_LABEL_WORDS):
-                stats["dropped: not a tie"] += 1
-                continue
-            if set(_WORD.findall(label.casefold())) & NEGATIONS:
-                stats["dropped: not a tie"] += 1       # "not a member of" states no tie
-                continue
             if kin_label(label):
                 stats["dropped: family label, not membership"] += 1
                 continue
@@ -528,7 +521,7 @@ def backfill_groups(doc: dict, book, model, *, checker=None, price: tuple | None
                 stats["dropped: tie shown only after its paragraph"] += 1
                 continue
             top += 1
-            doc.setdefault("relations", []).append({"id": f"{prefix}.{top}", "src": it["eid"], "dst": t["group"], "label": label,
+            doc.setdefault("relations", []).append({"id": f"{prefix}.{top}", "src": it["eid"], "dst": t["group"], "label": ROLE_LABEL[role],
                                                      "from": doc["anchors"][o]["id"], "basis": "stated", "evidence": [anchor]})
             tied.add(pair)
             out["added"] += 1
