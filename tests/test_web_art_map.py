@@ -49,8 +49,8 @@ def drawn_against_old(e, **sib):
     return m, amap, emap, path
 
 
-def served(e, key=KEY):
-    return {p["id"]: p for p in e.c.get(f"/api/library/{key}/art?style=ink").json()["pictures"]}
+def served(e, key=KEY, query=""):
+    return {p["id"]: p for p in e.c.get(f"/api/library/{key}/art?style=ink{query}").json()["pictures"]}
 
 
 def test_a_picture_of_another_version_is_served_mapped_with_the_stored_values(env):
@@ -72,7 +72,7 @@ def test_a_picture_of_another_version_is_served_mapped_with_the_stored_values(en
 def test_a_record_that_already_fits_is_served_as_it_is(env):
     env.key()
     run_set(env, level="all", portraits="all")
-    got = served(env)
+    got = served(env, query="&p=1")      # at the end of the book, so nothing is held back (SPEC 0.1.2)
     stored = json.loads((env.data / "art" / env.hash / "ink" / "art.json").read_text())["pictures"]
     assert got and all("stored" not in p for p in got.values())
     for r in stored:
