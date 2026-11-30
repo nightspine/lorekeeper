@@ -662,6 +662,119 @@ def slug(name: str) -> str:
     return "-".join(parts) or "entity"
 
 
+
+_POSS = re.compile(r"['’]s?\b|['’]$")
+_ARTICLES = {"the", "a", "an"}
+
+
+def _tokens(name: str) -> tuple[tuple[str, ...], list[bool]]:
+    """A place name or a setting as words and, for each, whether it was written with a capital. Only a leading
+    article, a possessive ending and a bracketed note go: "Old Hall", "Queen's Hall" and "King's Cross" keep
+    their first word, since a title stripped off would let "the hall" land on "Old Hall"."""
+    toks = [(w, t[:1].isupper()) for t in merge._NOTE.sub(" ", name).split() for w in text.words(_POSS.sub("", t))]
+    while toks and toks[0][0] in _ARTICLES:
+        toks.pop(0)
+    return tuple(w for w, _ in toks), [c for _, c in toks]
+
+
+def _same(a: tuple[str, ...], b: tuple[str, ...], scaps: list[bool], loose: bool) -> bool:
+    """Equal word for word. Plural and singular count as one only for a lowercase word of the setting in a
+    place name of several words ("the docks" / "Red Dock"), never for a proper name: "Mars" is not "mar"."""
+    return len(a) == len(b) and all(x == y or (loose and not c and merge._stem(x) == merge._stem(y))
+                                    for x, y, c in zip(a, b, scaps))
+
+
+def _hits(pw: tuple[str, ...], sw: tuple[str, ...], caps: list[bool]) -> list[int]:
+    """Where in the setting the place's words stand."""
+    n = len(pw)
+    return [i for i in range(len(sw) - n + 1) if n and _same(pw, sw[i:i + n], caps[i:i + n], len(pw) > 1)]
+
+
+def match_place(setting: str, places, others=()) -> str | None:
+    """The one place a setting names, or None. `places` is [(entity id, names)] already limited to what the
+    book had revealed; `others` the names of the revealed entities that are not places. Ranked: the same name
+    (leading article off, any name or alias); the setting holding a place's name as whole words ("the great
+    hall of Castle Dracula", "the Golden Krone Hotel", "the Demeter's deck"; a one-word name only when written
+    with a capital, so "the hall" never lands on "Hall of Mirrors"); a longer place name holding the whole
+    setting (two words or more). The longest match wins, and two places equally good link none: never guess.
+    A name found inside the setting does not link when that is only the tail of something else: a longer name
+    of another entity holds it, or a capitalised word stands right before it ("House Ceres" is not the place
+    Ceres). Titles are not stripped: "the hall" is not "Old Hall"."""
+    sw, caps = _tokens(setting)
+    if not sw:
+        return None
+    big = []
+    for n in others:
+        ow, _ = _tokens(n)
+        if len(ow) > 1 and [i for i in range(len(sw) - len(ow) + 1) if ow == sw[i:i + len(ow)]]:
+            big.append(ow)
+
+    def free(pw: tuple[str, ...]) -> bool:
+        """Some hit that is neither inside another entity's longer name nor right after a capitalised word."""
+        for i in _hits(pw, sw, caps):
+            if len(pw) == 1 and not caps[i]:
+                continue
+            if any(j <= i and i + len(pw) <= j + len(o) and len(o) > len(pw)
+                   for o in big for j in range(len(sw) - len(o) + 1) if sw[j:j + len(o)] == o):
+                continue
+            if i > 0 and caps[i - 1]:
+                continue
+            return True
+        return False
+    best: dict[str, tuple[int, int]] = {}
+    for eid, names in places:
+        for name in names:
+            pw, _ = _tokens(name)
+            if not pw:
+                continue
+            if _same(pw, sw, caps, len(pw) > 1):
+                score = (3, len(pw))
+            elif free(pw):
+                score = (2, len(pw))
+            elif len(sw) > 1 and any(_same(pw[j:j + len(sw)], sw, caps, True) for j in range(len(pw) - len(sw) + 1)):
+                score = (1, len(sw))
+            else:
+                continue
+            if score > best.get(eid, (0, 0)):
+                best[eid] = score
+    if not best:
+        return None
+    top = max(best.values())
+    hits = [e for e, v in best.items() if v == top]
+    return hits[0] if len(hits) == 1 else None
+
+
+def relink(index: dict) -> dict:
+    """Write `setting.place` on an existing index's events by the same rule extraction uses, from the
+    events' `setting.text`, among places revealed at or before each event (the place's own `from` and the
+    matching name's `from`, by anchor ordinal). A link that no longer holds is removed. Returns counts."""
+    ords = {a["id"]: i for i, a in enumerate(index.get("anchors", []))}
+    top = len(ords) + 1
+    ents = [(e["id"], e["type"] == "place", e["from"], [(n["value"], n["from"]) for n in e.get("names", [])])
+            for e in index.get("entities", [])]
+    counts = {"events": len(index.get("events", [])), "settings": 0, "linked before": 0, "linked": 0, "new": 0, "changed": 0, "removed": 0}
+    for ev in index.get("events", []):
+        st = ev.get("setting")
+        if not st:
+            continue
+        counts["settings"] += 1
+        at = ords.get(ev["from"], top)
+        had = st.get("place")
+        counts["linked before"] += bool(had)
+        seen = [(eid, pl, [v for v, f in names if ords.get(f, top) <= at]) for eid, pl, ef, names in ents
+                if ords.get(ef, top) <= at]
+        place = match_place(st["text"], [(e, n) for e, pl, n in seen if pl], [x for e, pl, n in seen if not pl for x in n])
+        if place:
+            st["place"] = place
+            counts["linked"] += 1
+            counts["new"] += not had
+            counts["changed"] += bool(had) and had != place
+        elif had:
+            del st["place"]
+            counts["removed"] += 1
+    return counts
+
+
 class Generator:
     def __init__(self, book: Book, llm: LLM, opts: Options, epub_path: str | Path,
                  log: Callable[[str], None] = print) -> None:
@@ -1984,15 +2097,19 @@ class Generator:
         return c
 
     def _place_for(self, setting: str, at: int) -> str | None:
-        """The place entity of this index that the setting names ("the Demeter" for "the Demeter"): the same
-        name without articles, exact; never a person or a thing, never a fuzzy match, and only one revealed
-        at or before the event (`at`): a link to a later place would make the index invalid."""
-        core = self._core(setting)
-        if not core:
-            return None
-        hits = [eid for eid in self.entities if self._type(eid) == "place" and self.entity_from.get(eid, at + 1) <= at
-                and any(self._core(n) == core for n in self._names(eid))]
-        return hits[0] if len(hits) == 1 else None
+        """The place entity of this index that the setting names (`match_place`), among the places revealed at
+        or before the event (`at`): a link to a later place, or through a name the book had not yet used,
+        would make the index invalid or give the place away. Free and deterministic: no model call."""
+        places = []
+        for eid in self.entities:
+            if self._type(eid) != "place" or self.entity_from.get(eid, at + 1) > at:
+                continue
+            names = [n["value"] for n in self.entities[eid]["names"]
+                     if self.seq_of.get(n.get("from"), at + 1) <= at]
+            places.append((eid, names))
+        others = [n for eid in self.entities if self._type(eid) != "place" and self.entity_from.get(eid, at + 1) <= at
+                  for n in self._names(eid)]
+        return match_place(setting, places, others)
 
     def _words_through(self, seq: int) -> set[str]:
         """Every word the book has used in blocks 0..seq (cached, grown forward)."""

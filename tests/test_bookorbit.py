@@ -86,7 +86,7 @@ class FakeBookOrbit(BaseHTTPRequestHandler):
             if body.get("password") != "hunter2" or body.get("clientKind") != "native":
                 return self._json(401, {"message": "Invalid credentials"})
             return self._json(200, {"accessToken": "access-1", "refreshToken": self.refresh,
-                                    "refreshTokenExpiresAt": "2026-10-28T00:00:00Z",
+                                    "refreshTokenExpiresAt": "2099-01-01T00:00:00Z",
                                     "user": {"username": body["username"], "name": "Reader"}})
         if self.path == "/api/v1/auth/refresh":
             if body.get("refreshToken") != FakeBookOrbit.refresh:
@@ -204,7 +204,7 @@ def test_preflight_and_series_build_on_earlier_book(client, bo_server, tmp_path)
 def test_disconnect_forgets_everything(client, bo_server):
     client.post("/api/sources/bookorbit", json={"url": bo_server, "username": "reader", "password": "hunter2"})
     st = client.delete("/api/sources/bookorbit").json()
-    assert st == {"connected": False}
+    assert st == {"state": "disconnected", "connected": False, "synced": None}
     assert "bookorbit" not in json.loads((client.data / "secrets.json").read_text())
     assert client.get("/api/catalog").json()["books"] == []
     assert any(e[:2] == ("POST", "/api/v1/auth/logout") for e in FakeBookOrbit.log)
@@ -370,7 +370,7 @@ def test_progress_falls_back_to_flat_route_on_old_servers():
         return [{"fileId": 5, "cfi": "epubcfi(/6/4!/4/2/1:0)", "percentage": 12.5, "koboLocationSource": None,
                  "koboContentSourceProgressPercent": None, "koreaderProgress": None, "updatedAt": "2026-10-28T10:00:00Z"}]
 
-    client = bo.BookOrbit(bo.Session("https://x", "r", None, "u"), lambda s: None)
+    client = bo.BookOrbit(bo.Session("https://x", "r", None, "u"), lambda *a: None)
     client._call = fake_call
     rows = client.progress(1097)
     assert calls == ["/reading-progress?bookId=1097", "/books/1097/progress"]
@@ -382,7 +382,7 @@ def test_client_refuses_every_write_before_any_request(monkeypatch):
     from lorekeeper.web import bookorbit as bo
     sent = []
     monkeypatch.setattr(bo, "_request", lambda *a, **k: sent.append(a) or {"accessToken": "t"})
-    client = bo.BookOrbit(bo.Session("https://x", "r", None, "u"), lambda s: None)
+    client = bo.BookOrbit(bo.Session("https://x", "r", None, "u"), lambda *a: None)
     client._access, client._access_until = "t", 1e12   # a valid token, so a refusal is not a token problem
     import pytest
     for method, path in [("PUT", "/reading-progress"), ("POST", "/books/1/files/2/progress"), ("DELETE", "/reading-progress/2"),
@@ -429,7 +429,7 @@ def test_client_reads_status_with_a_get_only(monkeypatch):
     sent = []
     monkeypatch.setattr(bo, "_request", lambda method, url, *a, **k: sent.append((method, url)) or
                         {"readStatus": {"status": "read", "source": "manual", "finishedAt": "2026-11-01T10:00:00Z"}})
-    client = bo.BookOrbit(bo.Session("https://x", "r", None, "u"), lambda s: None)
+    client = bo.BookOrbit(bo.Session("https://x", "r", None, "u"), lambda *a: None)
     client._access, client._access_until = "t", 1e12
     assert client.read_status(11) == {"status": "read", "finishedAt": "2026-11-01T10:00:00Z", "known": True}
     assert sent == [("GET", "https://x/api/v1/books/11")]
@@ -555,7 +555,7 @@ def test_refresh_failing_offline_is_unreachable_and_asked_once(monkeypatch):
         seen.append(url)
         raise urllib.error.URLError("down")
     monkeypatch.setattr(bo, "_request", offline)
-    client = bo.BookOrbit(bo.Session("https://x", "r", None, "u"), lambda s: None)   # no access token: must refresh
+    client = bo.BookOrbit(bo.Session("https://x", "r", None, "u"), lambda *a: None)   # no access token: must refresh
     with pytest.raises(bo.BookOrbitUnreachable):
         client.read_status(11)
     assert len(seen) == 1 and seen[0].endswith("/auth/refresh")
@@ -564,7 +564,7 @@ def test_refresh_failing_offline_is_unreachable_and_asked_once(monkeypatch):
 def test_unreadable_answers_are_book_orbit_errors(monkeypatch):
     import http.client
     from lorekeeper.web import bookorbit as bo
-    client = bo.BookOrbit(bo.Session("https://x", "r", None, "u"), lambda s: None)
+    client = bo.BookOrbit(bo.Session("https://x", "r", None, "u"), lambda *a: None)
     client._access, client._access_until = "t", 1e12
     for exc in (json.JSONDecodeError("bad", "x", 0), http.client.IncompleteRead(b"ab"), UnicodeDecodeError("utf-8", b"", 0, 1, "x")):
         def boom(*a, _e=exc, **k):
@@ -600,3 +600,37 @@ def test_finished_with_a_date_skips_the_progress_call(client, bo_server, tmp_pat
     FakeBookOrbit.log.clear()
     client.get(f"/api/library/{key}/position")
     assert any("progress" in e[1] for e in FakeBookOrbit.log)
+
+
+def test_catalog_says_when_saved_books_are_not_connected(client):
+    """QA-024: saved catalog without a token reports not connected plus the sync time; with one, connected."""
+    cat = client.get("/api/catalog").json()["bookorbit"]
+    assert cat == {"state": "disconnected", "connected": False, "synced": None}
+    bo = client.data / "bookorbit"
+    bo.mkdir(parents=True, exist_ok=True)
+    (bo / "books.json").write_text(json.dumps({"books": [], "libraries": [], "synced": 1700000000.0}))
+    cat = client.get("/api/catalog").json()["bookorbit"]
+    assert cat["connected"] is False and cat["synced"] == 1700000000.0
+    (bo / "books.json").write_text(json.dumps({"books": [], "libraries": []}))  # no stamp: the file's time
+    assert client.get("/api/catalog").json()["bookorbit"]["synced"] == (bo / "books.json").stat().st_mtime
+    (bo / "books.json").write_text(json.dumps({"books": [], "libraries": [], "synced": 1700000000.0}))
+    from lorekeeper.web import bookorbit as bo_mod
+    sess = bo_mod.Session("http://127.0.0.1:9", "r", None, "u", None)
+    secrets_file = client.data / "secrets.json"
+    data = json.loads(secrets_file.read_text()) if secrets_file.exists() else {}
+    data["bookorbit"] = json.dumps(sess.__dict__)
+    secrets_file.write_text(json.dumps(data))
+    cat = client.get("/api/catalog").json()["bookorbit"]
+    assert cat["connected"] is True and cat["synced"] == 1700000000.0
+
+
+def test_upload_says_when_the_book_was_already_here(client, tmp_path):
+    """QA-057: a repeat upload answers the same book with existing true."""
+    data = make_epub(tmp_path / "a.epub").read_bytes()
+    first = client.post("/api/books", files={"file": ("a.epub", data)})
+    again = client.post("/api/books", files={"file": ("copy.epub", data)})
+    assert first.status_code == again.status_code == 200
+    assert first.json()["existing"] is False and again.json()["existing"] is True
+    assert again.json()["id"] == first.json()["id"]
+    other = client.post("/api/books", files={"file": ("b.epub", make_epub(tmp_path / "b.epub", "Another Book").read_bytes())})
+    assert other.json()["existing"] is False
