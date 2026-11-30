@@ -808,12 +808,15 @@ export function createReading(ctx) {
       link: v("--beacon", light ? "#076A63" : "#5CE1D6"), line: v("--line-2", "rgba(127,127,127,.3)") };
   }
   /** The book's box fills the screen between the pinned bars and the progress line; foliate takes the Aa values. */
-  function layoutBook() {
-    if (!st.book) return;
+  function sizeBook() {
     const top = topLine();
     const tabbar = phone() ? (document.querySelector(".tabbar")?.getBoundingClientRect().height || 0) : 0;
     const barH = bar.getBoundingClientRect().height || 44;
     bookHost.style.height = `${Math.max(240, window.innerHeight - top - barH - tabbar)}px`;
+  }
+  function layoutBook() {
+    if (!st.book) return;
+    sizeBook();
     const size = SIZES.includes(prefs.size) ? prefs.size : phone() ? 17 : 18;
     const em = parseFloat((WIDTHS[prefs.width] || WIDTHS.medium)[1]);
     const font = prefs.font === "sans" ? "Manrope, system-ui, sans-serif" : getComputedStyle(root).getPropertyValue("--font-book").trim() || "Georgia, serif";
@@ -832,7 +835,7 @@ export function createReading(ctx) {
     try {
       mod = await import("./bookview.js");
       view = await mod.createBookView({
-        key: ctx.key(), flow: bookFlow(),
+        key: ctx.key(), host: bookHost, flow: bookFlow(),
         onMove: (s) => onBookMove(s),
         onKey: (ev) => onKey(ev),
       });
@@ -843,11 +846,14 @@ export function createReading(ctx) {
     if (gen !== st.bookGen || !st.active || st.mode !== "book") { view.destroy(); return; }
     st.book = view; st.bookCss = mod.bookCss;
     clear(status);
-    bookHost.replaceChildren(view.el);
     layoutBook();
     placeBook();
-    await view.open(seq, readAt()[ctx.key()]);
-    if (st.book === view) rememberAt(st.topSeq ?? seq, view.cfi());
+    // A move made while it opened (a Book Orbit sync, the ruler) wins over the place it was asked to open at.
+    const at = st.topSeq ?? seq;
+    await view.open(at, readAt()[ctx.key()]);
+    if (st.book !== view) return;
+    if (st.topSeq !== at) { followBook(); return; }   // moved again while the page was found
+    rememberAt(at, view.cfi());
   }
   /** The reader turned a page (or scrolled): the block on screen is the position, as the scroll's top block is. */
   function onBookMove(seq) {
@@ -878,6 +884,8 @@ export function createReading(ctx) {
     bookHost.hidden = false;
     window.addEventListener("resize", onBookResize);
     themeWatch?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    sizeBook();
+    placeBook();
     openBook(seq);
   }
   function leaveBook() {

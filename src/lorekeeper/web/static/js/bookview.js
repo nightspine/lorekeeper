@@ -38,6 +38,7 @@ function firstPoint(el) {
 /**
  * @param {object} o
  *   key            the index key (its book file and spine are fetched)
+ *   host           the element the view goes in (before it opens, so it lays out at its real size)
  *   flow           "paginated" | "scrolled"
  *   onMove(seq)    the reader moved to the block `seq` (finished mode: the blocks before it are read)
  *   onKey(ev)      a key pressed while focus is inside the book's pages (the Reader's own keys)
@@ -135,7 +136,9 @@ export async function createBookView(o) {
   }
 
   // ---- open -------------------------------------------------------------------------------------------------------
-  await view.open(new File([file], "book.epub", { type: "application/epub+zip" }));
+  // In the page before foliate lays anything out: a detached view measures nothing.
+  o.host.replaceChildren(view);
+  try { await view.open(new File([file], "book.epub", { type: "application/epub+zip" })); } catch (e) { view.remove(); throw e; }
   const r = view.renderer;
   r.setAttribute("flow", st.flow);
   r.removeAttribute("animated");
@@ -204,5 +207,8 @@ h1, h2, h3, h4, h5, h6 { line-height: 1.3 !important; }
 a, a * { color: ${link} !important; }
 p { hyphens: auto; -webkit-hyphens: auto; }
 img, svg { background: transparent !important; }
+/* A forced break at the very start of a section would leave the first column empty (WebKit honours it there). */
+body > :first-child, body > :first-child > :first-child, body > :first-child > :first-child > :first-child {
+  break-before: auto !important; -webkit-column-break-before: auto !important; page-break-before: auto !important; }
 `;
 }

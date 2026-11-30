@@ -8,9 +8,13 @@
 .read-view.is-book { padding-top: 0; }
 .read-view.is-book .read-bar { margin-top: 0; }
 .read-view.is-book .read-skip { display: none; }   /* nothing to skip: the pages hold no controls */
+/* The page around the book does not scroll: nothing follows the progress line (read.js sizes the box to the screen). */
+main[data-route="reader"]:has(.read-view.is-book), .rd-list:has(> .rd-panel > .read-view.is-book) { padding-bottom: 0; }
+html:has(.read-view.is-book) { overscroll-behavior: none; }
 .read-pref-note { margin: 0; padding: 10px 0 2px; border-top: 1px solid var(--line); font-size: var(--text-xs); line-height: 1.45; color: var(--text-3); }
 
 @media (max-width: 640px) {
   /* Edge to edge on a phone: foliate keeps its own side margins inside the pages. */
   .read-view.is-book .book-host { width: auto; margin: 0 calc(-1 * var(--main-px)); }
+  main[data-route="reader"]:has(.read-view.is-book) { padding-bottom: var(--tabbar-h); }
 }
