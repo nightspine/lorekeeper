@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.41.0](https://github.com/nightspine/lorekeeper/compare/v0.40.0...v0.41.0) (2026-11-30)
+
+
+### Features
+
+* pictures of key moments in the Read tab's text, with a placeholder to draw the missing ones ([#267](https://github.com/nightspine/lorekeeper/issues/267)) ([c37798c](https://github.com/nightspine/lorekeeper/commit/c37798c87599550e5b48eff1bd0e3f71a23d7835))
+
 ## [0.40.0](https://github.com/nightspine/lorekeeper/compare/v0.39.3...v0.40.0) (2026-11-30)
 
 
