@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Callable, Protocol, Sequence
 
 from . import anchors as A
-from . import epub, gating, images, llm
+from . import carry, epub, gating, images, llm
 from . import portraits as P
 from .chapters import recap_chapter
 from .common_words import SENTENCE_FIRST
@@ -2535,6 +2535,7 @@ class Illustrator:
         `finished` is the run's reader's finished earlier book keys (None: all, as a bulk run): an earlier book they have not
         finished is never drawn, every job carries it to its prompt, and what is written for such a reader is `partial`."""
         self.books = [_B(i, b) for i, b in enumerate(books)]
+        self._carry: dict[int, dict[str, str]] = {}      # per book: the places carried to events (`_carried`)
         if len(self.books) > 1:
             ids = {(b.doc.get("series") or {}).get("id") for b in self.books}
             if None in ids or len(ids) > 1 or any(not (b.doc.get("series") or {}).get("book") for b in self.books):
@@ -4607,11 +4608,28 @@ class Illustrator:
         ids = [x for e in (job.chapter or {}).get("events", []) if e.get("kind") != "minor" for x in e.get("entities", [])]
         return [x for x, _ in Counter(ids).most_common(4)]
 
-    @staticmethod
-    def _setting_place(job: Job, vis: dict) -> str | None:
-        """The place entity a scene happens at: its event's setting link (a plate's main moment's), when that place is in the
-        view at the anchor (`vis`, for the reader's `finished`); None for a setting with no link, or none."""
-        pid = ((job.event or {}).get("setting") or {}).get("place") if job.kind in ("plate", "event") else None
+    def _carried(self, bi: int) -> dict[str, str]:
+        """{event id: place id} for the events of book `bi` that take the place of an earlier event of the same scene
+        (`carry.carry_places`: same chapter, no scene break, no setting or other place of their own), worked out once per book.
+        Each entry reads only what stands at or before its event, so it is as safe to use for a picture at that event as the
+        event's own link. Empty without the book's EPUB."""
+        if bi not in self._carry:
+            b = self.books[bi]
+            out: dict[str, str] = {}
+            if b.epub is not None:
+                starts = [c.start for c in b.epub.chapters] or [c["lo"] for c in b.chapters]
+                out = carry.carry_places(b.doc, b.seq_of, b.epub.blocks, starts, carry.separators(b.epub))
+            self._carry[bi] = out
+        return self._carry[bi]
+
+    def _setting_place(self, job: Job, vis: dict) -> str | None:
+        """The place entity a scene happens at: its event's setting link (a plate's main moment's), else the place an earlier
+        event of the same scene linked (`_carried`), when that place is in the view at the anchor (`vis`, for the reader's
+        `finished`); None for a setting with no link and nothing carried, or none."""
+        ev = job.event or {}
+        pid = None
+        if job.kind in ("plate", "event"):
+            pid = (ev.get("setting") or {}).get("place") or (self._carried(job.bi).get(ev.get("id")) if ev.get("id") else None)
         return pid if pid in vis and vis[pid]["type"] == "place" else None
 
     @staticmethod
