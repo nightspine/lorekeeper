@@ -116,7 +116,7 @@ def test_nothing_usable(book):
 
 
 def test_progress_is_trimmed():
-    bo = BookOrbit(Session("http://x", "r", None, "u"), lambda s: None)
+    bo = BookOrbit(Session("http://x", "r", None, "u"), lambda *a: None)
     seen = []
     bo._call = lambda method, path, *a, **k: seen.append((method, path)) or {"items": [{
         "fileId": 64, "percentage": 7.9, "updatedAt": "t", "narration": {"x": 1},

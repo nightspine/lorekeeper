@@ -67,7 +67,7 @@ def test_expired_is_read_from_the_timestamp_alone():
 
 def test_expired_session_makes_no_request(sent):
     saved = []
-    client = bo.BookOrbit(bo.Session(FAKE, "r", PAST, "u"), saved.append)
+    client = bo.BookOrbit(bo.Session(FAKE, "r", PAST, "u"), lambda s, e: saved.append(s))
     client._access, client._access_until = "t", 1e12            # even a live access token is not used
     with pytest.raises(bo.BookOrbitSignedOut, match="Signed out of Book Orbit"):
         client.read_status(11)
@@ -81,7 +81,7 @@ def test_refused_refresh_marks_the_session_and_is_remembered(monkeypatch):
         calls.append(url)
         raise http_error(401)
     monkeypatch.setattr(bo, "_request", refused)
-    client = bo.BookOrbit(bo.Session(FAKE, "r", FUTURE, "u"), saved.append)
+    client = bo.BookOrbit(bo.Session(FAKE, "r", FUTURE, "u"), lambda s, e: saved.append(s))
     with pytest.raises(bo.BookOrbitSignedOut):
         client.books()
     assert calls == [f"{FAKE}/api/v1/auth/refresh"]
@@ -95,7 +95,7 @@ def test_a_failure_that_is_not_a_sign_out_keeps_its_answer(monkeypatch):
     def boom(method, url, *a, **k):
         raise http_error(500)
     monkeypatch.setattr(bo, "_request", boom)
-    client = bo.BookOrbit(bo.Session(FAKE, "r", FUTURE, "u"), lambda s: None)
+    client = bo.BookOrbit(bo.Session(FAKE, "r", FUTURE, "u"), lambda *a: None)
     with pytest.raises(bo.BookOrbitError) as got:
         client.books()
     assert not isinstance(got.value, bo.BookOrbitSignedOut) and "refresh failed" in str(got.value)
@@ -164,3 +164,153 @@ def test_refused_refresh_then_signing_in_again(client, bo_server):  # noqa: F811
     r = client.post("/api/sources/bookorbit", json={"url": bo_server, "username": "reader", "password": "hunter2"})
     assert r.status_code == 200 and r.json()["state"] == "connected"                # a new sign-in clears it
     assert r.json()["books"] > 0
+
+
+# ---- overlapping calls: a save never writes over a newer state ---------------------------------------
+
+class Orbit:
+    """A stand-in for Book Orbit at `_request`: refresh tokens rotate, and an old one is refused with 401.
+    `hold` makes the next refresh wait after the server side has rotated, until `go` is set."""
+
+    def __init__(self, token="t1"):
+        import threading
+        self.token, self.n, self.refreshes = token, 0, []
+        self.hold, self.inside, self.go = False, threading.Event(), threading.Event()
+
+    def __call__(self, method, url, body=None, token=None, timeout=20, raw=False):
+        path = url.split("/api/v1", 1)[1]
+        if path == "/auth/refresh":
+            self.refreshes.append(body["refreshToken"])
+            ok = body["refreshToken"] == self.token
+            if ok:
+                self.n += 1
+                self.token = f"t{self.n + 1}"
+            if self.hold:
+                self.hold = False
+                self.inside.set()
+                assert self.go.wait(5)
+            if not ok:
+                raise http_error(401)
+            return {"accessToken": f"a{self.n}", "refreshToken": self.token, "refreshTokenExpiresAt": FUTURE}
+        if path == "/server-identity":
+            return {"product": "bookorbit"}
+        if path == "/auth/login":
+            return {"accessToken": "new-access", "refreshToken": "n1", "refreshTokenExpiresAt": FUTURE,
+                    "user": {"username": "reader"}}
+        if path == "/auth/logout":
+            return {}
+        if path == "/books/query":
+            return {"items": [], "total": 0}
+        if path == "/libraries":
+            return []
+        raise AssertionError(f"unexpected {method} {path}")
+
+
+def stored(client):
+    f = client.data / "secrets.json"
+    raw = json.loads(f.read_text()).get("bookorbit") if f.exists() else None
+    return json.loads(raw) if raw else None
+
+
+def in_thread(fn):
+    import threading
+    out = {}
+
+    def run():
+        try:
+            out["value"] = fn()
+        except BaseException as e:   # noqa: BLE001 - handed back to the test
+            out["error"] = e
+    t = threading.Thread(target=run)
+    t.start()
+    return t, out
+
+
+def connected_session(client, monkeypatch):
+    orbit = Orbit()
+    monkeypatch.setattr(bo, "_request", orbit)
+    store(client, expires=FUTURE, books=False)
+    s = stored(client)
+    s["refresh_token"] = "t1"
+    (client.data / "secrets.json").write_text(json.dumps({"bookorbit": json.dumps(s)}))
+    return orbit
+
+
+def test_one_client_is_built_for_overlapping_calls(client, monkeypatch):  # noqa: F811
+    import threading
+    connected_session(client, monkeypatch)
+    get = client.app.state.bookorbit_client
+    barrier, got = threading.Barrier(8), []
+
+    def grab():
+        barrier.wait()
+        got.append(get())
+    threads = [threading.Thread(target=grab) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len({id(c) for c in got}) == 1
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_overlapping_refreshes_leave_the_rotated_session_connected(client, monkeypatch, late):  # noqa: F811
+    """Two clients of one stored session refresh the same token; Book Orbit rotates it for the first and refuses
+    the second. With `late`, the refusal is handled before the first refresh has saved its new token."""
+    orbit = connected_session(client, monkeypatch)
+    first = client.app.state.bookorbit_client()
+    second = bo.BookOrbit(bo.Session(**stored(client)), first._save)   # what two unlocked builds used to make
+    if late:
+        orbit.hold = True
+        t, out = in_thread(first._token)
+        assert orbit.inside.wait(5)
+        with pytest.raises(bo.BookOrbitError):
+            second._token()
+        orbit.go.set()
+        t.join(5)
+        assert "error" not in out
+    else:
+        first._token()
+        with pytest.raises(bo.BookOrbitError) as got:
+            second._token()
+        assert not isinstance(got.value, bo.BookOrbitSignedOut)          # a stale token's refusal is no sign-out
+    s = stored(client)
+    assert s["refresh_token"] == "t2" and not s.get("signed_out")
+    assert client.get("/api/sources/bookorbit").json()["state"] == "connected"
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_a_refresh_finishing_after_disconnect_writes_nothing(client, monkeypatch, refused):  # noqa: F811
+    orbit = connected_session(client, monkeypatch)
+    old = client.app.state.bookorbit_client()
+    if refused:
+        orbit.token = "rotated-elsewhere"
+    orbit.hold = True
+    t, out = in_thread(old._token)
+    assert orbit.inside.wait(5)
+    assert client.delete("/api/sources/bookorbit").json()["state"] == "disconnected"
+    orbit.go.set()
+    t.join(5)
+    assert stored(client) is None
+    assert client.get("/api/sources/bookorbit").json()["state"] == "disconnected"
+    if refused:
+        assert not isinstance(out.get("error"), bo.BookOrbitSignedOut)
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_a_refresh_finishing_after_a_new_sign_in_leaves_it_alone(client, monkeypatch, refused):  # noqa: F811
+    orbit = connected_session(client, monkeypatch)
+    old = client.app.state.bookorbit_client()
+    if refused:
+        orbit.token = "rotated-elsewhere"
+    orbit.hold = True
+    t, out = in_thread(old._token)
+    assert orbit.inside.wait(5)
+    r = client.post("/api/sources/bookorbit", json={"url": FAKE, "username": "reader", "password": "pw"})
+    assert r.status_code == 200 and r.json()["state"] == "connected"
+    orbit.go.set()
+    t.join(5)
+    s = stored(client)
+    assert s["refresh_token"] == "n1" and not s.get("signed_out")
+    assert client.get("/api/sources/bookorbit").json()["state"] == "connected"
+    assert client.app.state.bookorbit_client() is not old
