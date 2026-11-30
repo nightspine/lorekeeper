@@ -8,7 +8,7 @@ import { loadBookStyle, openBookStyle } from "./bookpreviews.js";
 import { announce, clear, describe, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
 import { view as gate } from "./gating.js";
 import { artChapterKeys, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
-import { nextName, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, whereText as whereAt } from "./steps.js";
+import { chapterCount, hereStep, mapTieCount, nextName, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
 import { bookNo, confirmDialog, cover, modal } from "./build.js";
 import { mergeWith, openPairs, reviewDuplicates, visiblePairs } from "./dupes.js";
 import { renderConnections } from "./graph.js";
@@ -641,8 +641,10 @@ export function mountReader(root) {
       const back = { ...q };
       delete back.edit;   // reopening from the rail reads; it does not reopen edit mode
       if (back.tab !== "read") delete back.tab;   // reopening from the rail goes back to the text when it was being read
-      const at = s.map.chapterAt(s.p);
-      rememberReading({ key: s.key, title: s.doc.work.title, p: s.p, chapter: at ? tidyTitle(at.title) : null,
+      // The chapter named is the one every label names (hereStep), always at or before the position; `reach` is the
+      // start of the section the position is in, so a later page may name titles up to there and no further.
+      const at = s.map.chapterAt(s.p), named = hereChapter();
+      rememberReading({ key: s.key, title: s.doc.work.title, p: s.p, chapter: named ? tidyTitle(named.title) : null,
         reach: s.map.exact ? (at ? at.start : -1) : null,
         hash: `#/reader?${new URLSearchParams(back)}` });
     }, 250);
@@ -689,7 +691,7 @@ export function mountReader(root) {
     const pct = h("input.input.jump-pct", { type: "number", inputmode: "numeric", min: "0", max: "100", step: "1", value: String(Math.round(s.p * 100)), "aria-label": "Percent of the book" });
     const submit = () => go(Math.min(100, Math.max(0, +pct.value || 0)) / 100);
     pct.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); submit(); } });
-    const here = s.map.exact ? s.map.chapterAt(s.p) : null;
+    const here = hereChapter();
     const rows = s.map.exact ? s.map.chapters.map((c, i) => {
       const next = s.map.chapters[i + 1]?.start;
       const nowHere = here && here.start === c.start;
@@ -774,7 +776,7 @@ export function mountReader(root) {
     el.range.addEventListener("pointerleave", () => {
       if (!el.chap.classList.contains("hovering")) return;
       el.chap.classList.remove("hovering");
-      showChap(restChap);
+      showChap(restChap);   // what paint() last set from hereChapter()
     });
     // Dragging past where Book Orbit says you are stops at that line; letting go there asks first (moveTo).
     el.range.addEventListener("input", () => {
@@ -1050,6 +1052,23 @@ export function mountReader(root) {
   }
   const stepState = () => stepStateAt(stepChapters(), s.p);
   const whereText = () => whereAt(stepState(), s.p);
+  /** The chapter the "So far" row is for: the story chapter being read; between chapters and in the back matter past
+   *  the last story chapter none (the finished rows say it all, and a licence never becomes a row); without steps the
+   *  map's chapter at the position. */
+  function nowChapter() {
+    const st = stepState();
+    if (st.list.length && st.cur) return s.map.chapters[st.cur.n - 1] || s.map.chapterAt(s.p);
+    if (st.list.length && st.last) return null;
+    return s.map.chapterAt(s.p);
+  }
+  /** The map chapter every "where you are" label names (steps.js hereStep): at a chapter boundary the one just
+   *  finished, in back matter the last story chapter; before the first story chapter, what the map has there. */
+  function hereChapter() {
+    if (!s.map?.exact) return null;
+    const st = stepState();
+    const c = st.list.length ? hereStep(st, s.p) : null;
+    return (c && s.map.chapters[c.n - 1]) || s.map.chapterAt(s.p);
+  }
   /** The ticks: finished ones lit, the one being read in ember, the rest dark and unnamed. One tab stop; arrows move. */
   function stepTicks(cls = "") {
     const list = stepChapters();
@@ -1240,12 +1259,12 @@ export function mountReader(root) {
     el.range.value = String(Math.round(s.p * 1000));
     el.range.style.setProperty("--fill", `${s.p * 100}%`);
     el.position.style.setProperty("--f", String(s.p));
-    el.range.setAttribute("aria-valuetext", `${(s.p * 100).toFixed(1)} percent${s.map.chapterAt(s.p) ? ", " + tidyTitle(s.map.chapterAt(s.p).title) : ""}`);
+    el.range.setAttribute("aria-valuetext", `${(s.p * 100).toFixed(1)} percent${hereChapter() ? ", " + tidyTitle(hereChapter().title) : ""}`);
     el.pctNum.textContent = (s.p * 100).toFixed(s.p < 0.1 ? 1 : 0);
     el.pctInput.value = String(Math.round(s.p * 100));
     el.hint.hidden = !(s.p === 0 && !v.entities.length && !v.events.length && !v.chapters.length);
     el.hint.textContent = el.hint.hidden ? "" : "Tap the last chapter you finished, or drag the slider to where you are. Everything below updates to what you've read, and nothing further.";
-    const ch = s.map.chapterAt(s.p);
+    const ch = hereChapter();
     setChap(ch ? tidyTitle(ch.title) : anchor ? `after paragraph ${anchor}` : "before the first reveal");
     paintSource();
     paintLastSetting();
@@ -1315,6 +1334,11 @@ export function mountReader(root) {
     else { if (frame) cancelAnimationFrame(frame); repaint(); }
   }
 
+  /** One tab's count, in place, after a filter on that tab changed what it shows. */
+  function paintTabCount(k, n) {
+    const c = el.tabs?.querySelector(`#tab-${k} .count`);
+    if (c) c.textContent = String(n);
+  }
   function paintTabs() {
     const v = s.view;
     wrap.classList.toggle("wide", s.tab === "links");
@@ -1331,8 +1355,8 @@ export function mountReader(root) {
     paintedTab = s.tab;
     // The short names are for a phone, where all four tabs share one row without scrolling sideways.
     const tab = (k, n = null) => [k, TAB_NAMES[k][0], n, TAB_NAMES[k][1]];
-    const tabs = [tab("overview"), ...(canRead() ? [tab("read")] : []), tab("chapters", chapterGroups().length), tab("cast", castEntities().length),
-      tab("timeline", v.events.length), tab("links", v.relations.length)];
+    const tabs = [tab("overview"), ...(canRead() ? [tab("read")] : []), tab("chapters", chapterTabCount()), tab("cast", castEntities().length),
+      tab("timeline", timelineTabCount()), tab("links", linksTabCount())];
     // Ask needs a library key (not a community preview); with no model the tab stays and says what it needs.
     if (!preview) tabs.push(tab("ask"));
     const keys = tabs.map((x) => x[0]);
@@ -1624,12 +1648,11 @@ export function mountReader(root) {
     return i < 0 ? null : `Book ${i + 1}`;
   };
 
-  /** The cover fading into the ground with the book's title over it. As a summary it opens a collapsed book. */
+  /** A compact plain heading for a book on the Chapters and Timeline tabs: "Book 2" (in a series) and the title on
+   *  --pane, no cover (the cover art is the Overview's alone). As a summary it opens a collapsed earlier book. */
   function bookBanner(key, { summary = false } = {}) {
-    const cov = bookCover(key), label = bookNoLabel(key);
-    const img = cov ? h("img.banner-img", { src: cov, alt: "", loading: "lazy" }) : null;
-    if (img) img.addEventListener("error", () => img.remove());
-    return h(`${summary ? "summary" : "div"}.book-banner${cov ? ".has-cover" : ""}`, img,
+    const label = bookNoLabel(key);
+    return h(`${summary ? "summary" : "div"}.book-banner`,
       h("span.banner-text", label ? h("span.banner-no", label) : null, h("span.banner-title", bookTitleOf(key))),
       summary ? icon("chevron") : null);
   }
@@ -1722,7 +1745,7 @@ export function mountReader(root) {
       const r = g.ch ? forChapter(g.ch) : create(`g:${g.key}`, g.title, null);
       r.group = r.group ? { ...r.group, parts: [...r.group.parts, ...g.parts], ids: [...r.group.ids, ...g.ids] } : g;
     }
-    const here = s.map.chapterAt(s.p);
+    const here = nowChapter();
     if (here) forChapter(here).now = true;
     for (const ev of s.view.events) {
       if (s.series && ev.book && ev.book !== s.book) continue;
@@ -1799,6 +1822,28 @@ export function mountReader(root) {
     return h("div.seg.order-seg", { role: "group", "aria-label": "Order" }, btn("Newest first", true), btn("Oldest first", false));
   }
 
+  /** What the Chapters tab lists: this book's rows (currentRows) and the earlier books that have chapter recaps in the
+   *  view (finished ones only, so nothing past the position). */
+  function chapterListing(groups = chapterGroups()) {
+    const mine = groups.filter((g) => !s.series || !g.book || g.book === s.book);
+    const earlierBooks = s.series ? (s.series.orders[s.order] || []).filter((b) => b !== s.book && groups.some((g) => g.book === b)) : [];
+    return { rows: currentRows(mine), earlierBooks };
+  }
+  /** The Chapters tab's count: the rows it lists, this book's, plus the earlier books' when "Whole series" shows them. */
+  function chapterTabCount() {
+    const groups = chapterGroups();
+    const { rows, earlierBooks } = chapterListing(groups);
+    return chapterCount(rows.length, s.chSeries ? earlierBooks.map((b) => earlierRows(b, groups.filter((g) => g.book === b)).length) : [], s.chSeries);
+  }
+  /** The Connections tab's count: the ties the map draws (people and creatures; places and things with that switch on). */
+  function linksTabCount() {
+    const cv = castView();
+    const types = new Map(cv.entities.map((e) => [e.id, e.type]));
+    return mapTieCount(cv.relations, (id) => types.get(id), Boolean(s.graph.things));
+  }
+  /** The Timeline tab's count: the events it shows under its chips (small moments hidden unless asked for). */
+  const timelineTabCount = () => timelineShown(s.view.events, { turns: s.tlTurns, minor: s.tlMinor }).length;
+
   function paintChapterRecaps() {
     const v = s.view;
     const groups = chapterGroups();
@@ -1816,9 +1861,7 @@ export function mountReader(root) {
     if (more) requestAnimationFrame(() => { if (!s.recapOpen && recapText.scrollHeight <= recapText.clientHeight + 2) more.hidden = true; });
     const addRecap = s.edit ? editor.addRecapButton() : null;
     // In a series, each book's chapters are their own block on one rail that runs down to the book being read.
-    const mine = groups.filter((g) => !s.series || !g.book || g.book === s.book);
-    const earlierBooks = s.series ? (s.series.orders[s.order] || []).filter((b) => b !== s.book && groups.some((g) => g.book === b)) : [];
-    const rows = currentRows(mine);
+    const { rows, earlierBooks } = chapterListing(groups);
     if (!rows.length && !earlierBooks.length) {
       return clear(el.panel, story, addRecap, h("div.empty", h("div.art", icon("book-open")),
         h("h3", hasAny ? "No chapters finished yet" : "No chapter recaps in this index"),
@@ -1829,7 +1872,7 @@ export function mountReader(root) {
     const toggle = orderToggle(s.chaptersNewest, (v) => { s.chaptersNewest = v; paintChapterRecaps(); });
     const seriesChip = earlierBooks.length ? h("button.filter-chip.ch-series", { type: "button", "aria-pressed": String(s.chSeries),
       title: s.chSeries ? "Show this book's chapters only" : "Show the earlier books' chapters too",
-      on: { click: () => { s.chSeries = !s.chSeries; try { localStorage.setItem("lk-ch-series", s.chSeries ? "1" : "0"); } catch {} paintChapterRecaps(); } } },
+      on: { click: () => { s.chSeries = !s.chSeries; try { localStorage.setItem("lk-ch-series", s.chSeries ? "1" : "0"); } catch {} paintChapterRecaps(); paintTabCount("chapters", chapterTabCount()); } } },
       icon("layers"), "Whole series", h("span.n", String(earlierTotal))) : null;
     const count = `${rows.length} chapter${rows.length === 1 ? "" : "s"} so far`;
     const repaint = () => paintChapterRecaps();
@@ -2046,17 +2089,17 @@ export function mountReader(root) {
     const all = s.view.events;
     const hasKinds = all.some((ev) => ev.kind);   // older indexes weigh nothing: every event shows
     const turns = all.filter((ev) => ev.kind === "turn").length, minor = all.filter((ev) => ev.kind === "minor").length;
-    const shown = all.filter((ev) => (!s.tlTurns || ev.kind === "turn") && (s.tlMinor || !hasKinds || ev.kind !== "minor"));
+    const shown = timelineShown(all, { turns: s.tlTurns, minor: s.tlMinor });
     const evs = s.newestFirst ? [...shown].reverse() : shown;
     const remember = (k, v) => { try { localStorage.setItem(k, v ? "1" : "0"); } catch {} };
     const toggle = orderToggle(s.newestFirst, (v) => { s.newestFirst = v; paintTimeline(); });
     const turnChip = hasKinds ? h("button.filter-chip.tl-turns", { type: "button", "aria-pressed": String(s.tlTurns),
       title: "Only the revelations, twists and decisions that change the course of the story",
-      on: { click: () => { s.tlTurns = !s.tlTurns; remember("lk-tl-turns", s.tlTurns); paintTimeline(); } } },
+      on: { click: () => { s.tlTurns = !s.tlTurns; remember("lk-tl-turns", s.tlTurns); paintTimeline(); paintTabCount("timeline", timelineTabCount()); } } },
       icon("sparkle"), "Turning points", h("span.n", String(turns))) : null;
     const minorChip = hasKinds && minor ? h("button.filter-chip.tl-minor", { type: "button", "aria-pressed": String(s.tlMinor),
       title: s.tlMinor ? "Hide the small moments that don't change the story" : "Show the small moments too",
-      on: { click: () => { s.tlMinor = !s.tlMinor; remember("lk-tl-minor", s.tlMinor); paintTimeline(); } } },
+      on: { click: () => { s.tlMinor = !s.tlMinor; remember("lk-tl-minor", s.tlMinor); paintTimeline(); paintTabCount("timeline", timelineTabCount()); } } },
       "Small moments", h("span.n", String(minor))) : null;
     // The same book -> chapters rows as the Chapters tab. The chips filter the events inside the rows; they never
     // change which chapters are listed or the "Show all" count.
@@ -2179,7 +2222,7 @@ export function mountReader(root) {
     if (s.series && r.book !== s.book) return { where: `in ${bookShort(r.book)}`, isNew: false };
     const at = s.map.anchorPos(r.from);
     const ch = Number.isFinite(at) ? s.map.chapterAt(Math.max(0, at - 1e-9)) : null;
-    const here = s.map.chapterAt(s.p);
+    const here = hereChapter();   // the chapter the Connections legend names "New in …" (steps.js hereStep)
     return { where: ch ? `in ${shortChapter(ch)}` : null, isNew: Boolean(here && ch && ch.start === here.start) };
   }
 
@@ -2205,7 +2248,7 @@ export function mountReader(root) {
   }
 
   function paintLinks() {
-    const here = s.map.chapterAt(s.p);
+    const here = hereChapter();
     renderConnections(el.panel, {
       view: castView(), types: s.types, gs: s.graph,
       chapterMentions: chapterGroups().map((g) => mentions(g.parts.join(" ")).map((e) => e.id)),

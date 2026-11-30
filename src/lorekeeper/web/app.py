@@ -1345,7 +1345,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         story = [i for i, f in enumerate(flags) if f]                 # section index of story chapter n = story[n - 1]
         nums = chaptersmod.numbering([{"title": c.title or f"Section {i + 1}", "story": f}
                                       for i, (c, f) in enumerate(zip(book.chapters, flags))])
-        body = {"total": len(story), "chapters": [], "current": None,
+        # No book-wide total: the number of story chapters would tell the reader how much is left (QA-053).
+        body = {"chapters": [], "current": None,
                 "first": None, "busiest": None, "latest": None}
         cur = m.current
         if cur is None or not story or cur < story[0]:                # front matter: nothing to chart yet
