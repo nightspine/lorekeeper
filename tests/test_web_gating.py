@@ -186,52 +186,128 @@ def test_a_garbled_store_reads_as_nothing_held(tmp_path):
 
 # ---- runs
 
-def test_a_runs_log_names_unread_chapters_by_number(drawn):
-    done = drawn.c.get("/api/jobs").json()
-    job = next(j for j in done if j["kind"] == "art")
+def sse(c, url, last_n):
+    """The events of a run's stream, up to the one numbered `last_n`: (raw text, list of events)."""
+    raw, evs = [], []
+    with c.stream("GET", url) as r:
+        for line in r.iter_lines():
+            raw.append(line)
+            if line.startswith("data:"):
+                evs.append(json.loads(line[5:]))
+                if evs[-1]["n"] >= last_n:
+                    break
+    return "\n".join(raw), evs
+
+
+@pytest.fixture
+def run(drawn):
+    """The pictures run, with events and fields a later chunk would carry: a recap, a fact, a plate's id in a log line."""
+    job = next(j for j in drawn.c.get("/api/jobs").json() if j["kind"] == "art")
     jid = job["id"]
     ev = drawn.jobs.events[jid]
-    drawn.jobs.events[jid].append({"type": "log", "line": f"drawing the plate for {AHEAD}", "n": len(ev)})
-    drawn.jobs.jobs[jid].error = f"stopped in {AHEAD}"
-    masked = drawn.c.get(f"/api/jobs/{jid}")
-    assert AHEAD not in masked.text
-    assert drawn.c.get(f"/api/jobs/{jid}?finished=all").json()["error"] == f"stopped in {AHEAD}"
-    assert drawn.c.get(f"/api/jobs/{jid}?p=1").json()["error"] == f"stopped in {AHEAD}"
-    assert AHEAD not in drawn.c.get("/api/jobs").text
-    assert any(AHEAD in (j["error"] or "") for j in drawn.c.get(f"/api/jobs?read={KEY}").json())
-    # the event stream hides the names too (SSE: read the lines already there)
-    with drawn.c.stream("GET", f"/api/jobs/{jid}/events") as r:
-        lines = []
-        for line in r.iter_lines():
-            lines.append(line)
-            if any(f"drawing the plate for" in x for x in lines):
-                break
-    assert AHEAD not in "".join(lines) and "drawing the plate for Chapter 2" in "".join(lines)
-    with drawn.c.stream("GET", f"/api/jobs/{jid}/events?finished=all") as r:
-        got = []
-        for line in r.iter_lines():
-            got.append(line)
-            if "drawing the plate for" in line:
-                break
-    assert f"drawing the plate for {AHEAD}" in "".join(got)
+    plate = next(r for r in art(drawn, "&p=1").json()["pictures"] if r["target"] == AHEAD)
+    extra = [{"type": "recap", "text": "ZEBRA recap of the later chapter", "chapter": AHEAD},
+             {"type": "chunk_done", "index": 1, "chunks": 2, "seconds": 3.0, "added": ["QUOKKA fact"], "words": 10},
+             {"type": "chunk", "index": 1, "chunks": 2, "chapter": AHEAD},
+             {"type": "log", "line": f"drew plate {AHEAD} ({plate['id']}, $0.040)"},
+             {"type": "log", "line": "[2/2] " + AHEAD},
+             {"type": "log", "line": "LAST"}]
+    for e in extra:
+        ev.append({"n": len(ev), "t": "now", **e})
+    j = drawn.jobs.jobs[jid]
+    j.error = f"stopped in {AHEAD}"
+    j.progress = {**j.progress, "chapter": AHEAD, "summary": "OKAPI summary"}
+    j.report = {**(j.report or {}), "rejected": [{"text": "NARWHAL claim"}], "unsure": ["TAPIR"]}
+    drawn.plate = plate
+    return jid
 
 
-def test_a_known_position_hides_the_totals_of_a_run(drawn):
-    jid = next(j["id"] for j in drawn.c.get("/api/jobs").json() if j["kind"] == "art")
-    drawn.jobs.events[jid].append({"type": "art", "done": 2, "total": 6, "cost": 0.3, "n": len(drawn.jobs.events[jid])})
-    drawn.jobs.events[jid].append({"type": "log", "line": "[3/12] drawing", "n": len(drawn.jobs.events[jid])})
-    plain = drawn.c.get(f"/api/jobs/{jid}").json()
-    assert plain["progress"]["art"] == [6, 6] and plain["report"]["art"]["drawn"] == 6      # no position: as before
-    known = drawn.c.get(f"/api/jobs/{jid}?p=0.45").json()
-    assert known["progress"]["art"] == [6] and "drawn" not in known["report"]["art"]
-    whole = drawn.c.get(f"/api/jobs/{jid}?p=1").json()
-    assert whole["progress"]["art"] == [6]       # a position short of the book's end is not the book read; p=1 is only the frontier
-    done = drawn.c.get(f"/api/jobs/{jid}?finished=all").json()
-    assert done["progress"]["art"] == [6, 6] and done["report"]["art"]["drawn"] == 6
-    with drawn.c.stream("GET", f"/api/jobs/{jid}/events?p=0.45") as r:
-        text = ""
-        for line in r.iter_lines():
-            text += line
-            if "[3]" in line or "[3/12]" in line:
-                break
-    assert "[3] drawing" in text and '"total"' not in text
+SECRETS = ("ZEBRA", "QUOKKA", "OKAPI", "NARWHAL", "TAPIR", AHEAD)
+
+
+def test_a_run_carries_no_index_content_unless_the_book_is_read(drawn, run):
+    jid = run
+    for q in ("", "?p=0.45", "?p=1"):
+        body = drawn.c.get(f"/api/jobs/{jid}{q}").text
+        assert not any(x in body for x in (SECRETS[:-1] if q == "?p=1" else SECRETS)), q   # at p=1 the chapter is reached
+        assert drawn.plate["id"] not in body
+    text, _ = sse(drawn.c, f"/api/jobs/{jid}/events?p=0.45", len(drawn.jobs.events[jid]) - 1)
+    assert not any(x in text for x in SECRETS) and drawn.plate["id"] not in text
+
+
+def test_the_events_hide_text_but_keep_numbers_and_names(drawn, run):
+    jid = run
+    _, evs = sse(drawn.c, f"/api/jobs/{jid}/events?p=0.45", len(drawn.jobs.events[jid]) - 1)
+    assert len(evs) == len(drawn.jobs.events[jid])                      # one for one: the stream's `after` still counts
+    by = {e["n"]: e for e in evs}
+    n = len(evs)
+    assert by[n - 6]["type"] == "recap" and "text" not in by[n - 6] and by[n - 6]["chapter"] == "Chapter 2"
+    assert "added" not in by[n - 5] and by[n - 5]["index"] == 1 and by[n - 5]["seconds"] == 3.0
+    assert by[n - 3]["line"] is None and by[n - 1]["line"] is None
+    assert by[n - 2]["line"] == "[2] Chapter 2"
+
+
+def test_a_run_is_whole_when_the_book_is_read(drawn, run):
+    jid = run
+    one = drawn.c.get(f"/api/jobs/{jid}?finished=all").json()
+    assert one["error"] == f"stopped in {AHEAD}" and one["progress"]["summary"] == "OKAPI summary"
+    assert one["report"]["rejected"] == [{"text": "NARWHAL claim"}]
+    listed = next(j for j in drawn.c.get(f"/api/jobs?read={KEY}").json() if j["id"] == jid)
+    assert listed["progress"]["summary"] == "OKAPI summary"
+    assert drawn.c.get("/api/jobs").json()[0]["progress"].get("summary") is None
+    # a bare position or finished on the list opens nothing
+    for q in ("?finished=all", "?p=1", "?p=0.9&finished=all"):
+        assert not any(x in drawn.c.get("/api/jobs" + q).text for x in ("OKAPI", "NARWHAL")), q
+
+
+def test_without_a_book_file_a_run_names_no_chapter(drawn, run):
+    jid = run
+    drawn.jobs.jobs[jid].book_id = "gone"
+    drawn.jobs.jobs[jid].config["index_key"] = "nope"
+    body = drawn.c.get(f"/api/jobs/{jid}?p=0.1").json()
+    assert "chapter" not in body["progress"] and AHEAD not in json.dumps(body) and "OKAPI" not in json.dumps(body)
+
+
+def test_the_estimate_has_no_counts_past_the_position(drawn):
+    q = f"/api/art/estimate?key={KEY}&style=ink&level=all"
+    got = drawn.c.get(q + "&p=0.45").json()
+    last = got["chapters"][-1]
+    assert last == {"n": last["n"], "number": last["number"], "reached": False, "title": None}
+    whole = drawn.c.get(q + "&build=1").json()
+    assert got["planned"]["plates"] < whole["planned"]["plates"] and got["portraits"] == 0 and got["price"] <= whole["price"]
+    assert got["plates"] == sum(c["pictures"] - c["drawn"] for c in got["chapters"] if c.get("reached") and c["chosen"])
+
+
+def test_structured_names_replace_short_titles_and_styles_leak_nothing(drawn):
+    got = art(drawn, "&p=0.45").json()
+    row = got["styles"][0]
+    assert row["pictures"] == len(got["pictures"]) and "cost" not in row and "bytes" not in row
+    assert "cost" in art(drawn, "&p=0.45").json()      # recomputed from what shows, always present
+    whole = art(drawn, "&finished=all").json()["styles"][0]
+    assert whole["cost"] and whole["bytes"]
+
+
+def test_a_picture_served_by_a_held_position_is_not_kept(drawn):
+    whole = art(drawn, "&p=1").json()
+    seen = art(drawn, "&p=0.45").json()["pictures"][0]
+    url = f"/api/art/{drawn.hash}/{whole['slug']}/{seen['id']}"
+    drawn.c.put(f"/api/library/{KEY}/reading", json={"p": 0.45, "finished": []})
+    assert drawn.c.get(url).headers["cache-control"] == "private, no-cache"
+    assert "immutable" in drawn.c.get(url + "?p=0.45").headers["cache-control"]
+
+
+def test_the_read_route_names_unread_chapters_by_number(env):
+    r = env.c.get(f"/api/library/{KEY}/read?chapter=1&p=0.2")
+    assert AHEAD not in r.text and r.json()["next"]["title"] in ("Chapter 2", "Section 2")
+    r = env.c.get(f"/api/library/{KEY}/read?chapter=2&p=0.2")
+    assert r.json()["chapter"]["title"] != AHEAD and r.json()["blocks"]
+    assert env.c.get(f"/api/library/{KEY}/read?chapter=2&finished=all").json()["chapter"]["title"] == AHEAD
+
+
+def test_a_removed_index_forgets_its_held_position(tmp_path):
+    from lorekeeper.web.reading import Readings
+    r = Readings(tmp_path / "reading.json")
+    r.put("u", "k", 0.5, [])
+    r.put("u", "other", 0.2, [])
+    r.forget("k")
+    assert r.get("u", "k") is None and r.get("u", "other")["p"] == 0.2

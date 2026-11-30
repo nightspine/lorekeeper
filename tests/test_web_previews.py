@@ -221,7 +221,7 @@ def test_a_refusal_or_provider_error_skips_one_style(env):
     rep = done["report"]
     assert done["status"] == "done" and rep["refused"] == 1 and rep["failed"] == 1
     assert rep["drawn"] == len(art.STYLES) - 2 and len(got(env)["providers"]["gemini"]) == len(art.STYLES) - 2
-    events = env.c.get(f"/api/jobs/{done['id']}").json()
+    events = env.c.get(f"/api/jobs/{done['id']}?finished=all").json()
     log = (env.data / "jobs" / f"{done['id']}.events.jsonl").read_text()
     assert "refused" in log and "failed" in log and events["progress"]["previews"] == [len(art.STYLES)] * 2
     # the two left out are drawn by the next job, nothing else

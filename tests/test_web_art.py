@@ -20,6 +20,7 @@ from lorekeeper.web import jobs as jobs_mod  # noqa: E402
 from .test_art import CH1, CH2, WRITERS, Image, Text, base_doc, book, is_portrait, png  # noqa: E402
 from .test_generate import make_epub  # noqa: E402
 
+BUILD = {"build": 1}      # the estimate without a position names no chapter past it: a tool choosing chapters says so
 KEY = "examples--mill"
 GEMINI = "gemini-nano-banana-2.1"
 
@@ -81,7 +82,7 @@ def env(tmp_path, monkeypatch):
 def wait_for(c, job_id, statuses=("done", "failed", "stopped"), timeout=15):
     end = time.time() + timeout
     while time.time() < end:
-        job = c.get(f"/api/jobs/{job_id}").json()
+        job = c.get(f"/api/jobs/{job_id}?finished=all").json()
         if job["status"] in statuses:
             return job
         time.sleep(0.05)
@@ -706,15 +707,15 @@ def test_an_edited_world_note_is_kept_by_the_next_run(env):
 
 def test_the_estimate_counts_without_a_call(env):
     env.key()
-    got = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "level": "main", "build": 1}).json()
+    got = env.c.get("/api/art/estimate", params=BUILD | {"key": KEY, "style": "ink", "level": "main", "build": 1}).json()
     assert env.text.prompts == [] and [c["title"] for c in got["chapters"]] == ["Chapter One", "Chapter Two"]
     assert [c["number"] for c in got["chapters"]] == [1, 2]          # as the book states them (chapters.numbering)
     assert got["plates"] == 2 and got["portraits"] >= 1 and got["pictures"] == got["plates"] + got["portraits"]
     each = llm.image_price("gemini", GEMINI, "standard", "landscape")
     assert got["price"] == pytest.approx(2 * each + got["portraits"] * llm.image_price("gemini", GEMINI, "standard", "portrait"))
-    every = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "level": "all", "portraits": "false", "build": 1}).json()
+    every = env.c.get("/api/art/estimate", params=BUILD | {"key": KEY, "style": "ink", "level": "all", "portraits": "false", "build": 1}).json()
     assert every["portraits"] == 0 and every["plates"] >= got["plates"]
-    assert env.c.get("/api/art/estimate", params={"key": "nope", "style": "ink"}).status_code == 404
+    assert env.c.get("/api/art/estimate", params=BUILD | {"key": "nope", "style": "ink"}).status_code == 404
 
 
 def test_an_unknown_index_or_a_missing_book_file(env):
@@ -842,9 +843,9 @@ def test_an_earlier_book_without_an_edition_is_skipped_not_fatal(env):
 
 
 def test_the_estimate_refuses_an_unknown_provider(env):
-    r = env.c.get("/api/art/estimate", params={"key": KEY, "provider": "foo"})
+    r = env.c.get("/api/art/estimate", params=BUILD | {"key": KEY, "provider": "foo"})
     assert r.status_code == 422 and r.json()["code"] == "bad-provider"
-    assert env.c.get("/api/art/estimate", params={"key": KEY, "provider": "gemini", "model": "nope"}).json()["code"] == "bad-model"
+    assert env.c.get("/api/art/estimate", params=BUILD | {"key": KEY, "provider": "gemini", "model": "nope"}).json()["code"] == "bad-model"
 
 
 def test_the_prompt_cache_is_safe_across_threads(env):
@@ -1086,8 +1087,8 @@ def test_no_reader_route_reads_an_earlier_book_without_finished(series_env, monk
     rec = c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": got["prompt"]}).json()
     assert pid not in rec["references"] and rec["inherits"] == [] and rec["partial"] is True
     q = {"key": KEY, "style": "ink", "level": "none", "portraits": "none", "entities": "mira", "until": "1"}
-    assert c.get("/api/art/estimate", params=q).json()["finished"] == []
-    assert c.get("/api/art/estimate", params={**q, "finished": "one"}).json()["finished"] == ["one"]
+    assert c.get("/api/art/estimate", params=BUILD | q).json()["finished"] == []
+    assert c.get("/api/art/estimate", params=BUILD | {**q, "finished": "one"}).json()["finished"] == ["one"]
     run = {"style": "ink", "cap": 10, "level": "none", "portraits": False, "entities": ["mira"], "until": {"p": 1.0}}
     for fin, also in ((None, False), (["one"], True)):
         r = c.post(f"/api/library/{KEY}/art/run", json={"art": {**run, **({"finished": fin} if fin else {})}})
@@ -1382,7 +1383,7 @@ def test_the_chosen_image_model_reaches_the_provider_and_the_price(env, monkeypa
     r = env.c.post(f"/api/library/{KEY}/art/draw", json={**q, "prompt": got["prompt"]})
     assert r.status_code == 200, r.text
     assert asked and all(a == ("gemini", pro) for a in asked)
-    est = env.c.get("/api/art/estimate", params={"key": KEY, "provider": "gemini", "model": pro}).json()
+    est = env.c.get("/api/art/estimate", params=BUILD | {"key": KEY, "provider": "gemini", "model": pro}).json()
     assert est["model"] == pro
 
 
@@ -1408,13 +1409,13 @@ def test_the_estimate_counts_portraits_of_the_main_cast_by_default(env):
     env.key()
 
     def ports(**q):
-        r = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", **q})
+        r = env.c.get("/api/art/estimate", params=BUILD | {"key": KEY, "style": "ink", **q})
         assert r.status_code == 200, r.text
         return r.json()["portraits"]
     every = ports(portraits="all")
     assert ports() == ports(portraits="main") < every and ports(portraits="true") == every
     assert ports(portraits="none") == ports(portraits="false") == 0
-    assert env.c.get("/api/art/estimate", params={"key": KEY, "portraits": "some"}).json()["code"] == "bad-config"
+    assert env.c.get("/api/art/estimate", params=BUILD | {"key": KEY, "portraits": "some"}).json()["code"] == "bad-config"
 
 
 # ---- which chapters get pictures, and portraits only
@@ -1439,7 +1440,7 @@ def test_the_art_config_takes_level_none_and_a_chapter_choice():
 
 
 def chapter_ns(env) -> dict[str, int]:
-    got = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "build": 1}).json()
+    got = env.c.get("/api/art/estimate", params=BUILD | {"key": KEY, "build": 1, "style": "ink"}).json()
     return {c["title"]: c["n"] for c in got["chapters"]}
 
 
@@ -1460,7 +1461,7 @@ def test_a_chapter_choice_limits_scenes_but_never_portraits(env):
     assert done["status"] == "done", done["error"]
     pics = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
     assert [p["target"] for p in pics if p["kind"] == "plate"] == ["Chapter Two"]
-    est = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "portraits": "all", "build": 1}).json()
+    est = env.c.get("/api/art/estimate", params=BUILD | {"key": KEY, "style": "ink", "portraits": "all", "build": 1}).json()
     assert len([p for p in pics if p["kind"] == "portrait"]) == est["planned"]["portraits"] > 0   # not cut at a chapter
     assert est["portraits"] == 0                                               # all drawn: nothing left to price
 
@@ -1480,7 +1481,7 @@ def test_a_run_refuses_an_unknown_chapter_or_nothing_to_draw(env):
 def test_the_estimate_follows_the_level_and_the_chapter_choice(env):
     env.key()
     q = {"key": KEY, "style": "ink", "portraits": "false", "build": 1}
-    est = lambda **kw: env.c.get("/api/art/estimate", params={**q, **kw})     # noqa: E731
+    est = lambda **kw: env.c.get("/api/art/estimate", params=BUILD | {**q, **kw})     # noqa: E731
     full = est().json()
     assert full["level"] == "main" and full["plates"] == 2 and env.text.prompts == []
     rows = full["chapters"]
@@ -1511,11 +1512,11 @@ def test_the_estimate_follows_the_level_and_the_chapter_choice(env):
 def test_the_estimate_prices_only_what_a_run_would_still_draw(env):
     env.key()
     q = {"key": KEY, "style": "ink", "portraits": "all"}
-    before = env.c.get("/api/art/estimate", params=q).json()
+    before = env.c.get("/api/art/estimate", params=BUILD | q).json()
     assert before["planned"] == {k: before[k] for k in ("pictures", "plates", "portraits")}   # nothing drawn yet
     ns = chapter_ns(env)
     run_set(env, chapters=[ns["Chapter One"]], portraits="all")
-    after = env.c.get("/api/art/estimate", params=q).json()
+    after = env.c.get("/api/art/estimate", params=BUILD | q).json()
     assert after["planned"] == before["planned"] and after["plates"] == 1 and after["portraits"] == 0
     each = llm.image_price("gemini", GEMINI, "standard", "landscape")
     assert after["pictures"] == 1 and after["price"] == pytest.approx(each)
@@ -1530,14 +1531,14 @@ def test_the_estimate_leaves_out_front_matter_with_nothing_to_draw(env, monkeypa
                                    "chosen": False})
         return got
     monkeypatch.setattr(art.Illustrator, "counts", with_contents)
-    rows = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "build": 1}).json()["chapters"]
+    rows = env.c.get("/api/art/estimate", params=BUILD | {"key": KEY, "build": 1, "style": "ink"}).json()["chapters"]
     assert [r["title"] for r in rows] == ["Chapter One", "Chapter Two"]
 
 
 def test_the_estimate_gives_a_range_while_looks_are_unchecked(env):
     env.key()
     q = {"key": KEY, "style": "ink", "portraits": "all"}
-    got = env.c.get("/api/art/estimate", params=q).json()
+    got = env.c.get("/api/art/estimate", params=BUILD | q).json()
     assert got["portraits"] > 0 and env.text.prompts == []                    # no look check: every entity unchecked
     extra = got["portraitsMax"] - got["portraits"]
     assert 0 < extra and got["portraitsMax"] <= got["portraits"] * art.MAX_VERSIONS
@@ -1545,7 +1546,7 @@ def test_the_estimate_gives_a_range_while_looks_are_unchecked(env):
     each = llm.image_price("gemini", GEMINI, "standard", "portrait")
     assert got["priceMax"] == pytest.approx(got["price"] + extra * each)
     run_set(env, portraits="all")                                              # the run checks every entity's looks
-    after = env.c.get("/api/art/estimate", params=q).json()
+    after = env.c.get("/api/art/estimate", params=BUILD | q).json()
     assert (after["picturesMax"], after["portraitsMax"], after["priceMax"]) == \
         (after["pictures"], after["portraits"], after["price"])
 
@@ -1561,7 +1562,7 @@ def test_the_range_is_measured_from_the_portraits_still_to_draw(env, monkeypatch
         got.update(portraits=5, new_portraits=2, portraits_max=6)
         return got
     monkeypatch.setattr(art.Illustrator, "counts", drawn)
-    got = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "portraits": "all", "level": "none"}).json()
+    got = env.c.get("/api/art/estimate", params=BUILD | {"key": KEY, "style": "ink", "portraits": "all", "level": "none"}).json()
     assert (got["portraits"], got["portraitsMax"], got["picturesMax"]) == (2, 6, got["plates"] + 6)
 
 
@@ -1575,7 +1576,7 @@ def test_the_estimate_has_no_range_without_a_portraits_max_or_a_price(env, monke
         got.pop("portraits_max")
         return got
     monkeypatch.setattr(art.Illustrator, "counts", older)
-    plain = env.c.get("/api/art/estimate", params=q).json()
+    plain = env.c.get("/api/art/estimate", params=BUILD | q).json()
     assert plain["portraits"] > 0
     assert (plain["picturesMax"], plain["portraitsMax"], plain["priceMax"]) == \
         (plain["pictures"], plain["portraits"], plain["price"])
@@ -1585,10 +1586,10 @@ def test_the_estimate_has_no_range_without_a_portraits_max_or_a_price(env, monke
         got["portraits_max"] = 0
         return got
     monkeypatch.setattr(art.Illustrator, "counts", below)
-    assert env.c.get("/api/art/estimate", params=q).json()["portraitsMax"] == plain["portraits"]
+    assert env.c.get("/api/art/estimate", params=BUILD | q).json()["portraitsMax"] == plain["portraits"]
     monkeypatch.setattr(art.Illustrator, "counts", real)
     monkeypatch.setattr(llm, "image_price", lambda *a, **kw: None)             # a price unknown: both unknown
-    unknown = env.c.get("/api/art/estimate", params=q).json()
+    unknown = env.c.get("/api/art/estimate", params=BUILD | q).json()
     assert unknown["price"] is None and unknown["priceMax"] is None and unknown["picturesMax"] > unknown["pictures"]
 
 
@@ -1893,7 +1894,7 @@ def test_the_portrait_writer_writes_the_portraits_and_the_scene_writer_never_doe
 
 
 def test_the_estimate_prices_portraits_with_their_own_image_model(env):
-    q = f"/api/art/estimate?key={KEY}&style=ink&portraits=all&provider=gemini&model={GEMINI}"
+    q = f"/api/art/estimate?key={KEY}&style=ink&portraits=all&provider=gemini&model={GEMINI}&build=1"
     same = env.c.get(q).json()
     assert same["portraitProvider"] == "gemini" and same["portraitModel"] == GEMINI
     pro = env.c.get(q + "&portraitModel=gemini-3-pro-image").json()
@@ -1953,7 +1954,7 @@ def test_a_portrait_model_without_the_runs_quality_draws_at_its_nearest_level(en
     assert llm.nearest_quality("gemini", GEMINI, "draft") == "standard"     # a tie goes up
     monkeypatch.setitem(llm.IMAGE_PROVIDERS["gemini"]["models"][0], "levels", ("draft", "standard", "best"))
     assert llm.nearest_quality("nobody", "x", "best") == "best"            # not in the table: as asked
-    q = f"/api/art/estimate?key={KEY}&style=ink&level=none&portraits=all&provider=gemini&model={GEMINI}&quality=best"
+    q = f"/api/art/estimate?key={KEY}&style=ink&level=none&portraits=all&provider=gemini&model={GEMINI}&quality=best&build=1"
     got = env.c.get(q + f"&portraitModel={lite}").json()
     assert got["quality"] == "best" and got["portraitQuality"] == "standard"
     assert got["price"] == pytest.approx(got["portraits"] * 0.0336, abs=1e-4)
