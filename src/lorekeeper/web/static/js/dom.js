@@ -158,7 +158,7 @@ const MAX_TOASTS = 4;
  *  error (a person may be reading something else when it arrives). `host` is the element the toast
  *  goes into (the page's stack by default; the entry drawer passes its own, since a modal dialog
  *  makes the rest of the page inert). At most four toasts are held: the oldest non-busy one goes first. */
-export function toast(message, kind = "ok", { host = null, action = null } = {}) {
+export function toast(message, kind = "ok", { host = null, action = null, linger = null } = {}) {
   const dismiss = h("button.icon-btn.small.toast-dismiss", { type: "button", "aria-label": "Dismiss", title: "Dismiss" }, icon("x"));
   const el = h(`div.toast.${kind}`, { role: kind === "error" ? "alert" : "status" },
     kind === "busy" ? h("span.spinner", { "aria-hidden": "true" }) : icon(kind === "error" ? "alert" : "check-circle"),
@@ -170,7 +170,17 @@ export function toast(message, kind = "ok", { host = null, action = null } = {})
   stack.append(el);
   const old = [...stack.children].filter((t) => t !== el && !t.classList.contains("busy"));
   for (const t of old.slice(0, Math.max(0, stack.children.length - MAX_TOASTS))) t.remove();
-  if (kind === "ok") setTimeout(() => el.remove(), action ? 9000 : 3800);
+  if (kind === "ok") {
+    // `linger` (ms) keeps an Undo toast longer; hovering or focusing it holds the timer, leaving restarts it.
+    const ms = linger || (action ? 9000 : 3800);
+    let t = setTimeout(() => el.remove(), ms);
+    if (linger) {
+      const hold = () => { clearTimeout(t); t = null; };
+      const resume = () => { if (!t && el.isConnected) t = setTimeout(() => el.remove(), ms); };
+      el.addEventListener("mouseenter", hold); el.addEventListener("mouseleave", resume);
+      el.addEventListener("focusin", hold); el.addEventListener("focusout", () => { if (!el.matches(":hover")) resume(); });
+    }
+  }
   return () => el.remove();
 }
 
