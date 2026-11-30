@@ -444,8 +444,15 @@ export function mountSettings(root) {
       on: { change: (e) => save({ check: e.target.checked }, "Drawing fault check") } });
     const previews = h("input", { type: "checkbox", role: "switch", id: "pic-previews", checked: d.previews,
       on: { change: (e) => save({ previews: e.target.checked }, "Style previews") } });
+    // One quiet line when this server cannot make small copies of pictures (`resizes: false` from /api/about; an older
+    // server says nothing, and nothing is shown).
+    const resizeNote = h("p.set-note.pic-resize", { hidden: true },
+      "Pictures are shown full size, so pages with many of them load slowly: this server is missing Pillow. Run ",
+      h("code", "uv sync --extra web"), ", or ", h("code", "pip install 'lorekeeper[web]'"), ", and start it again.");
+    api.about().then((a) => { if (a && a.resizes === false && !disposed) resizeNote.hidden = false; });
     clear(panes.pictures,
       head("pictures", "Pictures", provs.length ? "What new pictures start from, and the pictures kept on this server." : null),
+      resizeNote,
       provs.length ? null : h("p.set-note", "Pictures need a Gemini or OpenAI key. ", h("a", { href: "#/settings/cloud" }, "Add one in Cloud models")),
       h("div.set-rows",
         row(h("label", { for: "pic-quality" }, "Quality"), quality),
