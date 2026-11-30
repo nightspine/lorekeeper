@@ -5745,7 +5745,7 @@ def test_safe_strip_replaces_a_name_only_where_it_reads_well(raw, want):
     "Figure B, elderly Oren waits.", "Figure B, Oren waits.", "Figure B, Mira's letter is sealed.", "the letter Mira holds",
     "the sealed letter Mira holds", "the door Mira opened", "the woman watching Mira", "the people Mira saw",
     "Figure B, the physician Oren, waits.", "the two Miras wait here", "A half-Mira smile.", "The elderly Mira waits.",
-    "a man and Oren wait", "the man sees Mira", "the man holds Oren", "like the tall, pale Mira", "Jones and Oren wait.",
+    "U.S. Oren waits.", "No. 5. Oren waits.", "J. Oren waits.", "a man and Oren wait", "the man sees Mira", "the man holds Oren", "like the tall, pale Mira", "Jones and Oren wait.",
 ])
 def test_safe_strip_refuses_a_name_where_a_role_word_would_not_read_well(raw):
     names = names_for([ent("mira", "Mira", frm="a2"), ent("oren", "Oren", frm="a2")])

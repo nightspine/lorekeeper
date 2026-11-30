@@ -2016,6 +2016,10 @@ FUNCTION_WORDS = ("of", "in", "on", "at", "by", "to", "with", "from", "for", "in
                   "across", "along", "around", "above", "below", "behind", "inside", "outside", "like", "unlike", "upon")
 
 
+# A word before a full stop that does not end a sentence ("Dr. Seward"); a single capital initial or a dotted one ("U.S.") too.
+ABBREVIATIONS = frozenset(("mr", "mrs", "ms", "dr", "st", "mt", "jr", "sr", "prof", "capt", "col", "gen", "lt", "rev"))
+
+
 class _Names:
     """The names a prompt may not use, and the one tokenizer `find` and `strip` share, so they never disagree: `strip`
     replaces exactly the spans `find`'s scan (`_spans`) reports.
@@ -2173,6 +2177,19 @@ class _Names:
     _SAFE_AFTER = ("beside", "with", "behind", "near", "toward", "towards", "to", "at", "from", "of", "by", "for", "on", "upon",
                    "before", "after", "against", "around", "between", "among", "over", "under", "past", "like")
     _SENTENCE_END = re.compile(r"""(?:^|[.!?])["'“‘”’)\]]*\s*["'“‘]*$""")
+
+    @classmethod
+    def _opens_sentence(cls, before: str) -> bool:
+        """`before` ends where a sentence ends: nothing, or ".", "!" or "?" (and closing quotes), but a "." after an
+        abbreviation, an initial, a dotted abbreviation ("U.S.") or a number ("No. 5.") is not one. A figure label's own
+        stop ("Figure A.") is."""
+        if not cls._SENTENCE_END.search(before):
+            return False
+        b = before.rstrip().rstrip("\"'“‘”’)]").rstrip()
+        if not b.endswith(".") or re.search(r"(?i)\bfigure [A-F]\.$", b):
+            return True
+        tok = (re.search(r"(\S+)\.$", b) or re.search(r"()", b)).group(1).lstrip("\"'“‘(")
+        return not ("." in tok or tok.isdigit() or tok.lower() in ABBREVIATIONS or (len(tok) == 1 and tok.isupper()))
     _AFTER_PREP = re.compile(r"(?i)(?:^|[\s(\"'“‘,;:])(?:" + "|".join(_SAFE_AFTER) + r")\s+$")
     _LABEL_COMMA = re.compile(r"(?i)\bfigure [A-F]\s*,\s*$")
     _LABEL_PAREN = re.compile(r"(?i)\bfigure [A-F]\s*\(\s*$")
@@ -2194,7 +2211,7 @@ class _Names:
             pre = self._BEFORE.search(text[last:s]).group(0)
             start = s - len(pre)
             before, rest = text[:start], text[end:]
-            if self._SENTENCE_END.search(before):
+            if self._opens_sentence(before):
                 put = "The figure" + ("'s" if pos else "")
                 out.append(text[last:start] + put)
             elif self._AFTER_PREP.search(before):
@@ -2918,7 +2935,7 @@ class Illustrator:
             got = counted(got, out)
         return got, why, out
 
-    ABBREVIATIONS = frozenset(("mr", "mrs", "ms", "dr", "st", "mt", "jr", "sr", "prof", "capt", "col", "gen", "lt", "rev"))
+    ABBREVIATIONS = ABBREVIATIONS
 
     @classmethod
     def _cut_sentences(cls, text: str) -> list[str]:
