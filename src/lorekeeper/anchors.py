@@ -89,14 +89,13 @@ def anchor_id(chapters, seq: int) -> str:
 def place(anchors: list[dict], blocks: list[Block], chapters, seq: int,
           resolved: dict[str, int | None] | None = None) -> tuple[str, bool]:
     """The anchor at block `seq` (which must be able to carry one, `eligible`), added to `anchors` in book order
-    when there is none: `(id, created)`. An anchor is reused when it is at `seq`: given
-    `resolved` (`resolve` over the same blocks) when it resolves there, whatever its `seq` hint says, else by its
-    hint. A new one takes `anchor_id`, with `-2`, `-3`... when that id is taken, and is inserted before the first
-    anchor placed after `seq` (by `resolved` when given, else by hint)."""
+    when there is none: `(id, created)`. An anchor is reused when its `seq` hint is `seq`, or, given `resolved`
+    (`resolve` over the same blocks), when it resolves there. A new one takes `anchor_id`, with `-2`, `-3`... when
+    that id is taken, and is inserted before the first anchor placed after `seq` (by hint, else by `resolved`)."""
     def at(a: dict) -> int | None:
-        if resolved is not None:       # where the anchor really is; a hint that disagrees is not trusted
-            return resolved.get(a["id"])
-        return a.get("seq")
+        if "seq" in a:
+            return a["seq"]
+        return resolved.get(a["id"]) if resolved is not None else None
 
     for a in anchors:
         if at(a) == seq:
