@@ -125,9 +125,9 @@ def test_view_by_anchor_equals_gating(client):
     assert r.json() == gating.view([doc, four], gating.Position("study-in-scarlet", anchor), series)
     Draft202012Validator({"$ref": "https://lorekeeper.dev/schema/0.1/view.schema.json"},
                          registry=_registry()).validate(r.json())
-    # Second book: the first is finished by default, and `finished=` overrides it.
+    # Second book: no earlier book is finished unless `finished` says so (SPEC §7.1, §8.4).
     anchor4 = four["anchors"][3]["id"]
-    for query, fin in (({}, None), ({"finished": ""}, set())):
+    for query, fin in (({}, set()), ({"finished": ""}, set()), ({"finished": "study-in-scarlet"}, {"study-in-scarlet"})):
         r = client.get(f"/v0/indexes/{SIGN}/view", params={"anchor": anchor4, **query})
         assert r.json() == gating.view([doc, four], gating.Position("sign-of-four", anchor4), series, None, fin)
 
@@ -325,3 +325,65 @@ def test_lookup_carries_the_book_kind_when_the_index_has_it(client, tmp_path):
         body = c.get("/v0/lookup", params={"gutenberg": "244"}).json()
         check_def("lookup", body)
         assert body["results"][0]["bookKind"] == "non-fiction"
+
+
+def _strings(x):
+    if isinstance(x, str):
+        yield x
+    elif isinstance(x, dict):
+        for v in x.values():
+            yield from _strings(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _strings(v)
+
+
+def _scarlet_only() -> set[str]:
+    """Entity ids only A Study in Scarlet has (Stamford, Murray, Dupin...)."""
+    four = json.loads((EXAMPLES / "sign-of-four.json").read_text())
+    return {e["id"] for e in scarlet_doc()["entities"]} - {e["id"] for e in four["entities"]}
+
+
+def _shows_scarlet(body: dict) -> bool:
+    body = {k: v for k, v in body.items() if k != "locator"}
+    return bool({e["id"] for e in body.get("entities", [])} & _scarlet_only()) \
+        or any("study-in-scarlet" in s for s in _strings(body))
+
+
+def test_the_second_book_without_finished_shows_nothing_of_the_first(client):
+    """QA-R-005: The Sign of the Four with A Study in Scarlet on the server and no `finished`: no Scarlet entity, facet,
+    tie, event or recap, in the view or the entity lookup; `finished=study-in-scarlet` brings them back."""
+    four = json.loads((EXAMPLES / "sign-of-four.json").read_text())
+    assert _scarlet_only()
+    for anchor in (four["anchors"][0]["id"], four["anchors"][-1]["id"]):
+        none = client.get(f"/v0/indexes/{SIGN}/view", params={"anchor": anchor})
+        assert none.status_code == 200 and not _shows_scarlet(none.json())
+        read = client.get(f"/v0/indexes/{SIGN}/view", params={"anchor": anchor, "finished": "study-in-scarlet"})
+        assert _shows_scarlet(read.json())
+    last = four["anchors"][-1]["id"]
+    holmes = client.get(f"/v0/indexes/{SIGN}/entities", params={"name": "Holmes", "anchor": last}).json()
+    assert holmes["entities"] and not _shows_scarlet(holmes)
+    assert client.get(f"/v0/indexes/{SIGN}/entities", params={"name": "Stamford", "anchor": last}).json()["entities"] == []
+    met = client.get(f"/v0/indexes/{SIGN}/entities",
+                     params={"name": "Stamford", "anchor": last, "finished": "study-in-scarlet"}).json()
+    assert [e["id"] for e in met["entities"]] == ["stamford"]
+
+
+@needs_locators
+def test_the_second_book_by_locator_without_finished_shows_nothing_of_the_first(client):
+    """The same through a locator into the reader's own EPUB (what KOReader sends: a block or XPointer and `fileHash`)."""
+    four = json.loads((EXAMPLES / "sign-of-four.json").read_text())
+    path = CORPUS / "pg2097" / "pg2097.epub"
+    if not path.exists():
+        pytest.skip("corpus/pg2097 is missing")
+    ed = four["editions"][0]
+    seq = len(epub.blocks(path)) - 1
+    for params in ({"block": str(seq), "fileHash": ed["fileHash"]}, {"block": str(seq), "textHash": ed["textHash"]}):
+        none = client.get(f"/v0/indexes/{SIGN}/view", params=params)
+        assert none.status_code == 200, none.text
+        assert none.json()["locator"]["seq"] == seq and not _shows_scarlet(none.json())
+        assert _shows_scarlet(client.get(f"/v0/indexes/{SIGN}/view",
+                                         params={**params, "finished": "study-in-scarlet"}).json())
+        who = client.get(f"/v0/indexes/{SIGN}/entities", params={**params, "name": "Holmes"}).json()
+        assert who["entities"] and not _shows_scarlet(who)
+        assert client.get(f"/v0/indexes/{SIGN}/entities", params={**params, "name": "Stamford"}).json()["entities"] == []

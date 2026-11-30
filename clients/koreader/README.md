@@ -29,6 +29,13 @@ the book."
 **Story so far** (Lorekeeper menu) shows the recap up to your current page and how many characters you
 know so far. The **Cast** button lists the entries visible at that point, one line each.
 
+**Earlier books of a series.** No earlier book counts as read until you say so. The first time you
+use Lorekeeper on a later book of a series (on opening it, or at your first question), the plugin asks
+once per earlier book: "Have you read A Study in Scarlet?". Only a book you answer **Yes, I've read it**
+lets its story show in this one. The answers are kept per book in `lorekeeper.lua`; change them with
+**Earlier books I've read** in the Lorekeeper menu (tap a book to tick or untick it). If the server
+can't send the series' book list, nothing earlier is shown and the question comes next time.
+
 ## What is sent
 
 All requests are `GET`. A token, when set, goes in an `Authorization: Bearer` header.
@@ -37,9 +44,13 @@ All requests are `GET`. A token, when set, goes in an `Authorization: Bearer` he
 |---|---|
 | Once per server | `/.well-known/lorekeeper` (public, no token) |
 | Opening a book, or "Look up this book again" | `/v0/lookup?fileHash=<sha256 of the EPUB>`, then `?isbn=<ISBN from the metadata>` if the file hash matches nothing |
+| A later book of a series, once, to ask about the earlier books | `/v0/series/{series id}` (book titles and reading orders only) |
 | Who is this? | `/v0/indexes/{id}/entities?name=<selected text>&xpointer=<start of the selection>&fileHash=<sha256>` |
 | Who is this? (only if the entry has connections) | `/v0/indexes/{id}/view?xpointer=<same>&fileHash=<sha256>&inclusive=true`, to turn ids in connections into names |
 | Story so far | `/v0/indexes/{id}/view?xpointer=<start of the current page>&fileHash=<sha256>` |
+
+In a series, every view and entities request also carries `finished=<keys of the earlier books you
+said you have read>`, comma-separated, and `finished=` (empty) when none.
 
 ## Spoiler safety
 
@@ -47,6 +58,9 @@ All requests are `GET`. A token, when set, goes in an `Authorization: Bearer` he
 - Answers are not cached. Each action asks again, so turning pages never reveals old answers early.
 - Positions are CREngine XPointers only, never percentages or page numbers (SPEC section 3.7).
 - "Story so far" uses the start of the page, so a paragraph you are still in counts as unfinished.
+- An earlier book of a series counts only once you answer that you have read it (SPEC section 7.1).
+  Until then the plugin sends an empty `finished`, so even a server that still guessed "every earlier
+  book" shows nothing of them.
 
 ## Privacy
 
@@ -61,6 +75,7 @@ configure, and only to it. Use a server you run yourself. The plugin stores no r
 - EPUB only (KOReader's reflowable engine). PDFs and other formats are ignored.
 - Hashing a large EPUB the first time takes a moment on slow devices. The result is remembered.
 - Written without a device to test on: expect rough edges in the dialogs until it has been tried.
+- Earlier books are asked about in the series' default reading order (the plugin sends no `order`).
 
 ## Roadmap
 
@@ -72,4 +87,6 @@ need to pass the conformance suites in `conformance/`.
 
 `uv run pytest tests/test_koreader_plugin.py` checks Lua syntax (when `lua` or `luac` is installed),
 the plugin metadata, and that every route and query parameter the plugin uses exists in
-`src/lorekeeper/web/protocol.py`. `lorekeeper_format.lua` is plain Lua and is run by the tests.
+`src/lorekeeper/web/protocol.py`. `lorekeeper_format.lua` is plain Lua and is run by the tests, and
+`main.lua` is run with every KOReader module stubbed to check the earlier-books questions and the
+`finished` sent.

@@ -5,7 +5,9 @@
     "../examples/sherlock-holmes/sign-of-four.json"
   ],
   "order": null,
-  "finished": null,
+  "finished": [
+    "study-in-scarlet"
+  ],
   "position": {
     "book": "sign-of-four",
     "anchor": "ch1.para17"

@@ -352,6 +352,9 @@ def cmd_web(args) -> int:
         print("warning: sign-in is off; anyone who can reach this port can use the app", file=sys.stderr)
     app = create_app(Path(args.data), libs, epubs, args.ollama_url, allowed_hosts=allowed, api_token=token,
                      auth=auth_on, initial_password=os.environ.get("LOREKEEPER_ADMIN_PASSWORD") or None)
+    from .web import resize
+    if resize.problem() is not None:
+        print(f"warning: {resize.WARNING}", file=sys.stderr)
     from .web.protocol import api_token as active_token
     if active_token(token):
         print("API token required for /v0")
@@ -879,7 +882,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--order")
     s.add_argument("--book")
     s.add_argument("--anchor")
-    s.add_argument("--finished", help="comma-separated book keys (default: earlier books in order)")
+    s.add_argument("--finished", help="comma-separated book keys (default: none; earlier books count only when named)")
     s.set_defaults(fn=cmd_view)
 
     s = sub.add_parser("locate", help="map a reader's locator (block, CFI, XPointer, spine+word/progress) to a block and the current anchor")
