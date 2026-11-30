@@ -431,7 +431,7 @@ the reveal book keeps two entries that each take the other's name, as that
 book shows it there, from the reveal anchor, and only books after it in every
 reading order may hold one entry. A validator with the book text SHOULD warn about a person
 or creature entry that shows two names that are not forms of one another
-before any paragraph (or paragraphs close together) of the book, or of an
+before any paragraph (or two neighbouring paragraphs) of the book, or of an
 earlier book of the series, holds a name of each.
 
 ### 6.3 Original wording

@@ -29,7 +29,7 @@ from .epub import Block
 
 KINDS = ("person", "creature")
 INF = float("inf")
-WINDOW = 2          # paragraphs either side that still count as one passage linking two names
+WINDOW = 1          # paragraphs either side that still count as one passage linking two names
 
 
 @dataclass

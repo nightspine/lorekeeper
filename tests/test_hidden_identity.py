@@ -65,7 +65,7 @@ def test_forms_of_one_name_are_one_group():
 def test_names_shown_together_before_the_text_links_them_are_an_early_join():
     d = doc_for(BOOK, [person("ashen", [("Ashen", 0), ("Tobin Hale", 3)])])
     [j] = joins.early_joins(d, BOOK)
-    # Shown together from block 3; the first pair of paragraphs at most two apart holding one of each is 11 and 12.
+    # Shown together from block 3; neighbouring paragraphs 11 and 12 are the first to hold one of each.
     assert (j.entity, j.names_a, j.names_b, j.anchor, j.shown, j.linked) == ("ashen", ["Ashen"], ["Tobin Hale"], "a3", 3, 11)
     assert j.shown_pct < j.linked_pct and not j.unused
     assert "joins Ashen and Tobin Hale" in j.line()
@@ -74,9 +74,10 @@ def test_names_shown_together_before_the_text_links_them_are_an_early_join():
     assert joins.early_joins(later, BOOK) == []
 
 
-def test_paragraphs_up_to_two_apart_link_from_the_first():
-    assert joins.first_link([6], [8]) == 6 and joins.first_link([0, 9], [5]) is None and joins.first_link([3], [3]) == 3
-    assert joins.first_link([0], [3]) is None
+def test_neighbouring_paragraphs_link_from_the_first():
+    assert joins.first_link([6], [7]) == 6 and joins.first_link([0, 9], [5]) is None and joins.first_link([3], [3]) == 3
+    # Two apart is a passing co-mention, not a link ("Fitchner" in a toast, "Ares" two paragraphs on).
+    assert joins.first_link([6], [8]) is None
 
 
 def test_a_name_is_used_whatever_the_order_of_its_words():
