@@ -560,31 +560,109 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         (comma separated), says the book has been read ("I've read this book"). Without a request it is the plain record."""
         d = {**asdict(job), "output_name": Path(job.output).name,
              **({"index": job.config.get("index_key")} if job.kind in SIDE_KINDS else {})}
-        gate = job_mask(job, request, p, finished, read) if request is not None else None
+        gate = job_gate(job, request, p, finished, read) if request is not None else None
         if gate:
-            d["progress"], d["error"] = gate(d.get("progress")), gate(d.get("error"))
-            if d.get("report") is not None:
-                d["report"] = gate(d["report"])
+            for k in ("progress", "report"):
+                if d.get(k) is not None:
+                    d[k] = gate.clean(d[k])
+            d["error"] = gate.error(d.get("error"))
         return d
 
     mask_books: dict[tuple, tuple] = {}    # (epub path, mtime) -> (book, rows)
 
-    def job_mask(job, request: Request, p, finished, read):
-        """A function that hides the unread chapter names in a run's text for this reader, or None when nothing is hidden
-        (the book is read, or the run's book file is not here to tell chapters from other words)."""
+    SAFE_LOG = re.compile(r"^(stop requested|resuming: \d+ chunks already done|"
+                          r"(descriptions|book arcs): \d+ written \([^)]*\))$")
+    CHUNK_LOG = re.compile(r"^\[(\d+)(?:/\d+)?\] (.+)$")
+    KEEP_STR = {"type", "phase", "last", "status", "resumeFrom", "reason", "provider", "t"}
+    TOTAL_KEYS = {"total", "chunks", "words", "cost", "drawn", "refused", "cost_usd", "text_cost_usd", "text_costs",
+                  "checked", "fixed", "fix_refused", "checks", "skipped"}
+    PAIRS = {"art", "previews", "portraits", "arcs"}
+    DROP = object()
+
+    class JobGate:
+        """What a run may say to a reader who has not said the book is read (SPEC §7.5): numbers, phase names and chapter
+        names (by `chapter_shown`), never a sentence the book or the index produced. Strings are dropped unless they are
+        a phase or a state, a chapter title (replaced by its name), or a log line of a few known shapes."""
+        def __init__(self, rows, book, at):
+            self.at, self.book = at, book
+            self.placed = gated_rows(rows, book, at) if book is not None else []
+            self.known = at is not None
+
+        def title(self, text):
+            """A structured chapter field: the chapter's name at this position; None when it cannot be told which chapter."""
+            if not isinstance(text, str) or not self.placed:
+                return None
+            want = text.strip().lower()
+            c = next((c for c in self.placed if str(c.get("title") or "").strip().lower() == want), None)
+            return shown.chapter_shown(c, self.at) if c else shown.mask_titles(text, self.placed, self.at)
+
+        def line(self, text):
+            if not isinstance(text, str):
+                return None
+            if SAFE_LOG.match(text):
+                return text
+            m = CHUNK_LOG.match(text)
+            if m and self.placed:
+                name = self.title(m.group(2))
+                return f"[{m.group(1)}] {name}" if name else None
+            return None
+
+        def error(self, text):
+            if isinstance(text, str) and not self.placed:      # no chapter list to tell titles from other words
+                return None
+            return shown.mask_titles(text, self.placed, self.at) if isinstance(text, str) else text
+
+        def clean(self, v, key=None):
+            if v is None or isinstance(v, (bool, int, float)):
+                return v
+            if isinstance(v, str):
+                if key == "chapter":
+                    return self.title(v) if self.title(v) is not None else DROP
+                if key == "line":
+                    return self.line(v) if self.line(v) is not None else DROP
+                if key == "error":
+                    return self.error(v)
+                return v if key in KEEP_STR else DROP
+            if isinstance(v, list):
+                if self.known and key in PAIRS and v:
+                    return [v[0]]
+                return [x for x in (self.clean(i) for i in v) if x is not DROP and x != {}]
+            if isinstance(v, dict):
+                out = {}
+                for k, x in v.items():
+                    if self.known and k in TOTAL_KEYS:
+                        continue
+                    c = self.clean(x, k)
+                    if c is DROP or (isinstance(x, list) and x and not c):     # a list of text left nothing
+                        continue
+                    out[k] = c
+                if key == "log" or ("line" in v and v.get("type") == "log"):
+                    out.setdefault("line", None)
+                return out
+            return DROP
+
+        def event(self, e: dict) -> dict:
+            out = self.clean({k: v for k, v in e.items() if k != "n"})
+            return {**out, "n": e["n"]}
+
+    def job_gate(job, request: Request, p, finished, read) -> JobGate | None:
+        """None when the request says this run's book is read (`finished=all`, or its upload id or index key in `read`):
+        the run is then whole. Else the gate for this reader, from the book's own file (the upload, or the index of a
+        pictures run) and the position the request or the Reader's last report gives; with no book file nothing can be
+        told apart, so no chapter is named."""
         whole, _ = split_finished(finished)
         said = {x.strip() for x in (read or "").split(",")}      # a run's book: its upload id, or the index a pictures run draws
         if whole or ({job.book_id, job.config.get("index_key")} - {None, ""}) & said:
             return None
+        path_, meta = None, {}
         try:
             path_, meta = books.path(job.book_id), books.get(job.book_id)
         except (KeyError, OSError, ValueError):
-            # a pictures run on a library index has no stored upload: the index's own book file
             item = library.get(art_key_for(job) or "")
-            path_ = index_book_file(item["doc"]) if item else None
-            if path_ is None:
-                return None
-            meta = {"textHash": artstore.text_hash(item["doc"])}
+            if item and (path_ := index_book_file(item["doc"])) is not None:
+                meta = {"textHash": artstore.text_hash(item["doc"])}
+        if path_ is None:
+            return JobGate([], None, None)
         sig = (str(path_), path_.stat().st_mtime)
         if sig not in mask_books:
             if len(mask_books) > 32:
@@ -593,30 +671,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             mask_books[sig] = (b, book_rows(path_, b))
         book, rows = mask_books[sig]
         at = at_of(reach_of(request, lambda: keys_of_hash(meta.get("textHash") or ""), p, finished), book)
-        if at == "all":
-            return None
-        known = at is not None
-
-        def gate(v):
-            v = mask_in(v, rows, book, at)
-            # With the position known, no total of the book goes out either (SPEC §7.5): not the parts, the pictures
-            # planned, nor the cost of pictures still ahead; what has been done so far stays.
-            return no_totals(v) if known else v
-        return gate
-
-    TOTAL_KEYS = {"total", "chunks", "words", "cost", "drawn", "refused", "cost_usd", "text_cost_usd", "text_costs",
-                  "checked", "fixed", "fix_refused", "checks", "skipped"}
-
-    PAIRS = {"art", "previews", "portraits", "arcs"}
-
-    def no_totals(v, key: str | None = None):
-        if isinstance(v, str):
-            return re.sub(r"\[(\d+)/\d+\]", r"[\1]", v)
-        if isinstance(v, list):
-            return [v[0]] if key in PAIRS and v else [no_totals(x) for x in v]
-        if isinstance(v, dict):
-            return {k: no_totals(x, k) for k, x in v.items() if k not in TOTAL_KEYS}
-        return v
+        return JobGate(rows, book, at)
 
     @app.get("/")
     def root():
@@ -838,8 +893,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         return {"ok": True}
 
     @app.get("/api/jobs")
-    def list_jobs(request: Request, p: str | None = None, finished: str | None = None, read: str | None = None):
-        return sorted((job_json(j, request, p, finished, read) for j in jobs.jobs.values()), key=lambda j: -j["created"])
+    def list_jobs(request: Request, read: str | None = None):
+        """Every run. Only `read` (the books the person says they have read: upload ids or index keys, comma separated)
+        opens a run whole; each other run is gated by its own book's held position, so a bare `p` or `finished` is ignored."""
+        return sorted((job_json(j, request, read=read) for j in jobs.jobs.values()), key=lambda j: -j["created"])
 
     def check_config(config) -> None:
         """Job config is accepted on two routes; both check it here before anything is queued."""
@@ -906,7 +963,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                                      for b in g["books"]]}
         meta = books.get(e["localId"]) if e["localId"] else None
         full = want_full(build)
-        runs = [job_json(j, None if full else request, p=p, finished=finished, read=read) for j in jobs.jobs.values()
+        runs = [job_json(j, request, read=read) for j in jobs.jobs.values()
                 if j.config.get("catalog_key") == key or (e["localId"] and j.book_id == e["localId"])]
         chapters = meta.get("chapters") if meta else None
         if chapters and not full:
@@ -1071,7 +1128,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
 
     @app.get("/api/jobs/{job_id}/events")
     async def job_events(job_id: str, request: Request, after: int = 0, p: str | None = None,
-                         finished: str | None = None):
+                         finished: str | None = None, read: str | None = None):
         job = _job(job_id)
         parse_p(p, None)    # a bad position is refused before the stream starts
 
@@ -1080,10 +1137,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             idle = 0
             while not await request.is_disconnected():
                 evs = jobs.events_after(job_id, n)
-                if evs:      # names past the position are hidden in every string of the event (SPEC §7.5)
-                    gate = job_mask(job, request, p, finished, None)
+                if evs:      # no index content in a run's events unless the book is read (SPEC §7.5)
+                    gate = job_gate(job, request, p, finished, read)
                     if gate:
-                        evs = [{**gate({k: v for k, v in e.items() if k != "n"}), "n": e["n"]} for e in evs]
+                        evs = [gate.event(e) for e in evs]
                 for e in evs:
                     yield f"id: {e['n']}\ndata: {json.dumps(e)}\n\n"
                 n += len(evs)
@@ -1555,10 +1612,11 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         return {"chapters": spans, "blocks": len(book.blocks), "words": sum(c["words"] for c in spans)}
 
     @app.get("/api/library/{key}/read")
-    def read_chapter(key: str, chapter: int | None = None, seq: int | None = None):
+    def read_chapter(key: str, request: Request, chapter: int | None = None, seq: int | None = None,
+                     p: str | None = None, finished: str | None = None):
         """One chapter's blocks in order, short ones included: by `chapter` (n of the toc) or by the `seq` of a block
         in it. Book text only, nothing from the index."""
-        p, book, refusal = read_book(key)
+        path_, book, refusal = read_book(key)
         if refusal:
             return refusal
         spans = readmod.chapter_spans(book)
@@ -1574,7 +1632,17 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             return JSONResponse({"detail": "chapter or seq is needed", "code": "bad-request"}, status_code=422)
         if c is None:
             return JSONResponse({"detail": "no such chapter", "code": "no-chapter"}, status_code=404)
-        return readmod.chapter_body(book, spans, c, unread_next=by_seq)
+        out = readmod.chapter_body(book, spans, c, unread_next=by_seq)
+        # The text is not gated (reading on is how a person moves), but a chapter past the position is named by its number:
+        # the chapter's own title, the one before and the one after (SPEC §7.5).
+        item = library.get(key)
+        at = at_of(reach_of(request, [key], p, finished, item["doc"]), book, item["doc"])
+        if at != "all":
+            names = name_chapters(book_rows(path_, book), book, at)
+            for part in ("chapter", "prev", "next"):
+                if out.get(part) and out[part].get("title") is not None:
+                    out[part] = {**out[part], "title": names[out[part]["n"] - 1]["title"]}
+        return out
 
     # ---- pictures: art sets in the art store, never in the index (art.py, web/art.py, CLAUDE.md §8f) ----------------
 
@@ -2498,7 +2566,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         return JSONResponse(out, headers=headers)
 
     # What a picture says about how it was drawn: withheld while a book it draws on is unfinished (`inherits`).
-    DRAWING_TEXT = ("prompt", "figures", "fixes", "panelTexts", "userRefs", "check", "notes", "appearance")
+    DRAWING_TEXT = ("prompt", "figures", "fixes", "panelTexts", "userRefs", "check", "notes", "appearance",
+                    "references", "sources", "replaces")
 
     def art_reach(ctx: dict, key: str | None, request: Request, p, finished) -> tuple[Reach, int, bool]:
         """(reach, the reader's anchor ordinal in this book (-1 before the first), whole) for pictures."""
@@ -2513,6 +2582,17 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         except ArtRefusal:      # no book file to place a fraction in: nothing is reached, so only under-reveals
             anchor = None
         return reach, ords.get(anchor, -1), False
+
+    def field_name(title: str, placed: list[dict], at) -> str:
+        """A structured chapter field (a picture's `chapter`, a plate's `target`): the chapter's name at this position, a short
+        title replaced like any other; one that matches no chapter goes through the free-text rule."""
+        want = title.strip().lower()
+        c = next((c for c in placed if str(c.get("title") or "").strip().lower() == want), None)
+        if c is not None:
+            return shown.chapter_shown(c, at)
+        if not placed:               # no book file to tell the chapters from other words: nothing is named
+            return "A later chapter" if at != "all" else title
+        return shown.mask_titles(title, placed, at)
 
     def gate_art(ctx: dict, key: str | None, out: dict, request: Request, p, finished) -> dict:
         """The art set `out` as the reader may be sent it (`shown.py`): visible pictures only, drawing text only for the
@@ -2540,7 +2620,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                         r.pop(k, None)
                 for k in ("chapter", "target"):      # a plate's or comic's target is its chapter's title
                     if isinstance(r.get(k), str) and (k == "chapter" or r.get("kind") in ("plate", "comic")):
-                        r[k] = shown.mask_titles(r[k], placed, at) if placed else r[k]
+                        r[k] = field_name(r[k], placed, at)
                 keep.append(r)
             return keep
         before = len(out.get("pictures", []))
@@ -2564,16 +2644,16 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             total = len((sm or {}).get("pictures", []))
             n = (len(shown.visible_art(sm, ords, pos, whole)) if sm else 0) if known else total
             row = {k: v for k, v in st.items() if k not in ("cost", "bytes")}
-            # a set holding pictures none of which shows yet keeps no count, so the style is still offered
-            row["pictures"] = n if n or not total else None
-            if n == total:
+            if known and not whole:      # only what shows: 0 when none does yet (the style stays offered), never a cost or size
+                row["pictures"] = n
+            else:
+                row["pictures"] = n
                 row.update({k: st[k] for k in ("cost", "bytes") if k in st})
             held = held or n != total
             styles.append(row)
         out["styles"] = styles
-        if len(pics) != before:
+        if known and not whole:     # always, so the absence of a total tells nothing
             out["cost"] = round(sum(r.get("cost") or 0 for r in pics), 4)
-        if held or len(pics) != before:
             out.pop("size", None)
         return out
 
@@ -2661,8 +2741,6 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         else:
             numbers = dict(zip([c["n"] for c in got["chapters"]],
                                chaptersmod.numbering([c["title"] for c in got["chapters"]])))
-        # the totals and the price are what a run would still draw (it skips what the set holds); `planned` the full plan
-        plates = sum(c["pictures"] - c["drawn"] for c in got["chapters"] if c["chosen"])
         # With `until` the reader's position is known: a chapter that starts after it is unread and keeps its number
         # only (`title` null, `reached` false), never its title (the rule every place a chapter is named follows).
         # Without `until` the position is the request's (`p`, `finished`) or the held one, and unknown means every chapter is
@@ -2683,16 +2761,28 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 except ArtRefusal:
                     reach = -1
         starts = {c["n"]: c["lo"] for c in il.books[-1].chapters}
+        # Without `build=1` a chapter past the position is only `{n, number, reached: false, title: null}`: no count of its
+        # pictures, drawn pictures or events, and the totals and the price count the reached chapters only (SPEC §7.5).
+        gated = reach is not None
+
+        def ok(c: dict) -> bool:
+            return not gated or (c["n"] in starts and starts[c["n"]] <= reach)
+        if gated and not ecfg:      # portraits are cast the reader has not met yet: no count either
+            got["new_portraits"] = got["portraits"] = 0
+            extra_max = 0
+        # the totals and the price are what a run would still draw (it skips what the set holds); `planned` the full plan
+        plates = sum(c["pictures"] - c["drawn"] for c in got["chapters"] if c["chosen"] and ok(c))
 
         def named(c: dict) -> dict:
             if reach is None:
                 return {"title": c["title"]}
-            ok = c["n"] in starts and starts[c["n"]] <= reach
-            return {"title": c["title"] if ok else None, "reached": ok}
+            return {"title": c["title"] if ok(c) else None, "reached": ok(c)}
         chapters_ = [{"n": c["n"], **named(c), "drawable": c["drawable"], "screened": c["drawable"] is not None,
                       "events": c["events"], "pictures": c["pictures"], "drawn": c["drawn"], "chosen": c["chosen"],
-                      "number": numbers.get(c["n"], {}).get("number")}
+                      "number": numbers.get(c["n"], {}).get("number")} if ok(c) else
+                     {"n": c["n"], "number": numbers.get(c["n"], {}).get("number"), "reached": False, "title": None}
                      for c in rows]
+        planned_plates = sum(c["pictures"] for c in got["chapters"] if c["chosen"] and ok(c)) if gated else got["plates"]
         ports = got["new_portraits"]
         prov = provider or getattr(image, "provider", None) or next(iter(llm.IMAGE_PROVIDERS))
         name = model or getattr(image, "name", None) or llm.IMAGE_PROVIDERS[prov]["default"]
@@ -2747,7 +2837,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 **({"entities": ecfg["entities"], "until": ecfg["until"], "finished": ecfg["finished"]} if ecfg else {}),
                 "model": name, "quality": squal, "portraitProvider": pprov, "portraitModel": pname, "portraitQuality": pqual,
                 "level": level, "chapters": chapters_,
-                "planned": {"pictures": got["plates"] + got["portraits"], "plates": got["plates"], "portraits": got["portraits"]}}
+                "planned": {"pictures": planned_plates + got["portraits"], "plates": planned_plates, "portraits": got["portraits"]}}
 
     def served_width(w: int | None, thumb: int | None) -> int | None:
         """The width a picture route was asked for (`resize.width_of`), a width not served being 422."""
@@ -2756,14 +2846,15 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         except ValueError as e:
             raise HTTPException(422, str(e)) from None
 
-    def sized_file(p: Path, width: int | None, *, original: str | None = None, keep: bool = True,
+    def sized_file(p: Path, width: int | None, *, original: str | None = None, keep: bool = True, held: bool = False,
                    headers: dict | None = None) -> FileResponse:
         """A picture file as a route answers it: an original or a copy made for `?w=` is kept for good (`keep`, for URLs
         whose bytes never change), while an original standing in for a copy that could not be made is `no-cache`, since
         it is not what `?w=` names (the browser asks again once the server can resize)."""
         media = {".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}.get(p.suffix, original or "application/octet-stream")
         fell_back = bool(width) and not resize.made(p, width, arts.cache)
-        cache = "private, max-age=31536000, immutable" if keep and not fell_back else "no-cache"
+        cache = ("private, max-age=31536000, immutable" if keep and not fell_back
+                 else "private, no-cache" if held else "no-cache")     # held: a reported position allowed it, the URL does not say so
         return FileResponse(p, media_type=media, headers={"Cache-Control": cache, "X-Content-Type-Options": "nosniff", **(headers or {})})
 
     @app.get("/api/art/{text_hash}/refs/{sha}")
@@ -2780,25 +2871,27 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         return FileResponse(p, media_type=artstore.REF_MIME[p.suffix[1:]],
                             headers={"Cache-Control": "max-age=86400", "X-Content-Type-Options": "nosniff"})
 
-    def hidden_picture(text_hash: str, style: str, pid: str, request: Request, p, finished, i) -> None:
-        """404 for a picture the reader's position (when known) does not reach."""
+    def hidden_picture(text_hash: str, style: str, pid: str, request: Request, p, finished, i) -> str | None:
+        """404 for a picture the reader's position (when known) does not reach. Returns where a known position came from
+        ("request" or "held"), None when it is unknown."""
         if not (artstore.HASH.fullmatch(text_hash) and artstore.SLUG.fullmatch(style)):
-            return
+            return None
         m = arts.manifest(text_hash, style)
         rec = next((r for r in (m or {}).get("pictures", []) if r.get("id") == pid), None)
         if rec is None:
-            return
+            return None
         keys = [i] if i else keys_of_hash(text_hash)
         item = library.get(i) if i else next((it for k in keys if (it := library.get(k))), None)
         if item is None:       # no index holds this edition any more: nothing says where the reader is
-            return
+            return None
         ctx = {"item": item, "doc": item["doc"], "hash": text_hash}
         reach, pos, whole = art_reach(ctx, i, request, p, finished) if i else art_reach(ctx, None, request, p, finished)
         if not reach.known:
-            return
+            return None
         if not shown.visible_art({"pictures": [rec]}, {a["id"]: n for n, a in enumerate(item["doc"].get("anchors", []))},
                                  pos, whole):
             raise HTTPException(404, "no such picture")
+        return reach.source
 
     @app.get("/api/art/{text_hash}/{style}/{pid}")
     def art_file(text_hash: str, style: str, pid: str, request: Request, w: int | None = None, thumb: int | None = None,
@@ -2809,14 +2902,15 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         one) a picture past it is 404, as it is in the manifest (SPEC §7.5); with none it is served, since the id cannot
         be guessed."""
         width = served_width(w, thumb)
-        hidden_picture(text_hash, style, pid, request, p, finished, i)
+        source = hidden_picture(text_hash, style, pid, request, p, finished, i)
+        keep = source != "held"      # a position the Reader reported is not in the URL, so what it allowed may not be kept
         try:
             p = arts.variant(text_hash, style, pid, width) if width else arts.path(text_hash, style, pid)
         except KeyError:
             p = None
         if p is None:
             raise HTTPException(404, "no such picture")
-        return sized_file(p, width)
+        return sized_file(p, width, keep=keep, held=not keep)
 
     @app.post("/api/library/{key}/art/run")
     async def art_run(key: str, request: Request):
@@ -4226,7 +4320,9 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
 
     @app.delete("/api/community/installed/{key}")
     def community_uninstall(key: str):
-        return community.uninstall(key)
+        got = community.uninstall(key)
+        readings.forget(key)        # the held position goes with the index
+        return got
 
     @app.post("/api/community/audit")
     async def community_audit(request: Request):

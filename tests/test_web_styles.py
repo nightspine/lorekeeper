@@ -14,7 +14,7 @@ from lorekeeper.web import app as web_app  # noqa: E402
 from lorekeeper.web import auth  # noqa: E402
 from lorekeeper.web import styles as styles_mod  # noqa: E402
 
-from .test_web_art import GEMINI, KEY, env, pictures, run_set, short_world  # noqa: E402,F401
+from .test_web_art import BUILD, GEMINI, KEY, env, pictures, run_set, short_world  # noqa: E402,F401
 
 NOIR = "Moody film noir, deep shadows, rain-slick streets, one hard light."
 
@@ -165,13 +165,13 @@ def test_a_saved_style_draws_by_its_slug_in_a_run_and_the_estimate(env):
     env.key()
     make(env)
     ask = {"key": KEY, "style": "moody-noir", "level": "main", "portraits": "false"}
-    assert env.c.get("/api/art/estimate", params=ask).json()["plates"] == 2
+    assert env.c.get("/api/art/estimate", params=BUILD | ask).json()["plates"] == 2
     job = run_set(env, style="moody-noir", portraits=False)
     assert job["status"] == "done" and job["report"]["art"]["style"] == "moody-noir"
     plates = pictures(env, "moody-noir")
     assert plates and all(NOIR + " " + art.NO_TEXT in p["prompt"] for p in plates)
     assert not (env.data / "art" / env.hash / "ink").exists()
-    assert env.c.get("/api/art/estimate", params=ask).json()["plates"] == 0      # the same set: all drawn
+    assert env.c.get("/api/art/estimate", params=BUILD | ask).json()["plates"] == 0      # the same set: all drawn
 
 
 def test_the_store_survives_a_broken_file_and_ignores_rows_naming_a_listed_style(tmp_path):

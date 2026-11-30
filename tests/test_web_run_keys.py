@@ -59,11 +59,11 @@ def no_exception_name(text: str) -> bool:
 
 def test_resume_without_the_key_is_refused_and_the_run_stays_stopped(client):
     job = put_job(client, provider="claude", model="claude-haiku-5-5")
-    before = client.get(f"/api/jobs/{job.id}").json()
+    before = client.get(f"/api/jobs/{job.id}?finished=all").json()
     r = client.post(f"/api/jobs/{job.id}/resume")
     assert r.status_code == 409
     assert r.json() == {"code": "no-key", "provider": "claude", "detail": "Add a Claude key in Settings to resume this run."}
-    after = client.get(f"/api/jobs/{job.id}").json()
+    after = client.get(f"/api/jobs/{job.id}?finished=all").json()
     assert after == before and after["status"] == "stopped" and after["error"] is None
     assert events(client, job.id) == []
 
@@ -82,7 +82,7 @@ def test_a_failed_run_without_the_key_keeps_its_error(client):
     job.error = "ProviderError: OpenAI rejected this API key."
     r = client.post(f"/api/jobs/{job.id}/resume")
     assert r.status_code == 409 and r.json()["detail"] == "Add an OpenAI key in Settings to resume this run."
-    j = client.get(f"/api/jobs/{job.id}").json()
+    j = client.get(f"/api/jobs/{job.id}?finished=all").json()
     assert j["status"] == "failed" and j["error"] == "ProviderError: OpenAI rejected this API key."
 
 
