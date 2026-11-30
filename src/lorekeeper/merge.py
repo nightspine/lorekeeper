@@ -307,7 +307,7 @@ def group_part(a: str, b: str) -> bool:
         return False
     drop = _STOP | {"from"}
     sx, sy = {_stem(w) for w in x if w not in drop}, {_stem(w) for w in y if w not in drop}
-    if sx and sx == sy and any(len(w) > 2 for w in sx):
+    if sx and sx == sy and any(len(w) > 3 for w in sx):
         return not (_listing(a) or _listing(b))
     short, long_ = (x, y) if len(x) < len(y) else (y, x)
     longer = a if long_ is x else b
@@ -363,7 +363,7 @@ def candidates(indexes: list[dict], distinct: set[frozenset] = frozenset()) -> l
                     and same_names(names[a], names[b], ents[a]["type"] == "person", loose=True):
                 match[a].add(b)
                 match[b].add(a)
-    out, done = [], set()
+    out, done, cluster = [], set(), {}
     for a in ids:
         if a in done or not match[a]:
             continue
@@ -373,6 +373,7 @@ def candidates(indexes: list[dict], distinct: set[frozenset] = frozenset()) -> l
                 group.add(o)
                 stack.append(o)
         done |= group
+        cluster.update({i: a for i in group})
         members = sorted(group, key=lambda i: ents[i]["first"])
         if all(match[x] | {x} == group for x in group):
             # Everyone matches everyone: fold the group into its earliest member.
@@ -394,6 +395,7 @@ def candidates(indexes: list[dict], distinct: set[frozenset] = frozenset()) -> l
     for n, a in enumerate(ids):
         for b in ids[n + 1:]:
             if ents[a]["type"] == "group" == ents[b]["type"] and frozenset((a, b)) not in distinct | seen \
+                    and not (a in cluster and cluster.get(a) == cluster.get(b)) \
                     and any(group_part(x, y) for x in ents[a]["names"] for y in ents[b]["names"]):
                 out.append({"keep": a, "drop": b, "sure": False, "reason": PART_REASON,
                             "caution": CAUTION_PART, "cautionKind": "part",

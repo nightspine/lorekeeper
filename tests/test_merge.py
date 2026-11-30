@@ -629,3 +629,11 @@ def test_group_part_leaves_other_pairs_alone():
 def test_group_part_never_automatic():
     from lorekeeper.web import identity
     assert not identity.auto_ok(merge.PART_REASON, ["Iron Order"], ["Iron Order Navy"])
+
+
+def test_group_part_skips_pairs_inside_a_cluster_and_short_plurals():
+    g = lambda i, n, f="a1": _ent(i, [n], f, "group")  # noqa: E731
+    c = _pairs(g("a", "Iron Order"), g("b", "The Iron Order", "a2"), g("c", "Order of the Iron", "a3"))
+    assert set(c) == {("a", "b"), ("a", "c")} and all(p["sure"] for p in c.values())
+    assert not any(p["reason"] == merge.PART_REASON for p in _pairs(g("h", "Hed"), g("i", "Heds", "a2")).values())
+    assert _pairs(g("r1", "Refugees from the Marsh"), g("r2", "Marsh refugees", "a2"))[("r1", "r2")]["reason"] == merge.PART_REASON
