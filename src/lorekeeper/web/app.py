@@ -1589,7 +1589,11 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
 
             def locate(doc: dict):
                 return anchormod.resolve(doc.get("anchors", []), parsed(book_path).blocks) if book_path else None
-            ctx["mapper"] = artmap.Mapper(ctx["doc"], sib, merged, locate)
+            def chapter_of(seq: int):
+                spans = readmod.chapter_spans(parsed(book_path)) if book_path else []
+                hit = readmod.chapter_of(spans, seq)
+                return hit["n"] if hit else None
+            ctx["mapper"] = artmap.Mapper(ctx["doc"], sib, merged, locate, chapter_of)
         return ctx["mapper"]
 
     def art_read(ctx: dict, rec: dict) -> dict:
@@ -1607,6 +1611,13 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                      or (rec.get("target") in ents and (ents[rec["target"]] is None or at >= ents[rec["target"]])))
                 and not any(isinstance(f, dict) and f.get("entity") not in ents for f in rec.get("figures") or []))
         return rec if fits else art_mapper(ctx).record(rec)
+
+    def stale_panels(ctx: dict, rec: dict) -> None:
+        """A comic whose panels this index withholds (`artmap`: they name events it does not have in that chapter) cannot
+        be fixed or drawn again: nothing it would act on is the page the reader sees."""
+        if rec.get("kind") == "comic" and rec.get("panels") and not art_read(ctx, rec).get("panels"):
+            raise ArtRefusal(422, "stale-panels", "This comic's panels were made for another version of the index, so they "
+                                                  "can't be fixed or drawn again here.")
 
     def art_prior(ctx: dict) -> list[dict]:
         """The earlier books of the series, in its default reading order, whose indexes are in the library."""
@@ -3102,6 +3113,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     raise ArtRefusal(409, "no-image-key", "Add a Gemini or OpenAI key in Settings to draw pictures.")
                 # a picture of another version of this index is drawn again for what it maps to here (target and moment);
                 # the stored record is what the journal keeps
+                stale_panels(ctx, rec)
                 stored_rec, rec = rec, art_read(ctx, rec)
                 if rec.get("kind") not in artmod.SHAPE_OF or rec.get("from") not in il.books[-1].ord_of or rec.get("target") is None:
                     raise ArtRefusal(409, "stale", "This picture no longer fits the index, so it can't be drawn again.")
@@ -3337,6 +3349,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             _, rec = art_record(ctx, pid)
             if rec.get("kind") != "comic":
                 raise ArtRefusal(422, "not-comic", "Only a comic page has panels.")
+            stale_panels(ctx, rec)
             k = body.get("k")
             n = len([x for x in rec.get("panels") or [] if isinstance(x, str)])
             if not isinstance(k, int) or isinstance(k, bool) or not 1 <= k <= n:

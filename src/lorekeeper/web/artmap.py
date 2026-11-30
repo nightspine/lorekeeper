@@ -28,13 +28,15 @@ ENTITY_KINDS = ("portrait", "place", "thing")
 
 class Mapper:
     def __init__(self, doc: dict, siblings: list[dict], merged: list[tuple[str, str]] = (),
-                 locate: Callable[[dict], dict[str, int | None]] | None = None) -> None:
+                 locate: Callable[[dict], dict[str, int | None]] | None = None,
+                 chapter_of: Callable[[int], object] | None = None) -> None:
         """`doc` is the index being read; `siblings` the other indexes of its edition; `merged` (keep, drop) id pairs
         from the merge journal and the edits; `locate(doc)` gives each anchor id's block in the book (None when it
         cannot be placed), or is None when the book file is not here."""
         self.doc = doc
         self._sib, self._merged = siblings, merged     # lists, or functions that make them when first needed
         self.locate = locate
+        self.chapter_of = chapter_of        # block seq -> the table-of-contents chapter that holds it (None: none)
         self.ents = {e["id"]: e for e in doc.get("entities", [])}
         self.anchors = doc.get("anchors", [])
         self.ord = {a["id"]: i for i, a in enumerate(self.anchors)}
@@ -174,16 +176,15 @@ class Mapper:
                     and self.events[rec["target"]] == rec["from"]):
                 stored["target"] = rec["target"]
                 out = {**out, "target": None}
-        # A comic's panels are event ids: one stays only when this index's event of that id is at or before the comic's
-        # moment and in the same chapter (the anchor id's toc part); else it goes, with the texts that go with panels.
+        # A comic's panels are event ids and its captions come from them: all or nothing. They are served as stored only
+        # when the comic's STORED `from` is an anchor here and every panel is an event of this index at or before it, in
+        # the same table-of-contents chapter; else none is served (no `panels`, no `panelTexts`), so no caption can name
+        # another event and no panel number can shift. The page itself is gated by its `from` as any picture.
         if rec.get("kind") == "comic" and isinstance(rec.get("panels"), list) and rec["panels"]:
-            keep = [x for x in rec["panels"] if self._panel_ok(x, out.get("from"))]
-            if keep != rec["panels"]:
-                stored["panels"] = rec["panels"]
-                out = {**out, "panels": keep}
-                if "panelTexts" in out:
-                    stored["panelTexts"] = rec["panelTexts"]
-                    out = {k: v for k, v in out.items() if k != "panelTexts"}
+            if not self._panels_fit(rec):
+                gone = {k: rec[k] for k in ("panels", "panelTexts") if k in rec}
+                stored.update(gone)
+                out = {k: v for k, v in out.items() if k not in gone}
         if isinstance(rec.get("figures"), list):
             figs, changed = [], False
             for f in rec["figures"]:
@@ -200,13 +201,27 @@ class Mapper:
             out = {**out, "stored": stored}
         return out
 
-    def _panel_ok(self, eid, at) -> bool:
-        ef = self.events.get(eid) if isinstance(eid, str) else None
-        if ef not in self.ord or at not in self.ord:
+    def _panels_fit(self, rec: dict) -> bool:
+        at = rec.get("from")
+        if at not in self.ord or self.chapter_of is None:
             return False
-        # the chapter is the anchor id's toc part ("toc28.para68"); an id with none (a hand-made index) has no chapter to compare
-        same = "." not in ef or "." not in at or ef.split(".")[0] == at.split(".")[0]
-        return self.ord[ef] <= self.ord[at] and same
+        locs = self._locations(self.doc)
+        chapter = self._chapter(locs.get(at))
+        if chapter is None:
+            return False
+        for eid in rec["panels"]:
+            ef = self.events.get(eid) if isinstance(eid, str) else None
+            if ef not in self.ord or self.ord[ef] > self.ord[at] or self._chapter(locs.get(ef)) != chapter:
+                return False
+        return True
+
+    def _chapter(self, seq):
+        if not isinstance(seq, int):
+            return None
+        try:
+            return self.chapter_of(seq)
+        except Exception:
+            return None
 
     def mapped(self, rec: dict) -> bool:
         return isinstance(rec.get("stored"), dict) and bool(rec["stored"])

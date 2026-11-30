@@ -170,18 +170,67 @@ def test_a_missing_anchor_that_snaps_onto_a_reused_event_id_stays_hidden():
     assert mapper.record(same) == same
 
 
-def test_a_comic_panel_stays_only_for_an_event_before_it_in_the_same_chapter():
-    doc = {"entities": [], "anchors": [{"id": f"toc1.para{i}", "fp": str(i)} for i in (1, 2, 3)]
-           + [{"id": "toc2.para1", "fp": "z"}],
-           "events": [{"id": "e1", "from": "toc1.para1"}, {"id": "e2", "from": "toc1.para3"},
-                      {"id": "e3", "from": "toc2.para1"}]}
-    mapper = artmap.Mapper(doc, [])
-    rec = {"kind": "comic", "id": "c", "from": "toc1.para2", "panels": ["e1", "e2", "e3", "gone"],
-           "panelTexts": ["a", "b", "c", "d"]}
-    got = mapper.record(rec)
-    assert got["panels"] == ["e1"] and "panelTexts" not in got and got["stored"]["panels"] == rec["panels"]
-    ok = {**rec, "panels": ["e1"], "panelTexts": ["a"]}
-    assert mapper.record(ok) == ok
+def comic_mapper(ids, events, siblings=()):
+    """An index whose anchors sit at blocks 10, 20, ... and whose chapters are blocks 0-29 and 30-59 (the contents, not the
+    anchor ids' text)."""
+    doc = {"entities": [], "anchors": [{"id": i, "fp": f"f{n}"} for n, i in enumerate(ids)],
+           "events": [{"id": e, "from": f} for e, f in events.items()]}
+    seqs = {i: 10 * (n + 1) for n, i in enumerate(ids)}
+    return artmap.Mapper(doc, list(siblings), locate=lambda d: dict(seqs) if d is doc else {"old": 15},
+                         chapter_of=lambda seq: seq // 30)
+
+
+def comic(**kw):
+    return {"kind": "comic", "id": "c", "from": "p3", "panels": ["e1", "e2"], "panelTexts": ["a", "b"], **kw}
+
+
+@pytest.mark.parametrize("ids", [("p1", "p2", "p3", "p4", "p5"), ("a.1", "a.2", "a.3", "a.4", "a.5"),
+                                 ("toc1.x", "toc1.y", "toc1.z", "toc2.x", "toc2.y")])
+def test_a_comic_is_served_as_stored_only_when_every_panel_fits(ids):
+    # chapter 0 is blocks 0-29: the first two anchors; the third (block 30) opens chapter 1 whatever the ids say
+    events = {"e1": ids[2], "e2": ids[3]}
+    m = comic_mapper(ids, events)
+    ok = m.record(comic(**{"from": ids[4], "panels": ["e1", "e2"]}))
+    assert ok["panels"] == ["e1", "e2"] and ok["panelTexts"] == ["a", "b"] and "stored" not in ok
+    for bad in (comic(**{"from": ids[4], "panels": ["e1", "e2", "gone"], "panelTexts": ["a", "b", "c"]}),       # a hole
+                comic(**{"from": ids[2], "panels": ["e1", "e2"]}),                          # an event after the page
+                comic(**{"from": "unknown", "panels": ["e1"]})):                            # a stored from not here
+        got = m.record(bad)
+        assert "panels" not in got and "panelTexts" not in got and got["stored"]["panels"] == bad["panels"]
+
+
+def test_a_panel_of_another_chapter_withholds_all_of_them():
+    ids = ("t1.a", "t1.b", "t2.a", "t2.b")
+    events = {"e1": "t1.a", "e2": "t2.a", "e3": "t2.b"}      # e1 in block 10 (chapter 0), e2 and e3 in chapter 1 (blocks 30, 40)
+    m = comic_mapper(ids, events)
+    got = m.record(comic(**{"from": "t2.b", "panels": ["e1", "e2", "e3"], "panelTexts": ["a", "b", "c"]}))
+    assert "panels" not in got and "panelTexts" not in got       # one bad panel among three: none, so no number shifts
+    same = m.record(comic(**{"from": "t2.b", "panels": ["e2", "e3"]}))
+    assert same["panels"] == ["e2", "e3"]
+
+
+def test_a_comic_whose_from_is_missing_here_is_withheld_even_when_it_snaps_into_the_next_chapter():
+    ids = ("toc01.para10", "toc02.para01")
+    m = comic_mapper(ids, {"e9": "toc02.para01"}, siblings=[{"entities": [], "anchors": [{"id": "old", "fp": "q"}]}])
+    got = m.record({"kind": "comic", "id": "c", "from": "old", "panels": ["e9"], "panelTexts": ["a"]})
+    assert got["from"] == "toc02.para01" and "panels" not in got and got["stored"]["panels"] == ["e9"]
+
+
+def test_a_fix_or_redraw_of_a_comic_whose_panels_are_withheld_is_refused(env):
+    env.key()
+    run_set(env, level="all", portraits=False)
+    path = env.data / "art" / env.hash / "ink" / "art.json"
+    m = json.loads(path.read_text())
+    rec = {**next(r for r in m["pictures"] if r["kind"] == "event"), "id": "p0123abcd", "kind": "comic",
+           "panels": ["no-such-event", "e1"], "panelTexts": ["a", "b"]}
+    m["pictures"].append(rec)
+    path.write_text(json.dumps(m))
+    got = served(env)["p0123abcd"]
+    assert "panels" not in got and got["stored"]["panels"] == rec["panels"]
+    for res in (env.c.post(f"/api/library/{KEY}/art/p0123abcd/panel", json={"k": 1, "text": "x"}),
+                env.c.post(f"/api/library/{KEY}/art/p0123abcd/redraw", json={})):
+        assert res.status_code == 422 and res.json()["code"] == "stale-panels"
+    assert json.loads(path.read_text()) == m           # nothing acted on
 
 
 def test_a_merge_in_a_real_journal_entry_maps_through_the_art_route(env):
