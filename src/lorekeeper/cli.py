@@ -128,6 +128,12 @@ def cmd_validate(args) -> int:
             where = f"{args.index[k]}: " if len(indexes) > 1 else ""
             issues += [validate.Issue(i.level, f"{where}{i.where}", i.message)
                        for i in validate.check_against_book(indexes[k], book.blocks, book.chapters, prior, before)]
+            from . import joins
+            pos = {e["id"]: n for n, e in enumerate(indexes[k].get("entities", []))}
+            issues += [validate.Issue("warning", f"{where}entities[{pos.get(j.entity, '?')}]",
+                                      f"joins {' / '.join(j.names_a)} and {' / '.join(j.names_b)} at {j.shown_pct:.1f}% "
+                                      f"before the text links them" + (f" (at {j.linked_pct:.1f}%)" if j.linked_pct is not None else ""))
+                       for j in joins.early_joins(indexes[k], book.blocks, before)]
     for i in issues:
         print(i)
     errors = sum(1 for i in issues if i.level == "error")
@@ -524,6 +530,60 @@ def cmd_repair_names(args) -> int:
     else:
         print("nothing to write")
     return 1 if failed else 0
+
+
+def cmd_audit_joins(args) -> int:
+    """List entries that show two names as one before the book links them (`joins`; no model, writes nothing)."""
+    from . import joins
+    docs = [_load(p) for p in args.index]
+    manifests = {m.get("id"): m for m in (_load(x) for x in args.series or [])}
+    books: dict[str, epub.Book] = {}           # textHash → book
+    for path in args.epub:
+        book = epub.read(path)
+        books[text.text_hash(b.words for b in book.blocks)] = book
+
+    def book_of(doc: dict):
+        return next((books[e["textHash"]] for e in doc.get("editions", [])
+                     if e.get("builtFrom") and e.get("textHash") in books), None)
+    texts: dict[int, joins.Text] = {}
+
+    def text_of(book) -> joins.Text:
+        if id(book) not in texts:
+            texts[id(book)] = joins.Text(book.blocks)
+        return texts[id(book)]
+    # Reading order per series: the manifest's first order, else the order the books were given in.
+    order: dict[str, list[str]] = {}
+    for d in docs:
+        sid, bk = (d.get("series") or {}).get("id"), (d.get("series") or {}).get("book")
+        if sid and bk and bk not in order.setdefault(sid, []):
+            order[sid].append(bk)
+    for sid, m in manifests.items():
+        orders = list((m.get("orders") or {}).values())
+        order[sid] = orders[0] if orders else [b["key"] for b in m.get("books", [])]
+    found = 0
+    for path, doc in zip(args.index, docs):
+        book = book_of(doc)
+        if book is None:
+            print(f"{path}: skipped, its book was not given")
+            continue
+        sid, bk = (doc.get("series") or {}).get("id"), (doc.get("series") or {}).get("book")
+        earlier = order.get(sid, [])[:order.get(sid, []).index(bk)] if sid and bk in order.get(sid, []) else []
+        before = []
+        for key in earlier:
+            b = next((x for d in docs if (d.get("series") or {}) == {"id": sid, "book": key} for x in [book_of(d)] if x), None)
+            if b is None:
+                print(f"{path}: the book {key!r} comes earlier but was not given; links made there are not seen")
+            else:
+                before.append(text_of(b))
+        got = joins.early_joins(doc, book.blocks, book=text_of(book), before=before)
+        found += len(got)
+        title = (doc.get("work") or {}).get("title", "")
+        for j in got:
+            c = f"{j.linked_pct:.1f}%" if j.linked_pct is not None else "never"
+            print(f"{path}\t{title}\t{j.shown_as} ({j.entity})\t{' / '.join(j.names_a)} + {' / '.join(j.names_b)}"
+                  f"\tP {j.shown_pct:.1f}%\tC {c}" + (f"\tunused: {', '.join(j.unused)}" if j.unused else ""))
+    print(f"{found} early join(s)", file=sys.stderr)
+    return 0
 
 
 def cmd_repair_identity(args) -> int:
@@ -1246,6 +1306,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--write", action="store_true", help="write the repaired indexes (originals copied to --backup first)")
     s.add_argument("--backup", default="lorekeeper-data/backups", help="where originals are copied first")
     s.set_defaults(fn=cmd_repair_names)
+
+    s = sub.add_parser("audit-joins", help="list entries that show two names as one before the book links them "
+                       "(no model; writes nothing)")
+    s.add_argument("index", nargs="+", help="index files (a series: any order; --series gives the reading order)")
+    s.add_argument("--epub", nargs="+", action="extend", required=True,
+                   help="the books, any order: each index is matched to the edition it was built from")
+    s.add_argument("--series", nargs="+", action="extend", help="series manifests, for the reading order")
+    s.set_defaults(fn=cmd_audit_joins)
 
     s = sub.add_parser("repair-identity", help="split another person's names off an entry, move a relative's titled "
                        "name out, remove the book's credits from the cast (no model; a dry run unless --write)")
