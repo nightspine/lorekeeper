@@ -128,10 +128,11 @@ CHEST_UP = ("A reference picture that is a portrait may show only the head and u
 # what changes, so the note names the face as the picture's part and the clothes as the description's.
 FIGURE_NOTE = ("Take each labelled figure's face, hair, colouring and build from their reference picture, and their clothes from "
                "the description: dress them as it says for this moment, not as their reference picture shows them.")
-# a scene's spare reference slots after its labelled figures (`Illustrator(place_refs=True)`, off by default until measured):
+# a scene's spare reference slots after its labelled figures (`Illustrator(place_refs=True)`, the default):
 # the picture of the place it happens at, then of the things it shows, each with what to take from it (never in the prompt)
-PLACE_NOTE = ("Reference picture {n} is the place where the scene happens: take from it only its architecture, materials and "
-              "light, never its framing, viewpoint or composition.")
+PLACE_NOTE = ("Reference picture {n} is the place where the scene happens: take from it only the look of the place itself "
+              "(buildings, landform, materials and colour), never its framing, viewpoint or composition, and nothing of any "
+              "people or objects shown in it. The scene keeps its own time of day, weather, season and light, as the description gives them.")
 THING_NOTE = "Reference picture {n} is {name}, a thing in the scene: take from it only its design, never its size or placement."
 OTHER_STYLE = " It is drawn in another style: never take its drawing style, medium, line or colour treatment."
 SETTING_KINDS = ("place", "thing")     # the picture kinds a spare slot takes, in this order
@@ -2168,14 +2169,14 @@ class Illustrator:
                  scene_chapters: set[int] | list[int] | None = None, series: dict | None = None, workers: int = WORKERS, log: Callable = print, progress: Callable | None = None,
                  pause: float = 1.0, cheap_text=None, portrait_text=None, portrait_image=None,
                  until: tuple[int, str | int] | None = None, finished: set[str] | frozenset[str] | list[str] | None = None,
-                 place_refs: bool = False, check: bool = False, checker=None, describer=None, drift: str = DRIFT_ENDS, drift_check: bool = DRIFT_CHECK) -> None:
+                 place_refs: bool = True, check: bool = False, checker=None, describer=None, drift: str = DRIFT_ENDS, drift_check: bool = DRIFT_CHECK) -> None:
         """One model per responsibility. `text` writes the scene prompts (plates and event pictures); `portrait_text` (else
         `text`) the prompts of portraits, places and things; `cheap_text` (else `text`), the picker, makes the choosing calls:
         the chapter screening, the look index (which an on-demand entity job makes on a miss, to place its anchor) and the look
         sentences (made on the prompt path on a miss). A
         softening rewrite is written by the writer of its kind. `image` draws the scenes and `portrait_image` (else `image`)
         the portraits, places and things. `place_refs`: a scene's reference slots its labelled figures leave free take the
-        picture of the place it happens at, then of the things it shows (an experiment, off until measured). `check`: after
+        picture of the place it happens at, then of the things it shows (on by default; False draws a scene with its figures' pictures only). `check`: after
         each drawn picture the picker looks for drawing faults (`check_picture`) and, on a major one, the image model fixes
         the major ones once, then the picker compares the two pictures (`verify_fix`): a fix that changed nothing keeps the
         first picture; none is checked again; the picker must see pictures, else checking stops with one log line.
