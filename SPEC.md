@@ -509,14 +509,17 @@ A server that knows a reader's position MUST NOT send, in any response other
 than the index document and the series manifest (§8.3), material that a client
 following §7.4 would not show at that position. In particular:
 
-- **Chapter names.** An unread chapter (§7.4) is sent under its unread name, in tables of contents, chapter lists, estimates, progress records and log lines alike, and inside free text that names it (whole words, in any case). The rest of a chapter's entry (where it starts, its length, its number, whether it is part of the story) is not withheld, since a client needs it to map positions; the number of chapters is not withheld either, but nothing that a chart or a count draws from it may go past the position (§7.6).
+- **Chapter names.** An unread chapter (§7.4) is sent under its unread name, in tables of contents, chapter lists, estimates, progress records and log lines alike. In a structured field (a row's title, the chapter a record names) the unread name always replaces the title. In free text the server did not write itself (a log line), every unread title of 3 or more characters is replaced wherever it appears as whole words, in any case; a shorter title cannot be told apart from ordinary words, so free text MAY keep it as written.
+- **Chapter counts.** No response states how many chapters the book has, or any count of chapters past the position: not a chart, a summary, a total, nor "Chapter 3 of 28". The one allowed shape that lists chapters past the position is a table of contents or chapter map: it MAY list every row, each with where it starts, its length, its number, whether it is part of the story, and its unread name, because a client needs those rows to map positions.
 - **Companion material gated by an anchor** of the index, such as the pictures of §11 question 8: an item is sent only when it is visible by §7.2, its `from` anchor compared by ordinal with the position's anchor *in the item's own book*; an item whose anchor is not an anchor of that book is never sent. Text that comes with a visible item and carries content from other books (a note on how it was made, written from an earlier book) is sent only when each of those books is finished; text that does not say which books it draws on counts as drawing on every earlier book. An item that is not sent leaves no trace: no identifier, caption, count, total or list entry discloses it (§7.4).
 
 The index document and the series manifest are sent whole, by design: a client
 that gates locally needs every item, and the reading position stays on the
-device (§8.3). A tool for choosing which chapters of a book to index, used before
-any index of it exists, MAY send full titles; it is the one exception, because
-the person is choosing what to read about, not reading.
+device (§8.3). The one exception is the screen where a person chooses which
+chapters of a book to index, for a first build or a rebuild: the responses that
+serve that choice MAY send full titles, even when a position is known, because
+the person is choosing what to read about, not reading. It covers nothing else:
+not the progress or log of the build that follows, nor any other screen.
 
 With no known position a server SHOULD send every chapter under its unread name.
 It MAY serve a companion item addressed by an identifier nobody can guess without
@@ -531,7 +534,7 @@ Cases: [`conformance/server/`](conformance/server/) (§10).
 - Label merged series content with its book ("From *A Study in Scarlet*").
 - Offer a lookup that searches visible names and aliases only.
 - A family tree MAY be drawn from the visible kinship ties (§4.3) alone; it must not show a marriage, birth or parentage before its `from`, nor count families it does not draw.
-- A chart of where an entity comes up, per chapter, MAY be computed from the book's text (§11, question 3). It must count only the visible names of the entity (§7.2), count the current chapter only through the current block, and show no count, title or marker for a chapter after the position, nor the book's total number of chapters, which would tell the reader how much is left.
+- A chart of where an entity comes up, per chapter, MAY be computed from the book's text (§11, question 3). It must count only the visible names of the entity (§7.2), count the current chapter only through the current block, and show no count, title or marker for a chapter after the position, nor the book's total number of chapters, which would tell the reader how much is left (§7.5, chapter counts).
 
 ## 8. Protocol
 
@@ -883,8 +886,10 @@ Revisions of this draft, newest first. The document format version stays
   reader's position, from the request or held for that reader, sends nothing but
   the index and the series manifest whole; every other response holds back what
   a client would not show there, chapter titles past the position and pictures
-  of a companion set included. §7.4 says how an unread chapter is named, and the
-  mentions chart of §7.6 no longer states the book's total number of chapters.
+  of a companion set included, and no response states how many chapters the
+  book has (a table of contents may still list every row under its unread
+  name). §7.4 says how an unread chapter is named, and the mentions chart of
+  §7.6 no longer states the book's total number of chapters.
   Documents and the `/v0` protocol are unchanged. Conformance: new cases in
   `conformance/server/`.
 - **0.1.1** (2026-11-29). The default set of finished books (§7.1) is now
