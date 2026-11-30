@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { gateFaceFacts, earlierFacesShown, latestFace, faceFactLines, firstAppearances, visibleFace, cleanPanels, lightboxHides, panelCaptions, refParts, sheetWorld, visibleArt, visibleAt, visibleWorld, unfinishedSources } = await import(join(here, "../../src/lorekeeper/web/static/js/artgate.js"));
+const { faceAskKey, faceWordsStale, gateFaceFacts, earlierFacesShown, latestFace, faceFactLines, firstAppearances, visibleFace, cleanPanels, lightboxHides, panelCaptions, refParts, sheetWorld, visibleArt, visibleAt, visibleWorld, unfinishedSources } = await import(join(here, "../../src/lorekeeper/web/static/js/artgate.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -218,6 +218,15 @@ test("a face sheet for an earlier book's face holds while visibleFace holds and 
   assert.equal(holds(2), true);
   assert.equal(holds(0), false);              // moved back before the character's first appearance here
   assert.equal(holds(0, new Set(["one"])), true);   // but a finished book's face stays
+});
+
+test("an open face sheet's words are stale when the position or the finished books change, and only then", () => {
+  const asked = faceAskKey({ p: "a5", finished: ["one", "two"] });
+  assert.equal(faceWordsStale(asked, { p: "a5", finished: ["two", "one"] }), false);   // same, order aside
+  assert.equal(faceWordsStale(asked, { p: "a5", finished: ["one"] }), true);           // a book unticked
+  assert.equal(faceWordsStale(asked, { p: "a4", finished: ["one", "two"] }), true);    // moved back
+  assert.equal(faceWordsStale(asked, { p: "a6", finished: ["one", "two"] }), true);    // moved on
+  assert.equal(faceWordsStale(faceAskKey({ p: "a5" }), { p: "a5", finished: [] }), false);
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }

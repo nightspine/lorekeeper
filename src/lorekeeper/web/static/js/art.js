@@ -86,8 +86,8 @@ export const setArtDefaults = (d) => write("lk-art-defaults", JSON.stringify({ .
 
 // ---- the gating helper: the one rule (artgate.js, dependency-free so Node can test it) --------------
 
-export { earlierFacesShown, faceFactLines, firstAppearances, latestFace, lightboxHides, refParts, sheetWorld, unfinishedSources, visibleArt, visibleAt, visibleFace, visibleWorld } from "./artgate.js";
-import { faceFactLines, refParts } from "./artgate.js";
+export { earlierFacesShown, faceAskKey, faceFactLines, faceWordsStale, gateFaceFacts, firstAppearances, latestFace, lightboxHides, refParts, sheetWorld, unfinishedSources, visibleArt, visibleAt, visibleFace, visibleWorld } from "./artgate.js";
+import { faceAskKey, faceFactLines, faceWordsStale, refParts } from "./artgate.js";
 import { withPosition } from "./serverat.js";
 import { fallbackWidth, SIZES, sizedUrl, srcsetFor, variantUrl } from "./artsrc.js";
 export { SIZES };
@@ -880,7 +880,8 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
     choices[0].focus();
   }
   function sameNote(it) {
-    const note = h("textarea.input.lb-note", { rows: "2", placeholder: "What to change, for example: in daylight, closer to the face", "aria-label": "What to change" });
+    const isFaceRec = it.rec.kind === "face";   // a face takes no note: no note field is built, it is drawn at once
+    const note = isFaceRec ? { value: "" } : h("textarea.input.lb-note", { rows: "2", placeholder: "What to change, for example: in daylight, closer to the face", "aria-label": "What to change" });
     const go_ = h("button.btn.primary", { type: "button" }, "Redraw");
     const cancel = h("button.btn.quiet", { type: "button", on: { click: () => paint() } }, "Cancel");
     const err = h("p.hint.field-error", { role: "alert" });
@@ -897,18 +898,17 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
         undoable(it, r, "Picture redrawn");
         onChanged?.();
       } catch (e) {
-        clear(acts, h("div.lb-redraw", note, err, h("div.btns", cancel, go_)));
+        clear(acts, h("div.lb-redraw", isFaceRec ? null : note, err, h("div.btns", cancel, go_)));
         err.textContent = e.code === "refused" ? `The provider would not draw it: ${e.message}` : e.message;
         go_.disabled = false; cancel.disabled = false;
       }
     });
     // the record's own reference pictures go again as stored (the route reuses them)
+    if (isFaceRec) { go_.click(); return; }
     const withRefs = withRefsPhrase(cleanUserRefs(it.rec.userRefs).length);
     clear(acts, h("div.lb-redraw", h("label.label", "Redraw with a note, optional"), note,
       withRefs ? h("p.hint.lb-redraw-refs", `Drawn again ${withRefs}.`) : null, err, h("div.btns", cancel, go_)));
     note.focus();
-    // a face is made from the book's words, so it takes no note: it is drawn again at once
-    if (it.rec.kind === "face") go_.click();
   }
   async function remove(it) {
     if (!(await confirmDialog({ title: "Delete this picture?", message: "It goes from this art set. Undo brings it back.", confirmLabel: "Delete" }))) return;
@@ -1289,6 +1289,13 @@ export async function openPictureSheet(opts) {
   /** The anchors the text on screen was written up to: the prompt's (the picture's own, any world-note hold included) and
    *  the world note's own anchor. The Reader checks them against the position as it checks the moments. */
   sh.faceRec = () => st.faceRec;
+  /** The position or the finished books moved under an open face sheet: the words on screen were written for the old ones, so
+   *  they are taken down at once and the server is asked again with the new `p` and `finished` (the face's facts follow them). */
+  sh.faceMoved = () => {
+    if (!isFace || st.closed || st.drawing || !faceWordsStale(st.faceAt, here())) return;
+    st.prompt = st.written = ""; st.ready = false; st.parts = null; st.sentence = null; textarea.value = "";
+    write();
+  };
   sh.anchors = () => [st.anchor, opts.world?.from].filter((a) => typeof a === "string");
   /** The position moved back before that text: drop the prompt and the World line and write a new prompt here. */
   sh.reposition = ({ world = null, canEditWorld = false } = {}) => {
@@ -1313,7 +1320,7 @@ export async function openPictureSheet(opts) {
   /** Is a reply's anchor still reached at the position now? A reply written further on than the reader is now (they moved
    *  back while it was being written) is never put on screen. `opts.reached` comes from the Reader; without it, yes. */
   // (a face is filed at an anchor of its own book, which may be an earlier one: never compared with this book's)
-  const reachedNow = (r) => isFace || !(opts.reached && typeof r?.anchor === "string" && !opts.reached(r.anchor));
+  const reachedNow = (r) => !(opts.reached && typeof r?.anchor === "string" && (!isFace || faceFiled(r)) && !opts.reached(r.anchor));
   /** A reply came back for a position the reader has left: drop it and what it replaced, and write the prompt again here,
    *  once; a second miss says so and waits for the person. */
   function moved(retried) {
@@ -1348,6 +1355,7 @@ export async function openPictureSheet(opts) {
     const asked = { style: styleText(), quality: st.quality, provider: st.provider.id, model: st.model, shape: st.shape };
     const writer = isFace ? null : textChoice(writers, st.writer);
     st.softened = false;
+    st.faceAt = faceAskKey(here());
     try {
       const r = await api.artPrompt(opts.key, { kind: st.kind, target: st.target, style: asked.style, shape: asked.shape,
         quality: asked.quality, provider: asked.provider, ...(asked.model ? { model: asked.model } : {}), ...(writer ? { writer } : {}), ...here() }, ctrl.signal);

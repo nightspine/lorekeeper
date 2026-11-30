@@ -1407,6 +1407,7 @@ export function mountReader(root) {
     // Names and thumbnails on an open lightbox or sheet follow the view now, not the one they were painted from.
     s.art.lightbox?.refresh?.();
     s.art.sheet?.sh?.refreshFigures?.();
+    s.art.sheet?.sh?.faceMoved?.();   // an open face sheet: its words follow the position and the finished books
     s.art.sheet?.sh?.moved?.();   // "Through the book so far" counts again up to the position now
     // The Picture style sheet shows the book's previews as the position it was opened at may see them: any move closes it.
     if (s.art.styleSheet && s.art.styleSheet.atKey !== JSON.stringify(previewsAt())) { const o = s.art.styleSheet; s.art.styleSheet = null; o.close(true); }

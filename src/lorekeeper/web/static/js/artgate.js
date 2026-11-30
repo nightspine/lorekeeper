@@ -190,3 +190,8 @@ export function gateFaceFacts(facts, { book = null, viewIds = new Set(), finishe
   }
   return { lines, all };
 }
+
+/** What a face prompt was asked for: the reader's frontier and finished books, as one key. The words on an open face sheet are
+ *  stale as soon as the key now differs from the one they were asked with. */
+export const faceAskKey = (at) => JSON.stringify([at?.p ?? null, [...(Array.isArray(at?.finished) ? at.finished : [])].sort()]);
+export const faceWordsStale = (asked, at) => asked !== faceAskKey(at);
