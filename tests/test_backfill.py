@@ -1,4 +1,5 @@
-"""backfill-settings with a scripted model: no setting past what the passage supports, nothing else touched."""
+"""backfill-settings (the scene window, offered places, the place-only check) and backfill-groups (person to group ties)
+with a scripted model: nothing past an anchor is sent, nothing else in the index is touched."""
 import json
 import re
 
@@ -10,14 +11,14 @@ from tests.test_generate import FakeLLM, _run, book_path, make_epub  # noqa: F40
 
 
 class Where:
-    """Answers the ask with a scripted place per event summary. The fact-check is faithful: a claim is supported
-    only when its place is in the passage it was given (the prefix), unless `lenient`; `later` makes it add a
-    later list; `unsupported` names claims to reject outright."""
+    """Answers the settings ask per event summary: a `(where, place)` pair or a plain place text. The fact-check is
+    faithful: a claim is supported only when its place is in the passage it was given (the prefix), unless `lenient`;
+    `later` adds a later list; `unsupported` names places to reject outright. Every call is recorded."""
     name = "fake"
 
     def __init__(self, wheres, unsupported=(), lenient=False, later=False):
         self.wheres, self.unsupported, self.lenient, self.later = wheres, unsupported, lenient, later
-        self.calls, self.prefixes = [], []
+        self.calls, self.prefixes, self.asks, self.checks = [], [], [], []
         self.usage = Usage()
 
     def complete(self, system, prompt, schema, prefix=None):
@@ -26,16 +27,19 @@ class Where:
         self.usage.calls += 1
         self.usage.cost_usd += 0.01
         if "verdicts" in schema.get("properties", {}):
+            self.checks.append((prompt, prefix))
             lines = [l for l in prompt.splitlines() if l.startswith("s0:")]
             def ok(l):
-                place = l.split("happens in: ")[1].lower()
+                place = l.split("the scene is at: ")[1].split(". Judge only")[0].lower()
                 place = place[4:] if place.startswith("the ") else place
                 return not any(u in l for u in self.unsupported) and (self.lenient or place in (prefix or "").lower())
             return {"verdicts": [{"id": l.split(":")[0], "verdict": "supported" if ok(l) else "unsupported", "because": "x"} for l in lines],
                     "later": [{"id": l.split(":")[0], "p": 2} for l in lines] if self.later else [], "moments": []}
-        events = re.findall(r"^Event (\d+): (.*)$", prompt, re.M)
-        return {"events": [{"n": int(n), "where": next((w for k, w in self.wheres.items() if k in text), "none")}
-                           for n, text in events]}
+        self.asks.append((prompt, prefix))
+        summary = re.search(r"^Event: (.*)$", prompt, re.M).group(1)
+        ans = next((w for k, w in self.wheres.items() if k in summary), "none")
+        where, place = ans if isinstance(ans, tuple) else (ans, "none")
+        return {"where": where, "place": place}
 
 
 @pytest.fixture
@@ -57,12 +61,74 @@ def _skeleton(doc):
     return d
 
 
+def _event(doc, summary):
+    return next(e for e in doc["events"] if e["summary"] == summary)
+
+
+def _blocks_after(book, doc, summary_part):
+    ev = next(e for e in doc["events"] if summary_part in e["summary"])
+    from lorekeeper import anchors
+    at = anchors.resolve(doc["anchors"], book.blocks)[ev["from"]]
+    return [b.raw for b in book.blocks if b.seq > at]
+
+
+# ---------------------------------------------------------------- the spoiler rule
+
+def test_the_window_holds_no_text_after_the_anchor(indexed):
+    path, ix, bp, tmp = indexed
+    doc, book = json.loads(path.read_text()), epub.read(bp)
+    model = Where({"lighthouse": "the old lighthouse", "letter": "the lighthouse", "Pike": "the lighthouse"}, lenient=True)
+    backfill.backfill(doc, book, model)
+    assert model.asks
+    for (ask, prefix), ev in zip(model.asks, doc["events"]):
+        for later in _blocks_after(book, doc, ev["summary"][:12]):
+            assert later not in prefix and later not in ask          # a sentinel: every paragraph past the anchor
+    for _, prefix in model.checks:
+        assert "left by boat" not in prefix
+    for it in backfill.plan(doc, book):
+        assert max(it["seqs"]) <= it["at"]
+
+
+def test_the_window_runs_back_to_the_scene_start_and_not_past_the_chapter(indexed):
+    path, ix, bp, tmp = indexed
+    doc, book = json.loads(path.read_text()), epub.read(bp)
+    items = {it["event"]["summary"]: it for it in backfill.plan(doc, book)}
+    letter = next(v for k, v in items.items() if "hidden letter" in k)
+    assert letter["seqs"] == [1, 2, 3, 4, 5]              # the whole scene before the letter, back to the chapter heading
+    last = next(v for k, v in items.items() if "Pike admits" in k)
+    assert last["seqs"] == [7]                            # a new chapter starts a new scene: chapter one is not sent
+
+
+def test_a_place_revealed_after_the_anchor_is_never_offered_or_linked(indexed):
+    path, ix, bp, tmp = indexed
+    doc, book = json.loads(path.read_text()), epub.read(bp)
+    doc["entities"].append({"id": "village", "type": "place", "from": "toc01.para05",
+                            "names": [{"value": "the village", "kind": "primary", "from": "toc01.para05"}], "facets": []})
+    first = _event(doc, "Alice arrives at the lighthouse.")
+    it = next(i for i in backfill.plan(doc, book) if i["event"] is first)
+    assert [i for i, _ in it["places"]] == ["lighthouse"]                  # "village" comes at paragraph 5
+    model = Where({"lighthouse": ("the village", "village")}, lenient=True)
+    res = backfill.backfill(doc, book, model)
+    st = _event(doc, "Alice arrives at the lighthouse.")["setting"]
+    assert "place" not in st and res["dropped"]["dropped: place id not offered"] == 1
+    assert "village" not in model.asks[0][0].split("Known places:")[1]
+
+
+def test_a_name_revealed_later_is_not_a_name_yet(indexed):
+    path, ix, bp, tmp = indexed
+    doc = json.loads(path.read_text())
+    doc["entities"][1]["names"].append({"value": "Pike's Rock", "kind": "alias", "from": "toc01.para05"})
+    it = next(i for i in backfill.plan(doc, epub.read(bp)) if i["event"]["from"] == "toc01.para01")
+    assert it["places"] == [("lighthouse", ["lighthouse"])]
+
+
+# ---------------------------------------------------------------- the ask, the check, the link
+
 def test_settings_added_checked_linked_and_nothing_else_changes(indexed):
     path, ix, bp, tmp = indexed
     model = Where({"lighthouse": "inside the lighthouse", "hidden letter": "the Cellar of Atlantis"}, lenient=True)
     doc = json.loads(path.read_text())
-    book = epub.read(bp)
-    res = backfill.backfill(doc, book, model)
+    res = backfill.backfill(doc, epub.read(bp), model)
     by = {ev["summary"]: ev for ev in doc["events"]}
     assert by["Alice arrives at the lighthouse."]["setting"]["text"] == "the lighthouse"
     assert "setting" not in by["Alice finds a hidden letter."]                  # a word the book never used: dropped
@@ -70,20 +136,78 @@ def test_settings_added_checked_linked_and_nothing_else_changes(indexed):
     assert _skeleton(doc) == _skeleton(ix)                                       # ids, anchors, froms untouched
 
 
+def test_the_model_names_an_offered_place_and_its_own_name_stands_in_for_long_words(indexed):
+    path, ix, bp, tmp = indexed
+    doc, book = json.loads(path.read_text()), epub.read(bp)
+    long = "the place where she arrived on the northern cliffs that grey morning"
+    res = backfill.backfill(doc, book, Where({"lighthouse": (long, "lighthouse")}))
+    assert _event(doc, "Alice arrives at the lighthouse.")["setting"] == {"text": "lighthouse", "place": "lighthouse"}
+    assert res["linked_new"] == 1
+    d2 = json.loads(path.read_text())
+    backfill.backfill(d2, book, Where({"lighthouse": ("the lighthouse", "no-such-place")}))
+    assert _event(d2, "Alice arrives at the lighthouse.")["setting"]["place"] == "lighthouse"   # match_place is the fallback
+
+
+def test_the_check_is_about_the_place_only(indexed):
+    path, ix, bp, tmp = indexed
+    doc = json.loads(path.read_text())
+    model = Where({"lighthouse": "the lighthouse"})
+    backfill.backfill(doc, epub.read(bp), model)
+    prompt = model.checks[0][0]
+    assert "Judge only the place" in prompt and "Alice arrives at the lighthouse." not in prompt
+
+
 def test_a_place_the_checker_does_not_support_is_dropped(indexed):
     path, ix, bp, tmp = indexed
-    model = Where({"lighthouse": "the lighthouse", "hidden letter": "the lighthouse"}, unsupported=["hidden letter"], lenient=True)
+    model = Where({"lighthouse": "the lighthouse", "hidden letter": "the floorboards"}, unsupported=["floorboards"], lenient=True)
     doc = json.loads(path.read_text())
     res = backfill.backfill(doc, epub.read(bp), model)
     assert res["added"] == 1 and res["dropped"]["dropped: setting not in the text"] == 1
 
 
-def test_a_place_entity_gets_linked(indexed):
+def test_a_later_list_from_the_checker_drops_the_setting(indexed):
     path, ix, bp, tmp = indexed
     doc = json.loads(path.read_text())
-    res = backfill.backfill(doc, epub.read(bp), Where({"lighthouse": "the lighthouse"}))
-    assert (res["linked_before"], res["linked_after"]) == (0, 1) and res["relink"]["settings"] == res["added"]
+    res = backfill.backfill(doc, epub.read(bp), Where({"lighthouse": "the lighthouse"}, lenient=True, later=True))
+    assert res["added"] == 0 and res["dropped"]["dropped: setting shown only after its event"] >= 1
 
+
+def test_no_check_keeps_the_proposal_and_makes_no_check_call(indexed):
+    path, ix, bp, tmp = indexed
+    doc = json.loads(path.read_text())
+    model = Where({"lighthouse": "the lighthouse"}, unsupported=["lighthouse"])
+    res = backfill.backfill(doc, epub.read(bp), model, check=False)
+    assert res["added"] == 1 and model.checks == []
+
+
+def test_a_place_shown_only_in_the_next_paragraph_is_dropped_and_never_sent(indexed):
+    path, ix, bp, tmp = indexed
+    doc = json.loads(path.read_text())
+    model = Where({"lighthouse": "the village", "Pike admits": "the boat"})
+    res = backfill.backfill(doc, epub.read(bp), model)
+    assert "setting" not in _event(doc, "Alice arrives at the lighthouse.") and "setting" not in _event(doc, "Pike admits Tom stayed.")
+    assert res["added"] == 0
+    sent = "\n".join(model.calls) + "\n".join(p or "" for p in model.prefixes)
+    assert "left by boat" not in sent
+
+
+def test_a_word_capitalised_mid_sentence_in_the_window_keeps_its_capital(indexed):
+    path, ix, bp, tmp = indexed
+    doc = json.loads(path.read_text())
+    backfill.backfill(doc, epub.read(bp), Where({"Pike admits": "Pike's cottage"}, lenient=True))
+    assert _event(doc, "Pike admits Tom stayed.")["setting"]["text"] == "Pike's cottage"
+
+
+def test_only_events_with_no_setting_are_asked_and_existing_ones_are_kept(indexed):
+    path, ix, bp, tmp = indexed
+    doc = json.loads(path.read_text())
+    _event(doc, "Alice arrives at the lighthouse.")["setting"] = {"text": "the lighthouse"}
+    model = Where({"lighthouse": "elsewhere", "hidden letter": "the lighthouse"}, lenient=True)
+    res = backfill.backfill(doc, epub.read(bp), model)
+    assert res["asked"] == 2 and _event(doc, "Alice arrives at the lighthouse.")["setting"] == {"text": "the lighthouse", "place": "lighthouse"}
+
+
+# ---------------------------------------------------------------- the command
 
 def test_write_makes_a_bak_provenance_and_report(indexed):
     path, ix, bp, tmp = indexed
@@ -123,64 +247,36 @@ def test_refused_while_a_job_writes_it_and_for_a_community_index(indexed):
         backfill.check_writable(com, data)
 
 
-def test_dry_run_calls_and_writes_nothing(indexed, capsys):
+@pytest.mark.parametrize("cmd", ["backfill-settings", "backfill-groups"])
+def test_dry_run_calls_and_writes_nothing(indexed, capsys, cmd):
     path, ix, bp, tmp = indexed
     before = path.read_text()
-    rc = cli.main(["backfill-settings", str(path), "--epub", str(bp), "--dry-run", "--data", str(tmp / "nodata")])
+    rc = cli.main([cmd, str(path), "--epub", str(bp), "--dry-run", "--data", str(tmp / "nodata")])
     out = capsys.readouterr().out
     assert rc == 0 and "Nothing was called or written" in out and "to ask" in out
     assert path.read_text() == before and not path.with_name(path.name + ".bak").exists()
 
 
-def test_the_command_refuses_a_running_job(indexed, capsys):
+@pytest.mark.parametrize("cmd", ["backfill-settings", "backfill-groups"])
+def test_the_command_refuses_a_running_job(indexed, cmd):
     path, ix, bp, tmp = indexed
     data = tmp / "data"
     (data / "jobs").mkdir(parents=True)
     (data / "jobs" / "j.json").write_text(json.dumps({"id": "j", "status": "queued", "output": f"a/{path.name}"}))
-    assert cli.main(["backfill-settings", str(path), "--epub", str(bp), "--dry-run", "--data", str(data)]) == 1
+    assert cli.main([cmd, str(path), "--epub", str(bp), "--dry-run", "--data", str(data)]) == 1
 
 
-def _event(doc, summary):
-    return next(e for e in doc["events"] if e["summary"] == summary)
-
-
-def test_a_place_shown_only_in_the_next_paragraph_is_dropped_and_never_sent(indexed):
+@pytest.mark.parametrize("cmd", ["backfill-settings", "backfill-groups"])
+def test_the_command_refuses_a_community_index_and_another_edition(indexed, tmp_path, capsys, cmd):
     path, ix, bp, tmp = indexed
-    doc = json.loads(path.read_text())
-    # "the village" is in the paragraph after the first event's own, "the boat" after the third's.
-    model = Where({"lighthouse": "the village", "Pike admits": "the boat"})
-    res = backfill.backfill(doc, epub.read(bp), model)
-    assert "setting" not in _event(doc, "Alice arrives at the lighthouse.") and "setting" not in _event(doc, "Pike admits Tom stayed.")
-    assert res["added"] == 0
-    sent = "\n".join(model.calls) + "\n".join(p or "" for p in model.prefixes)
-    assert "vanished from the village" not in sent and "left by boat" not in sent      # nothing past an event is shown
-
-
-def test_a_later_list_from_the_checker_drops_the_setting(indexed):
-    path, ix, bp, tmp = indexed
-    doc = json.loads(path.read_text())
-    res = backfill.backfill(doc, epub.read(bp), Where({"lighthouse": "the lighthouse"}, lenient=True, later=True))
-    assert res["added"] == 0 and res["dropped"]["dropped: setting shown only after its event"] >= 1
-
-
-def test_a_place_that_is_in_another_events_text_gives_the_earlier_event_nothing(indexed):
-    path, ix, bp, tmp = indexed
-    doc = json.loads(path.read_text())
-    # All three events sit in one batch; the model names the floorboards for the first one too (it is in the second's text).
-    model = Where({"lighthouse": "the floorboards", "hidden letter": "the floorboards"})
-    res = backfill.backfill(doc, epub.read(bp), model)
-    assert "setting" not in _event(doc, "Alice arrives at the lighthouse.")
-    assert _event(doc, "Alice finds a hidden letter.")["setting"]["text"] == "the floorboards"
-    assert res["added"] == 1 and len(model.calls) == 3                      # one ask and a check for each place proposed
-
-
-def test_a_capital_is_judged_on_the_events_own_window(indexed):
-    path, ix, bp, tmp = indexed
-    doc = json.loads(path.read_text())
-    # The third event's window has no lowercase "lighthouse"... the second event's has none either, but the batch has.
-    model = Where({"hidden letter": "Lighthouse"}, lenient=True)
-    backfill.backfill(doc, epub.read(bp), model)
-    assert _event(doc, "Alice finds a hidden letter.")["setting"]["text"] == "Lighthouse"
+    other = make_epub(tmp_path / "other.epub", ch1=["A completely different first paragraph of some other book entirely."])
+    assert cli.main([cmd, str(path), "--epub", str(other), "--dry-run", "--data", str(tmp / "d")]) == 1
+    assert "not the edition" in capsys.readouterr().err
+    com = tmp / "data" / "community" / "indexes" / "c.lore.json"
+    com.parent.mkdir(parents=True)
+    com.write_text(path.read_text())
+    assert cli.main([cmd, str(com), "--epub", str(bp), "--dry-run", "--data", str(tmp / "data")]) == 1
+    assert "community" in capsys.readouterr().err
 
 
 def test_a_wrong_edition_is_refused_and_an_unchanged_index_is_not_written(indexed, tmp_path):
@@ -197,8 +293,142 @@ def test_a_wrong_edition_is_refused_and_an_unchanged_index_is_not_written(indexe
     assert not path.with_name(path.name + ".report").exists()
 
 
-def test_the_command_refuses_another_edition(indexed, tmp_path, capsys):
+# ---------------------------------------------------------------- group ties
+
+class Groups(Where):
+    """Answers the group ask with scripted ties per person's first name; the check supports a tie unless its label is in `unsupported`."""
+
+    def __init__(self, ties, unsupported=(), later=False, unsure=False):
+        super().__init__({}, unsupported=unsupported, later=later)
+        self.ties, self.unsure = ties, unsure
+
+    def complete(self, system, prompt, schema, prefix=None):
+        self.calls.append(prompt)
+        self.prefixes.append(prefix)
+        self.usage.calls += 1
+        self.usage.cost_usd += 0.01
+        if "verdicts" in schema.get("properties", {}):
+            self.checks.append((prompt, prefix))
+            lines = [l for l in prompt.splitlines() if l.startswith("s0:")]
+            return {"verdicts": [{"id": "s0", "verdict": "unsupported" if any(u in l for u in self.unsupported) else "unsure" if self.unsure else "supported", "because": "x"} for l in lines],
+                    "later": [{"id": "s0", "p": 2} for _ in lines] if self.later else [], "moments": []}
+        self.asks.append((prompt, prefix))
+        who = re.search(r"^Person or creature: (.*)$", prompt, re.M).group(1)
+        ans = next((v for k, v in self.ties.items() if who.startswith(k)), [])
+        return {"ties": [dict(t) if not callable(t) else t(prefix) for t in ans]}
+
+
+def _para(prefix, word):
+    return next(int(m.group(1)) for m in re.finditer(r"^\[(\d+)\] (.*)$", prefix, re.M) if word in m.group(2))
+
+
+@pytest.fixture
+def with_group(indexed):
     path, ix, bp, tmp = indexed
-    other = make_epub(tmp_path / "other.epub", ch1=["A completely different first paragraph of some other book entirely."])
-    assert cli.main(["backfill-settings", str(path), "--epub", str(other), "--dry-run", "--data", str(tmp / "d")]) == 1
-    assert "not the edition" in capsys.readouterr().err
+    doc = json.loads(path.read_text())
+    doc["entities"].append({"id": "keepers", "type": "group", "from": "toc02.para01",
+                            "names": [{"value": "the Keepers", "kind": "primary", "from": "toc02.para01"}], "facets": []})
+    path.write_text(json.dumps(doc, indent=2) + "\n")
+    return path, doc, bp, tmp
+
+
+def test_a_tie_is_revealed_no_earlier_than_its_paragraph_the_person_or_the_group(with_group):
+    path, doc, bp, tmp = with_group
+    book = epub.read(bp)
+    ords = {a["id"]: i for i, a in enumerate(doc["anchors"])}
+    model = Groups({"Ezra Pike": [lambda p: {"group": "keepers", "para": _para(p, "quiet man"), "label": "member of"}]})
+    res = backfill.backfill_groups(doc, book, model)
+    assert res["added"] == 1
+    rel = doc["relations"][-1]
+    assert (rel["src"], rel["dst"]) == ("ezra-pike", "keepers")
+    ent = {e["id"]: e for e in doc["entities"]}
+    for floor in ("toc01.para03", ent["ezra-pike"]["from"], ent["keepers"]["from"]):
+        assert ords[rel["from"]] >= ords[floor]
+    assert rel["from"] == "toc02.para01"                   # the group is revealed after the paragraph that states the tie
+    assert rel["evidence"] == ["toc01.para03"] and rel["basis"] == "stated"
+
+
+def test_the_tie_is_a_plain_relation_with_no_kind_a_new_id_and_no_new_entity(with_group):
+    path, doc, bp, tmp = with_group
+    before_ids = [r["id"] for r in doc["relations"]]
+    n_entities = len(doc["entities"])
+    model = Groups({"Alice": [lambda p: {"group": "keepers", "para": _para(p, "Alice"), "label": "a keeper"}]})
+    backfill.backfill_groups(doc, epub.read(bp), model)
+    new = [r for r in doc["relations"] if r["id"] not in before_ids]
+    assert len(new) == 1 and "kind" not in new[0] and new[0]["id"] == "the-lighthouse.rel.2"
+    assert [r["id"] for r in doc["relations"][:len(before_ids)]] == before_ids and len(doc["entities"]) == n_entities
+    assert _skeleton({**doc, "relations": []}) == _skeleton({**json.loads(path.read_text()), "relations": []})
+
+
+def test_a_kin_label_a_long_label_and_an_unoffered_group_are_dropped(with_group):
+    path, doc, bp, tmp = with_group
+    p = lambda w: (lambda pre: _para(pre, w))  # noqa: E731
+    model = Groups({"Ezra Pike": [lambda pre: {"group": "keepers", "para": _para(pre, "quiet"), "label": "son of"},
+                                  lambda pre: {"group": "keepers", "para": _para(pre, "quiet"), "label": "one two three four five six"},
+                                  lambda pre: {"group": "keepers", "para": _para(pre, "quiet"), "label": "not a member of"},
+                                  lambda pre: {"group": "nobody", "para": _para(pre, "quiet"), "label": "member of"},
+                                  lambda pre: {"group": "keepers", "para": 99, "label": "member of"}]})
+    res = backfill.backfill_groups(doc, epub.read(bp), model)
+    assert res["added"] == 0 and res["changed"] is False
+    assert res["dropped"]["dropped: family label, not membership"] == 1 and res["dropped"]["dropped: not a tie"] == 2
+    assert res["dropped"]["dropped: group not offered or paragraph invalid"] == 2
+    assert model.checks == []                                 # none of them reached the check
+
+
+@pytest.mark.parametrize("label", ["daughter of", "wife of the Keepers", "servant of", "mother"])
+def test_kin_labels(label):
+    assert backfill.kin_label(label)
+
+
+@pytest.mark.parametrize("label", ["member of", "a Gold", "pupil of", "Slytherin player", "High Abbot of"])
+def test_membership_labels_pass(label):
+    assert not backfill.kin_label(label)
+
+
+def test_the_check_drops_an_unsupported_tie_and_a_later_one(with_group):
+    path, doc, bp, tmp = with_group
+    ties = {"Ezra Pike": [lambda pre: {"group": "keepers", "para": _para(pre, "quiet"), "label": "member of"}]}
+    res = backfill.backfill_groups(json.loads(json.dumps(doc)), epub.read(bp), Groups(ties, unsupported=["member of"]))
+    assert res["added"] == 0 and res["dropped"]["dropped: tie not in the text"] == 1
+    res = backfill.backfill_groups(json.loads(json.dumps(doc)), epub.read(bp), Groups(ties, unsure=True))
+    assert res["added"] == 0 and res["dropped"]["dropped: tie not in the text"] == 1                  # unsure is not enough for a tie
+    res = backfill.backfill_groups(json.loads(json.dumps(doc)), epub.read(bp), Groups(ties, later=True))
+    assert res["added"] == 0 and res["dropped"]["dropped: tie shown only after its paragraph"] == 1
+
+
+def test_a_pair_that_is_already_tied_is_not_offered_again(with_group):
+    path, doc, bp, tmp = with_group
+    doc["relations"].append({"id": "the-lighthouse.rel.2", "src": "ezra-pike", "dst": "keepers", "label": "keeper of",
+                             "from": "toc02.para01", "basis": "stated", "evidence": ["toc02.para01"]})
+    items = backfill.plan_groups(doc, epub.read(bp))
+    assert "ezra-pike" not in {i["eid"] for i in items}              # the only group is already his: nothing to ask
+
+
+def test_group_cap_stops_and_no_group_means_no_call(with_group, indexed):
+    path, doc, bp, tmp = with_group
+    model = Groups({})
+    res = backfill.backfill_groups(doc, epub.read(bp), model, price=(1000.0, 1000.0), cap=0.001)
+    assert res["stopped"] and model.calls == []
+    plain = json.loads(indexed[0].read_text())
+    plain["entities"] = [e for e in plain["entities"] if e["type"] != "group"]
+    assert backfill.plan_groups(plain, epub.read(bp)) == []
+
+
+def test_a_kindless_tie_carries_the_groups_look_into_the_portrait_material():
+    from tests.test_art import fresh, guild_doc, writer_calls
+    bk, d = guild_doc()
+    d["relations"] = [{"id": "rel1", "src": "oren", "dst": "crows", "label": "member of", "from": "a3", "basis": "stated", "evidence": ["a3"]}]
+    il, t = fresh(d, bk)
+    il.make_prompt(il.job("portrait", "oren", at="a11"))
+    [w] = writer_calls(t)
+    assert '<entry name="the Crows" type="group">A band of thieves.' in w and "kind" not in d["relations"][0]
+
+
+def test_an_earlier_books_place_and_group_are_offered_with_prior(indexed):
+    path, ix, bp, tmp = indexed
+    doc, book = json.loads(path.read_text()), epub.read(bp)
+    prior = [{"entities": [{"id": "harbour", "type": "place", "from": "x", "names": [{"value": "the harbour", "from": "x"}], "facets": []},
+                           {"id": "guild", "type": "group", "from": "x", "names": [{"value": "the Guild", "from": "x"}], "facets": []}]}]
+    it = next(i for i in backfill.plan(doc, book, prior) if i["event"]["from"] == "toc01.para01")
+    assert ("harbour", ["the harbour"]) in it["places"]
+    assert any(g == "guild" for i in backfill.plan_groups(doc, book, prior) for g, _ in i["groups"])

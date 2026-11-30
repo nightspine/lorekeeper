@@ -607,8 +607,8 @@ def cmd_portraits(args) -> int:
     return 0
 
 
-def cmd_backfill_settings(args) -> int:
-    """Give old indexes' events a setting (where they happen) with a cheap model, then link them to places."""
+def _backfill_command(args, groups: bool) -> int:
+    """Shared by `backfill-settings` and `backfill-groups`: check, price (--dry-run) or run, write with a .bak."""
     from . import backfill, epub, llm
     paths = [Path(x) for x in args.index]
     epubs = [Path(x) for x in args.epub or []]
@@ -618,6 +618,7 @@ def cmd_backfill_settings(args) -> int:
     model_id = args.model or (llm.PROVIDERS[args.provider]["cheap"] if args.provider in llm.PROVIDERS else None)
     price = llm.model_price(args.provider, model_id) if model_id else None
     data = Path(args.data)
+    prior = [json.loads(Path(x).read_text()) for x in args.prior or []]
     model = None
     for p, e in zip(paths, epubs):
         try:
@@ -636,25 +637,43 @@ def cmd_backfill_settings(args) -> int:
         doc = json.loads(p.read_text())
         book = epub.read(e)
         if args.dry_run:
-            est = backfill.estimate(doc, book, price)
+            est = (backfill.estimate_groups(doc, book, price, prior) if groups
+                   else backfill.estimate(doc, book, price, prior, check=not args.no_check))
             cost = f"about ${est['cost']:.3f}" if est["cost"] is not None else "price unknown"
-            print(f"{p.name}: {est['events']} events, {est['asked']} to ask in {est['batches']} calls "
-                  f"(plus their checks), about {est['tokens_in']:,} tokens in, {cost}. Nothing was called or written.")
+            what = f"{est['entities']} people, {est['asked']} to ask" if groups else f"{est['events']} events, {est['asked']} to ask"
+            print(f"{p.name}: {what}, about {est['calls']} calls and {est['tokens_in']:,} tokens in, {cost}. Nothing was called or written.")
             continue
-        before = {str(x) for x in validate.check_index(doc) if x.level == "error"}
+        before = {str(x) for x in validate.check_index(doc, prior or None) if x.level == "error"}
         left = None if args.cap is None else args.cap - total
         try:
-            res = backfill.backfill(doc, book, model, price=price, cap=left, log=lambda m: print(m, file=sys.stderr))
-            wrote = backfill.write(p, doc, res, before)
+            log = lambda m: print(m, file=sys.stderr)  # noqa: E731
+            res = (backfill.backfill_groups(doc, book, model, price=price, cap=left, prior=prior, log=log) if groups
+                   else backfill.backfill(doc, book, model, price=price, cap=left, check=not args.no_check, prior=prior, log=log))
+            wrote = backfill.write(p, doc, res, before, "backfill-groups" if groups else "backfill", prior or None)
         except ValueError as ex:
             print(f"error: {ex}", file=sys.stderr)
             return 1
         total += res["cost"]
         cost = f"${res['cost']:.4f}" if price else "price unknown"
-        print(f"{p.name}: {res['events']} events, {res['asked']} asked, {res['added']} settings added, places linked "
-              f"{res['linked_before']} -> {res['linked_after']}, cost {cost}" + (" (stopped at the cap)" if res["stopped"] else "")
+        drops = "".join(f"; {v} {k}" for k, v in sorted(res["dropped"].items()))
+        if groups:
+            line = f"{p.name}: {res['entities']} people, {res['asked']} asked, {res['added']} ties added, cost {cost}"
+        else:
+            line = (f"{p.name}: {res['events']} events, {res['asked']} asked, {res['added']} settings added, places linked "
+                    f"{res['linked_before']} -> {res['linked_after']}, cost {cost}")
+        print(line + drops + (" (stopped at the cap)" if res["stopped"] else "")
               + (f"; original in {p.name}.bak" if wrote else "; nothing changed, so the file was not written"))
     return 0
+
+
+def cmd_backfill_settings(args) -> int:
+    """Give old indexes' events a setting (where they happen) with a cheap model, then link them to places."""
+    return _backfill_command(args, groups=False)
+
+
+def cmd_backfill_groups(args) -> int:
+    """Tie each person and creature of old indexes to the group entities the text says they belong to."""
+    return _backfill_command(args, groups=True)
 
 
 def cmd_arcs(args) -> int:
@@ -1128,15 +1147,23 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--backup", default="lorekeeper-data/backups", help="where originals are copied first")
     s.set_defaults(fn=cmd_portraits)
 
-    s = sub.add_parser("backfill-settings", help="give an index's events a setting (where they happen) with a cheap model and link them to places, no rebuild")
-    s.add_argument("index", nargs="+", help="index files, written in place (a .bak copy first)")
-    s.add_argument("--epub", action="append", required=True, help="each index's EPUB, in the same order")
-    _add_provider_args(s, "claude")
-    s.add_argument("--model", default=None, help="model name (default: the provider's cheap model)")
-    s.add_argument("--dry-run", action="store_true", help="print the plan and the estimate; call and write nothing")
-    s.add_argument("--cap", type=float, default=None, metavar="DOLLARS", help="stop before spending more than this")
-    s.add_argument("--data", default="lorekeeper-data", help="the server's data dir, to see whether a job is writing the index")
-    s.set_defaults(fn=cmd_backfill_settings)
+    for name, fn, helptext in (
+            ("backfill-settings", cmd_backfill_settings, "give an index's events a setting (where they happen) with a cheap model, read from the scene up to each event, and link them to places, no rebuild"),
+            ("backfill-groups", cmd_backfill_groups, "tie each person and creature to the group entities (caste, people, house, order) the text says they belong to, with a cheap model, no rebuild")):
+        s = sub.add_parser(name, help=helptext)
+        s.add_argument("index", nargs="+", help="index files, written in place (a .bak copy first)")
+        s.add_argument("--epub", action="append", required=True, help="each index's EPUB, in the same order")
+        s.add_argument("--prior", action="append", metavar="INDEX", help="an earlier series book's index (its places or groups are offered too); repeat")
+        _add_provider_args(s, "claude")
+        s.add_argument("--model", default=None, help="model name (default: the provider's cheap model)")
+        s.add_argument("--dry-run", action="store_true", help="print the plan and the estimate; call and write nothing")
+        s.add_argument("--cap", type=float, default=None, metavar="DOLLARS", help="stop before spending more than this")
+        s.add_argument("--data", default="lorekeeper-data", help="the server's data dir, to see whether a job is writing the index")
+        if name == "backfill-settings":
+            s.add_argument("--no-check", action="store_true", help="skip the fact-check of each place (more settings, now and then one the text does not put there)")
+        else:
+            s.set_defaults(no_check=False)
+        s.set_defaults(fn=fn)
 
     s = sub.add_parser("arcs", help="write a short arc per entity per book from the index's events (a cloud model)")
     s.add_argument("index", nargs="+", help="index files, in series reading order")
