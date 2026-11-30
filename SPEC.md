@@ -519,7 +519,7 @@ device (§8.3). Numbers that only summarise an index document (its counts of
 entities, facts and events, its coverage) are part of it and may be sent the
 same way. There are two exceptions, and they cover nothing else:
 
-- **Choosing chapters.** On a screen where a person chooses which chapters of a book to index or to illustrate (a first build, a rebuild, a pictures run), the responses that serve that choice MAY send, per chapter, what the person needs to choose: its full title, what would be indexed or drawn in it, and its price, even when a position is known, because the person is choosing what to read about, not reading. They still state no chapter count (above). The exception does not reach the progress or log of the run that follows, nor any other screen.
+- **Choosing chapters or paragraphs.** On a screen where a person chooses which chapters of a book to index or to illustrate (a first build, a rebuild, a pictures run), the responses that serve that choice MAY send, per chapter, what the person needs to choose: its full title, what would be indexed or drawn in it, and its price. In an editing tool where a person chooses the paragraph at which an item they write is revealed, the responses that serve that choice MAY send the paragraphs to choose from. Both hold even when a position is known, because the person is choosing, not reading. They still state no chapter count (above). The exception does not reach the progress or log of the run that follows, the item once written, nor any other screen.
 - **Stored files.** An administrative inventory of the files a server stores (sizes and counts of files per book, as in a settings page) MAY be sent without regard to the position, as long as it carries no index content and names no chapter.
 
 With no known position a server SHOULD send every chapter under its unread name.
@@ -891,7 +891,8 @@ Revisions of this draft, newest first. The document format version stays
   book has (a table of contents may still list every row under its unread
   name). §7.4 says how an unread chapter is named, and the mentions chart of
   §7.6 no longer states the book's total number of chapters. Two exceptions: a
-  screen for choosing which chapters to index or illustrate, and an inventory
+  screen for choosing which chapters to index or illustrate (or, in an editing
+  tool, the paragraph a hand-written item is revealed at), and an inventory
   of stored files that carries no index content.
   Documents and the `/v0` protocol are unchanged. Conformance: new cases in
   `conformance/server/`.
