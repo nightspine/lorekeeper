@@ -926,7 +926,10 @@ export function mountStudio(root) {
           if (live) announce(`Part ${e.index + 1}${e.chunks ? ` of ${e.chunks}` : ""} done: ${e.delta?.entities || 0} entries and ${e.delta?.facets || 0} details added.`);
           break;
         case "recap": m.recap = e.text; if (e.summary) m.summary = { chapter: e.chapter, text: e.summary }; break;
-        case "log": m.logs.push({ t: e.t, line: e.line }); break;
+        case "log":
+          // A line the server withholds (a book the person has not marked read) arrives as null: skipped, with one quiet note.
+          if (e.line == null) { if (!m.hiddenLog) { m.hiddenLog = true; m.logs.push({ t: e.t, line: "Some log lines are hidden until you've read this book." }); } break; }
+          m.logs.push({ t: e.t, line: e.line }); break;
         case "done": m.status = "done"; m.stats = e.report?.stats || m.stats;
           if (live) { toast(`Finished “${job.book_title}”`); announce("Generation finished."); }
           // Names stay out of this note: the run covers the whole book, the reader may not have.
@@ -936,8 +939,8 @@ export function mountStudio(root) {
           if (e.reason === "no-key") { m.keyNote = e.detail || "Add the missing key in Settings to resume this run."; if (live) toast(m.keyNote, "error"); }
           else if (live) toast("Run stopped. Resume any time.");
           refresh(); break;
-        case "failed": m.status = "failed"; m.error = e.error; m.logs.push({ t: e.t, line: `failed: ${e.error}` });
-          if (live) toast(`Run failed: ${e.error}`, "error"); refresh(); break;
+        case "failed": m.status = "failed"; m.error = e.error ?? "The reason is hidden until you've read this book."; m.logs.push({ t: e.t, line: `failed: ${m.error}` });
+          if (live) toast(`Run failed: ${m.error}`, "error"); refresh(); break;
       }
       schedule();
     }
