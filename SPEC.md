@@ -515,9 +515,11 @@ following §7.4 would not show at that position. In particular:
 
 The index document and the series manifest are sent whole, by design: a client
 that gates locally needs every item, and the reading position stays on the
-device (§8.3). There are two exceptions, and they cover nothing else:
+device (§8.3). Numbers that only summarise an index document (its counts of
+entities, facts and events, its coverage) are part of it and may be sent the
+same way. There are two exceptions, and they cover nothing else:
 
-- **Choosing chapters.** On a screen where a person chooses which chapters of a book to index or to illustrate (a first build, a rebuild, a pictures run), the responses that serve that choice MAY send full chapter titles, even when a position is known, because the person is choosing what to read about, not reading. They still state no chapter count (above). The exception does not reach the progress or log of the run that follows, nor any other screen.
+- **Choosing chapters.** On a screen where a person chooses which chapters of a book to index or to illustrate (a first build, a rebuild, a pictures run), the responses that serve that choice MAY send, per chapter, what the person needs to choose: its full title, what would be indexed or drawn in it, and its price, even when a position is known, because the person is choosing what to read about, not reading. They still state no chapter count (above). The exception does not reach the progress or log of the run that follows, nor any other screen.
 - **Stored files.** An administrative inventory of the files a server stores (sizes and counts of files per book, as in a settings page) MAY be sent without regard to the position, as long as it carries no index content and names no chapter.
 
 With no known position a server SHOULD send every chapter under its unread name.
