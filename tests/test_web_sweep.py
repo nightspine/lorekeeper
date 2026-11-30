@@ -33,7 +33,7 @@ UNREAD_ALL = ("Chapter One", "Chapter Two")
 
 # Image routes whose hidden picture must answer 404 at an early position.
 HIDDEN_IMAGES = {"/api/art/{text_hash}/{style}/{pid}", "/api/library/{key}/art/{pid}/before",
-                 "/api/previews/{text_hash}/{provider}/{slug}"}
+                 "/api/library/{key}/art/removed/{entry}/file", "/api/previews/{text_hash}/{provider}/{slug}"}
 
 # Routes that are not swept, and why.
 EXEMPT = {
@@ -76,6 +76,8 @@ def urls(c, jid, bid, key, pid, q):    # `pid` is a hidden picture, `c.before_id
         "/api/jobs/{job_id}": [f"/api/jobs/{jid}?x=1{q}"],
         "/api/jobs/{job_id}/events": [f"/api/jobs/{jid}/events?x=1{q}"],
         "/api/library/{key}/art": [f"/api/library/{KEY}/art?style=ink{q}", f"/api/library/{KEY}/art?style=watercolour{q}"],
+        "/api/library/{key}/art/removed": [f"/api/library/{KEY}/art/removed?x=1{q}"],
+        "/api/library/{key}/art/removed/{entry}/file": [f"/api/library/{KEY}/art/removed/{c.removed_entry}/file?x=1{q}"],
         "/api/library/{key}/art/{pid}/before": [f"/api/library/{KEY}/art/{c.before_id}/before?x=1{q}"],
         "/api/library/{key}/art/style": [f"/api/library/{KEY}/art/style"],
         "/api/library/{key}/mentions": [f"/api/library/{KEY}/mentions?entity=mira&seq=3",
@@ -139,6 +141,10 @@ def world(env, tmp_path, monkeypatch):
     early = {r["id"] for r in c.get(f"/api/library/{KEY}/art?style=ink&p={EARLY}").json()["pictures"]}
     hidden = [r for r in whole["pictures"] if r["id"] not in early]
     assert len(hidden) >= 4 and any(r["kind"] == "comic" and r.get("panels") for r in hidden)
+    # a picture past the position that was taken out: the removed list and its file must hold it back like the picture itself
+    gone = next(r for r in hidden if r["kind"] == "plate" and r["id"] != c.before_id)
+    c.removed_entry = c.delete(f"/api/library/{KEY}/art/{gone['id']}").json()["undo"]
+    assert [x["entry"] for x in c.get(f"/api/library/{KEY}/art/removed?p=1").json()["removed"]] == [c.removed_entry]
     path = make_epub(tmp_path / "up.epub", title="Uploaded Tale")
     bid = c.post("/api/books", files={"file": ("u.epub", path.read_bytes(), "application/epub+zip")}).json()["id"]
     key = next(b["key"] for b in c.get("/api/catalog").json()["books"] if b.get("localId") == bid)
@@ -173,7 +179,7 @@ def world(env, tmp_path, monkeypatch):
 
 def forbidden_at_early(c):
     prompts = {r["prompt"] for r in c.whole["pictures"] if r["id"] not in {x["id"] for x in c.hidden}}
-    return [*SENTINELS, *PAST, *[r["id"] for r in c.hidden], *[r["prompt"] for r in c.hidden if r["prompt"] not in prompts]]
+    return [*SENTINELS, *PAST, c.removed_entry, *[r["id"] for r in c.hidden], *[r["prompt"] for r in c.hidden if r["prompt"] not in prompts]]
 
 
 def has(text, needle):

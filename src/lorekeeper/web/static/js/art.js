@@ -8,6 +8,8 @@ import { choiceSentence, composePrompt, promptParts, restyle, squash } from "./a
 import { cleanPanels, panelCaptions } from "./artgate.js";
 import { shapeFor } from "./artkind.js";
 import { confirmDialog } from "./build.js";
+import { doneWhere } from "./chapterpics.js";
+import { deleteMessage, deleteTitle, UNDO_LINGER } from "./artremoved.js";
 import { startStyle } from "./bookstyle.js";
 import { clear, foldList, h, icon, loading, sheet, showModalLocked, closeLocked, toast } from "./dom.js";
 import { galleryName, gallerySentence, loadStyles, savedStyle, styleRow } from "./styles.js";
@@ -857,7 +859,8 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
     const id = r?.undo ?? r?.journal ?? null;
     // While the lightbox is open its own stack; after it closed, the modal it was opened from (the entry drawer, a sheet),
     // since a modal makes the page's stack unreachable.
-    toast(done, "ok", { host: dlg.open ? toasts : modalToasts(), action: id ? { label: "Undo", run: async () => {
+    if (done !== "Picture deleted" && it.rec?.id) it.drewNow = it.rec.id;   // the Delete confirm says so for this version
+    toast(done, "ok", { host: dlg.open ? toasts : modalToasts(), linger: id ? UNDO_LINGER : null, action: id ? { label: "Undo", run: async () => {
       if (dlg.open) close();   // the picture on screen is the one being undone
       try { await api.undo(it.key, id); forgetArt(it.key); toast("Undone", "ok", { host: modalToasts() }); onChanged?.(); } catch (e) { toast(e.message, "error", { host: modalToasts() }); }
     } } : null });
@@ -911,7 +914,7 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
     note.focus();
   }
   async function remove(it) {
-    if (!(await confirmDialog({ title: "Delete this picture?", message: "It goes from this art set. Undo brings it back.", confirmLabel: "Delete" }))) return;
+    if (!(await confirmDialog({ title: deleteTitle(it.caption, it.rec?.kind), message: deleteMessage(it.drewNow && it.drewNow === it.rec?.id), confirmLabel: "Delete" }))) return;
     try {
       const r = await api.artDelete(it.key, it.rec.id);
       forgetArt(it.key);
@@ -1835,8 +1838,9 @@ export async function openPictureSheet(opts) {
       // but the server decides the anchor; the Reader checks it as it checks every picture).
       const src = isFace ? faceUrl(rec?.url) : slug && opts.srcFor && (!opts.canShow || opts.canShow(rec)) ? opts.srcFor(rec, slug) : null;
       const added = replacing ? "Drawn. It takes the old picture's place in the art set." : "Drawn and added to the art set.";
+      const where = doneWhere(rec?.kind || st.kind);   // a picture that is not a plate says where it lives
       clear(body, h("div.art-done", src ? artImg(src, opts.title, "art-done-img", { eager: true, sizes: "(max-width: 640px) 100vw, 560px", px: 560 }) : null,
-        h("p", src ? added : `${added} It shows where it belongs in the book.`),
+        h("p", where ? where : src ? added : `${added} It shows where it belongs in the book.`),
         autoFixed(rec) ? h("p.hint.art-fixed", "Redrawn: the first try had a drawing fault.") : null,
         leftOutLine(r?.refsLeftOut ?? rec?.refsLeftOut) ? h("p.hint.art-left-out", leftOutLine(r?.refsLeftOut ?? rec?.refsLeftOut)) : null,
         // a picture tied to a figure the text drawn no longer used went to the whole scene: said once

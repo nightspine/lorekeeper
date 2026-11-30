@@ -8,6 +8,7 @@ import { loadBookStyle, openBookStyle } from "./bookpreviews.js";
 import { announce, clear, describe, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
 import { signedOutLine } from "./bookorbit.js";
 import { view as gate } from "./gating.js";
+import { overviewPicture, rowPictures } from "./chapterpics.js";
 import { artChapterKeys, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
 import { chapterCount, hereStep, mapTieCount, nextName, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
 import { bookNo, confirmDialog, cover, modal } from "./build.js";
@@ -1891,8 +1892,8 @@ export function mountReader(root) {
       const g = r.group, parts = g ? g.parts : [];
       const fresh = (g && g.ids.some((id) => s.fresh.has(id))) || false;
       const who = parts.length ? mentions(parts.join(" ")) : [];
-      const pics = plates.get(r) || [];
-      const draw = current ? chapterDrawButton(r, pics) : null;
+      const pics = rowPics(r, plates.get(r) || [], book);   // plates, then event pictures, then the latest comic
+      const draw = current ? chapterDrawButton(r, plates.get(r) || []) : null;
       return { id: g ? g.key : null, label: rowLabel(r, book), title: tidyTitle(r.title), cls: r.now ? "now" : fresh ? "fresh" : "",
         badge: r.now ? h("span.chip.ch-ongoing", "So far") : fresh ? h("span.new-badge", "New") : null,
         body: parts.length || pics.length || draw ? h("div.ch-body", platesNode(pics, tidyTitle(r.title)), parts.map((t, k) => {
@@ -2102,9 +2103,10 @@ export function mountReader(root) {
     const done = rows.filter((r) => r.group);   // a chapter whose recap is revealed
     const plates = platesByRow(rows, book);
     const latest = done.slice(-4).reverse();
-    const anyPic = latest.some((r) => (plates.get(r) || []).length);
+    const ovPic = (r) => overviewPicture({ plates: plates.get(r) || [], events: (r.events || []).map(eventPicture).filter(Boolean) });
+    const anyPic = latest.some((r) => ovPic(r));
     const chCard = (r) => {
-      const pic = (plates.get(r) || []).at(-1);
+      const pic = ovPic(r);
       const thumb = pic ? artImg(picSrc(pic), "", "ov-ch-img", { sizes: SIZES.chapter, px: 104 }) : null;
       const label = rowLabel(r, book);
       // Beside a chapter with a picture, one without shows more of its recap.
@@ -2646,7 +2648,13 @@ export function mountReader(root) {
     if (!img) return null;
     return h(`button.${cls}`, { type: "button", "aria-label": `Open the picture: ${caption(p)}`, on: { click: () => showPictures(pics, i, caption) } }, img);
   }
-  /** A chapter's plates: one full width, two or three as thumbnails, "N more" past three. */
+  /** What a Chapters row shows: its plates, then the pictures of its events (the row's own, as the Timeline places them),
+   *  then its latest comic. Only visible pictures come through (visiblePictures()). */
+  function rowPics(r, plates, book) {
+    const events = (r.events || []).map(eventPicture).filter(Boolean);
+    return rowPictures({ plates, events, comics: comicsOf(r, book) });
+  }
+  /** A chapter's pictures: one full width, two or three as thumbnails, "N more" past three. */
   function platesNode(pics, title) {
     if (!pics.length) return null;
     const cap = () => title;

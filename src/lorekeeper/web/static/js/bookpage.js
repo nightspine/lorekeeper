@@ -4,6 +4,9 @@ import { parseHash, setAppbarTitle } from "./app.js";
 import { bookNo, buildDialog, builtWith, cover, modal, NO_EPUB, numWord, startBuild, statusChip } from "./build.js";
 import { picturesForm } from "./art.js";
 import { loadBookStyle, pictureStyleRow } from "./bookpreviews.js";
+import { cleanRemoved, removedAgo, finishedMemoryKey, removedAt, removedCaption } from "./artremoved.js";
+import { rememberedFinished } from "./finished.js";
+import { withPosition } from "./serverat.js";
 import { openShare } from "./community.js";
 import { clear, crumbs, fmtInt, h, icon, loadError, loading, STATUS_LABEL, toast } from "./dom.js";
 import { rowAction } from "./library.js";
@@ -13,6 +16,47 @@ import { titlesToggle } from "./chaptertitles.js";
 
 const when = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 const KIND_LABEL = { fiction: "Fiction", "non-fiction": "Non-fiction", "self-help": "Self-help" };
+/** "Recently removed pictures": a row under Picture style, only when the server lists something. Restore is the undo route. */
+function removedRow(key, at) {
+  const box = h("div.rm-wrap");
+  let gone = false;
+  // The position is the Reading list's, turned into the server's query; unknown: nothing is asked and nothing shown.
+  let pos = null;
+  async function load() {
+    if (!removedAt(at)) return;
+    if (!pos) {
+      // the earlier books this browser marked finished are kept under the series id and the series book key (as the Reader does)
+      let mem = null;
+      try { mem = finishedMemoryKey((await api.library())?.indexes, key); } catch { mem = null; }
+      if (gone) return;
+      pos = removedAt(at, mem ? rememberedFinished(window.localStorage, mem.seriesId, mem.book) || [] : []);
+    }
+    let list = [];
+    try { const r = await api.artRemoved(key, pos); list = cleanRemoved(r, key); } catch { list = []; }
+    if (gone) return;
+    paint(list);
+  }
+  function paint(list) {
+    if (!list.length) { clear(box); return; }
+    clear(box, row("Recently removed pictures", h("ul.rm-list", list.map((it) => {
+      const err = h("p.hint.field-error", { role: "alert" });
+      const btn = h("button.btn", { type: "button" }, "Restore");
+      btn.addEventListener("click", async () => {
+        btn.disabled = true; err.textContent = "";
+        try { await api.undo(key, it.entry); toast("Picture restored"); await load(); }
+        catch (e) { err.textContent = e.message; btn.disabled = false; }
+      });
+      const caption = removedCaption(it);
+      return h("li.rm-item",
+        it.url ? h("img.rm-thumb", { src: withPosition(it.url, pos, key), alt: "", width: 48, height: 48, loading: "lazy", decoding: "async", on: { error: (e) => e.target.remove() } }) : h("span.rm-thumb"),
+        h("div.rm-text", h("span.rm-cap", caption), h("span.subtle.rm-when", removedAgo(it.at)), err),
+        btn);
+    }))));
+  }
+  load();
+  return { el: box, dispose() { gone = true; } };
+}
+
 const row = (label, value, action = null) => h("div.set-row", h("span.set-lbl", label), h("div.set-val", value), action ? h("div.set-act", action) : null);
 
 export function mountBook(root) {
@@ -20,7 +64,7 @@ export function mountBook(root) {
   const wrap = h("div.page.book-page");
   root.append(wrap);
   let timer, painted = false, building = false, disposed = false, sig = "";
-  let previews = null;   // the Picture style row of the version shown (its own poll while a previews run draws)
+  let previews = null, removed = null;   // the Picture style row of the version shown (its own poll while a previews run draws)
   clear(wrap, loading("Opening the book…"));
 
   /** `force` repaints even while the series form has focus (after the form or a version change saved). */
@@ -61,6 +105,8 @@ export function mountBook(root) {
     const kind = d?.bookKind;
     previews?.dispose();
     previews = d ? pictureStyleRow(d.key, row) : null;
+    removed?.dispose();
+    removed = d ? removedRow(d.key, at) : null;
 
     const seriesForm = b.source === "upload" ? (() => {
       const name = h("input.input", { id: "s-name", value: b.series?.name || "", placeholder: "Series name, e.g. Sherlock Holmes", "aria-label": "Series name" });
@@ -122,7 +168,8 @@ export function mountBook(root) {
         row("From", b.source === "bookorbit" ? "Book Orbit" : "Uploaded here"),
         row(b.seriesInfo ? "In this series" : "Series", seriesValue || seriesForm || "Standalone"),
         b.seriesInfo && seriesForm ? row("Change series", seriesForm) : null,
-        previews?.el),
+        previews?.el,
+        removed?.el),
 
       h("section.page-sec", { "aria-labelledby": "versions-h" },
         h("h2#versions-h", "Versions"),
@@ -201,7 +248,7 @@ export function mountBook(root) {
   }
 
   load();
-  return () => { disposed = true; clearTimeout(timer); previews?.dispose(); };
+  return () => { disposed = true; clearTimeout(timer); previews?.dispose(); removed?.dispose(); };
 }
 
 export function mountSeries(root) {
