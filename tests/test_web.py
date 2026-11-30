@@ -40,7 +40,7 @@ def client(tmp_path, monkeypatch):
 def wait_for(client, job_id, statuses, timeout=10):
     end = time.time() + timeout
     while time.time() < end:
-        job = client.get(f"/api/jobs/{job_id}").json()
+        job = client.get(f"/api/jobs/{job_id}?finished=all").json()
         if job["status"] in statuses:
             return job
         time.sleep(0.05)
@@ -91,7 +91,7 @@ def test_full_run_events_library_and_edition(client, tmp_path):
     assert done["status"] == "done", done["error"]
     assert done["report"]["validation_errors"] == []
 
-    with client.stream("GET", f"/api/jobs/{job['id']}/events") as r:
+    with client.stream("GET", f"/api/jobs/{job['id']}/events?finished=all") as r:
         events = []
         for line in r.iter_lines():
             if line.startswith("data: "):
@@ -210,7 +210,7 @@ def test_claude_jobs_get_the_saved_key(client, tmp_path, stub_anthropic, monkeyp
                                          "config": {"provider": "claude", "chunk_words": 5000}}).json()
     wait_for(client, job["id"], {"done", "failed"})
     assert seen == {"provider": "claude", "key": stub_anthropic}
-    assert stub_anthropic not in json.dumps(client.get(f"/api/jobs/{job['id']}").json())
+    assert stub_anthropic not in json.dumps(client.get(f"/api/jobs/{job['id']}?finished=all").json())
     monkeypatch.setattr(llm, "make", real_make)
 
 
@@ -587,7 +587,7 @@ def test_job_with_provider_gemini_builds_an_openai_compatible_model(cloud, tmp_p
     assert done["status"] == "done", done["error"]
     assert seen["kind"] == "OpenAICompatible" and seen["key"] == "good-key-123"
     events = (tmp_path / "data" / "jobs" / f"{job['id']}.events.jsonl").read_text()
-    assert events and "good-key-123" not in json.dumps(cloud.get(f"/api/jobs/{job['id']}").json()) + events
+    assert events and "good-key-123" not in json.dumps(cloud.get(f"/api/jobs/{job['id']}?finished=all").json()) + events
 
 
 def test_descriptions_use_the_cheap_model_of_a_configured_provider(cloud, tmp_path, monkeypatch):
@@ -688,9 +688,9 @@ def test_a_book_reports_its_detected_kind_without_a_model(client, tmp_path):
     assert set(book["bookKind"]) == {"detected", "basis", "why"}
     assert book["bookKind"]["detected"] == "fiction"
     assert book["bookKind"]["basis"] in ("subjects", "structure", "default")
-    entry = next(e for e in client.get("/api/catalog").json()["books"] if e["localId"] == book["id"])
+    entry = next(e for e in client.get("/api/catalog?build=1").json()["books"] if e["localId"] == book["id"])
     assert entry["bookKind"] == book["bookKind"]
-    assert client.get(f"/api/catalog/books/{entry['key']}").json()["bookKind"] == book["bookKind"]
+    assert client.get(f"/api/catalog/books/{entry['key']}?build=1").json()["bookKind"] == book["bookKind"]
 
 
 def test_job_config_book_kind_reaches_the_options(client, tmp_path, monkeypatch):

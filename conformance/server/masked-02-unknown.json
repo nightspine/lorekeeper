@@ -1,0 +1,87 @@
+{
+  "description": "No known position: every title in the text is replaced.",
+  "rule": "masked-text",
+  "chapters": [
+    {
+      "title": "Contents",
+      "start": 0,
+      "words": 50,
+      "story": false,
+      "number": null
+    },
+    {
+      "title": "Prologue: The Road",
+      "start": 2,
+      "words": 100,
+      "story": true,
+      "number": null
+    },
+    {
+      "title": "Chapter I. A Scandal",
+      "start": 5,
+      "words": 100,
+      "story": true,
+      "number": 1
+    },
+    {
+      "title": "Pondicherry Lodge",
+      "start": 9,
+      "words": 100,
+      "story": true,
+      "number": 2
+    },
+    {
+      "title": "Mina Harker's Journal",
+      "start": 14,
+      "words": 100,
+      "story": true,
+      "number": 3
+    },
+    {
+      "title": "Interlude",
+      "start": 20,
+      "words": 100,
+      "story": true,
+      "number": null
+    },
+    {
+      "title": "Part Two",
+      "start": 24,
+      "words": 100,
+      "story": true,
+      "number": null
+    },
+    {
+      "title": "Jonathan Small",
+      "start": 25,
+      "words": 200,
+      "story": true,
+      "number": 4
+    },
+    {
+      "title": "Transcriber's Notes",
+      "start": 40,
+      "words": 150,
+      "story": false,
+      "number": null
+    }
+  ],
+  "totalWords": 1000,
+  "at": null,
+  "texts": [
+    "Reading Pondicherry Lodge (part 2 of 3)",
+    "Finished Mina Harker's Journal: 14 events, 3 ties",
+    "Next: Jonathan Small, then Transcriber's Notes",
+    "jonathan small was read again",
+    "Interludes are not the Interlude",
+    "Part Two begins after Chapter I. A Scandal"
+  ],
+  "expect": [
+    "Reading Chapter 2 (part 2 of 3)",
+    "Finished Chapter 3: 14 events, 3 ties",
+    "Next: Chapter 4, then Section 9",
+    "Chapter 4 was read again",
+    "Interludes are not the Section 5",
+    "Section 6 begins after Chapter 1"
+  ]
+}

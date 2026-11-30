@@ -1,0 +1,74 @@
+{
+  "description": "Without word counts a word fraction cannot place a chapter, so every chapter is unread (unknown means unread).",
+  "rule": "chapter-names",
+  "chapters": [
+    {
+      "title": "Contents",
+      "start": 0,
+      "story": false,
+      "number": null
+    },
+    {
+      "title": "Prologue: The Road",
+      "start": 2,
+      "story": true,
+      "number": null
+    },
+    {
+      "title": "Chapter I. A Scandal",
+      "start": 5,
+      "story": true,
+      "number": 1
+    },
+    {
+      "title": "Pondicherry Lodge",
+      "start": 9,
+      "story": true,
+      "number": 2
+    },
+    {
+      "title": "Mina Harker's Journal",
+      "start": 14,
+      "story": true,
+      "number": 3
+    },
+    {
+      "title": "Interlude",
+      "start": 20,
+      "story": true,
+      "number": null
+    },
+    {
+      "title": "Part Two",
+      "start": 24,
+      "story": true,
+      "number": null
+    },
+    {
+      "title": "Jonathan Small",
+      "start": 25,
+      "story": true,
+      "number": 4
+    },
+    {
+      "title": "Transcriber's Notes",
+      "start": 40,
+      "story": false,
+      "number": null
+    }
+  ],
+  "at": {
+    "p": 0.99
+  },
+  "expect": [
+    "Section 1",
+    "Section 1",
+    "Chapter 1",
+    "Chapter 2",
+    "Chapter 3",
+    "Section 5",
+    "Section 6",
+    "Chapter 4",
+    "Section 9"
+  ]
+}

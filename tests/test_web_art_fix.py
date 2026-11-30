@@ -480,7 +480,7 @@ def test_the_picture_before_a_fix_is_gated_like_the_picture_and_gone_after_undo(
     url = new["beforeUrl"]
     first, last = env.doc["anchors"][0]["id"], env.doc["anchors"][-1]["id"]
     r = env.c.get(url, params={"p": first})
-    assert r.status_code == 422 and r.json()["code"] == "not-visible"
+    assert r.status_code == 404 and r.json()["code"] == "no-before"
     assert env.c.get(url, params={"p": last}).status_code == 200
     assert env.c.get(url, params={"p": "1"}).status_code == 200                  # the fraction of the book read
     r = env.c.get(url, params={"finished": "nope"})
@@ -514,7 +514,7 @@ def test_the_picture_before_waits_for_the_earlier_books_its_picture_waits_for(se
     assert c.get(new["beforeUrl"], params={"finished": "one"}).status_code == 200
     for params in ({"finished": ""}, {}):              # absent `finished` is none finished (SPEC §7.1)
         r = c.get(new["beforeUrl"], params=params)
-        assert r.status_code == 422 and r.json()["code"] == "not-visible"
+        assert r.status_code == 404 and r.json()["code"] == "no-before"
     r = c.post(f"/api/library/{KEY}/art/{new['id']}/fix", json={"faults": [HEAD]})
     assert r.status_code == 422 and r.json()["code"] == "not-visible"
 
@@ -567,7 +567,7 @@ def test_a_position_that_is_an_anchor_id_is_read_as_that_anchor_before_a_fractio
     old = one_picture(env)
     new = env.c.post(f"/api/library/{KEY}/art/{old['id']}/fix", json={"faults": [HEAD]}).json()
     r = env.c.get(new["beforeUrl"], params={"p": "1"})
-    assert r.status_code == 422 and r.json()["code"] == "not-visible"
+    assert r.status_code == 404 and r.json()["code"] == "no-before"
     assert env.c.get(new["beforeUrl"], params={"p": "1.0"}).status_code == 200      # not an id: the whole book read
 
 

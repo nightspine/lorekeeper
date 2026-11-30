@@ -76,7 +76,7 @@ def test_a_comic_is_drawn_and_served_with_its_panels_and_never_moved_to_the_posi
     assert len(env.text.prompts) == n                        # the cached prompt is reused, no second call
     assert rec["kind"] == "comic" and rec["panels"] == ["e4", "e5"] and rec["from"] == at and rec["shape"] == "portrait"
     assert env.image.calls[-1]["shape"] == "portrait" and env.image.calls[-1]["prompt"] == " ".join(edited.split())
-    served = next(p for p in env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"] if p["id"] == rec["id"])
+    served = next(p for p in env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"] if p["id"] == rec["id"])
     assert served["panels"] == ["e4", "e5"]
     # a style change reuses the page's prompt and draws into the other set, panels kept
     other = ask(env, "draw", p=at, style="watercolour", prompt=got["body"] + " " + art.style_sentence("watercolour") + " "
@@ -92,10 +92,10 @@ def test_a_comic_takes_the_place_of_a_comic_of_the_same_chapter_with_undo(env):
     assert r.status_code == 200, r.text
     new = r.json()
     assert new["replaces"] == first["id"] and new["panels"] == ["e4", "e5", "e6"]
-    ids = {p["id"] for p in env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]}
+    ids = {p["id"] for p in env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]}
     assert first["id"] not in ids and new["id"] in ids
     assert env.c.post(f"/api/library/{KEY}/undo/{new['undo']}").status_code == 200
-    ids = {p["id"] for p in env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]}
+    ids = {p["id"] for p in env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]}
     assert first["id"] in ids and new["id"] not in ids
     # never a comic in place of another chapter's or another kind's picture, nor one past the position
     ev = env.c.post(f"/api/library/{KEY}/art/draw", json={"kind": "event", "target": "e5", "style": "ink",
@@ -151,7 +151,7 @@ def test_a_page_written_for_a_frontier_not_reached_is_never_drawn_or_softened_ea
         r = ask(env, "soften", p=anchor_of(env, "e5"), text=text_, reason="IMAGE_SAFETY")
         assert r.status_code == 422 and r.json()["code"] == "not-visible"
     assert env.image.calls == [] and len(env.text.prompts) == n         # refused before any call
-    assert env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"] == []
+    assert env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"] == []
     # nor in the place of a page the reader can see
     at = anchor_of(env, "e5")
     first = ask(env, "draw", p=at, prompt=ask(env, "prompt", p=at).json()["prompt"]).json()

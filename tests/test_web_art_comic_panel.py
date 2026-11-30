@@ -58,7 +58,7 @@ def ok(env, rec, **body):
 
 
 def pictures(env):
-    return env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
+    return env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
 
 
 def test_a_panel_fix_takes_the_pages_place_and_undo_brings_it_back(env, pipe):
