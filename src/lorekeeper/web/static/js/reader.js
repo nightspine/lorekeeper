@@ -6,6 +6,7 @@ import { chapterReached, chapterShown, placed } from "./chaptershown.js";
 import { afterFailedSwitch, askAbout, chosenFinished, question, questionHint, rememberedFinished, rememberFinished, seedFromReading, startFinished } from "./finished.js";
 import { loadBookStyle, openBookStyle } from "./bookpreviews.js";
 import { announce, clear, describe, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
+import { signedOutLine } from "./bookorbit.js";
 import { view as gate } from "./gating.js";
 import { artChapterKeys, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
 import { chapterCount, hereStep, mapTieCount, nextName, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
@@ -323,6 +324,12 @@ export function mountReader(root) {
     if (disposed || s.key !== key || stale()) return;   // a reply for a load that has been replaced never touches s.sync or pendingMove
     if (!r || !r.synced) {
       if (!poll || !s.sync.on) { s.sync = { on: false, override: false, reason: r?.reason }; paintSource(); }
+      else if (r?.reason === "signed-out" && !s.sync.signedOut) {
+        // Signed out while a live sync is on: it won't come back by itself, so say so now. The position stays, and so does
+        // Book Orbit's last line (a move past it still asks); a later synced reply, after signing in again, replaces this.
+        s.sync.signedOut = true;
+        paintSource();
+      }
       return;
     }
     const p = syncedP(r);
@@ -454,13 +461,17 @@ export function mountReader(root) {
     }
     const back = () => h("button.linkish", { type: "button", on: { click: backToSynced } },
       `Back to Book Orbit's position (${Math.round(y.p * 100)}%)`);
-    if (y.on && y.override) clear(el.source, y.ahead && s.p > y.p + 1e-9 ? "Ahead of where Book Orbit says you are" : "Moved by hand", back());
+    if (y.on && y.signedOut) clear(el.source, h("span", signedOutLine()), y.override ? back() : null);
+    else if (y.on && y.override) clear(el.source, y.ahead && s.p > y.p + 1e-9 ? "Ahead of where Book Orbit says you are" : "Moved by hand", back());
     else if (y.on && y.finished) {
       clear(el.source, h("span.dot-live", { "aria-hidden": "true" }), "Finished in Book Orbit");
     } else if (y.on) {
       const t = y.updatedAt ? Date.parse(y.updatedAt) / 1000 : NaN;
       clear(el.source, h("span.dot-live", { "aria-hidden": "true" }),
         `From Book Orbit${Number.isFinite(t) ? `, ${relTime(t)}` : ""}`);
+    } else if (y.reason === "signed-out") {
+      // A stored session Book Orbit no longer accepts: the Reader goes on by hand, and says how to get the sync back.
+      clear(el.source, h("span", signedOutLine()));   // one span: the source line is a flex row with gaps
     } else if (y.reason === "unreachable") {
       clear(el.source, "Couldn't reach Book Orbit",
         h("button.linkish", { type: "button", on: { click: () => syncPosition(s.key) } }, "Try again"));
