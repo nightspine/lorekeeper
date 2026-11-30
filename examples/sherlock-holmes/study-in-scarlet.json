@@ -366,7 +366,7 @@
             "pt1.note",
             "ch1.para01"
           ],
-          "text": "The narrator. Qualified as a doctor in London in 1878 and joined the army as an assistant surgeon, reaching his regiment in the Second Afghan War."
+          "text": "The narrator. Qualified as a doctor in London in 1878 and joined the army as an assistant surgeon, reaching his regiment in the second Afghan war."
         },
         {
           "id": "sis.watson.2",
@@ -407,7 +407,7 @@
             "ch1.para03",
             "ch1.para09"
           ],
-          "text": "The narrator: an army doctor sent home from Afghanistan after a wound at Maiwand and a bad fever, now alone in London with a small pension and little money."
+          "text": "The narrator: an army doctor sent home from the Afghan war after a wound at Maiwand and a bad fever, now alone in London with a small pension and little money."
         },
         {
           "id": "sis.watson.5",
@@ -481,7 +481,7 @@
           "evidence": [
             "ch1.para02"
           ],
-          "text": "Battle of the Second Afghan War where Watson was badly wounded."
+          "text": "Battle of the second Afghan war where Watson was badly wounded."
         }
       ]
     },
@@ -740,7 +740,7 @@
             "ch2.para21",
             "ch2.para24"
           ],
-          "text": "Turns out to be the author of the magazine article on observation that Watson has just mocked."
+          "text": "Reveals that he wrote the magazine article on observation that Watson has just mocked."
         },
         {
           "id": "sis.holmes.14",

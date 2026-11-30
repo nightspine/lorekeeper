@@ -62,6 +62,11 @@
       "seq": 6
     },
     {
+      "id": "toc01.para02",
+      "seq": 9,
+      "fp": "c9b0374c94f6498c"
+    },
+    {
       "id": "toc02.para05",
       "fp": "cf96d872d1aa98dc",
       "seq": 16
@@ -137,6 +142,16 @@
       "seq": 67
     },
     {
+      "id": "toc04.para29",
+      "seq": 70,
+      "fp": "5cd20326ebf8f71c"
+    },
+    {
+      "id": "toc04.para30",
+      "seq": 71,
+      "fp": "fa8e794fd0d8e589"
+    },
+    {
       "id": "toc04.para34",
       "fp": "ecfee9d564fed23e",
       "seq": 75
@@ -155,6 +170,21 @@
       "id": "toc05.para05",
       "fp": "423d17489abf047c",
       "seq": 84
+    },
+    {
+      "id": "toc05.para06",
+      "seq": 85,
+      "fp": "945c454b181f5ca2"
+    },
+    {
+      "id": "toc05.para08",
+      "seq": 87,
+      "fp": "dec67e232fc65c0e"
+    },
+    {
+      "id": "toc05.para09",
+      "seq": 88,
+      "fp": "9c23e7dbf29be0f9"
     },
     {
       "id": "toc05.para10",
@@ -180,6 +210,11 @@
       "id": "toc05.para34",
       "fp": "479c29bfa19cdc67",
       "seq": 113
+    },
+    {
+      "id": "toc05.para36",
+      "seq": 115,
+      "fp": "d7dda554f3ead4c0"
     },
     {
       "id": "toc05.para38",
@@ -237,6 +272,11 @@
       "seq": 146
     },
     {
+      "id": "toc06.para11",
+      "seq": 149,
+      "fp": "6d71b3fb7b117d96"
+    },
+    {
       "id": "toc06.para15",
       "fp": "43918ef4631cfeb3",
       "seq": 153
@@ -292,6 +332,11 @@
       "seq": 172
     },
     {
+      "id": "toc06.para35",
+      "seq": 173,
+      "fp": "27070a3996a55028"
+    },
+    {
       "id": "toc06.para38",
       "fp": "b0cb1815938bb839",
       "seq": 176
@@ -342,9 +387,19 @@
       "seq": 189
     },
     {
+      "id": "toc07.para12",
+      "seq": 190,
+      "fp": "b722d68afd28fe0a"
+    },
+    {
       "id": "toc07.para15",
       "fp": "fb69a5d3f989e39a",
       "seq": 193
+    },
+    {
+      "id": "toc07.para16",
+      "seq": 194,
+      "fp": "5f9c2d70df60456e"
     },
     {
       "id": "toc07.para18",
@@ -352,9 +407,19 @@
       "seq": 196
     },
     {
+      "id": "toc07.para19",
+      "seq": 197,
+      "fp": "ce2a1e376dfbd10b"
+    },
+    {
       "id": "toc07.para20",
       "fp": "1937a14b6ee58912",
       "seq": 198
+    },
+    {
+      "id": "toc07.para21",
+      "seq": 199,
+      "fp": "d1b858868b504bac"
     },
     {
       "id": "toc07.para24",
@@ -367,6 +432,11 @@
       "seq": 204
     },
     {
+      "id": "toc07.para29",
+      "seq": 207,
+      "fp": "36b5ed4c56000532"
+    },
+    {
       "id": "toc07.para33",
       "fp": "2523cb6985da77e7",
       "seq": 211
@@ -375,6 +445,11 @@
       "id": "toc07.para37",
       "fp": "9dbfa7e4889cbdd7",
       "seq": 215
+    },
+    {
+      "id": "toc07.para38",
+      "seq": 216,
+      "fp": "4dfe2533682a3aca"
     },
     {
       "id": "toc07.para39",
@@ -397,14 +472,39 @@
       "seq": 227
     },
     {
+      "id": "toc07.para51",
+      "seq": 229,
+      "fp": "aa807726ecbdfb4e"
+    },
+    {
+      "id": "toc07.para53",
+      "seq": 231,
+      "fp": "0715fd9e651aeef3"
+    },
+    {
+      "id": "toc07.para54",
+      "seq": 232,
+      "fp": "a391529a05902637"
+    },
+    {
       "id": "toc07.para56",
       "fp": "326eb777341f55b9",
       "seq": 234
     },
     {
+      "id": "toc07.para57",
+      "seq": 235,
+      "fp": "453388fc70d0f01a"
+    },
+    {
       "id": "toc07.para60",
       "fp": "3074c33c8a20d527",
       "seq": 238
+    },
+    {
+      "id": "toc07.para61",
+      "seq": 239,
+      "fp": "1f78eea9eb1a13d3"
     },
     {
       "id": "toc07.para63",
@@ -420,6 +520,11 @@
       "id": "toc07.para65",
       "fp": "4b67e633ed83a8e5",
       "seq": 243
+    },
+    {
+      "id": "toc07.para66",
+      "seq": 244,
+      "fp": "f71ed25c7d032ca7"
     },
     {
       "id": "toc07.para69",
@@ -457,9 +562,19 @@
       "seq": 270
     },
     {
+      "id": "toc08.para22",
+      "seq": 272,
+      "fp": "1e42c8c65b05d8d9"
+    },
+    {
       "id": "toc08.para24",
       "fp": "f48dea90c1cc1822",
       "seq": 274
+    },
+    {
+      "id": "toc08.para29",
+      "seq": 279,
+      "fp": "22014b8a08cb6f03"
     },
     {
       "id": "toc08.para35",
@@ -482,6 +597,16 @@
       "seq": 297
     },
     {
+      "id": "toc09.para02",
+      "seq": 298,
+      "fp": "c0d1ff25449b2387"
+    },
+    {
+      "id": "toc09.para03",
+      "seq": 299,
+      "fp": "891c8294850bb360"
+    },
+    {
       "id": "toc09.para04",
       "fp": "2e4840511b7b92fa",
       "seq": 300
@@ -500,6 +625,11 @@
       "id": "toc09.para13",
       "fp": "5e87cca3a14a5c91",
       "seq": 309
+    },
+    {
+      "id": "toc09.para14",
+      "seq": 310,
+      "fp": "08dcee5bacdbbe33"
     },
     {
       "id": "toc09.para19",
@@ -530,6 +660,11 @@
       "id": "toc09.para31",
       "fp": "675aa7f1b1607046",
       "seq": 327
+    },
+    {
+      "id": "toc09.para32",
+      "seq": 328,
+      "fp": "4421670d14d1277d"
     },
     {
       "id": "toc09.para33",
@@ -567,6 +702,11 @@
       "seq": 340
     },
     {
+      "id": "toc09.para45",
+      "seq": 341,
+      "fp": "24afee91ba881d64"
+    },
+    {
       "id": "toc09.para48",
       "fp": "c5b718296ea0aacf",
       "seq": 344
@@ -587,6 +727,16 @@
       "seq": 354
     },
     {
+      "id": "toc10.para08",
+      "seq": 355,
+      "fp": "c3a15e3bdbe4aa68"
+    },
+    {
+      "id": "toc10.para09",
+      "seq": 356,
+      "fp": "665e2e880d1d08f4"
+    },
+    {
       "id": "toc10.para10",
       "fp": "ab5d4c763401e162",
       "seq": 357
@@ -595,6 +745,16 @@
       "id": "toc10.para13",
       "fp": "3ecdc982a06c5fce",
       "seq": 360
+    },
+    {
+      "id": "toc10.para14",
+      "seq": 361,
+      "fp": "5526bcd4bcedcf8c"
+    },
+    {
+      "id": "toc10.para18",
+      "seq": 365,
+      "fp": "f0378e0599039f7c"
     },
     {
       "id": "toc10.para19",
@@ -620,6 +780,11 @@
       "id": "toc10.para24",
       "fp": "43e4e288999c492e",
       "seq": 371
+    },
+    {
+      "id": "toc10.para26",
+      "seq": 373,
+      "fp": "3e6e7f7a0a1f17e2"
     },
     {
       "id": "toc10.para36",
@@ -677,6 +842,11 @@
       "seq": 419
     },
     {
+      "id": "toc11.para30",
+      "seq": 420,
+      "fp": "405706970825afa3"
+    },
+    {
       "id": "toc11.para32",
       "fp": "b443b385621c765e",
       "seq": 422
@@ -700,6 +870,11 @@
       "id": "toc11.para41",
       "fp": "f653259deb52c25a",
       "seq": 431
+    },
+    {
+      "id": "toc11.para42",
+      "seq": 432,
+      "fp": "583714a6c8da53c4"
     },
     {
       "id": "toc11.para50",
@@ -737,6 +912,11 @@
       "seq": 455
     },
     {
+      "id": "toc12.para10",
+      "seq": 457,
+      "fp": "ae1e3c19570affab"
+    },
+    {
       "id": "toc12.para15",
       "fp": "0187b60da17e286a",
       "seq": 462
@@ -745,6 +925,11 @@
       "id": "toc12.para20",
       "fp": "abb4444d167c8fc5",
       "seq": 467
+    },
+    {
+      "id": "toc12.para24",
+      "seq": 471,
+      "fp": "7e542403c7bd6718"
     },
     {
       "id": "toc12.para25",
@@ -822,6 +1007,11 @@
       "seq": 530
     },
     {
+      "id": "toc13.para13",
+      "seq": 533,
+      "fp": "76ceb7f25acbd6ac"
+    },
+    {
       "id": "toc13.para15",
       "fp": "fbebe46dc12126f5",
       "seq": 535
@@ -845,6 +1035,11 @@
       "id": "toc13.para35",
       "fp": "21cd4e7dfd6cb3df",
       "seq": 555
+    },
+    {
+      "id": "toc13.para38",
+      "seq": 558,
+      "fp": "984e8d965d79883a"
     },
     {
       "id": "toc13.para40",
@@ -892,6 +1087,11 @@
       "seq": 607
     },
     {
+      "id": "toc13.para89",
+      "seq": 609,
+      "fp": "bcf7a2f531a94aaf"
+    },
+    {
       "id": "toc13.para91",
       "fp": "e055a9925bafb24d",
       "seq": 611
@@ -902,9 +1102,19 @@
       "seq": 620
     },
     {
+      "id": "toc14.para02",
+      "seq": 623,
+      "fp": "65ddd511f07bca3c"
+    },
+    {
       "id": "toc14.para06",
       "fp": "5556300b498d36da",
       "seq": 627
+    },
+    {
+      "id": "toc14.para08",
+      "seq": 629,
+      "fp": "53c1a3293c746db9"
     },
     {
       "id": "toc14.para12",
@@ -932,9 +1142,19 @@
       "seq": 642
     },
     {
+      "id": "toc14.para23",
+      "seq": 644,
+      "fp": "788cbac655681ede"
+    },
+    {
       "id": "toc14.para24",
       "fp": "3beff69c4a2988a0",
       "seq": 645
+    },
+    {
+      "id": "toc14.para26",
+      "seq": 647,
+      "fp": "386458086e5767bb"
     },
     {
       "id": "toc14.para31",
@@ -952,6 +1172,11 @@
       "seq": 678
     },
     {
+      "id": "toc14.para58",
+      "seq": 679,
+      "fp": "d50565a8b3d132d5"
+    },
+    {
       "id": "toc14.para61",
       "fp": "05cc8a12a89353bd",
       "seq": 682
@@ -967,9 +1192,19 @@
       "seq": 692
     },
     {
+      "id": "toc14.para73",
+      "seq": 694,
+      "fp": "f4e3f48f2b861ebb"
+    },
+    {
       "id": "toc14.para74",
       "fp": "0fc37b73d414acba",
       "seq": 695
+    },
+    {
+      "id": "toc14.para75",
+      "seq": 696,
+      "fp": "d553d425c84f770c"
     },
     {
       "id": "toc14.para76",
@@ -997,6 +1232,11 @@
       "seq": 709
     },
     {
+      "id": "toc15.para13",
+      "seq": 711,
+      "fp": "fc461756cf35d5bd"
+    },
+    {
       "id": "toc15.para21",
       "fp": "41d98a23615e17c5",
       "seq": 719
@@ -1005,6 +1245,11 @@
       "id": "toc15.para29",
       "fp": "1bd61e64b7145690",
       "seq": 727
+    },
+    {
+      "id": "toc15.para30",
+      "seq": 728,
+      "fp": "effa2bd655cd19ff"
     },
     {
       "id": "toc15.para32",
@@ -1047,6 +1292,11 @@
       "seq": 773
     },
     {
+      "id": "toc15.para76",
+      "seq": 774,
+      "fp": "9c8b593748d85eaf"
+    },
+    {
       "id": "toc15.para83",
       "fp": "ccc7226371f49bb1",
       "seq": 781
@@ -1055,6 +1305,11 @@
       "id": "toc15.para88",
       "fp": "7a7ccf186ec49365",
       "seq": 786
+    },
+    {
+      "id": "toc15.para89",
+      "seq": 787,
+      "fp": "12290ab209ce64d6"
     },
     {
       "id": "toc15.para92",
@@ -1085,6 +1340,11 @@
       "id": "toc16.para34",
       "fp": "518329937cdb4e1c",
       "seq": 834
+    },
+    {
+      "id": "toc16.para35",
+      "seq": 835,
+      "fp": "8545cb96a450d08a"
     },
     {
       "id": "toc16.para43",
@@ -1127,9 +1387,19 @@
       "seq": 871
     },
     {
+      "id": "toc16.para75",
+      "seq": 875,
+      "fp": "e4df3b312ed6c8de"
+    },
+    {
       "id": "toc16.para76",
       "fp": "bead13412f37d489",
       "seq": 876
+    },
+    {
+      "id": "toc16.para77",
+      "seq": 877,
+      "fp": "2be171e53e0c475c"
     },
     {
       "id": "toc16.para78",
@@ -1195,6 +1465,11 @@
       "id": "toc17.para14",
       "fp": "cb8bd6f3e086823a",
       "seq": 917
+    },
+    {
+      "id": "toc17.para16",
+      "seq": 919,
+      "fp": "54d5f09ab1745a32"
     },
     {
       "id": "toc17.para26",
@@ -1302,9 +1577,19 @@
       "seq": 1016
     },
     {
+      "id": "toc18.para12",
+      "seq": 1021,
+      "fp": "eff29f8825452b6c"
+    },
+    {
       "id": "toc18.para14",
       "fp": "b540bc8646153a3f",
       "seq": 1023
+    },
+    {
+      "id": "toc18.para18",
+      "seq": 1027,
+      "fp": "44c761d31cd30115"
     },
     {
       "id": "toc18.para28",
@@ -1315,6 +1600,11 @@
       "id": "toc18.para39",
       "fp": "fc774d2e988cbf96",
       "seq": 1048
+    },
+    {
+      "id": "toc18.para43",
+      "seq": 1052,
+      "fp": "111d5443401d30de"
     },
     {
       "id": "toc18.para53",
@@ -1332,6 +1622,11 @@
       "seq": 1074
     },
     {
+      "id": "toc18.para70",
+      "seq": 1079,
+      "fp": "cb4c6409df07f341"
+    },
+    {
       "id": "toc18.para77",
       "fp": "a7d5db71b7372ed2",
       "seq": 1086
@@ -1347,9 +1642,19 @@
       "seq": 1110
     },
     {
+      "id": "toc19.para01",
+      "seq": 1112,
+      "fp": "fb7f90dd460307ef"
+    },
+    {
       "id": "toc19.para04",
       "fp": "f1183ae67d739a1b",
       "seq": 1115
+    },
+    {
+      "id": "toc19.para06",
+      "seq": 1117,
+      "fp": "4d726b38f024e3bc"
     },
     {
       "id": "toc19.para17",
@@ -1362,9 +1667,19 @@
       "seq": 1130
     },
     {
+      "id": "toc19.para22",
+      "seq": 1133,
+      "fp": "611ef4d5b47b7e57"
+    },
+    {
       "id": "toc19.para23",
       "fp": "7d9b4880846edfb5",
       "seq": 1134
+    },
+    {
+      "id": "toc19.para27",
+      "seq": 1138,
+      "fp": "ce838eadedd97ea7"
     },
     {
       "id": "toc19.para32",
@@ -1402,6 +1717,11 @@
       "seq": 1170
     },
     {
+      "id": "toc20.para00",
+      "seq": 1171,
+      "fp": "1c4e99770e199bf4"
+    },
+    {
       "id": "toc20.para02",
       "fp": "54b08adbeb2acf7c",
       "seq": 1173
@@ -1422,9 +1742,19 @@
       "seq": 1179
     },
     {
+      "id": "toc20.para09",
+      "seq": 1180,
+      "fp": "f7ae6716e531dbb7"
+    },
+    {
       "id": "toc20.para20",
       "fp": "3fc946edd443cb39",
       "seq": 1191
+    },
+    {
+      "id": "toc20.para23",
+      "seq": 1194,
+      "fp": "819789b7abfe89c6"
     },
     {
       "id": "toc20.para31",
@@ -1517,6 +1847,11 @@
       "seq": 1261
     },
     {
+      "id": "toc21.para16",
+      "seq": 1262,
+      "fp": "2221545040e43d8a"
+    },
+    {
       "id": "toc21.para22",
       "fp": "7a789d1f65582533",
       "seq": 1268
@@ -1537,6 +1872,11 @@
       "seq": 1280
     },
     {
+      "id": "toc21.para35",
+      "seq": 1281,
+      "fp": "dd6ff0358978bf42"
+    },
+    {
       "id": "toc21.para38",
       "fp": "6fc473cc34f01373",
       "seq": 1284
@@ -1545,6 +1885,16 @@
       "id": "toc21.para39",
       "fp": "da4683c7a74205ef",
       "seq": 1285
+    },
+    {
+      "id": "toc21.para40",
+      "seq": 1286,
+      "fp": "ffb2a11feb68139f"
+    },
+    {
+      "id": "toc21.para41",
+      "seq": 1287,
+      "fp": "9c82c9f1a12238fb"
     },
     {
       "id": "toc21.para43",
@@ -1565,6 +1915,11 @@
       "id": "toc21.para46",
       "fp": "b7559d212a8e2e47",
       "seq": 1292
+    },
+    {
+      "id": "toc21.para47",
+      "seq": 1293,
+      "fp": "d0e1c6c47de6297f"
     },
     {
       "id": "toc21.para49",
@@ -1592,6 +1947,11 @@
       "seq": 1316
     },
     {
+      "id": "toc21.para74",
+      "seq": 1320,
+      "fp": "d2059418e480dd89"
+    },
+    {
       "id": "toc21.para81",
       "fp": "c036f478c5b32430",
       "seq": 1327
@@ -1600,6 +1960,11 @@
       "id": "toc21.para82",
       "fp": "338c2ee159e72aba",
       "seq": 1328
+    },
+    {
+      "id": "toc22.para04",
+      "seq": 1333,
+      "fp": "70c78b385d818b2c"
     },
     {
       "id": "toc22.para07",
@@ -1612,9 +1977,19 @@
       "seq": 1341
     },
     {
+      "id": "toc22.para16",
+      "seq": 1345,
+      "fp": "c10b2ed83528e557"
+    },
+    {
       "id": "toc22.para17",
       "fp": "f1fe6693b04acd59",
       "seq": 1346
+    },
+    {
+      "id": "toc22.para18",
+      "seq": 1347,
+      "fp": "93a9516c04b50a6b"
     },
     {
       "id": "toc22.para20",
@@ -1652,6 +2027,11 @@
       "seq": 1369
     },
     {
+      "id": "toc22.para41",
+      "seq": 1370,
+      "fp": "e5f4897ad06e7214"
+    },
+    {
       "id": "toc22.para42",
       "fp": "d356e01d40b4a8bf",
       "seq": 1371
@@ -1687,6 +2067,11 @@
       "seq": 1384
     },
     {
+      "id": "toc23.para14",
+      "seq": 1386,
+      "fp": "00ac99b879d7a1c0"
+    },
+    {
       "id": "toc23.para24",
       "fp": "6d51681caf671375",
       "seq": 1396
@@ -1702,6 +2087,11 @@
       "seq": 1398
     },
     {
+      "id": "toc23.para32",
+      "seq": 1404,
+      "fp": "df95beb748c66233"
+    },
+    {
       "id": "toc23.para43",
       "fp": "abefb399b5d744c9",
       "seq": 1415
@@ -1710,6 +2100,11 @@
       "id": "toc23.para46",
       "fp": "9eed00520ba5f8cf",
       "seq": 1418
+    },
+    {
+      "id": "toc23.para48",
+      "seq": 1420,
+      "fp": "a79390058c9ce147"
     },
     {
       "id": "toc23.para58",
@@ -1732,6 +2127,11 @@
       "seq": 1467
     },
     {
+      "id": "toc23.para98",
+      "seq": 1470,
+      "fp": "8229e2f5a409e657"
+    },
+    {
       "id": "toc23.para100",
       "fp": "89063f0b8ca50d75",
       "seq": 1472
@@ -1745,6 +2145,11 @@
       "id": "toc24.para02",
       "fp": "56b7bb19c1eefe5f",
       "seq": 1476
+    },
+    {
+      "id": "toc24.para03",
+      "seq": 1477,
+      "fp": "559f74e97fc0e575"
     },
     {
       "id": "toc24.para04",
@@ -1767,6 +2172,11 @@
       "seq": 1485
     },
     {
+      "id": "toc24.para15",
+      "seq": 1489,
+      "fp": "8d05f138cbb783c2"
+    },
+    {
       "id": "toc24.para18",
       "fp": "ecf5f41145c11b0a",
       "seq": 1492
@@ -1775,6 +2185,11 @@
       "id": "toc24.para24",
       "fp": "0dd2d919a17ea1ef",
       "seq": 1498
+    },
+    {
+      "id": "toc24.para25",
+      "seq": 1499,
+      "fp": "f56d1585c3314686"
     },
     {
       "id": "toc24.para28",
@@ -1802,9 +2217,24 @@
       "seq": 1519
     },
     {
+      "id": "toc24.para48",
+      "seq": 1522,
+      "fp": "edecefd29762e7b1"
+    },
+    {
+      "id": "toc24.para49",
+      "seq": 1523,
+      "fp": "1e0f2fd7d4539a11"
+    },
+    {
       "id": "toc24.para51",
       "fp": "f364309bc368de67",
       "seq": 1525
+    },
+    {
+      "id": "toc24.para54",
+      "seq": 1528,
+      "fp": "8a175ae22b34f982"
     },
     {
       "id": "toc24.para57",
@@ -1862,6 +2292,11 @@
       "seq": 1584
     },
     {
+      "id": "toc25.para43",
+      "seq": 1585,
+      "fp": "c590eca67c3c4da7"
+    },
+    {
       "id": "toc25.para44",
       "fp": "98161552dc969cde",
       "seq": 1586
@@ -1875,6 +2310,11 @@
       "id": "toc25.para49",
       "fp": "a34bba1acd317447",
       "seq": 1591
+    },
+    {
+      "id": "toc25.para54",
+      "seq": 1596,
+      "fp": "a0e9b3296bdd7ee8"
     },
     {
       "id": "toc25.para57",
@@ -1972,6 +2412,11 @@
       "seq": 1645
     },
     {
+      "id": "toc26.para41",
+      "seq": 1646,
+      "fp": "159792c3f0ad3a4a"
+    },
+    {
       "id": "toc26.para42",
       "fp": "07335321820b9da6",
       "seq": 1647
@@ -2057,6 +2502,11 @@
       "seq": 1723
     },
     {
+      "id": "toc27.para38",
+      "seq": 1724,
+      "fp": "4975edc36d496051"
+    },
+    {
       "id": "toc27.para40",
       "fp": "2544eb028e41fd94",
       "seq": 1726
@@ -2127,9 +2577,19 @@
       "seq": 1796
     },
     {
+      "id": "toc28.para45",
+      "seq": 1799,
+      "fp": "68a65f78c7107fff"
+    },
+    {
       "id": "toc28.para47",
       "fp": "4efa2204042437a2",
       "seq": 1801
+    },
+    {
+      "id": "toc28.para49",
+      "seq": 1803,
+      "fp": "3b0940dcc89920c9"
     },
     {
       "id": "toc28.para54",
@@ -2142,9 +2602,19 @@
       "seq": 1815
     },
     {
+      "id": "toc28.para62",
+      "seq": 1816,
+      "fp": "db9dc929fd4b5c8a"
+    },
+    {
       "id": "toc28.para64",
       "fp": "dde7f1368e500608",
       "seq": 1818
+    },
+    {
+      "id": "toc28.para66",
+      "seq": 1820,
+      "fp": "08de1c103af3f5fe"
     },
     {
       "id": "toc28.para68",
@@ -2192,6 +2662,11 @@
       "seq": 1846
     },
     {
+      "id": "toc29.para16",
+      "seq": 1847,
+      "fp": "8a4d034033f0cddc"
+    },
+    {
       "id": "toc29.para20",
       "fp": "667c21f63ffbec1f",
       "seq": 1851
@@ -2205,6 +2680,11 @@
       "id": "toc29.para24",
       "fp": "cdae799791efd544",
       "seq": 1855
+    },
+    {
+      "id": "toc29.para25",
+      "seq": 1856,
+      "fp": "a81d47226bbf8761"
     },
     {
       "id": "toc29.para26",
@@ -2250,6 +2730,11 @@
       "id": "toc29.para64",
       "fp": "156487734113db2c",
       "seq": 1895
+    },
+    {
+      "id": "toc29.para68",
+      "seq": 1899,
+      "fp": "892dadb0f025393c"
     },
     {
       "id": "toc29.para69",
@@ -2332,6 +2817,16 @@
       "seq": 1955
     },
     {
+      "id": "toc30.para36",
+      "seq": 1958,
+      "fp": "2c197a4f978d9585"
+    },
+    {
+      "id": "toc30.para39",
+      "seq": 1961,
+      "fp": "23af6baac7ba7f01"
+    },
+    {
       "id": "toc30.para43",
       "fp": "3c0f2700e0ed7056",
       "seq": 1965
@@ -2342,6 +2837,11 @@
       "seq": 1969
     },
     {
+      "id": "toc30.para48",
+      "seq": 1970,
+      "fp": "80770c4c09870748"
+    },
+    {
       "id": "toc30.para53",
       "fp": "7a81997932fa110d",
       "seq": 1975
@@ -2350,6 +2850,11 @@
       "id": "toc30.para56",
       "fp": "ba4d75e1c9624b7a",
       "seq": 1978
+    },
+    {
+      "id": "toc30.para57",
+      "seq": 1979,
+      "fp": "7a4a4392fa9c4363"
     },
     {
       "id": "toc30.para58",
@@ -2375,6 +2880,11 @@
       "id": "toc30.para66",
       "fp": "db5a80ad2f10ebae",
       "seq": 1988
+    },
+    {
+      "id": "toc30.para69",
+      "seq": 1991,
+      "fp": "c343a99fce7009b4"
     },
     {
       "id": "toc30.para70",
@@ -2467,13 +2977,12 @@
         {
           "id": "dracula.bram-stoker.portrait-1",
           "kind": "profile",
-          "from": "toc02.para05",
+          "from": "toc01.para02",
           "basis": "stated",
           "evidence": [
-            "front.para03",
-            "toc02.para05"
+            "toc01.para02"
           ],
-          "text": "Bram Stoker is the named author of the book, credited on the title page as its writer and as the copyright holder. The only passage shows him as author, and nothing else about his role or nature is given.",
+          "text": "Bram Stoker is the author of the book, credited on the title page and as the copyright holder. Nothing else about him is given.",
           "replaces": [
             "dracula.bram-stoker.1"
           ]
@@ -2481,38 +2990,14 @@
       ]
     },
     {
-      "id": "hommybeg",
-      "type": "person",
-      "from": "toc02.para05",
-      "names": [
-        {
-          "value": "Hommy-Beg",
-          "kind": "primary",
-          "from": "toc02.para05"
-        }
-      ],
-      "facets": [
-        {
-          "id": "dracula.hommybeg.1",
-          "kind": "profile",
-          "from": "toc02.para05",
-          "basis": "stated",
-          "evidence": [
-            "toc02.para05"
-          ],
-          "text": "A person to whom the book is dedicated as a dear friend; no further role is shown in this passage."
-        }
-      ]
-    },
-    {
       "id": "mina",
       "type": "person",
-      "from": "toc02.para05",
+      "from": "toc04.para03",
       "names": [
         {
           "value": "Mina",
           "kind": "primary",
-          "from": "toc02.para05"
+          "from": "toc04.para03"
         },
         {
           "value": "Mina Murray",
@@ -2528,10 +3013,11 @@
       "facets": [
         {
           "id": "dracula.mina.4",
-          "from": "toc12.para08",
+          "from": "toc12.para10",
           "basis": "stated",
           "evidence": [
-            "toc12.para08"
+            "toc12.para08",
+            "toc12.para10"
           ],
           "text": "Married Jonathan Harker in Buda-Pesth and keeps his note-book sealed, promising never to open it."
         },
@@ -2564,10 +3050,11 @@
         },
         {
           "id": "dracula.mina.10",
-          "from": "toc21.para31",
+          "from": "toc21.para35",
           "basis": "stated",
           "evidence": [
-            "toc21.para31"
+            "toc21.para31",
+            "toc21.para35"
           ],
           "text": "Acts as secretary at the council and is asked by Van Helsing to keep out of the coming danger."
         },
@@ -2582,10 +3069,11 @@
         },
         {
           "id": "dracula.mina.14",
-          "from": "toc25.para44",
+          "from": "toc25.para49",
           "basis": "stated",
           "evidence": [
-            "toc25.para44"
+            "toc25.para44",
+            "toc25.para49"
           ],
           "text": "The Sacred Wafer seared a red scar onto her forehead, which she believes marks her as unclean until the Judgment Day."
         },
@@ -2619,13 +3107,13 @@
         {
           "id": "dracula.mina.portrait-1",
           "kind": "profile",
-          "from": "toc02.para28",
+          "from": "toc04.para04",
           "basis": "stated",
           "evidence": [
-            "toc02.para05",
-            "toc02.para28"
+            "toc04.para03",
+            "toc04.para04"
           ],
-          "text": "Mina Murray is a young woman who keeps a journal, and her diary entries appear across the early chapters. She is a close friend of Lucy Westenra, and her letters and writings reveal a careful, observant and literate nature. Her later marriage to Jonathan Harker is shown only as an intention, not yet as a settled fact."
+          "text": "Someone at home whom Harker has in mind on his journey: he notes a dish to get the recipe of for her, and means to talk his travels over with her when he is back."
         },
         {
           "id": "dracula.mina.portrait-2",
@@ -2633,13 +3121,12 @@
           "from": "toc05.para05",
           "basis": "stated",
           "evidence": [
-            "toc02.para28",
             "toc04.para03",
             "toc04.para04",
             "toc04.para17",
             "toc05.para03"
           ],
-          "text": "Mina Murray is a young woman who keeps a journal and writes letters, and she is a close friend of Lucy Westenra. Her writing shows her to be careful, observant and literate. Jonathan Harker imagines sharing his travel notes with her, but these passages do not describe her as directly involved in his journey.",
+          "text": "Someone at home whom Harker holds dear. He keeps notes to talk his travels over with her, writes that his journal should carry his farewell if it reaches her before he does, and thinks she would not like him called a mere clerk.",
           "replaces": [
             "dracula.mina.portrait-1"
           ]
@@ -2650,16 +3137,11 @@
           "from": "toc07.para71",
           "basis": "stated",
           "evidence": [
-            "toc04.para17",
-            "toc05.para03",
             "toc06.para17",
             "toc06.para30",
-            "toc07.para09",
-            "toc07.para37",
-            "toc07.para69",
             "toc07.para71"
           ],
-          "text": "Mina Murray is a young woman whose letters and journal are written in shorthand and cipher-like form, and who is the person Jonathan Harker most wants to share his travel notes with. Harker writes to her in shorthand so the Count cannot read it, and he keeps her in mind as someone he must protect from the horrors he has seen.",
+          "text": "The person Harker most wants to reach from the castle. He writes to her in shorthand so the Count cannot read it, fears his journal might one day cause her pain, and bids her good-bye as he sets out to escape.",
           "replaces": [
             "dracula.mina.portrait-2"
           ]
@@ -2701,7 +3183,7 @@
           "evidence": [
             "toc16.para78"
           ],
-          "text": "Mina is a clever, anxious young woman who types, shorthands and keeps journals, documenting the events of the case. She is engaged to, and later married to, Jonathan Harker, and is the close confidante of Lucy Westenra, to whom she writes candidly. Van Helsing admires her cleverness, and she teases him with her shorthand diary before giving him a typewritten copy.",
+          "text": "Mina is a clever, anxious young woman who types, shorthands and keeps journals, documenting the events of the case. She is married to Jonathan Harker, and is the close confidante of Lucy Westenra, to whom she writes candidly. Van Helsing admires her cleverness, and she teases him with her shorthand diary before giving him a typewritten copy.",
           "replaces": [
             "dracula.mina.portrait-5"
           ]
@@ -2753,12 +3235,12 @@
     {
       "id": "van-helsing",
       "type": "person",
-      "from": "toc02.para28",
+      "from": "toc12.para45",
       "names": [
         {
           "value": "Van Helsing",
           "kind": "primary",
-          "from": "toc02.para28"
+          "from": "toc12.para45"
         },
         {
           "value": "Abraham Van Helsing",
@@ -2774,19 +3256,21 @@
       "facets": [
         {
           "id": "dracula.van-helsing.2",
-          "from": "toc14.para12",
+          "from": "toc14.para16",
           "basis": "stated",
           "evidence": [
-            "toc14.para12"
+            "toc14.para12",
+            "toc14.para16"
           ],
           "text": "Shows deep, anguished emotion when he realises Mrs. Westenra unknowingly removed the protective flowers from Lucy's room."
         },
         {
           "id": "dracula.van-helsing.4",
-          "from": "toc15.para07",
+          "from": "toc15.para13",
           "basis": "stated",
           "evidence": [
-            "toc15.para07"
+            "toc15.para07",
+            "toc15.para13"
           ],
           "text": "Acts with stern urgency and frenzied determination when fighting death for Lucy, and has been keeping secrets from the others."
         },
@@ -2801,10 +3285,11 @@
         },
         {
           "id": "dracula.van-helsing.7",
-          "from": "toc16.para94",
+          "from": "toc16.para99",
           "basis": "stated",
           "evidence": [
-            "toc16.para94"
+            "toc16.para94",
+            "toc16.para99"
           ],
           "text": "Shows a fierce, changeable grief, laughing and weeping together, and says he knows a reason for his sorrow he cannot share."
         },
@@ -2837,10 +3322,11 @@
         },
         {
           "id": "dracula.van-helsing.11",
-          "from": "toc21.para34",
+          "from": "toc21.para38",
           "basis": "stated",
           "evidence": [
-            "toc21.para34"
+            "toc21.para34",
+            "toc21.para38"
           ],
           "text": "Leads the council, describes the vampire's powers and limits, and identifies the Count as a former voivode of the Draculas."
         },
@@ -2864,19 +3350,21 @@
         },
         {
           "id": "dracula.van-helsing.16",
-          "from": "toc28.para64",
+          "from": "toc28.para66",
           "basis": "stated",
           "evidence": [
-            "toc28.para64"
+            "toc28.para64",
+            "toc28.para66"
           ],
           "text": "Gives a theory that the Count is a criminal of child-like mind who repeats the same crimes, and reads Mina's words as a key to his method."
         },
         {
           "id": "dracula.van-helsing.19",
-          "from": "toc30.para33",
+          "from": "toc30.para39",
           "basis": "stated",
           "evidence": [
-            "toc30.para33"
+            "toc30.para33",
+            "toc30.para39"
           ],
           "text": "Has destroyed the three female vampires and Dracula's tomb, banishing the Count from it with the Sacred Wafer."
         },
@@ -2939,7 +3427,7 @@
             "toc16.para66",
             "toc16.para78"
           ],
-          "text": "Still alive at this point, though the companion's notes tell of a telegram from Van Helsing announcing the deaths of Mrs. Westenra and Lucy, both buried that day. Abraham Van Helsing is an Amsterdam physician, trained as a lawyer and holding doctorates in philosophy and letters, once a teacher of Dr. Seward. He is stern, intense and urgent, with an iron will, and he runs Lucy's blood transfusions and watches over her himself. He withholds his conclusions, and his grief swings sharply between weeping and laughter.",
+          "text": "Abraham Van Helsing is an Amsterdam physician, trained as a lawyer and holding doctorates in philosophy and letters, once a teacher of Dr. Seward. He is stern, intense and urgent, with an iron will, and he runs Lucy's blood transfusions and watches over her himself. He withholds his conclusions, and his grief swings sharply between weeping and laughter.",
           "replaces": [
             "dracula.van-helsing.portrait-3"
           ]
@@ -3044,10 +3532,11 @@
         {
           "id": "dracula.bistritz.1",
           "kind": "profile",
-          "from": "toc04.para08",
+          "from": "toc04.para09",
           "basis": "stated",
           "evidence": [
-            "toc04.para08"
+            "toc04.para08",
+            "toc04.para09"
           ],
           "text": "An old frontier town with a stormy past of fires and sieges, where Harker stays at the Golden Krone Hotel."
         },
@@ -3165,13 +3654,12 @@
           "from": "toc04.para34",
           "basis": "stated",
           "evidence": [
-            "toc04.para04",
             "toc04.para08",
             "toc04.para10",
             "toc04.para26",
-            "toc04.para34"
+            "toc04.para29"
           ],
-          "text": "Bukovina is a region bordering Transylvania, reached from Bistritz through the Borgo Pass. It is a destination named by Count Dracula and by the coach driver, and the strange driver of the calèche says the Count will bring Harker there, though the passages never show Bukovina as a place Harker actually reaches.",
+          "text": "Bukovina is a region on the far side of the Borgo Pass from Bistritz, where the diligence coach is bound. At the pass the coach driver says the Herr will go on to Bukovina, and the stranger who drives up in a calèche says that is why the driver wanted him to.",
           "replaces": [
             "dracula.bukovina.1"
           ]
@@ -3257,16 +3745,18 @@
           "evidence": [
             "toc04.para09"
           ],
-          "text": "A Transylvanian nobleman who corresponds with Harker in written letters and arranges his journey. His house and servants are feared by the locals, and his carriage driver is a strangely strong and unnatural figure."
+          "text": "A count who has directed Harker to the Golden Krone Hotel in Bistritz and who has left a letter there for him."
         },
         {
           "id": "dracula.count-dracula.2",
-          "from": "toc05.para05",
+          "from": "toc05.para09",
           "basis": "stated",
           "evidence": [
-            "toc05.para05"
+            "toc05.para05",
+            "toc05.para06",
+            "toc05.para09"
           ],
-          "text": "An old, tall, clean-shaven man in black with a long white moustache, who welcomes Harker with a cold, unnaturally strong handshake and never eats or drinks in his presence."
+          "text": "A tall old man in black with a long white moustache and no beard, who greets Harker at the castle door with a handshake of great strength, as cold as ice."
         },
         {
           "id": "dracula.count-dracula.3",
@@ -3297,12 +3787,13 @@
         },
         {
           "id": "dracula.count-dracula.6",
-          "from": "toc06.para30",
+          "from": "toc06.para35",
           "basis": "stated",
           "evidence": [
-            "toc06.para30"
+            "toc06.para34",
+            "toc06.para35"
           ],
-          "text": "Is the master of three vampiric women who serve his will and whom he forbids from touching Harker."
+          "text": "Forbids three women who cast eyes on Harker, declaring that the man belongs to him."
         },
         {
           "id": "dracula.count-dracula.7",
@@ -3315,10 +3806,12 @@
         },
         {
           "id": "dracula.count-dracula.8",
-          "from": "toc07.para37",
+          "from": "toc07.para39",
           "basis": "stated",
           "evidence": [
-            "toc07.para37"
+            "toc07.para37",
+            "toc07.para38",
+            "toc07.para39"
           ],
           "text": "Keeps a hidden room in the castle, filled with old gold and chains, and a vault where he sleeps in an earth-filled box."
         },
@@ -3333,19 +3826,21 @@
         },
         {
           "id": "dracula.count-dracula.10",
-          "from": "toc21.para34",
+          "from": "toc21.para40",
           "basis": "stated",
           "evidence": [
-            "toc21.para34"
+            "toc21.para34",
+            "toc21.para40"
           ],
           "text": "Described by Van Helsing as the vampire of the Draculas, a voivode whose cunning and power are feared across many lands."
         },
         {
           "id": "dracula.count-dracula.11",
-          "from": "toc23.para12",
+          "from": "toc23.para14",
           "basis": "stated",
           "evidence": [
-            "toc23.para12"
+            "toc23.para12",
+            "toc23.para14"
           ],
           "text": "Is strong enough to handle heavy earth-boxes himself, lifting them as easily as pounds of tea."
         },
@@ -3774,7 +4269,7 @@
           "evidence": [
             "toc04.para09"
           ],
-          "text": "An old-fashioned hotel in Bistritz where Harker stays and where the landlady gives him a crucifix."
+          "text": "An old-fashioned hotel in Bistritz where Harker is expected and where a cheery elderly woman and an elderly man receive him."
         }
       ]
     },
@@ -3796,9 +4291,11 @@
           "from": "toc04.para09",
           "basis": "stated",
           "evidence": [
-            "toc04.para02"
+            "toc04.para02",
+            "toc04.para03",
+            "toc04.para05"
           ],
-          "text": "An English traveller and diarist who keeps a shorthand journal on his trip into the Carpathians. He is methodical, curious about local customs, and a faithful Churchman who is uneasy about superstition."
+          "text": "An English traveller and diarist who keeps a shorthand journal on his trip into the Carpathians. He is methodical and curious about local customs, dishes and peoples."
         },
         {
           "id": "dracula.jonathan-harker.2",
@@ -3811,10 +4308,11 @@
         },
         {
           "id": "dracula.jonathan-harker.4",
-          "from": "toc11.para32",
+          "from": "toc11.para36",
           "basis": "stated",
           "evidence": [
-            "toc11.para32"
+            "toc11.para32",
+            "toc11.para36"
           ],
           "text": "Has been seriously ill with brain fever and is being nursed at a hospital in Buda-Pesth."
         },
@@ -3865,10 +4363,11 @@
         },
         {
           "id": "dracula.jonathan-harker.12",
-          "from": "toc24.para45",
+          "from": "toc24.para48",
           "basis": "stated",
           "evidence": [
-            "toc24.para45"
+            "toc24.para45",
+            "toc24.para48"
           ],
           "text": "Mina's husband, who is dazed and then roused from a drugged stupor, and who says he will hunt the Count."
         },
@@ -3878,9 +4377,9 @@
           "from": "toc04.para10",
           "basis": "stated",
           "evidence": [
-            "toc02.para05",
             "toc02.para28",
-            "toc04.para09"
+            "toc04.para09",
+            "toc04.para10"
           ],
           "text": "Jonathan Harker is an English traveller arriving at Bistritz, the frontier town near the Borgo Pass, where he is expected at the Golden Krone Hotel. He is a curious, observant visitor who wants to see the local customs, and he introduces himself to the hotel's staff. He is awaiting a carriage to take him onward to a host who has written to welcome him.",
           "replaces": [
@@ -3893,7 +4392,6 @@
           "from": "toc06.para01",
           "basis": "stated",
           "evidence": [
-            "toc02.para05",
             "toc02.para28",
             "toc04.para09",
             "toc05.para44"
@@ -3909,7 +4407,6 @@
           "from": "toc07.para39",
           "basis": "stated",
           "evidence": [
-            "toc02.para05",
             "toc02.para28",
             "toc04.para09",
             "toc05.para44"
@@ -3958,9 +4455,9 @@
           "from": "toc15.para72",
           "basis": "stated",
           "evidence": [
-            "toc15.para72"
+            "toc12.para08"
           ],
-          "text": "Jonathan Harker is a newly qualified English solicitor who keeps a journal and is engaged to Mina Murray; he has been gravely ill and nursed in a hospital in Buda-Pesth. He is much weakened, has lost memory of recent events, and has married Mina, asking her never to learn the secret in his note-book. He is said to believe the Count is in London, and he travels on legal business to trace fifty boxes of earth.",
+          "text": "Jonathan Harker is a newly qualified English solicitor who keeps a journal and is married to Mina; he has been gravely ill and was nursed in a hospital in Buda-Pesth. He is much weakened, has lost memory of recent events, and has asked Mina never to learn the secret in his note-book.",
           "replaces": [
             "dracula.jonathan-harker.portrait-5"
           ]
@@ -4022,7 +4519,7 @@
             "toc06.para15",
             "toc06.para17"
           ],
-          "text": "Peter Hawkins is a solicitor of Exeter, working at a distance from London and the Count's affairs. The Count calls him his friend and treats him as the agent who arranges the London estate purchase, with papers passing through Jonathan Harker. Harker is to work with him on legal matters in Exeter. Hawkins is never present in the scenes, only referred to.",
+          "text": "Peter Hawkins is a solicitor of Exeter, working at a distance from London and the Count's affairs. The Count calls him his friend and treats him as the agent who arranges the London estate purchase, with papers passing through Jonathan Harker. Harker is to work with him on legal matters in Exeter. Hawkins is only referred to, not present in the scenes.",
           "replaces": [
             "dracula.peter-hawkins.portrait-1"
           ]
@@ -4120,19 +4617,21 @@
       "facets": [
         {
           "id": "dracula.carfax.1",
-          "from": "toc11.para18",
+          "from": "toc11.para19",
           "basis": "stated",
           "evidence": [
-            "toc11.para18"
+            "toc11.para18",
+            "toc11.para19"
           ],
           "text": "A house near Purfleet, currently empty, to which the consignment of fifty boxes is ordered delivered."
         },
         {
           "id": "dracula.carfax.2",
-          "from": "toc25.para49",
+          "from": "toc25.para54",
           "basis": "stated",
           "evidence": [
-            "toc25.para49"
+            "toc25.para49",
+            "toc25.para54"
           ],
           "text": "The old house near Seward's asylum where the boxes of earth were kept and where the men now sterilise them."
         },
@@ -4237,10 +4736,11 @@
       "facets": [
         {
           "id": "dracula.whitby.2",
-          "from": "toc10.para03",
+          "from": "toc10.para08",
           "basis": "stated",
           "evidence": [
-            "toc10.para03"
+            "toc10.para03",
+            "toc10.para08"
           ],
           "text": "A harbour town with a pier, a lighthouse, an East Cliff churchyard and a steep stone abbey steps leading up from the harbour."
         },
@@ -4426,7 +4926,7 @@
             "toc04.para34",
             "toc06.para18"
           ],
-          "text": "Herr Leutner is the recipient of a letter that Count Dracula writes and seals, addressed to a man at Varna. Nothing else in these passages says who or what he is.",
+          "text": "Herr Leutner is the recipient of a letter that Count Dracula writes and seals, addressed to a man at Varna. Nothing more is said of who or what he is.",
           "replaces": [
             "dracula.herr-leutner.1"
           ]
@@ -4496,7 +4996,7 @@
             "toc11.para15",
             "toc11.para25"
           ],
-          "text": "A Whitby solicitor with offices at 7, The Crescent, who appears as the consignee of the Demeter's cargo of wooden boxes and formally takes possession of those goods. He is also an addressee of a letter the Count leaves sealed for posting. Later passages show him trading as Samuel F. Billington & Son, a firm that writes to Messrs. Carter, Paterson & Co. in London urging speed.",
+          "text": "A Whitby solicitor with offices at 7, The Crescent, who appears as the consignee of the Demeter's cargo of wooden boxes and formally takes possession of those goods. He is also an addressee of a letter the Count leaves sealed for posting. He trades as Samuel F. Billington & Son, a firm that writes to Messrs. Carter, Paterson & Co. in London urging speed.",
           "replaces": [
             "dracula.samuel-f-billington.portrait-1"
           ]
@@ -4571,7 +5071,7 @@
             "toc27.para35",
             "toc27.para62"
           ],
-          "text": "Varna is a Black Sea port city. Ships bound for it leave England, and the passages say it is where the Demeter came from and where the boxes were to be landed. A letter-recipient, Herr Leutner, has his address there.",
+          "text": "Varna is a Black Sea port city. Ships bound for it leave England; the Demeter came from there, and the boxes were to be landed there. A letter-recipient, Herr Leutner, has his address there.",
           "replaces": [
             "dracula.varna.portrait-2"
           ]
@@ -4623,7 +5123,7 @@
             "toc06.para08",
             "toc06.para26"
           ],
-          "text": "Hamlet is a figure the narrator mentions only in comparison: a character in Shakespeare whose father's ghost is invoked as a parallel to the diary-writer's broken-off entries, and whose lines the narrator recalls while distressed. Hamlet is not shown acting in these passages, and no ties, rank or fate are stated for him.",
+          "text": "Hamlet is a figure the narrator mentions only in comparison: a character in Shakespeare whose father's ghost is invoked as a parallel to the diary-writer's broken-off entries, and whose lines the narrator recalls while distressed. Hamlet is not shown acting, and no ties, rank or fate are stated for him.",
           "replaces": [
             "dracula.hamlet.1"
           ]
@@ -4706,10 +5206,11 @@
         {
           "id": "dracula.lucy-westenra.1",
           "kind": "profile",
-          "from": "toc08.para18",
+          "from": "toc08.para20",
           "basis": "stated",
           "evidence": [
-            "toc08.para18"
+            "toc08.para18",
+            "toc08.para20"
           ],
           "text": "Mina's dear friend since childhood, a young woman near twenty who has received several proposals. She has accepted a love she has not yet told in words, and is loved by Arthur."
         },
@@ -4831,7 +5332,7 @@
             "toc19.para38",
             "toc19.para45"
           ],
-          "text": "Dead, the body staked by Arthur Holmwood as Van Helsing reads the prayers, a death the passages describe in the late chapters. Lucy Westenra is a young woman engaged to Arthur Holmwood and a close friend of Mina Murray. Lively and sweet in manner, she has walked in her sleep, grown pale and weak, and bears two small wounds on her throat that stay open.",
+          "text": "Dead, the body staked by Arthur Holmwood as Van Helsing reads the prayers. Lucy Westenra is a young woman engaged to Arthur Holmwood and a close friend of Mina Murray. Lively and sweet in manner, she has walked in her sleep, grown pale and weak, and bears two small wounds on her throat that stay open.",
           "replaces": [
             "dracula.lucy-westenra.portrait-6"
           ]
@@ -4861,10 +5362,11 @@
         },
         {
           "id": "dracula.arthur.3",
-          "from": "toc18.para100",
+          "from": "toc19.para01",
           "basis": "stated",
           "evidence": [
-            "toc18.para100"
+            "toc18.para100",
+            "toc19.para01"
           ],
           "text": "Grief-stricken and angry at the proposed desecration of Lucy's grave, yet agrees to go with Van Helsing and wait."
         },
@@ -5035,19 +5537,21 @@
         {
           "id": "dracula.dr-john-seward.1",
           "kind": "profile",
-          "from": "toc08.para18",
+          "from": "toc08.para22",
           "basis": "stated",
           "evidence": [
-            "toc08.para18"
+            "toc08.para18",
+            "toc08.para22"
           ],
           "text": "A doctor of twenty-nine who runs a large lunatic asylum. Outwardly calm and resolute, he proposes marriage to Lucy and is refused, and keeps a phonograph diary."
         },
         {
           "id": "dracula.dr-john-seward.2",
-          "from": "toc12.para44",
+          "from": "toc12.para45",
           "basis": "stated",
           "evidence": [
-            "toc12.para44"
+            "toc12.para44",
+            "toc12.para45"
           ],
           "text": "Is a physician who has been asked by Arthur to examine Lucy and who has summoned Van Helsing for help."
         },
@@ -5080,19 +5584,21 @@
         },
         {
           "id": "dracula.dr-john-seward.6",
-          "from": "toc20.para20",
+          "from": "toc20.para23",
           "basis": "stated",
           "evidence": [
-            "toc20.para20"
+            "toc20.para20",
+            "toc20.para23"
           ],
           "text": "Is reluctant to let Mina read his phonograph diary, fearing its account of Lucy's death."
         },
         {
           "id": "dracula.dr-john-seward.7",
-          "from": "toc21.para31",
+          "from": "toc21.para34",
           "basis": "stated",
           "evidence": [
-            "toc21.para31"
+            "toc21.para31",
+            "toc21.para34"
           ],
           "text": "Takes part in the council and simply nods his assent to the pledge against the vampire."
         },
@@ -5252,10 +5758,11 @@
         {
           "id": "dracula.quincey-p-morris.1",
           "kind": "profile",
-          "from": "toc08.para20",
+          "from": "toc08.para22",
           "basis": "stated",
           "evidence": [
-            "toc08.para20"
+            "toc08.para20",
+            "toc08.para22"
           ],
           "text": "An American from Texas who speaks slang to amuse Lucy but is well educated. He proposes to Lucy, is refused, and remains a loyal friend."
         },
@@ -5279,10 +5786,11 @@
         },
         {
           "id": "dracula.quincey-p-morris.6",
-          "from": "toc26.para19",
+          "from": "toc26.para22",
           "basis": "stated",
           "evidence": [
-            "toc26.para19"
+            "toc26.para19",
+            "toc26.para22"
           ],
           "text": "Takes charge of tactical positioning and organises the plan of attack against the Count."
         },
@@ -5403,10 +5911,11 @@
         },
         {
           "id": "dracula.r-m-renfield.2",
-          "from": "toc09.para29",
+          "from": "toc09.para33",
           "basis": "stated",
           "evidence": [
-            "toc09.para29"
+            "toc09.para29",
+            "toc09.para33"
           ],
           "text": "Keeps a notebook of figures and collects flies and spiders, reasoning that absorbing life is strength; Seward calls him a zoophagous maniac."
         },
@@ -5422,10 +5931,11 @@
         {
           "id": "dracula.r-m-renfield.4",
           "kind": "profile",
-          "from": "toc09.para29",
+          "from": "toc09.para33",
           "basis": "stated",
           "evidence": [
-            "toc09.para29"
+            "toc09.para29",
+            "toc09.para33"
           ],
           "replaces": [
             "dracula.r-m-renfield.1"
@@ -5444,10 +5954,11 @@
         {
           "id": "dracula.r-m-renfield.6",
           "kind": "profile",
-          "from": "toc21.para15",
+          "from": "toc21.para16",
           "basis": "stated",
           "evidence": [
-            "toc21.para15"
+            "toc21.para15",
+            "toc21.para16"
           ],
           "replaces": [
             "dracula.r-m-renfield.4"
@@ -5526,10 +6037,11 @@
         {
           "id": "dracula.kettleness.1",
           "kind": "profile",
-          "from": "toc09.para01",
+          "from": "toc09.para03",
           "basis": "stated",
           "evidence": [
-            "toc09.para01"
+            "toc09.para01",
+            "toc09.para03"
           ],
           "text": "A headland stretching out into the sea beyond Whitby's bay, where a man fell from the rocks."
         },
@@ -5543,7 +6055,7 @@
             "toc09.para19",
             "toc09.para48"
           ],
-          "text": "Kettleness is a headland that juts out into the sea beyond Whitby's harbour, seen from the churchyard above the town. It is a steep, grey cliff-point, and the passages mention a tombstone at its edge recording a man's fatal fall there.",
+          "text": "Kettleness is a headland that juts out into the sea beyond Whitby's harbour, seen from the churchyard above the town. It is a steep, grey cliff-point, and a tombstone at its edge records a man's fatal fall there.",
           "replaces": [
             "dracula.kettleness.1"
           ]
@@ -5581,10 +6093,11 @@
         {
           "id": "dracula.whitby-abbey.1",
           "kind": "profile",
-          "from": "toc09.para01",
+          "from": "toc09.para02",
           "basis": "stated",
           "evidence": [
-            "toc09.para01"
+            "toc09.para01",
+            "toc09.para02"
           ],
           "text": "A large ruined abbey above the town, said to have a white lady seen in one of its windows."
         }
@@ -5605,10 +6118,11 @@
         {
           "id": "dracula.mr-swales.1",
           "kind": "profile",
-          "from": "toc09.para11",
+          "from": "toc09.para14",
           "basis": "stated",
           "evidence": [
-            "toc09.para04"
+            "toc09.para04",
+            "toc09.para14"
           ],
           "text": "A very old former Greenland whaling sailor, nearly a hundred, with a gnarled face and a blunt, sceptical manner. He mocks local ghost tales and tombstone inscriptions."
         },
@@ -5762,10 +6276,11 @@
       "facets": [
         {
           "id": "dracula.lord-godalming.1",
-          "from": "toc21.para39",
+          "from": "toc21.para41",
           "basis": "stated",
           "evidence": [
-            "toc21.para39"
+            "toc21.para39",
+            "toc21.para41"
           ],
           "text": "Joins the pledge against the vampire for Lucy's sake and holds Van Helsing's hand in the compact."
         },
@@ -5778,7 +6293,7 @@
             "toc09.para42",
             "toc16.para34"
           ],
-          "text": "Lord Godalming is the father of Arthur Holmwood, and is described as a close friend of Mrs. Westenra. He is not in good health, and is said to have been taken seriously ill, which calls his son away. He is mentioned only through others and does not appear directly in these passages."
+          "text": "Lord Godalming is the father of Arthur Holmwood, and is described as a close friend of Mrs. Westenra. He is not in good health, and is said to have been taken seriously ill, which calls his son away. He is mentioned only through others."
         },
         {
           "id": "dracula.lord-godalming.portrait-2",
@@ -5790,7 +6305,7 @@
             "toc16.para34",
             "toc17.para06"
           ],
-          "text": "Lord Godalming is the father of Arthur Holmwood, the Hon. Arthur Holmwood, and a dear friend of Mrs. Westenra. He is a sick, elderly man whose serious illness calls his son away, and he is referred to only through others, never appearing directly. A solicitor's remark that he would have had no claim on the estate suggests he was not a relative of Mrs. Westenra's family. In a letter, Van Helsing says that Lord Godalming has given him access to Lucy's letters and papers.",
+          "text": "Lord Godalming is the father of Arthur Holmwood, the Hon. Arthur Holmwood, and a dear friend of Mrs. Westenra. He is a sick, elderly man whose serious illness calls his son away, and he is referred to only through others, and has not appeared himself. A solicitor's remark that he would have had no claim on the estate suggests he was not a relative of Mrs. Westenra's family. In a letter, Van Helsing says that Lord Godalming has given him access to Lucy's letters and papers.",
           "replaces": [
             "dracula.lord-godalming.portrait-1"
           ]
@@ -5809,7 +6324,7 @@
             "toc20.para60",
             "toc20.para65"
           ],
-          "text": "Lord Godalming is the father of the Hon. Arthur Holmwood, who is his only son, and a close friend of Mrs. Westenra. He is an elderly man in poor health, so his illness keeps Arthur away and he is spoken of only through others, never appearing directly. A solicitor remarks he would have had no claim on the estate, showing he was not a blood relative of the Westenra family. He has given Van Helsing access to Lucy's letters and papers.",
+          "text": "Lord Godalming is the father of the Hon. Arthur Holmwood, who is his only son, and a close friend of Mrs. Westenra. He is an elderly man in poor health, so his illness keeps Arthur away and he is spoken of only through others, and has not appeared himself. A solicitor remarks he would have had no claim on the estate, showing he was not a blood relative of the Westenra family. He has given Van Helsing access to Lucy's letters and papers.",
           "replaces": [
             "dracula.lord-godalming.portrait-2"
           ]
@@ -5826,7 +6341,7 @@
             "toc21.para43",
             "toc21.para49"
           ],
-          "text": "Lord Godalming is the Hon. Arthur Holmwood's father, an elderly man in poor health who is kept at Ring and is seen only through others, never directly. He is a close friend of Mrs. Westenra's family and is said to have no claim on her estate. He has given Van Helsing access to Lucy's letters and papers, and he joins the pact against the vampire for Lucy's sake, holding Van Helsing's hand in the compact.",
+          "text": "Lord Godalming is the Hon. Arthur Holmwood's father, an elderly man in poor health who is kept at Ring and has been seen only through others. He is a close friend of Mrs. Westenra's family and is said to have no claim on her estate. He has given Van Helsing access to Lucy's letters and papers, and he joins the pact against the vampire for Lucy's sake, holding Van Helsing's hand in the compact.",
           "replaces": [
             "dracula.lord-godalming.portrait-3"
           ]
@@ -6088,12 +6603,13 @@
         {
           "id": "dracula.tate-hill-pier.1",
           "kind": "profile",
-          "from": "toc10.para07",
+          "from": "toc10.para09",
           "basis": "stated",
           "evidence": [
-            "toc10.para07"
+            "toc10.para07",
+            "toc10.para09"
           ],
-          "text": "A pier in Whitby harbour, where the Demeter comes to rest on a sand heap."
+          "text": "A pier in Whitby harbour, where the derelict ship comes to rest on a sand heap."
         },
         {
           "id": "dracula.tate-hill-pier.portrait-1",
@@ -6158,7 +6674,7 @@
           "evidence": [
             "toc10.para10"
           ],
-          "text": "A doctor of 33 East Elliot Place who examined the dead steersman of the derelict Demeter and judged he had been dead about two days."
+          "text": "A doctor of 33 East Elliot Place who examined the dead steersman of the derelict ship and judged he had been dead about two days."
         }
       ]
     },
@@ -6177,10 +6693,11 @@
         {
           "id": "dracula.board-of-trade.1",
           "kind": "profile",
-          "from": "toc10.para13",
+          "from": "toc10.para14",
           "basis": "stated",
           "evidence": [
-            "toc10.para13"
+            "toc10.para13",
+            "toc10.para14"
           ],
           "text": "The official body whose inspectors exact compliance with regulations for the derelict ship at Whitby."
         },
@@ -6215,10 +6732,11 @@
         {
           "id": "dracula.demeter.1",
           "kind": "profile",
-          "from": "toc10.para13",
+          "from": "toc10.para18",
           "basis": "stated",
           "evidence": [
-            "toc10.para03"
+            "toc10.para03",
+            "toc10.para18"
           ],
           "text": "A Russian schooner from Varna, carrying silver sand and boxes of earth, that drove into Whitby harbour in a storm with a dead man lashed to its wheel."
         },
@@ -6269,7 +6787,7 @@
             "toc10.para13",
             "toc10.para19"
           ],
-          "text": "The Russian consul is an official acting for the charter-party of the Russian schooner Demeter at Whitby, where he takes formal possession of the ship and pays its harbour dues. He has a clerk who translates for the narrator, and he is a man of official duty rather than personal depth in these passages.",
+          "text": "The Russian consul is an official acting for the charter-party of the Russian schooner Demeter at Whitby, where he takes formal possession of the ship and pays its harbour dues. He has a clerk who translates for the narrator, and he is a man of official duty rather than personal depth.",
           "replaces": [
             "dracula.russian-consul.1"
           ]
@@ -6331,7 +6849,7 @@
             "toc10.para19",
             "toc29.para26"
           ],
-          "text": "Bosphorus is a strait the ship passes through, where Turkish Customs officers board and inspect the vessel and its cargo. The passages treat it as a waterway on a sea route, with no further character or standing attached to it.",
+          "text": "Bosphorus is a strait the ship passes through, where Turkish Customs officers board and inspect the vessel and its cargo.",
           "replaces": [
             "dracula.bosphorus.1"
           ]
@@ -6353,10 +6871,11 @@
         {
           "id": "dracula.dardanelles.1",
           "kind": "profile",
-          "from": "toc10.para20",
+          "from": "toc10.para26",
           "basis": "stated",
           "evidence": [
-            "toc10.para20"
+            "toc10.para20",
+            "toc10.para26"
           ],
           "text": "A strait the Demeter passes through, where more customs officers board."
         },
@@ -6788,7 +7307,7 @@
             "toc13.para07",
             "toc20.para05"
           ],
-          "text": "Liverpool Street is a London railway station where Van Helsing meets Dr. Seward at the start of the passages, and Van Helsing later drives there to leave. It is a place, not a person, and the passages show nothing further about its nature.",
+          "text": "Liverpool Street is a London railway station, where Van Helsing first meets Dr. Seward on arriving and where he later drives to leave London.",
           "replaces": [
             "dracula.liverpool-street.1"
           ]
@@ -6810,10 +7329,11 @@
         {
           "id": "dracula.lethe.1",
           "kind": "profile",
-          "from": "toc13.para87",
+          "from": "toc13.para89",
           "basis": "stated",
           "evidence": [
-            "toc13.para87"
+            "toc13.para87",
+            "toc13.para89"
           ],
           "text": "A mythical river of forgetting, mentioned by Van Helsing when describing the garlic's effect."
         }
@@ -6896,10 +7416,11 @@
         {
           "id": "dracula.pall-mall-gazette.1",
           "kind": "profile",
-          "from": "toc14.para21",
+          "from": "toc14.para23",
           "basis": "stated",
           "evidence": [
-            "toc14.para21"
+            "toc14.para21",
+            "toc14.para23"
           ],
           "text": "A newspaper whose interviewer seeks out the zoo keeper for a story about the escaped wolf."
         },
@@ -6912,7 +7433,7 @@
             "toc14.para21",
             "toc14.para24"
           ],
-          "text": "The Pall Mall Gazette is a newspaper whose name a reporter uses as a password to get people to talk. In these passages it runs a feature on an escaped wolf, with an interviewer who visits the zoo keeper Thomas Bilder at his cottage. It is shown only as a publication and a name opening doors, not as a character with traits of its own.",
+          "text": "The Pall Mall Gazette is a newspaper whose name a reporter uses as a password to get people to talk. It runs a feature on an escaped wolf, with an interviewer who visits the zoo keeper Thomas Bilder at his cottage.",
           "replaces": [
             "dracula.pall-mall-gazette.1"
           ]
@@ -6944,12 +7465,13 @@
         {
           "id": "dracula.thomas-bilder.1",
           "kind": "profile",
-          "from": "toc14.para24",
+          "from": "toc14.para26",
           "basis": "stated",
           "evidence": [
-            "toc14.para24"
+            "toc14.para24",
+            "toc14.para26"
           ],
-          "text": "An elderly, talkative keeper at the Zoological Gardens who speaks in thick dialect, enjoys a joke, and cares for the wolves."
+          "text": "An elderly, talkative keeper at the Zoölogical Gardens who speaks in thick dialect, enjoys a joke, and cares for the wolves."
         },
         {
           "id": "dracula.thomas-bilder.portrait-1",
@@ -6989,7 +7511,7 @@
           "evidence": [
             "toc14.para31"
           ],
-          "text": "A grey wolf kept at the Zoological Gardens, well-behaved until he escapes his cage and later returns, docile and penitent."
+          "text": "A grey wolf from Norway kept at the Zoölogical Gardens, a well-behaved animal until he escapes his cage."
         },
         {
           "id": "dracula.bersicker.portrait-1",
@@ -7046,10 +7568,11 @@
         {
           "id": "dracula.mr-marquand.1",
           "kind": "profile",
-          "from": "toc16.para31",
+          "from": "toc16.para34",
           "basis": "stated",
           "evidence": [
-            "toc16.para31"
+            "toc16.para31",
+            "toc16.para34"
           ],
           "text": "A solicitor of the firm handling Mrs. Westenra's affairs, genial and appreciative, who explains the will."
         }
@@ -7111,7 +7634,7 @@
             "toc25.para57",
             "toc25.para58"
           ],
-          "text": "Green Park is a shaded public park in London, where the travellers sit to rest and where they wait within sight of a house. It serves as a quiet, comfortable place to pause and watch, and the passages show it only as a setting for these moments.",
+          "text": "Green Park is a shaded public park in London, where the travellers sit to rest and where they wait within sight of a house. It serves as a quiet, comfortable place to pause and watch.",
           "replaces": [
             "dracula.green-park.1"
           ]
@@ -7165,7 +7688,7 @@
             "toc16.para99",
             "toc16.para102"
           ],
-          "text": "The Westminster Gazette is a newspaper that prints reports of local events, appearing in the passages as a printed source with dated issues. It publishes stories on a mysterious series of child disappearances and injuries near Hampstead Heath, including an extra edition. Its reporting presents the children's accounts of being lured away by a so-called 'bloofer lady', which is only what the children are said to claim."
+          "text": "The Westminster Gazette is a newspaper that prints reports of local events, a printed source with dated issues. It publishes stories on a mysterious series of child disappearances and injuries near Hampstead Heath, including an extra edition. Its reporting presents the children's accounts of being lured away by a so-called 'bloofer lady', which is only what the children are said to claim."
         },
         {
           "id": "dracula.westminster-gazette.portrait-2",
@@ -7731,10 +8254,11 @@
         {
           "id": "dracula.197-chicksand-street.1",
           "kind": "profile",
-          "from": "toc23.para01",
+          "from": "toc23.para03",
           "basis": "stated",
           "evidence": [
-            "toc23.para01"
+            "toc23.para01",
+            "toc23.para03"
           ],
           "text": "A Mile End New Town address where six earth-boxes from Carfax were deposited."
         }
@@ -7755,10 +8279,11 @@
         {
           "id": "dracula.jamaica-lane.1",
           "kind": "profile",
-          "from": "toc23.para01",
+          "from": "toc23.para03",
           "basis": "stated",
           "evidence": [
-            "toc23.para01"
+            "toc23.para01",
+            "toc23.para03"
           ],
           "text": "A Bermondsey address where six earth-boxes from Carfax were deposited."
         }
@@ -7779,10 +8304,11 @@
         {
           "id": "dracula.joseph-smollet.1",
           "kind": "profile",
-          "from": "toc23.para01",
+          "from": "toc23.para05",
           "basis": "stated",
           "evidence": [
-            "toc23.para01"
+            "toc23.para01",
+            "toc23.para05"
           ],
           "text": "A reliable workman and responsible mate who recalls carrying boxes from Carfax to their drop-off addresses."
         },
@@ -7982,10 +8508,11 @@
         {
           "id": "dracula.no-347-piccadilly.1",
           "kind": "profile",
-          "from": "toc23.para92",
+          "from": "toc23.para98",
           "basis": "stated",
           "evidence": [
-            "toc23.para92"
+            "toc23.para92",
+            "toc23.para98"
           ],
           "text": "A dusty, long-empty house near Piccadilly Circus where nine earth-boxes were left."
         }
@@ -8030,10 +8557,11 @@
         {
           "id": "dracula.simmons.1",
           "kind": "profile",
-          "from": "toc24.para09",
+          "from": "toc24.para15",
           "basis": "stated",
           "evidence": [
-            "toc24.para09"
+            "toc24.para09",
+            "toc24.para15"
           ],
           "text": "An attendant at Dr. Seward's asylum who finds Renfield injured and is sent away during the operation."
         }
@@ -8137,7 +8665,7 @@
             "toc28.para42",
             "toc28.para47"
           ],
-          "text": "A Black Sea-bound cargo ship that sails from Doolittle's Wharf for Varna. It is a ship, not a person, and the passages show only its voyage: a captain who swears and reluctantly takes aboard a thin, pale passenger with a large box, then reports from the Dardanelles and Galatz. The companions track it closely and are told it is still at sea until it is reported entering Galatz.",
+          "text": "A Black Sea-bound cargo ship that sails from Doolittle's Wharf for Varna. It is a ship, not a person, and its voyage so far is this: a captain who swears and reluctantly takes aboard a thin, pale passenger with a large box, then reports from the Dardanelles and Galatz. Van Helsing's party tracks it closely and is told it is still at sea until it is reported entering Galatz.",
           "replaces": [
             "dracula.czarina-catherine.portrait-1"
           ]
@@ -8156,7 +8684,7 @@
             "toc29.para29",
             "toc29.para59"
           ],
-          "text": "The Czarina Catherine is a Black Sea-bound cargo ship sailing from Doolittle's Wharf for Varna. It is a vessel, not a person, and its captain is said to swear heavily. The passages show it reported entering Galatz, where its cargo box was handed off.",
+          "text": "The Czarina Catherine is a Black Sea-bound cargo ship sailing from Doolittle's Wharf for Varna. It is a vessel, not a person, and its captain is said to swear heavily. It is reported entering Galatz, where its cargo box was handed off.",
           "replaces": [
             "dracula.czarina-catherine.portrait-2"
           ]
@@ -8202,10 +8730,11 @@
         {
           "id": "dracula.lloyds.1",
           "kind": "profile",
-          "from": "toc27.para11",
+          "from": "toc27.para12",
           "basis": "stated",
           "evidence": [
-            "toc27.para11"
+            "toc27.para11",
+            "toc27.para12"
           ],
           "text": "The shipping register where the company checks departures of all vessels."
         }
@@ -8274,10 +8803,11 @@
         {
           "id": "dracula.winchesters.1",
           "kind": "profile",
-          "from": "toc27.para34",
+          "from": "toc27.para35",
           "basis": "stated",
           "evidence": [
-            "toc27.para34"
+            "toc27.para34",
+            "toc27.para35"
           ],
           "text": "Repeating rifles Morris proposes adding to the company's armament for the journey."
         },
@@ -8306,7 +8836,7 @@
             "toc29.para69",
             "toc30.para59"
           ],
-          "text": "Winchesters are repeating rifles carried as firearms by the group against wolves and other evil things. Quincey Morris proposes them and has faith in them; Van Helsing agrees to take them, and Mr. Morris and Dr. Seward carry them. In the final passage the gypsies are held at bay by Winchesters and by Lord Godalming and Dr. Seward.",
+          "text": "Winchesters are repeating rifles carried as firearms by the group against wolves and other evil things. Quincey Morris proposes them and has faith in them; Van Helsing agrees to take them, and Mr. Morris and Dr. Seward carry them. At the end the gypsies are held at bay by Winchesters and by Lord Godalming and Dr. Seward.",
           "replaces": [
             "dracula.winchesters.portrait-1"
           ]
@@ -8352,10 +8882,11 @@
         {
           "id": "dracula.galatz.1",
           "kind": "profile",
-          "from": "toc28.para47",
+          "from": "toc28.para49",
           "basis": "stated",
           "evidence": [
-            "toc28.para47"
+            "toc28.para47",
+            "toc28.para49"
           ],
           "text": "A port the Czarina Catherine is reported to have entered, reached by a train route from Varna."
         },
@@ -8408,12 +8939,13 @@
         {
           "id": "dracula.captain-donelson.1",
           "kind": "profile",
-          "from": "toc29.para24",
+          "from": "toc29.para25",
           "basis": "stated",
           "evidence": [
-            "toc29.para24"
+            "toc29.para24",
+            "toc29.para25"
           ],
-          "text": "The Scottish-speaking skipper of the Czarina Catherine, superstitious and shrewd about cargo."
+          "text": "The skipper of the Czarina Catherine, who speaks in a broad dialect and is superstitious and shrewd about cargo."
         }
       ]
     },
@@ -8504,10 +9036,11 @@
         {
           "id": "dracula.burgenstrasse-16.1",
           "kind": "profile",
-          "from": "toc29.para28",
+          "from": "toc29.para29",
           "basis": "stated",
           "evidence": [
-            "toc29.para28"
+            "toc29.para28",
+            "toc29.para29"
           ],
           "text": "The address of Immanuel Hildesheim's office at Galatz."
         }
@@ -8596,7 +9129,7 @@
           "evidence": [
             "toc29.para29"
           ],
-          "text": "A Slovak trader who carried the box up the river and was later found murdered."
+          "text": "A man on the Galatz waterfront who deals with the Slovaks trading down the river, and who was to take charge of the box."
         },
         {
           "id": "dracula.petrof-skinsky.portrait-1",
@@ -8883,10 +9416,11 @@
       "src": "jonathan-harker",
       "dst": "count-dracula",
       "label": "travels to see",
-      "from": "toc04.para09",
+      "from": "toc04.para10",
       "basis": "stated",
       "evidence": [
-        "toc04.para09"
+        "toc04.para09",
+        "toc04.para10"
       ],
       "kind": "acquaintance"
     },
@@ -9277,7 +9811,7 @@
   "events": [
     {
       "id": "dracula.ev.1",
-      "from": "toc04.para09",
+      "from": "toc04.para10",
       "summary": "Harker arrives at the Golden Krone Hotel in Bistritz and receives a letter from Count Dracula welcoming him.",
       "entities": [
         "jonathan-harker",
@@ -9285,7 +9819,8 @@
         "bistritz"
       ],
       "evidence": [
-        "toc04.para09"
+        "toc04.para09",
+        "toc04.para10"
       ]
     },
     {
@@ -9303,7 +9838,7 @@
     {
       "id": "dracula.ev.3",
       "from": "toc04.para17",
-      "summary": "The old landlady begs Harker not to travel on St. George's Eve and gives him a crucifix, which he keeps on.",
+      "summary": "The old landlady begs Harker not to travel on the eve of St. George's Day and gives him a crucifix, which he keeps on.",
       "entities": [
         "jonathan-harker"
       ],
@@ -9314,7 +9849,7 @@
     {
       "id": "dracula.ev.4",
       "from": "toc04.para20",
-      "summary": "Villagers make warding signs against the evil eye as Harker's coach leaves Bistritz, and fellow passengers offer him charms.",
+      "summary": "As Harker's coach leaves Bistritz, the crowd at the inn makes the sign of the cross and points two fingers at him, a charm against the evil eye.",
       "entities": [
         "jonathan-harker"
       ],
@@ -9324,21 +9859,22 @@
     },
     {
       "id": "dracula.ev.5",
-      "from": "toc04.para26",
+      "from": "toc04.para30",
       "summary": "At the Borgo Pass no carriage is waiting; a strange driver with a calèche arrives and takes Harker's luggage and him onward.",
       "entities": [
         "jonathan-harker",
         "count-dracula"
       ],
       "evidence": [
-        "toc04.para26"
+        "toc04.para26",
+        "toc04.para30"
       ],
       "kind": "turn"
     },
     {
       "id": "dracula.ev.6",
       "from": "toc04.para34",
-      "summary": "Wolves gather around the carriage and the driver repels them, while blue flames appear at the roadside during the journey.",
+      "summary": "A faint blue flame flickers by the road; the driver stops the horses and goes to it, and the howling of wolves grows closer.",
       "entities": [
         "jonathan-harker"
       ],
@@ -9360,14 +9896,17 @@
     },
     {
       "id": "dracula.ev.8",
-      "from": "toc05.para05",
+      "from": "toc05.para09",
       "summary": "Count Dracula greets Harker at the castle door and welcomes him in with an unnaturally cold, powerful handshake.",
       "entities": [
         "count-dracula",
         "jonathan-harker"
       ],
       "evidence": [
-        "toc05.para05"
+        "toc05.para05",
+        "toc05.para06",
+        "toc05.para08",
+        "toc05.para09"
       ]
     },
     {
@@ -9386,7 +9925,7 @@
     {
       "id": "dracula.ev.10",
       "from": "toc05.para17",
-      "summary": "Dracula explains through a letter that gout keeps him from travelling, and that a young servant will assist Harker in his affairs.",
+      "summary": "A letter from Hawkins, which Harker hands over, says that gout keeps him from travelling and that he sends a young man in his place to take the Count's instructions.",
       "entities": [
         "count-dracula",
         "jonathan-harker"
@@ -9397,14 +9936,15 @@
     },
     {
       "id": "dracula.ev.11",
-      "from": "toc05.para29",
+      "from": "toc05.para36",
       "summary": "Dracula asks Harker to help him learn English idiom and to correct his speech, and gives him free run of the castle except locked rooms.",
       "entities": [
         "count-dracula",
         "jonathan-harker"
       ],
       "evidence": [
-        "toc05.para29"
+        "toc05.para34",
+        "toc05.para36"
       ]
     },
     {
@@ -9423,7 +9963,7 @@
     {
       "id": "dracula.ev.13",
       "from": "toc05.para44",
-      "summary": "Harker and Dracula go through the papers for the purchase of the Carfax estate at Purfleet, which Dracula signs.",
+      "summary": "Harker and Dracula go through the papers for the purchase of an estate at Purfleet, which Dracula signs.",
       "entities": [
         "count-dracula",
         "jonathan-harker"
@@ -9470,13 +10010,14 @@
     },
     {
       "id": "dracula.ev.17",
-      "from": "toc05.para57",
+      "from": "toc05.para58",
       "summary": "Harker finds every door locked and realises the castle is a prison from which he cannot escape.",
       "entities": [
         "jonathan-harker"
       ],
       "evidence": [
-        "toc05.para57"
+        "toc05.para57",
+        "toc05.para58"
       ],
       "kind": "turn"
     },
@@ -9508,14 +10049,15 @@
     },
     {
       "id": "dracula.ev.20",
-      "from": "toc06.para08",
+      "from": "toc06.para11",
       "summary": "Dracula questions Harker about solicitors, agents and consignments, and Harker realises the Count's careful preparations for business in England.",
       "entities": [
         "count-dracula",
         "jonathan-harker"
       ],
       "evidence": [
-        "toc06.para08"
+        "toc06.para08",
+        "toc06.para11"
       ]
     },
     {
@@ -9544,13 +10086,14 @@
     },
     {
       "id": "dracula.ev.23",
-      "from": "toc06.para17",
+      "from": "toc06.para18",
       "summary": "Harker secretly reads the letters the Count has left on the table, addressed to Billington, Leutner, Coutts & Co. and Klopstock & Billreuth.",
       "entities": [
         "jonathan-harker"
       ],
       "evidence": [
-        "toc06.para17"
+        "toc06.para17",
+        "toc06.para18"
       ]
     },
     {
@@ -9592,7 +10135,7 @@
     {
       "id": "dracula.ev.27",
       "from": "toc06.para25",
-      "summary": "Harker finds the locked hall door without its key and explores a neglected suite of old women's rooms.",
+      "summary": "While the Count is away Harker tries every door in the castle and finds the hall door locked with its key gone.",
       "entities": [
         "jonathan-harker"
       ],
@@ -9625,27 +10168,29 @@
     },
     {
       "id": "dracula.ev.30",
-      "from": "toc06.para34",
+      "from": "toc06.para35",
       "summary": "Dracula bursts in, seizes the fair woman and drives the women off, declaring Harker belongs to him alone.",
       "entities": [
         "count-dracula",
         "jonathan-harker"
       ],
       "evidence": [
-        "toc06.para34"
+        "toc06.para34",
+        "toc06.para35"
       ],
       "kind": "turn"
     },
     {
       "id": "dracula.ev.31",
-      "from": "toc06.para38",
+      "from": "toc06.para39",
       "summary": "Dracula throws a moving bag to the women, who vanish through the window with it, and Harker faints.",
       "entities": [
         "count-dracula",
         "jonathan-harker"
       ],
       "evidence": [
-        "toc06.para38"
+        "toc06.para38",
+        "toc06.para39"
       ],
       "kind": "turn"
     },
@@ -9723,7 +10268,7 @@
     },
     {
       "id": "dracula.ev.38",
-      "from": "toc07.para11",
+      "from": "toc07.para12",
       "summary": "The Count opens a letter Harker wrote to Peter Hawkins and burns an unsigned letter he finds, forcing Harker to reseal the first.",
       "entities": [
         "count-dracula",
@@ -9731,43 +10276,47 @@
         "peter-hawkins"
       ],
       "evidence": [
-        "toc07.para11"
+        "toc07.para11",
+        "toc07.para12"
       ]
     },
     {
       "id": "dracula.ev.39",
-      "from": "toc07.para15",
+      "from": "toc07.para16",
       "summary": "Harker finds all his paper, notes, letter of credit and travelling clothes gone, leaving him without means to escape.",
       "entities": [
         "jonathan-harker",
         "count-dracula"
       ],
       "evidence": [
-        "toc07.para15"
+        "toc07.para15",
+        "toc07.para16"
       ]
     },
     {
       "id": "dracula.ev.40",
-      "from": "toc07.para18",
+      "from": "toc07.para19",
       "summary": "Slovaks unload heavy empty boxes into the courtyard while Harker's door is locked from outside and they ignore his cries.",
       "entities": [
         "jonathan-harker",
         "slovaks"
       ],
       "evidence": [
-        "toc07.para18"
+        "toc07.para18",
+        "toc07.para19"
       ]
     },
     {
       "id": "dracula.ev.41",
-      "from": "toc07.para20",
+      "from": "toc07.para21",
       "summary": "Harker watches from a window and sees the Count leave the castle wearing Harker's own clothes and carrying a bag.",
       "entities": [
         "jonathan-harker",
         "count-dracula"
       ],
       "evidence": [
-        "toc07.para20"
+        "toc07.para20",
+        "toc07.para21"
       ],
       "kind": "turn"
     },
@@ -9784,13 +10333,14 @@
     },
     {
       "id": "dracula.ev.43",
-      "from": "toc07.para26",
+      "from": "toc07.para29",
       "summary": "A woman in the courtyard demands her child from the Count, and the Count calls wolves that tear her apart.",
       "entities": [
         "count-dracula"
       ],
       "evidence": [
-        "toc07.para26"
+        "toc07.para26",
+        "toc07.para29"
       ],
       "kind": "turn"
     },
@@ -9808,7 +10358,7 @@
     {
       "id": "dracula.ev.45",
       "from": "toc07.para37",
-      "summary": "Harker climbs along the wall into the Count's empty room, finds a store of old gold, and goes down to a chapel and vaults.",
+      "summary": "Harker climbs along the wall into the Count's empty room and finds a store of old gold.",
       "entities": [
         "jonathan-harker"
       ],
@@ -9855,38 +10405,42 @@
     },
     {
       "id": "dracula.ev.49",
-      "from": "toc07.para49",
+      "from": "toc07.para54",
       "summary": "The Count leads Harker to the great door, but when it opens wolves surge in, and Harker begs him to shut it and wait till morning.",
       "entities": [
         "count-dracula",
         "jonathan-harker"
       ],
       "evidence": [
-        "toc07.para49"
+        "toc07.para51",
+        "toc07.para53",
+        "toc07.para54"
       ],
       "kind": "turn"
     },
     {
       "id": "dracula.ev.50",
-      "from": "toc07.para56",
+      "from": "toc07.para57",
       "summary": "Harker hears the Count telling the three women that the night is his and the next night theirs, and the women laugh and withdraw.",
       "entities": [
         "count-dracula",
         "jonathan-harker"
       ],
       "evidence": [
-        "toc07.para56"
+        "toc07.para56",
+        "toc07.para57"
       ]
     },
     {
       "id": "dracula.ev.51",
-      "from": "toc07.para60",
+      "from": "toc07.para61",
       "summary": "At dawn Harker finds the main door bolted again, having been locked after the Count left.",
       "entities": [
         "jonathan-harker"
       ],
       "evidence": [
-        "toc07.para60"
+        "toc07.para60",
+        "toc07.para61"
       ]
     },
     {
@@ -9917,14 +10471,15 @@
     },
     {
       "id": "dracula.ev.54",
-      "from": "toc07.para65",
+      "from": "toc07.para66",
       "summary": "Harker hears the boxes carried in and nailed shut, and the Count's men leave, locking the castle behind them.",
       "entities": [
         "jonathan-harker",
         "slovaks"
       ],
       "evidence": [
-        "toc07.para65"
+        "toc07.para65",
+        "toc07.para66"
       ]
     },
     {
@@ -9965,13 +10520,14 @@
     },
     {
       "id": "dracula.ev.58",
-      "from": "toc08.para24",
+      "from": "toc08.para29",
       "summary": "Lucy receives a third proposal, which she describes only briefly as a confused moment of kissing.",
       "entities": [
         "lucy-westenra"
       ],
       "evidence": [
-        "toc08.para24"
+        "toc08.para24",
+        "toc08.para29"
       ],
       "kind": "minor"
     },
@@ -10080,14 +10636,15 @@
     },
     {
       "id": "dracula.ev.67",
-      "from": "toc09.para31",
+      "from": "toc09.para32",
       "summary": "Renfield asks for a kitten, and the spiders and flies have been replaced by a colony of tame sparrows.",
       "entities": [
         "r-m-renfield",
         "dr-john-seward"
       ],
       "evidence": [
-        "toc09.para31"
+        "toc09.para31",
+        "toc09.para32"
       ]
     },
     {
@@ -10129,14 +10686,15 @@
     },
     {
       "id": "dracula.ev.71",
-      "from": "toc09.para42",
+      "from": "toc09.para45",
       "summary": "Mina receives a short letter from Jonathan dated from Castle Dracula, saying he is starting for home, which troubles her.",
       "entities": [
         "mina",
         "jonathan-harker"
       ],
       "evidence": [
-        "toc09.para42"
+        "toc09.para42",
+        "toc09.para45"
       ]
     },
     {
@@ -10178,13 +10736,14 @@
     },
     {
       "id": "dracula.ev.75",
-      "from": "toc09.para50",
+      "from": "toc10.para03",
       "summary": "The coastguard reports a strange Russian ship sailing erratically as a storm approaches Whitby.",
       "entities": [
         "mina"
       ],
       "evidence": [
-        "toc09.para50"
+        "toc09.para50",
+        "toc10.para03"
       ],
       "kind": "minor"
     },
@@ -10282,14 +10841,15 @@
     },
     {
       "id": "dracula.ev.84",
-      "from": "toc11.para18",
+      "from": "toc11.para19",
       "summary": "Billington & Son sends Carter, Paterson & Co. instructions to deliver fifty boxes to Carfax, with keys and payment enclosed.",
       "entities": [
         "samuel-f-billington",
         "carter-paterson-co"
       ],
       "evidence": [
-        "toc11.para18"
+        "toc11.para18",
+        "toc11.para19"
       ]
     },
     {
@@ -10306,14 +10866,15 @@
     },
     {
       "id": "dracula.ev.86",
-      "from": "toc11.para28",
+      "from": "toc11.para30",
       "summary": "Lucy recalls the night of her sleepwalking in the churchyard, and her memory of it is vague and dreamlike.",
       "entities": [
         "lucy-westenra",
         "mina"
       ],
       "evidence": [
-        "toc11.para28"
+        "toc11.para28",
+        "toc11.para30"
       ],
       "kind": "minor"
     },
@@ -10380,14 +10941,15 @@
     },
     {
       "id": "dracula.ev.92",
-      "from": "toc11.para41",
+      "from": "toc11.para42",
       "summary": "Renfield grows haughty and excited, declaring that the Master is at hand.",
       "entities": [
         "r-m-renfield",
         "dr-john-seward"
       ],
       "evidence": [
-        "toc11.para41"
+        "toc11.para41",
+        "toc11.para42"
       ]
     },
     {
@@ -10428,14 +10990,15 @@
     },
     {
       "id": "dracula.ev.96",
-      "from": "toc12.para20",
+      "from": "toc12.para24",
       "summary": "Renfield becomes quiet by moonrise and Seward plans to watch him, but Renfield escapes again.",
       "entities": [
         "r-m-renfield",
         "dr-john-seward"
       ],
       "evidence": [
-        "toc12.para20"
+        "toc12.para20",
+        "toc12.para24"
       ]
     },
     {
@@ -10451,7 +11014,7 @@
     },
     {
       "id": "dracula.ev.98",
-      "from": "toc12.para31",
+      "from": "toc12.para34",
       "summary": "Arthur asks Dr. Seward to examine Lucy, who looks worse each day; Mrs. Westenra is privately told her heart is failing.",
       "entities": [
         "arthur",
@@ -10459,12 +11022,13 @@
         "lucy-westenra"
       ],
       "evidence": [
-        "toc12.para31"
+        "toc12.para31",
+        "toc12.para34"
       ]
     },
     {
       "id": "dracula.ev.99",
-      "from": "toc12.para42",
+      "from": "toc12.para45",
       "summary": "Seward finds Lucy physically sound but troubled mentally, and sends for Van Helsing.",
       "entities": [
         "dr-john-seward",
@@ -10472,12 +11036,13 @@
         "van-helsing"
       ],
       "evidence": [
-        "toc12.para42"
+        "toc12.para42",
+        "toc12.para45"
       ]
     },
     {
       "id": "dracula.ev.100",
-      "from": "toc12.para57",
+      "from": "toc12.para61",
       "summary": "Van Helsing examines Lucy, finds no functional cause, and says there must be a cause and that he will return if needed.",
       "entities": [
         "van-helsing",
@@ -10485,7 +11050,8 @@
         "dr-john-seward"
       ],
       "evidence": [
-        "toc12.para57"
+        "toc12.para57",
+        "toc12.para61"
       ]
     },
     {
@@ -10541,14 +11107,15 @@
     },
     {
       "id": "dracula.ev.105",
-      "from": "toc13.para10",
+      "from": "toc13.para13",
       "summary": "Van Helsing advises Seward to keep his knowledge to himself and to record his observations carefully.",
       "entities": [
         "van-helsing",
         "dr-john-seward"
       ],
       "evidence": [
-        "toc13.para10"
+        "toc13.para10",
+        "toc13.para13"
       ],
       "kind": "minor"
     },
@@ -10592,7 +11159,7 @@
     },
     {
       "id": "dracula.ev.109",
-      "from": "toc13.para35",
+      "from": "toc13.para38",
       "summary": "Van Helsing and Seward notice two punctures on Lucy's throat, which they cannot yet explain.",
       "entities": [
         "van-helsing",
@@ -10600,7 +11167,8 @@
         "lucy-westenra"
       ],
       "evidence": [
-        "toc13.para35"
+        "toc13.para35",
+        "toc13.para38"
       ],
       "kind": "turn"
     },
@@ -10682,32 +11250,34 @@
     },
     {
       "id": "dracula.ev.116",
-      "from": "toc13.para84",
+      "from": "toc13.para89",
       "summary": "Van Helsing fills Lucy's room with garlic and places a garlic wreath on her neck, saying it will protect her.",
       "entities": [
         "van-helsing",
         "lucy-westenra"
       ],
       "evidence": [
-        "toc13.para84"
+        "toc13.para84",
+        "toc13.para89"
       ]
     },
     {
       "id": "dracula.ev.117",
-      "from": "toc13.para100",
+      "from": "toc14.para02",
       "summary": "Van Helsing says he will sleep well that night, and Seward feels a vague dread.",
       "entities": [
         "van-helsing",
         "dr-john-seward"
       ],
       "evidence": [
-        "toc13.para100"
+        "toc13.para100",
+        "toc14.para02"
       ],
       "kind": "minor"
     },
     {
       "id": "dracula.ev.118",
-      "from": "toc14.para06",
+      "from": "toc14.para08",
       "summary": "Mrs. Westenra tells the doctors that Lucy is better and that she herself removed the flowers and opened a window in Lucy's room.",
       "entities": [
         "lucy-westenra",
@@ -10715,20 +11285,22 @@
         "dr-john-seward"
       ],
       "evidence": [
-        "toc14.para06"
+        "toc14.para06",
+        "toc14.para08"
       ],
       "kind": "turn"
     },
     {
       "id": "dracula.ev.119",
-      "from": "toc14.para12",
+      "from": "toc14.para16",
       "summary": "Van Helsing breaks down in despair after learning the flowers were removed, then resolves to act against the forces he believes threaten Lucy.",
       "entities": [
         "van-helsing",
         "dr-john-seward"
       ],
       "evidence": [
-        "toc14.para12"
+        "toc14.para12",
+        "toc14.para16"
       ]
     },
     {
@@ -10771,7 +11343,7 @@
     {
       "id": "dracula.ev.123",
       "from": "toc14.para31",
-      "summary": "The wolf Bersicker escapes from the Zoological Gardens, and the keeper and a visitor discuss how it happened.",
+      "summary": "The wolf Bersicker escapes from the Zoölogical Gardens, and the keeper and a visitor discuss how it happened.",
       "entities": [
         "bersicker",
         "thomas-bilder"
@@ -10782,14 +11354,15 @@
     },
     {
       "id": "dracula.ev.124",
-      "from": "toc14.para57",
+      "from": "toc14.para58",
       "summary": "Bersicker returns to the zoo on his own, injured about the head, and is locked back in his cage.",
       "entities": [
         "bersicker",
         "thomas-bilder"
       ],
       "evidence": [
-        "toc14.para57"
+        "toc14.para57",
+        "toc14.para58"
       ]
     },
     {
@@ -10819,26 +11392,28 @@
     },
     {
       "id": "dracula.ev.127",
-      "from": "toc14.para71",
+      "from": "toc14.para73",
       "summary": "Lucy's mother comes to sleep beside her, and a wolf breaks through the window, causing Mrs. Westenra to die of fright.",
       "entities": [
         "lucy-westenra",
         "bersicker"
       ],
       "evidence": [
-        "toc14.para71"
+        "toc14.para71",
+        "toc14.para73"
       ],
       "kind": "turn"
     },
     {
       "id": "dracula.ev.128",
-      "from": "toc14.para74",
+      "from": "toc14.para75",
       "summary": "Lucy wakes to find the maids drugged with laudanum, and her mother's body lying on the bed beside her.",
       "entities": [
         "lucy-westenra"
       ],
       "evidence": [
-        "toc14.para74"
+        "toc14.para74",
+        "toc14.para75"
       ],
       "kind": "turn"
     },
@@ -10881,14 +11456,15 @@
     },
     {
       "id": "dracula.ev.132",
-      "from": "toc15.para07",
+      "from": "toc15.para11",
       "summary": "Van Helsing finds that Lucy is still alive, and he orders brandy and warmth to revive her.",
       "entities": [
         "van-helsing",
         "lucy-westenra"
       ],
       "evidence": [
-        "toc15.para07"
+        "toc15.para07",
+        "toc15.para11"
       ]
     },
     {
@@ -10930,14 +11506,15 @@
     },
     {
       "id": "dracula.ev.136",
-      "from": "toc15.para29",
+      "from": "toc15.para30",
       "summary": "Van Helsing shows Seward a paper that fell from Lucy's breast, and Seward is bewildered by its contents.",
       "entities": [
         "van-helsing",
         "dr-john-seward"
       ],
       "evidence": [
-        "toc15.para29"
+        "toc15.para29",
+        "toc15.para30"
       ]
     },
     {
@@ -11018,14 +11595,15 @@
     },
     {
       "id": "dracula.ev.143",
-      "from": "toc15.para75",
+      "from": "toc15.para76",
       "summary": "At dawn Van Helsing discovers that the wounds on Lucy's throat have disappeared and declares that she is dying.",
       "entities": [
         "van-helsing",
         "lucy-westenra"
       ],
       "evidence": [
-        "toc15.para75"
+        "toc15.para75",
+        "toc15.para76"
       ],
       "kind": "turn"
     },
@@ -11045,7 +11623,7 @@
     },
     {
       "id": "dracula.ev.145",
-      "from": "toc15.para88",
+      "from": "toc15.para89",
       "summary": "Lucy asks Van Helsing to guard Arthur and give her peace, and Van Helsing swears an oath to protect him.",
       "entities": [
         "lucy-westenra",
@@ -11053,7 +11631,8 @@
         "arthur"
       ],
       "evidence": [
-        "toc15.para88"
+        "toc15.para88",
+        "toc15.para89"
       ]
     },
     {
@@ -11085,7 +11664,7 @@
     },
     {
       "id": "dracula.ev.148",
-      "from": "toc16.para31",
+      "from": "toc16.para35",
       "summary": "Mr. Marquand reports that Mrs. Westenra left her whole estate to Arthur, which the family's lawyers had tried to prevent.",
       "entities": [
         "mr-marquand",
@@ -11093,7 +11672,8 @@
         "lucy-westenra"
       ],
       "evidence": [
-        "toc16.para31"
+        "toc16.para31",
+        "toc16.para35"
       ]
     },
     {
@@ -11189,27 +11769,29 @@
     },
     {
       "id": "dracula.ev.156",
-      "from": "toc16.para71",
+      "from": "toc16.para75",
       "summary": "Jonathan sees the dark, cruel stranger in Piccadilly and, terrified, says it is the man himself.",
       "entities": [
         "jonathan-harker",
         "mina"
       ],
       "evidence": [
-        "toc16.para71"
+        "toc16.para71",
+        "toc16.para75"
       ],
       "kind": "turn"
     },
     {
       "id": "dracula.ev.157",
-      "from": "toc16.para76",
+      "from": "toc16.para77",
       "summary": "Jonathan falls asleep on Mina's shoulder in Green Park and wakes without remembering the stranger.",
       "entities": [
         "jonathan-harker",
         "mina"
       ],
       "evidence": [
-        "toc16.para76"
+        "toc16.para76",
+        "toc16.para77"
       ],
       "kind": "minor"
     },
@@ -11280,13 +11862,14 @@
     },
     {
       "id": "dracula.ev.163",
-      "from": "toc17.para12",
+      "from": "toc17.para16",
       "summary": "Mina expects Van Helsing's visit concerns Lucy's sleepwalking and her last illness rather than Jonathan.",
       "entities": [
         "mina"
       ],
       "evidence": [
-        "toc17.para12"
+        "toc17.para12",
+        "toc17.para16"
       ],
       "kind": "minor"
     },
@@ -11340,14 +11923,15 @@
     },
     {
       "id": "dracula.ev.168",
-      "from": "toc17.para54",
+      "from": "toc17.para58",
       "summary": "Van Helsing writes that Jonathan's journal is true and that Jonathan's brain and heart are sound.",
       "entities": [
         "van-helsing",
         "jonathan-harker"
       ],
       "evidence": [
-        "toc17.para54"
+        "toc17.para54",
+        "toc17.para58"
       ]
     },
     {
@@ -11413,14 +11997,15 @@
     },
     {
       "id": "dracula.ev.174",
-      "from": "toc17.para79",
+      "from": "toc17.para81",
       "summary": "Van Helsing returns from Exeter and hands Seward the Westminster Gazette, pointing to a report of children with throat wounds.",
       "entities": [
         "van-helsing",
         "dr-john-seward"
       ],
       "evidence": [
-        "toc17.para79"
+        "toc17.para79",
+        "toc17.para81"
       ]
     },
     {
@@ -11466,7 +12051,7 @@
     },
     {
       "id": "dracula.ev.178",
-      "from": "toc18.para07",
+      "from": "toc18.para12",
       "summary": "Van Helsing and Seward visit the injured child at the hospital, and Dr. Vincent shows them punctures like Lucy's.",
       "entities": [
         "van-helsing",
@@ -11474,19 +12059,21 @@
         "dr-vincent"
       ],
       "evidence": [
-        "toc18.para07"
+        "toc18.para07",
+        "toc18.para12"
       ]
     },
     {
       "id": "dracula.ev.179",
-      "from": "toc18.para14",
+      "from": "toc18.para18",
       "summary": "Van Helsing and Seward enter the Westenra tomb at night and open Lucy's coffin, finding it empty.",
       "entities": [
         "van-helsing",
         "dr-john-seward"
       ],
       "evidence": [
-        "toc18.para14"
+        "toc18.para14",
+        "toc18.para18"
       ],
       "kind": "turn"
     },
@@ -11504,14 +12091,15 @@
     },
     {
       "id": "dracula.ev.181",
-      "from": "toc18.para39",
+      "from": "toc18.para43",
       "summary": "Van Helsing reopens the tomb and shows Seward that Lucy's body lies there, fresh and unchanged, with sharpened teeth.",
       "entities": [
         "van-helsing",
         "dr-john-seward"
       ],
       "evidence": [
-        "toc18.para39"
+        "toc18.para39",
+        "toc18.para43"
       ],
       "kind": "turn"
     },
@@ -11540,7 +12128,7 @@
     },
     {
       "id": "dracula.ev.184",
-      "from": "toc18.para65",
+      "from": "toc18.para70",
       "summary": "Arthur and Quincey meet Van Helsing, who asks their promise to act on his plan without knowing its details.",
       "entities": [
         "van-helsing",
@@ -11548,7 +12136,8 @@
         "quincey-p-morris"
       ],
       "evidence": [
-        "toc18.para65"
+        "toc18.para65",
+        "toc18.para70"
       ]
     },
     {
@@ -11577,7 +12166,7 @@
     },
     {
       "id": "dracula.ev.187",
-      "from": "toc19.para04",
+      "from": "toc19.para06",
       "summary": "The men open Lucy's coffin and find it empty, shaking their trust in Van Helsing's account.",
       "entities": [
         "van-helsing",
@@ -11586,7 +12175,8 @@
         "dr-john-seward"
       ],
       "evidence": [
-        "toc19.para04"
+        "toc19.para04",
+        "toc19.para06"
       ],
       "kind": "turn"
     },
@@ -11608,7 +12198,7 @@
     },
     {
       "id": "dracula.ev.189",
-      "from": "toc19.para19",
+      "from": "toc19.para22",
       "summary": "Lucy drops the child and tries to lure Arthur to her, but Van Helsing holds up his crucifix and she is driven back from the tomb.",
       "entities": [
         "lucy-westenra",
@@ -11616,19 +12206,21 @@
         "van-helsing"
       ],
       "evidence": [
-        "toc19.para19"
+        "toc19.para19",
+        "toc19.para22"
       ]
     },
     {
       "id": "dracula.ev.190",
-      "from": "toc19.para23",
+      "from": "toc19.para27",
       "summary": "Van Helsing seals the tomb with the Host and Lucy's body re-enters through a gap too small for a knife.",
       "entities": [
         "van-helsing",
         "lucy-westenra"
       ],
       "evidence": [
-        "toc19.para23"
+        "toc19.para23",
+        "toc19.para27"
       ]
     },
     {
@@ -11675,14 +12267,15 @@
     },
     {
       "id": "dracula.ev.194",
-      "from": "toc19.para48",
+      "from": "toc19.para54",
       "summary": "Lucy's body appears peaceful and as she was in life, and Arthur kisses her after the staking.",
       "entities": [
         "lucy-westenra",
         "arthur"
       ],
       "evidence": [
-        "toc19.para48"
+        "toc19.para48",
+        "toc19.para54"
       ]
     },
     {
@@ -11700,7 +12293,7 @@
     },
     {
       "id": "dracula.ev.196",
-      "from": "toc19.para57",
+      "from": "toc20.para00",
       "summary": "Van Helsing asks the men to help him find the author of their sorrow, and each swears to continue to the end.",
       "entities": [
         "van-helsing",
@@ -11709,13 +12302,14 @@
         "dr-john-seward"
       ],
       "evidence": [
-        "toc19.para57"
+        "toc19.para57",
+        "toc20.para00"
       ],
       "kind": "turn"
     },
     {
       "id": "dracula.ev.197",
-      "from": "toc19.para59",
+      "from": "toc20.para00",
       "summary": "Van Helsing arranges to meet Seward and Arthur for dinner in two nights, promising to reveal his plans, and leaves for Amsterdam.",
       "entities": [
         "van-helsing",
@@ -11723,19 +12317,21 @@
         "arthur"
       ],
       "evidence": [
-        "toc19.para59"
+        "toc19.para59",
+        "toc20.para00"
       ]
     },
     {
       "id": "dracula.ev.198",
-      "from": "toc20.para08",
+      "from": "toc20.para09",
       "summary": "Seward meets Mina at Paddington and brings her to his asylum.",
       "entities": [
         "dr-john-seward",
         "mina"
       ],
       "evidence": [
-        "toc20.para08"
+        "toc20.para08",
+        "toc20.para09"
       ],
       "kind": "minor"
     },
@@ -11766,13 +12362,14 @@
     },
     {
       "id": "dracula.ev.201",
-      "from": "toc20.para42",
+      "from": "toc20.para45",
       "summary": "Mina listens to the account of Lucy's death and is overcome, then begins typing it.",
       "entities": [
         "mina"
       ],
       "evidence": [
-        "toc20.para42"
+        "toc20.para42",
+        "toc20.para45"
       ]
     },
     {
@@ -11789,13 +12386,14 @@
     },
     {
       "id": "dracula.ev.203",
-      "from": "toc20.para50",
+      "from": "toc20.para52",
       "summary": "Jonathan goes to Whitby and learns the boxes were delivered to Carfax.",
       "entities": [
         "jonathan-harker"
       ],
       "evidence": [
-        "toc20.para50"
+        "toc20.para50",
+        "toc20.para52"
       ]
     },
     {
@@ -11825,14 +12423,15 @@
     },
     {
       "id": "dracula.ev.206",
-      "from": "toc20.para65",
+      "from": "toc20.para68",
       "summary": "Lord Godalming breaks down in grief and Mina comforts him, and he promises lasting brotherly friendship.",
       "entities": [
         "lord-godalming",
         "mina"
       ],
       "evidence": [
-        "toc20.para65"
+        "toc20.para65",
+        "toc20.para68"
       ],
       "kind": "minor"
     },
@@ -11933,18 +12532,19 @@
     },
     {
       "id": "dracula.ev.214",
-      "from": "toc21.para34",
+      "from": "toc21.para35",
       "summary": "Van Helsing lays out the vampire's powers and history, and the dangers of failure.",
       "entities": [
         "van-helsing"
       ],
       "evidence": [
-        "toc21.para34"
+        "toc21.para34",
+        "toc21.para35"
       ]
     },
     {
       "id": "dracula.ev.215",
-      "from": "toc21.para38",
+      "from": "toc21.para43",
       "summary": "Morris, Godalming, Harker and Seward pledge themselves to the campaign, joining hands around Van Helsing's crucifix.",
       "entities": [
         "quincey-p-morris",
@@ -11954,7 +12554,8 @@
         "van-helsing"
       ],
       "evidence": [
-        "toc21.para38"
+        "toc21.para38",
+        "toc21.para43"
       ],
       "kind": "turn"
     },
@@ -11971,13 +12572,14 @@
     },
     {
       "id": "dracula.ev.217",
-      "from": "toc21.para45",
+      "from": "toc21.para47",
       "summary": "Morris leaves the room, and a shot is fired outside the window, shattering the glass.",
       "entities": [
         "quincey-p-morris"
       ],
       "evidence": [
-        "toc21.para45"
+        "toc21.para45",
+        "toc21.para47"
       ],
       "kind": "minor"
     },
@@ -12038,32 +12640,34 @@
     },
     {
       "id": "dracula.ev.222",
-      "from": "toc21.para70",
+      "from": "toc21.para74",
       "summary": "Seward refuses Renfield's request for release, which leads to an outburst from the patient.",
       "entities": [
         "dr-john-seward",
         "r-m-renfield"
       ],
       "evidence": [
-        "toc21.para70"
+        "toc21.para70",
+        "toc21.para74"
       ]
     },
     {
       "id": "dracula.ev.223",
-      "from": "toc21.para81",
+      "from": "toc22.para04",
       "summary": "Renfield asks Seward to recall that he tried to convince him that night.",
       "entities": [
         "r-m-renfield",
         "dr-john-seward"
       ],
       "evidence": [
-        "toc21.para81"
+        "toc21.para81",
+        "toc22.para04"
       ],
       "kind": "minor"
     },
     {
       "id": "dracula.ev.224",
-      "from": "toc22.para12",
+      "from": "toc22.para16",
       "summary": "The men enter the chapel of the Carfax house, where the stench is overwhelming, and find twenty-nine of the fifty earth-boxes still there.",
       "entities": [
         "van-helsing",
@@ -12073,18 +12677,20 @@
         "quincey-p-morris"
       ],
       "evidence": [
-        "toc22.para12"
+        "toc22.para12",
+        "toc22.para16"
       ]
     },
     {
       "id": "dracula.ev.225",
-      "from": "toc22.para17",
+      "from": "toc22.para18",
       "summary": "Rats swarm the chapel, and Lord Godalming releases the terriers, which drive the rats off.",
       "entities": [
         "lord-godalming"
       ],
       "evidence": [
-        "toc22.para17"
+        "toc22.para17",
+        "toc22.para18"
       ]
     },
     {
@@ -12105,13 +12711,14 @@
     },
     {
       "id": "dracula.ev.227",
-      "from": "toc22.para22",
+      "from": "toc22.para25",
       "summary": "Van Helsing concludes that twenty-one boxes are now known to be removed and that the Count is elsewhere.",
       "entities": [
         "van-helsing"
       ],
       "evidence": [
-        "toc22.para22"
+        "toc22.para22",
+        "toc22.para25"
       ]
     },
     {
@@ -12129,25 +12736,27 @@
     },
     {
       "id": "dracula.ev.229",
-      "from": "toc22.para39",
+      "from": "toc22.para40",
       "summary": "Mina weeps and reflects that her visit to Whitby led to Lucy's death, and resolves to hide her distress from Jonathan.",
       "entities": [
         "mina"
       ],
       "evidence": [
-        "toc22.para39"
+        "toc22.para39",
+        "toc22.para40"
       ],
       "kind": "minor"
     },
     {
       "id": "dracula.ev.230",
-      "from": "toc22.para40",
+      "from": "toc22.para41",
       "summary": "Mina has a frightening dream of a pillar of mist entering the room and a pale face bending over her.",
       "entities": [
         "mina"
       ],
       "evidence": [
-        "toc22.para40"
+        "toc22.para40",
+        "toc22.para41"
       ],
       "kind": "minor"
     },
@@ -12226,7 +12835,7 @@
     },
     {
       "id": "dracula.ev.237",
-      "from": "toc23.para26",
+      "from": "toc23.para32",
       "summary": "Mitchell, Sons & Candy refuse to name the buyer but agree to write to Lord Godalming, who Harker claims is the inquirer.",
       "entities": [
         "jonathan-harker",
@@ -12234,7 +12843,8 @@
         "lord-godalming"
       ],
       "evidence": [
-        "toc23.para26"
+        "toc23.para26",
+        "toc23.para32"
       ]
     },
     {
@@ -12252,14 +12862,15 @@
     },
     {
       "id": "dracula.ev.239",
-      "from": "toc23.para46",
+      "from": "toc23.para48",
       "summary": "Seward finds Renfield in a superior, cunning mood, speaking of life and souls as if he expects something.",
       "entities": [
         "dr-john-seward",
         "r-m-renfield"
       ],
       "evidence": [
-        "toc23.para46"
+        "toc23.para46",
+        "toc23.para48"
       ]
     },
     {
@@ -12277,7 +12888,7 @@
     },
     {
       "id": "dracula.ev.241",
-      "from": "toc23.para87",
+      "from": "toc23.para92",
       "summary": "Renfield ignores Van Helsing and Seward, singing and folding a notebook, revealing nothing.",
       "entities": [
         "r-m-renfield",
@@ -12285,7 +12896,8 @@
         "dr-john-seward"
       ],
       "evidence": [
-        "toc23.para87"
+        "toc23.para87",
+        "toc23.para92"
       ],
       "kind": "minor"
     },
@@ -12329,14 +12941,15 @@
     },
     {
       "id": "dracula.ev.245",
-      "from": "toc24.para02",
+      "from": "toc24.para03",
       "summary": "Renfield is found on the floor of his room, badly injured, his face beaten and his back apparently broken.",
       "entities": [
         "r-m-renfield",
         "dr-john-seward"
       ],
       "evidence": [
-        "toc24.para02"
+        "toc24.para02",
+        "toc24.para03"
       ]
     },
     {
@@ -12367,26 +12980,28 @@
     },
     {
       "id": "dracula.ev.248",
-      "from": "toc24.para18",
+      "from": "toc24.para24",
       "summary": "Van Helsing trephines Renfield's skull, and Renfield wakes briefly, lucid and in agony.",
       "entities": [
         "van-helsing",
         "r-m-renfield"
       ],
       "evidence": [
-        "toc24.para18"
+        "toc24.para18",
+        "toc24.para24"
       ]
     },
     {
       "id": "dracula.ev.249",
-      "from": "toc24.para24",
+      "from": "toc24.para25",
       "summary": "Renfield confesses that the Count came to his window, promised him life, and that he was called in and let him enter.",
       "entities": [
         "r-m-renfield",
         "count-dracula"
       ],
       "evidence": [
-        "toc24.para24"
+        "toc24.para24",
+        "toc24.para25"
       ],
       "kind": "turn"
     },
@@ -12419,7 +13034,7 @@
     },
     {
       "id": "dracula.ev.252",
-      "from": "toc24.para42",
+      "from": "toc24.para43",
       "summary": "They break in and find the Count feeding on Mina while Jonathan lies in a stupor; the Count flees as Van Helsing raises the Sacred Wafer.",
       "entities": [
         "count-dracula",
@@ -12428,26 +13043,28 @@
         "van-helsing"
       ],
       "evidence": [
-        "toc24.para42"
+        "toc24.para42",
+        "toc24.para43"
       ],
       "kind": "turn"
     },
     {
       "id": "dracula.ev.253",
-      "from": "toc24.para43",
+      "from": "toc24.para49",
       "summary": "Jonathan wakes to find his wife's blood on herself, and Mina is shamed and sobs, saying she is now unclean.",
       "entities": [
         "jonathan-harker",
         "mrs-harker"
       ],
       "evidence": [
-        "toc24.para43"
+        "toc24.para43",
+        "toc24.para49"
       ],
       "kind": "turn"
     },
     {
       "id": "dracula.ev.254",
-      "from": "toc24.para51",
+      "from": "toc24.para54",
       "summary": "Seward tells Jonathan what happened, and Arthur reports that the Count burned the manuscript and the phonograph cylinders and that Renfield is dead.",
       "entities": [
         "dr-john-seward",
@@ -12456,7 +13073,8 @@
         "r-m-renfield"
       ],
       "evidence": [
-        "toc24.para51"
+        "toc24.para51",
+        "toc24.para54"
       ]
     },
     {
@@ -12514,14 +13132,15 @@
     },
     {
       "id": "dracula.ev.259",
-      "from": "toc25.para12",
+      "from": "toc25.para15",
       "summary": "Van Helsing forbids Mina to die by any hand, including her own, until the Count is destroyed, and she promises to try to live.",
       "entities": [
         "van-helsing",
         "mina"
       ],
       "evidence": [
-        "toc25.para12"
+        "toc25.para12",
+        "toc25.para15"
       ]
     },
     {
@@ -12549,14 +13168,15 @@
     },
     {
       "id": "dracula.ev.262",
-      "from": "toc25.para42",
+      "from": "toc25.para43",
       "summary": "As Van Helsing places the Sacred Wafer on Mina's forehead, it burns her flesh, leaving a scar.",
       "entities": [
         "van-helsing",
         "mina"
       ],
       "evidence": [
-        "toc25.para42"
+        "toc25.para42",
+        "toc25.para43"
       ],
       "kind": "turn"
     },
@@ -12743,7 +13363,7 @@
     },
     {
       "id": "dracula.ev.277",
-      "from": "toc26.para40",
+      "from": "toc26.para41",
       "summary": "Mina wakes Harker, and he finds Morris on guard in the corridor.",
       "entities": [
         "mina",
@@ -12751,7 +13371,8 @@
         "quincey-p-morris"
       ],
       "evidence": [
-        "toc26.para40"
+        "toc26.para40",
+        "toc26.para41"
       ],
       "kind": "minor"
     },
@@ -12833,7 +13454,7 @@
     },
     {
       "id": "dracula.ev.284",
-      "from": "toc27.para11",
+      "from": "toc27.para16",
       "summary": "Van Helsing's party traces the Count to the Czarina Catherine, a ship sailing for Varna, and learns of the box he shipped.",
       "entities": [
         "van-helsing",
@@ -12841,7 +13462,8 @@
         "lord-godalming"
       ],
       "evidence": [
-        "toc27.para11"
+        "toc27.para11",
+        "toc27.para16"
       ],
       "kind": "turn"
     },
@@ -12872,14 +13494,15 @@
     },
     {
       "id": "dracula.ev.287",
-      "from": "toc27.para16",
+      "from": "toc27.para18",
       "summary": "Van Helsing argues the Count must be destroyed to save Mina and humanity, and the company resolves to leave for Varna by the 17th.",
       "entities": [
         "van-helsing",
         "mina"
       ],
       "evidence": [
-        "toc27.para16"
+        "toc27.para16",
+        "toc27.para18"
       ]
     },
     {
@@ -12896,7 +13519,7 @@
     },
     {
       "id": "dracula.ev.289",
-      "from": "toc27.para35",
+      "from": "toc27.para38",
       "summary": "The company agrees to travel to Varna with Winchesters and plans to board the ship there and destroy the box.",
       "entities": [
         "van-helsing",
@@ -12904,7 +13527,8 @@
         "jonathan-harker"
       ],
       "evidence": [
-        "toc27.para35"
+        "toc27.para35",
+        "toc27.para38"
       ]
     },
     {
@@ -12996,7 +13620,7 @@
     },
     {
       "id": "dracula.ev.297",
-      "from": "toc28.para06",
+      "from": "toc28.para11",
       "summary": "Mina asks that if she is becoming the Count's creature, the company should end her life, and they all swear to do so.",
       "entities": [
         "mina",
@@ -13007,7 +13631,8 @@
         "dr-john-seward"
       ],
       "evidence": [
-        "toc28.para06"
+        "toc28.para06",
+        "toc28.para11"
       ],
       "kind": "turn"
     },
@@ -13080,26 +13705,28 @@
     },
     {
       "id": "dracula.ev.303",
-      "from": "toc28.para42",
+      "from": "toc28.para45",
       "summary": "Mina's trance reports show the Count hurrying toward his destination.",
       "entities": [
         "mina",
         "van-helsing"
       ],
       "evidence": [
-        "toc28.para42"
+        "toc28.para42",
+        "toc28.para45"
       ],
       "kind": "minor"
     },
     {
       "id": "dracula.ev.304",
-      "from": "toc28.para47",
+      "from": "toc28.para49",
       "summary": "A telegram reports the Czarina Catherine entering Galatz at one o'clock, so the ship has passed Varna and the company learns the box has not reached them.",
       "entities": [
         "lord-godalming"
       ],
       "evidence": [
-        "toc28.para47"
+        "toc28.para47",
+        "toc28.para49"
       ],
       "kind": "turn"
     },
@@ -13130,14 +13757,15 @@
     },
     {
       "id": "dracula.ev.307",
-      "from": "toc28.para61",
+      "from": "toc28.para62",
       "summary": "Van Helsing reveals to Seward that the Count may have reached into Mina's mind during the trance and that he means to use this knowledge.",
       "entities": [
         "van-helsing",
         "dr-john-seward"
       ],
       "evidence": [
-        "toc28.para61"
+        "toc28.para61",
+        "toc28.para62"
       ],
       "kind": "turn"
     },
@@ -13167,35 +13795,38 @@
     },
     {
       "id": "dracula.ev.310",
-      "from": "toc29.para75",
+      "from": "toc29.para80",
       "summary": "Travels with Van Helsing toward the Borgo Pass, carrying a revolver and wearing fur coats for the cold.",
       "entities": [
         "mina"
       ],
       "evidence": [
-        "toc29.para75"
+        "toc29.para75",
+        "toc29.para80"
       ]
     },
     {
       "id": "dracula.ev.311",
-      "from": "toc29.para60",
+      "from": "toc29.para61",
       "summary": "Accepts Mina's deduction about the route and plans to take her into the Count's country by the Borgo Pass.",
       "entities": [
         "van-helsing"
       ],
       "evidence": [
-        "toc29.para60"
+        "toc29.para60",
+        "toc29.para61"
       ]
     },
     {
       "id": "dracula.ev.312",
-      "from": "toc29.para78",
+      "from": "toc29.para82",
       "summary": "Travels by steam launch with Lord Godalming up the river in pursuit of the box.",
       "entities": [
         "jonathan-harker"
       ],
       "evidence": [
-        "toc29.para78"
+        "toc29.para78",
+        "toc29.para82"
       ]
     },
     {
@@ -13257,20 +13888,21 @@
     },
     {
       "id": "dracula.ev.318",
-      "from": "toc29.para15",
+      "from": "toc29.para16",
       "summary": "Mina wakes unaware of what she has said and is surprised at Van Helsing's stern order to speak.",
       "entities": [
         "mina",
         "van-helsing"
       ],
       "evidence": [
-        "toc29.para15"
+        "toc29.para15",
+        "toc29.para16"
       ],
       "kind": "minor"
     },
     {
       "id": "dracula.ev.319",
-      "from": "toc29.para23",
+      "from": "toc29.para25",
       "summary": "At Galatz, Van Helsing, Seward and Harker visit the agents and board the Czarina Catherine, meeting its skipper.",
       "entities": [
         "van-helsing",
@@ -13279,7 +13911,8 @@
         "captain-donelson"
       ],
       "evidence": [
-        "toc29.para23"
+        "toc29.para23",
+        "toc29.para25"
       ]
     },
     {
@@ -13333,13 +13966,14 @@
     },
     {
       "id": "dracula.ev.324",
-      "from": "toc29.para59",
+      "from": "toc29.para60",
       "summary": "Mina deduces the Count's box is travelling by river in an open boat, probably up the Pruth or Sereth.",
       "entities": [
         "mina"
       ],
       "evidence": [
-        "toc29.para59"
+        "toc29.para59",
+        "toc29.para60"
       ],
       "kind": "turn"
     },
@@ -13356,7 +13990,7 @@
     },
     {
       "id": "dracula.ev.326",
-      "from": "toc29.para64",
+      "from": "toc29.para68",
       "summary": "Van Helsing and the men resolve to hunt the box by river and road, with Godalming and Harker by launch and Seward and Morris on horseback.",
       "entities": [
         "van-helsing",
@@ -13366,7 +14000,8 @@
         "jonathan-harker"
       ],
       "evidence": [
-        "toc29.para64"
+        "toc29.para64",
+        "toc29.para68"
       ],
       "kind": "turn"
     },
@@ -13505,37 +14140,40 @@
     },
     {
       "id": "dracula.ev.338",
-      "from": "toc30.para20",
-      "summary": "At night the vampire women materialise in the snow and call Mina to join them, but she stays within the Holy circle.",
+      "from": "toc30.para23",
+      "summary": "At night the vampire women materialise in the snow and call Mina to join them, but she stays within the holy circle.",
       "entities": [
         "mina",
         "van-helsing"
       ],
       "evidence": [
-        "toc30.para20"
+        "toc30.para20",
+        "toc30.para23"
       ],
       "kind": "turn"
     },
     {
       "id": "dracula.ev.339",
-      "from": "toc30.para33",
+      "from": "toc30.para36",
       "summary": "Van Helsing climbs to the castle, searches the chapel, and finds three vampire women sleeping in their tombs.",
       "entities": [
         "van-helsing"
       ],
       "evidence": [
-        "toc30.para33"
+        "toc30.para33",
+        "toc30.para36"
       ]
     },
     {
       "id": "dracula.ev.340",
-      "from": "toc30.para33",
+      "from": "toc30.para39",
       "summary": "Van Helsing destroys the three women by staking and beheading them, then banishes Dracula from his tomb with the Sacred Wafer.",
       "entities": [
         "van-helsing"
       ],
       "evidence": [
-        "toc30.para33"
+        "toc30.para33",
+        "toc30.para39"
       ],
       "kind": "turn"
     },
@@ -13553,19 +14191,20 @@
     },
     {
       "id": "dracula.ev.342",
-      "from": "toc30.para47",
+      "from": "toc30.para48",
       "summary": "Mina and Van Helsing set out eastward on foot, finding a rocky hollow to shelter in as wolves howl nearby.",
       "entities": [
         "mina",
         "van-helsing"
       ],
       "evidence": [
-        "toc30.para47"
+        "toc30.para47",
+        "toc30.para48"
       ]
     },
     {
       "id": "dracula.ev.343",
-      "from": "toc30.para53",
+      "from": "toc30.para56",
       "summary": "From the rock they see the gypsy cart with the box and spot Jonathan, Godalming, Seward and Morris racing to intercept it.",
       "entities": [
         "mina",
@@ -13576,12 +14215,13 @@
         "quincey-p-morris"
       ],
       "evidence": [
-        "toc30.para53"
+        "toc30.para53",
+        "toc30.para56"
       ]
     },
     {
       "id": "dracula.ev.344",
-      "from": "toc30.para56",
+      "from": "toc30.para57",
       "summary": "The four men halt the gypsies with rifles, and the gypsy leader orders his men to fight.",
       "entities": [
         "jonathan-harker",
@@ -13590,7 +14230,8 @@
         "quincey-p-morris"
       ],
       "evidence": [
-        "toc30.para56"
+        "toc30.para56",
+        "toc30.para57"
       ]
     },
     {
@@ -13622,14 +14263,15 @@
     },
     {
       "id": "dracula.ev.347",
-      "from": "toc30.para66",
+      "from": "toc30.para69",
       "summary": "Morris, mortally wounded in the side, takes Mina's hand and speaks of the curse passing away before he dies.",
       "entities": [
         "quincey-p-morris",
         "mina"
       ],
       "evidence": [
-        "toc30.para66"
+        "toc30.para66",
+        "toc30.para69"
       ],
       "kind": "turn"
     },
@@ -13664,7 +14306,7 @@
     {
       "id": "dracula.chapter.1",
       "from": "front.para06",
-      "text": "No characters, places or events of the story appear yet, so the companion has nothing to track beyond the publication details.",
+      "text": "Only the publication details have appeared so far: no characters, places or events of the story yet.",
       "evidence": [
         "front.para06"
       ],
@@ -13684,7 +14326,7 @@
     {
       "id": "dracula.chapter.3",
       "from": "toc04.para37",
-      "text": "Harker travels east through Hungary and Transylvania, keeping a shorthand journal and researching the region in London beforehand. In Bistritz the innkeepers seem frightened by his mention of Count Dracula, and the landlady begs him not to travel on St. George's Eve. Harker sets out by coach through the Carpathians, where the passengers make warding signs against the evil eye and pity him. At the Borgo Pass no carriage from the Count is waiting, and a strange, powerful driver takes Harker onward in a calèche. On the midnight journey wolves surround the carriage and blue flames flicker by the road, frightening Harker. The carriage reaches a vast ruined castle in the moonlight, where Harker's journey ends in unsettling uncertainty.",
+      "text": "Harker travels east into Transylvania, keeping a shorthand journal and researching the region in London beforehand. In Bistritz the innkeepers seem frightened by his mention of Count Dracula, and the landlady begs him not to travel on the eve of St. George's Day. Harker sets out by coach through the Carpathians, where the passengers make warding signs against the evil eye and pity him. At the Borgo Pass no carriage from the Count is waiting, and a strange, powerful driver takes Harker onward in a calèche. On the midnight journey wolves surround the carriage and blue flames flicker by the road, frightening Harker. The carriage reaches a vast ruined castle in the moonlight, where Harker's journey ends in unsettling uncertainty.",
       "evidence": [
         "toc04.para37"
       ],
@@ -13694,7 +14336,7 @@
     {
       "id": "dracula.recap.1",
       "from": "toc05.para58",
-      "text": "Jonathan Harker, a young English solicitor, travelled to Transylvania at the request of Count Dracula to help with the purchase of a London estate at Purfleet, called Carfax. Warned by frightened villagers and strange omens along the way, he reached the Count's vast ruined castle at night, where Dracula welcomed him. Dracula has been polite and hospitable, though Harker has noticed unnatural signs about him: no reflections, no servants, no eating, and a violent reaction to blood and the crucifix. Harker has also noticed the atlas rings near London, Exeter and Whitby. Harker now knows that the castle is locked and that he cannot leave, and he is uneasy about what Dracula really intends.",
+      "text": "Jonathan Harker, a young English solicitor, travelled to Transylvania at the request of Count Dracula to help with the purchase of a London estate at Purfleet, called Carfax. Warned by frightened villagers and strange omens along the way, he reached the Count's vast ruined castle at night, where Dracula welcomed him. Dracula has been polite and hospitable, though Harker has noticed unnatural signs about him: no reflection in the shaving glass, no eating, and a violent reaction to blood and the crucifix. Harker has also noticed the atlas rings near London, Exeter and Whitby. Harker now knows that the castle is locked and that he cannot leave, and he is uneasy about what Dracula really intends.",
       "evidence": [
         "toc05.para58"
       ]
@@ -13702,7 +14344,7 @@
     {
       "id": "dracula.chapter.4",
       "from": "toc05.para58",
-      "text": "Harker arrives at the castle late at night and is welcomed in by Count Dracula, who carries his luggage and feeds him supper. Dracula explains that his gout keeps him from travelling and that a young servant will assist Harker with the London estate. Over the next days Harker and Dracula discuss England, and Dracula asks Harker to help him perfect his English. Dracula talks about the blue flames as signs of hidden treasure and reviews the Purfleet estate papers, which he signs. Harker notices rings marked on an atlas near London, Exeter and Whitby, and finds nothing else in the castle that he can read. Dracula is startled at the sight of Harker's blood after he cuts himself shaving, and reacts with fury until he sees the crucifix. Dracula destroys the shaving glass, leaving Harker unable to shave properly. Harker finds every door locked and concludes that the castle is a prison and that he is a prisoner.",
+      "text": "Harker arrives at the castle late at night and is welcomed in by Count Dracula, who carries his luggage and feeds him supper. A letter from Hawkins explains that gout keeps him from travelling and that he sends Harker in his place. Over the next days Harker and Dracula discuss England, and Dracula asks Harker to help him perfect his English. Dracula talks about the blue flames as signs of hidden treasure and reviews the Purfleet estate papers, which he signs. Harker notices rings marked on an atlas near London, Exeter and Whitby, and finds nothing else in the castle that he can read. Dracula is startled at the sight of Harker's blood after he cuts himself shaving, and reacts with fury until he sees the crucifix. Dracula destroys the shaving glass, leaving Harker unable to shave properly. Harker finds every door locked and concludes that the castle is a prison and that he is a prisoner.",
       "evidence": [
         "toc05.para58"
       ],
@@ -13766,7 +14408,7 @@
     {
       "id": "dracula.recap.5",
       "from": "toc09.para50",
-      "text": "Jonathan Harker, a young English solicitor, travelled to Transylvania to help Count Dracula buy London property and was held prisoner in the Count's castle. He discovered that the Count is a monster, saw a murdered woman and the Count gorged with blood in an earth-filled box, then escaped the castle by climbing down the wall. In England, Mina Murray is engaged to Jonathan and writes to Lucy Westenra, who confesses her love for an unnamed man and has refused proposals from Dr. Seward and Quincey Morris. Seward has begun studying his patient Renfield, a fly-eating patient who has now devoured his sparrows. At Whitby, Mina visits Lucy and talks with the sceptical old sailor Mr. Swales, while Lucy waits for her fiancé Arthur, delayed by his father's illness. Mina has received a short letter from Jonathan dated from Castle Dracula, and her anxiety grows as Lucy walks in her sleep. Jonathan's fate and whether the Count has reached England remain unresolved, and a strange Russian ship is sighted off the coast as a storm approaches.",
+      "text": "Jonathan Harker, a young English solicitor, travelled to Transylvania to help Count Dracula buy London property and was held prisoner in the Count's castle. He discovered that the Count is a monster, saw a murdered woman and the Count gorged with blood in an earth-filled box, then set out to climb down the castle wall in a last attempt to escape. In England, Mina Murray is engaged to Jonathan and writes to Lucy Westenra, who confesses her love for an unnamed man and has refused proposals from Dr. Seward and Quincey Morris. Seward has begun studying his patient Renfield, a fly-eating patient who has now devoured his sparrows. At Whitby, Mina visits Lucy and talks with the sceptical old sailor Mr. Swales, while Lucy waits for her fiancé Arthur, delayed by his father's illness. Mina has received a short letter from Jonathan dated from Castle Dracula, and her anxiety grows as Lucy walks in her sleep. Jonathan's fate and whether the Count has reached England remain unresolved, and a strange Russian ship is sighted off the coast as a storm approaches.",
       "evidence": [
         "toc09.para50"
       ]

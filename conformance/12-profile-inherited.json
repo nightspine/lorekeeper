@@ -36,7 +36,7 @@
         ],
         "profile": {
           "id": "sis.watson.p1",
-          "text": "The narrator: an army doctor sent home from Afghanistan after a wound at Maiwand and a bad fever, now alone in London with a small pension and little money.",
+          "text": "The narrator: an army doctor sent home from the Afghan war after a wound at Maiwand and a bad fever, now alone in London with a small pension and little money.",
           "basis": "stated",
           "book": "study-in-scarlet"
         },
@@ -44,7 +44,7 @@
         "facets": [
           {
             "id": "sis.watson.1",
-            "text": "The narrator. Qualified as a doctor in London in 1878 and joined the army as an assistant surgeon, reaching his regiment in the Second Afghan War.",
+            "text": "The narrator. Qualified as a doctor in London in 1878 and joined the army as an assistant surgeon, reaching his regiment in the second Afghan war.",
             "basis": "stated",
             "book": "study-in-scarlet"
           },
@@ -114,7 +114,7 @@
         "facets": [
           {
             "id": "sis.maiwand.1",
-            "text": "Battle of the Second Afghan War where Watson was badly wounded.",
+            "text": "Battle of the second Afghan war where Watson was badly wounded.",
             "basis": "stated",
             "book": "study-in-scarlet"
           }
@@ -274,7 +274,7 @@
           },
           {
             "id": "sis.holmes.13",
-            "text": "Turns out to be the author of the magazine article on observation that Watson has just mocked.",
+            "text": "Reveals that he wrote the magazine article on observation that Watson has just mocked.",
             "basis": "stated",
             "book": "study-in-scarlet"
           },
@@ -304,7 +304,7 @@
           },
           {
             "id": "sof.holmes.1",
-            "text": "Has been injecting cocaine several times a day for months when he has no case, which alarms Watson.",
+            "text": "Has been injecting cocaine several times a day for months when he has no case, which alarms the narrator, his companion.",
             "basis": "stated",
             "book": "sign-of-four"
           }
@@ -652,15 +652,6 @@
         ],
         "book": "study-in-scarlet",
         "kind": "minor"
-      },
-      {
-        "id": "sof.ev.cocaine",
-        "summary": "Watson confronts Holmes about his cocaine habit.",
-        "entities": [
-          "watson",
-          "holmes"
-        ],
-        "book": "sign-of-four"
       }
     ],
     "recap": {

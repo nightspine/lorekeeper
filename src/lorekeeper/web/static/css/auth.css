@@ -23,7 +23,13 @@ main[data-route="login"], main[data-route="password"] { padding: 0; }
 .account-form { max-width: 400px; }
 
 @media (max-width: 640px) {
-  .auth-page { min-height: 0; padding: 24px 16px 32px; }
+  /* A phone: the brand and the form sit as one group, centred in the screen and a little above the middle, with the mark given room. */
+  .auth-page { min-height: 100dvh; padding: 24px 20px 32px; display: flex; flex-direction: column; box-sizing: border-box; }
+  .auth-col { margin: auto; padding-bottom: 8dvh; gap: 36px; max-width: 400px; }
+  .auth-brand { gap: 12px; } .auth-brand .brand-name { font-size: 20px; }
+  .auth-brand .horizon { width: 34px; height: 15px; }
+  .auth-card h1 { font-size: 22px; }
+  .auth-card { border-top: 0; }
   .auth-form .btn, .auth-form .input { min-height: 44px; }
   .auth-form .icon-btn { width: 44px; height: 44px; }
 }

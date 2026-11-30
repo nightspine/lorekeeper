@@ -31,7 +31,7 @@
         "aliases": [],
         "profile": {
           "id": "sof.holmes.p1",
-          "text": "Watson's companion of several years in Baker Street, who calls himself the only unofficial consulting detective and turns to cocaine when he has no problem to work on.",
+          "text": "Watson's companion of several years, who calls himself the only unofficial consulting detective and turns to cocaine when he has no problem to work on.",
           "basis": "stated",
           "book": "sign-of-four"
         },
@@ -39,7 +39,7 @@
         "facets": [
           {
             "id": "sof.holmes.1",
-            "text": "Has been injecting cocaine several times a day for months when he has no case, which alarms Watson.",
+            "text": "Has been injecting cocaine several times a day for months when he has no case, which alarms the narrator, his companion.",
             "basis": "stated",
             "book": "sign-of-four"
           },
