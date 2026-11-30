@@ -6,6 +6,7 @@ import { onOllama, parseHash, replaceHash, showHash, signOut, state } from "./ap
 import { PASSWORD_RULE, passwordForm } from "./auth.js";
 import { confirmDialog } from "./build.js";
 import { clear, fmtInt, h, icon, relTime, toast } from "./dom.js";
+import { boErrorToast, boState, isSignedOut, signedOutLine } from "./bookorbit.js";
 import { CHECK_COST } from "./artfix.js";
 import { artDefaults, drawsPictures, fitQuality, imageLine, imageModels, imagePrice, levelsOf, loadStyles, modelFor, modelProviders, money as aboutMoney, portraitImageSelect, QUALITIES, setArtDefaults, STYLES, styleLabel, stylePicker, writerSelect } from "./art.js";
 
@@ -178,7 +179,9 @@ export function mountSettings(root) {
       h("div.set-rows",
         row("Ollama", o.ok ? h("span", state_("ok", "Running"), " at ", h("span.num", url))
           : h("span", state_("bad", "Not running"), " at ", h("span.num", url))),
-        o.ok ? null : row("To start it", h("span", h("span.mono", "brew services start ollama"), ", or install it from ollama.com."))),
+        o.ok ? null : row("To start it", h("span", h("span.mono", "brew services start ollama"), ", or install it from ollama.com.",
+          url.replace(/\/+$/, "") === "http://localhost:11434" || url.replace(/\/+$/, "") === "http://127.0.0.1:11434" ? null
+            : ` That starts the usual install, which listens on http://127.0.0.1:11434; Lorekeeper is set to look at ${url}.`))),
       o.ok
         ? (o.models.length
           ? h("div.table-wrap.set-table", h("table.data",
@@ -304,7 +307,9 @@ export function mountSettings(root) {
       h(`td.pm${p.ok ? "" : ".subtle"}`, modelText),
       // Images: the provider's image model and its price for one picture, or "Can't draw" (Claude and the rest).
       h(`td.pi${p.ok && drawsPictures(p) ? "" : ".subtle"}`, drawsPictures(p) ? imageLine(p, artDefaults().quality) : "Can't draw"),
-      h(`td.pp.r${p.ok ? "" : ".subtle"}`, cost != null ? money(cost) : "Unknown"),
+      h(`td.pp.r${p.ok ? "" : ".subtle"}`, cost != null ? money(cost) : "Unknown",
+        // A figure that covers only the index must not read as the whole price while pictures are unpriced.
+        cost != null && drawsPictures(p) && /price unknown/.test(imageLine(p, artDefaults().quality)) ? h("span.subtle.pp-note", "For the index. Picture price unknown.") : null),
       h("td.pa", h("div.act", actions)));
     const out = [tr];
 
@@ -540,13 +545,17 @@ export function mountSettings(root) {
       return;
     }
     if (disposed) return;
-    if (st.connected) {
+    const boSt = boState(st);
+    if (boSt === "connected") {
       lines.bookorbit.textContent = st.librariesChosen ? `Connected, ${fmtInt(st.books)} book${st.books === 1 ? "" : "s"}` : "Choose libraries";
       const syncBtn = h("button.btn", { type: "button" }, icon("refresh"), "Sync now");
       syncBtn.addEventListener("click", async () => {
         syncBtn.disabled = true; syncBtn.setAttribute("aria-busy", "true"); syncBtn.lastChild.textContent = "Syncing…";
-        try { await api.syncBookOrbit(); toast("Library synced"); } catch (e) { toast(e.message, "error"); }
-        paintBookOrbit();
+        let out = false;
+        try { await api.syncBookOrbit(); toast("Library synced"); }
+        catch (e) { out = isSignedOut(e); if (!out) toast(e.message, "error"); }
+        // A 409 signed-out answer needs no toast: the repaint shows the sign-in form with the sentence.
+        paintBookOrbit(out ? "#bo-pass" : null);
       });
       clear(panes.bookorbit,
         head("bookorbit", "Book Orbit", "Your Book Orbit books, series and numbering, in the Library."),
@@ -566,9 +575,14 @@ export function mountSettings(root) {
       if (focusSel) panes.bookorbit.querySelector(focusSel)?.focus();
       return;
     }
-    lines.bookorbit.textContent = "Not connected";
-    const url = h("input.input", { id: "bo-url", type: "url", placeholder: "https://books.example.com", autocomplete: "url" });
-    const user_ = h("input.input", { id: "bo-user", autocomplete: "username" });
+    // Signed out: a session is stored but Book Orbit no longer accepts it. The form comes back prefilled with the server
+    // address and username (never the password), under the one sentence that says so.
+    const signedOut = boSt === "signed-out";
+    lines.bookorbit.textContent = signedOut ? "Signed out" : "Not connected";
+    const url = h("input.input", { id: "bo-url", type: "url", placeholder: "https://books.example.com", autocomplete: "url",
+      value: signedOut && typeof st.url === "string" ? st.url : "" });
+    const user_ = h("input.input", { id: "bo-user", autocomplete: "username",
+      value: signedOut && typeof st.username === "string" ? st.username : "" });
     const pass = h("input.input", { id: "bo-pass", type: "password", autocomplete: "current-password" });
     const err = h("p.hint.field-error#bo-error", { role: "alert" });
     const go_ = h("button.btn.primary", { type: "submit" }, "Sign in and sync");
@@ -592,8 +606,14 @@ export function mountSettings(root) {
       return !bad.length;
     };
     const field = (id, label, input, error) => h("div.set-row.form-row", h("label.set-lbl", { for: id }, label), h("div.set-val", input, error));
+    const disconnect = signedOut ? h("button.btn.quiet", { type: "button", on: { click: async () => {
+      if (!await confirmDialog({ title: "Disconnect Book Orbit?",
+        message: "Its books leave the library list. Indexes you built are kept.", confirmLabel: "Disconnect" })) return;
+      try { await api.disconnectBookOrbit(); toast("Disconnected"); paintBookOrbit("#bo-url"); } catch (e) { toast(e.message, "error"); }
+    } } }, "Disconnect") : null;
     clear(panes.bookorbit,
-      head("bookorbit", "Book Orbit", "Show every book on your Book Orbit server in the Library, with its series and numbering, and build indexes for any of them."),
+      head("bookorbit", "Book Orbit", signedOut ? "Signed out of Book Orbit. Sign in again."
+        : "Show every book on your Book Orbit server in the Library, with its series and numbering, and build indexes for any of them."),
       h("form.set-rows", { novalidate: true, on: { submit: async (e) => {
         e.preventDefault();
         err.textContent = "";
@@ -602,7 +622,7 @@ export function mountSettings(root) {
         try {
           await api.connectBookOrbit(url.value.trim(), user_.value.trim(), pass.value);
           pass.value = "";
-          toast("Connected. Now choose which libraries to show.");
+          toast(signedOut ? "Signed in to Book Orbit again." : "Connected. Now choose which libraries to show.");
           paintBookOrbit(".bo-libs input");
         } catch (ex) {
           err.textContent = ex.message;
@@ -612,7 +632,7 @@ export function mountSettings(root) {
       field("bo-url", "Server address", url, urlErr),
       field("bo-user", "Username", user_, userErr),
       field("bo-pass", "Password", pass, passErr),
-      h("div.set-row.form-row", h("span.set-lbl"), h("div.set-val", err, h("div.btns", go_)))),
+      h("div.set-row.form-row", h("span.set-lbl"), h("div.set-val", err, h("div.btns", go_, disconnect)))),
       boHow());
     if (focusSel) panes.bookorbit.querySelector(focusSel)?.focus();
   }
@@ -637,7 +657,11 @@ export function mountSettings(root) {
       const ids_ = boxes.map((b) => b.querySelector("input")).filter((i) => i.checked).map((i) => i.value);
       save.disabled = true;
       try { const r = await api.bookorbitLibraries(ids_); toast(`${fmtInt(r.books)} books in the library`); paintBookOrbit(); }
-      catch (e) { toast(e.message, "error"); save.disabled = false; }
+      catch (e) {
+        // Signed out meanwhile: the repaint shows the sign-in form with the sentence, no toast needed.
+        if (isSignedOut(e)) return paintBookOrbit("#bo-pass");
+        boErrorToast(e); save.disabled = false;
+      }
     });
     changed();
     return h(`fieldset.bo-libs${st.librariesChosen ? "" : ".ask"}`,

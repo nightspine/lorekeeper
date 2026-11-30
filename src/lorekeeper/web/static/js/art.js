@@ -1478,7 +1478,7 @@ export async function openPictureSheet(opts) {
     const modeSeg = modePick();
     if (st.mode === "through") {
       clear(body, modeSeg,
-        h("p.hint", "A portrait at their first look and one at each lasting change in how they look, up to your position. Portraits already drawn are skipped. They are drawn as a run, which you can follow in Runs."),
+        h("p.hint", "A portrait where they first appear, one where their look is first told, and one at each lasting change in how they look, up to your position. Portraits already drawn are skipped. They are drawn as a run, which you can follow in Runs."),
         h("div.art-field", h("label.label", { for: "art-style-row" }, "Style"), styleChoice, styleNote),
         h("div.art-row",
           h("div.art-field", h("span.label", "Quality"), qualitySeg),
@@ -1855,7 +1855,7 @@ export function chapterCount(c) {
   return `${n} picture${n === 1 ? "" : "s"}${done ? `, ${done} already drawn` : ""}`;
 }
 
-export function picturesForm({ estimate, fallback = null, open = false, always = false, idPrefix = "art", chapters: listChapters = false, onChange = null, runProvider = null, book = null, bookStyle = null } = {}) {
+export function picturesForm({ estimate, fallback = null, open = false, always = false, idPrefix = "art", chapters: listChapters = false, chapterName = null, titlesControl = null, onChange = null, runProvider = null, book = null, bookStyle = null } = {}) {
   const d = artDefaults();
   // The style is a slug (built-in, or custom saved on this server), or an older default typed as words, sent as it is.
   const st = { on: always, style: d.style, level: "main", cast: "main",
@@ -1893,7 +1893,10 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
     h("div.art-ch-head", h("span.label", { id: `${idPrefix}-ch-h` }, "Chapters"), chCount,
       h("button.linkish", { type: "button", on: { click: () => setPicked(true) } }, "All"),
       h("button.linkish", { type: "button", on: { click: () => setPicked(false) } }, "None")),
-    chList) : null;
+    titlesControl, chList) : null;
+  // `chapterName(c)`: what a row may call its chapter (a chapter the person has not reached by its number only,
+  // chaptershown.js); without it the title.
+  const rowName = (c) => (chapterName ? chapterName(c) : c.title) || `Section ${c.n}`;
   const rowsByN = new Map();
   function setPicked(on) {
     for (const c of choosable()) on ? picked.add(c.n) : picked.delete(c.n);
@@ -1916,7 +1919,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
     if (!chField) return;
     chField.hidden = !st.on || st.level === "none" || !chs || !chs.length;
     if (!chs) return;
-    const sig = chs.map((c) => `${c.n}:${c.title}:${chapterChoosable(c)}`).join("|");
+    const sig = chs.map((c) => `${c.n}:${rowName(c)}:${chapterChoosable(c)}`).join("|");
     if (chList.dataset.sig !== sig) {
       chList.dataset.sig = sig;
       rowsByN.clear();
@@ -1924,7 +1927,8 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
         const can = chapterChoosable(c);
         const box = h("input", { type: "checkbox", checked: can && picked.has(c.n), disabled: !can });
         const count = h("span.art-ch-n");
-        const row = h(`label.art-ch-row${can ? "" : ".none"}`, box, h("span.art-ch-title", { title: c.title }, c.title), count);
+        const name = rowName(c);
+        const row = h(`label.art-ch-row${can ? "" : ".none"}`, box, h("span.art-ch-title", { title: name }, name), count);
         box.addEventListener("change", () => { box.checked ? picked.add(c.n) : picked.delete(c.n); chosen(); });
         rowsByN.set(c.n, { row, box, count });
         return row;
@@ -2011,7 +2015,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
         radio("level", "none", "No chapter pictures"))),
       chField,
       h("div.field", h("span.label", "Portraits"), h("div.prows", { role: "radiogroup", "aria-label": "Portraits" },
-        radio("cast", "main", "Main characters", "The characters the story is most about, up to 12 a book."),
+        radio("cast", "main", "Main characters", "The recurring characters, up to 30 a book."),
         radio("cast", "all", "Everyone with a part"),
         radio("cast", "none", "No portraits"))),
       h("div.field", h("span.label", "Quality"), h("div.seg", { role: "group", "aria-label": "Quality" },
@@ -2118,6 +2122,8 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
       ...(artDefaults().check ? { check: true } : {}) } : null),
     refresh,
     reason,
+    /** The chapter rows again (their names changed: "Show chapter titles"), in place. */
+    renameChapters: () => paintChapters(),
     unready,
     ready: () => Boolean(st.provider && slug()),
   };
