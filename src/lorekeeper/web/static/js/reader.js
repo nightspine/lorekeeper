@@ -20,6 +20,7 @@ import { fetchPreview, previewError, previewStrip } from "./community.js";
 import { createAsk, passageBlocks, passageLabel, passageOpenable } from "./ask.js";
 import { createReading } from "./read.js";
 import { variantUrl } from "./artsrc.js";
+import { currentAt, WHOLE } from "./serverat.js";
 import { artImg, artOn, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt } from "./art.js";
 import { pictureNoun } from "./artkind.js";
 
@@ -149,7 +150,7 @@ export function mountReader(root) {
   // Read: the book's own text, the position following the scroll (read.js). It is handed the Reader's state and moves.
   const canRead = () => !preview && Boolean(s.map?.exact && s.hash);
   const reading = createReading({
-    key: () => s.key, map: () => s.map, view: () => s.view, p: () => s.p, moveTo: (p) => moveTo(p), settle: (p) => setP(p, { quiet: true }), line: () => aheadLine(),
+    key: () => s.key, map: () => s.map, view: () => s.view, p: () => sendP(), moveTo: (p) => moveTo(p), settle: (p) => setP(p, { quiet: true }), line: () => aheadLine(), at: () => serverAt(),
     doc: () => s.doc, series: () => Boolean(s.series),
     priorDocs: () => (s.series ? (finishedSet() || []).map((b) => s.seriesDocs.get(b)).filter(Boolean) : []),
     entity: (id) => nameOf(id) || null,
@@ -213,7 +214,7 @@ export function mountReader(root) {
     forgetMentions();   // an edit or merge reloads the index: counts made for the old one may name what is now hidden
     s.series = null; s.seriesDocs = new Map();
     s.bookKeys = new Map([[bkKey(preview ? null : s.doc.series?.book || null), key]]);
-    s.art.sets = new Map(); s.art.styles = []; s.art.memo = null; s.art.canDraw = false; s.art.loadedBooks = null;
+    s.art.sets = new Map(); s.art.styles = []; s.art.memo = null; s.art.canDraw = false; s.art.loadedBooks = null; s.art.sig = null; s.art.fetchedP = null;
     // The book's picture style: where its new pictures start (the Picture style sheet sets it). Not for a community preview.
     s.art.bookStyle = null; s.art.styleSheet?.close(true); s.art.styleSheet = null;
     if (!preview) loadBookStyle(key).then((x) => { if (!disposed && s.key === key) { s.art.bookStyle = x; s.art.hasBookStyle = Boolean(x); paintArtControl(); } });
@@ -235,7 +236,21 @@ export function mountReader(root) {
     // seq hints are only valid for the edition the index was built from.
     const hashes = (s.doc.editions || []).filter((e) => e.builtFrom).map((e) => e.textHash);
     const findEdition = async () => {
-      for (const hsh of hashes) { const ed = await api.edition(hsh); if (ed) return { ed, hsh }; }
+      // The server names chapters past the position by number only, so it is told where the reader is. A Book Orbit book may
+      // be pulled back by the sync: its answer is waited for (1.5 s at most) and the lower of the saved position and Book
+      // Orbit's is used; with no answer in time, none (0), and the settled position asks again. Nothing ahead is requested.
+      let seedP = keepPosition ? s.p : readingList().find((e) => e.key === key)?.p ?? s.p;
+      let capped = Boolean(posReq);
+      if (posReq) {
+        const early = await Promise.race([posReq, new Promise((res) => setTimeout(() => res(undefined), 1500))]);
+        if (early === undefined) seedP = 0;   // no answer yet: nothing is asked beyond the start until the sync has answered
+        else if (early?.synced) { const bp = early.finished === true ? 1 : Number.isFinite(early.p) ? early.p : null; if (bp != null) seedP = Math.min(seedP, bp); }
+        else capped = false;   // a definite "not synced": the saved position is the position
+      }
+      // The cap (`bootP`) stays until syncPosition has answered or the person moves on purpose, never a timer (liftBoot).
+      s.bootP = capped ? seedP : null;
+      s.titlesAt = { p: seedP, reached: -1 };
+      for (const hsh of hashes) { const ed = await api.edition(hsh, { at: currentAt(seedP, []), indexKey: key }); if (ed) return { ed, hsh }; }
       return { ed: null, hsh: null };
     };
     const [sibDocs, found] = await Promise.all([Promise.all(siblingReqs.map(([, p]) => p)), findEdition()]);
@@ -249,6 +264,7 @@ export function mountReader(root) {
     const edition = found.ed;
     s.hash = found.hsh;
     s.map = new PositionMap(s.doc, edition);
+    if (s.titlesAt) s.titlesAt.reached = reachedCount(s.titlesAt.p);
     // Another book of the series: the position last set for it, else its start.
     if (!keepPosition) s.p = readingList().find((e) => e.key === key)?.p ?? 0;
     s.prevIds = null; s.prevP = null; s.fresh = new Set();
@@ -288,7 +304,8 @@ export function mountReader(root) {
       syncEditAvailability(was);
       repaintDupes();   // only the notice, and only when it differs: the tabs (and a search being typed in) stay as they are
     });
-    if (!preview) await syncPosition(key, { reply: posReq, stale });
+    const synced = preview ? null : await syncPosition(key, { reply: posReq, stale });
+    if (!stale() && synced !== "parked") liftBoot();   // the sync has answered (a position, finished, or not synced): ask at the position it settled
     return !stale();
   }
 
@@ -355,10 +372,12 @@ export function mountReader(root) {
       setP(p, first ? (prev != null ? { prev } : { quiet: true }) : {});
       if (!first && !(finished && wasFinished)) announce(finished ? "Finished in Book Orbit" : "Position updated from Book Orbit");
       writeLast(p);
+      liftBoot();
     };
     // An edit form with typed text keeps the entry as it is: the synced position waits until the form is
     // saved, discarded or closed (applyPending), so the entry never shows what the position no longer reveals.
-    if (drawerDirty()) { pendingMove = { key, run: apply }; return; }
+    // A reply parked on a form with typed text: the cap becomes Book Orbit's position until it is applied or dropped.
+    if (drawerDirty()) { if (s.bootP != null) s.bootP = Math.min(s.bootP, p); pendingMove = { key, run: apply }; return "parked"; }
     apply();
   }
 
@@ -368,6 +387,7 @@ export function mountReader(root) {
   // Every deliberate change of what the view reveals (the position, the finished earlier books, the reading order,
   // the series book) goes through okToMove first; see the handoff for the list of call sites.
   let pendingMove = null, asking = null;
+  // A parked Book Orbit reply that is dropped leaves the cap where it is (min(cap, synced)): only a move of the position ends it.
   const dropPending = () => { pendingMove = null; };
   /** Resolves true when the change may go ahead (nothing typed, or the person discards it). A deliberate change
    *  also drops a waiting sync: the person has just said where they are. */
@@ -409,6 +429,7 @@ export function mountReader(root) {
   /** Called for every manual move. */
   function markOverride() {
     dropPending();
+    liftBoot();   // a deliberate move of the reading position ends the load's cap on what the server is asked
     // Counts before the first sync response too, so a move made while it loads is not overwritten.
     if (!s.sync.override) { s.sync.override = true; if (s.sync.on) paintSource(); }
   }
@@ -445,6 +466,7 @@ export function mountReader(root) {
   async function backToSynced() {
     if (!s.sync.on || !(await okToMove())) return;
     s.sync.override = false; s.sync.ahead = false; s.sync.wantAhead = null;
+    liftBoot();
     setP(s.sync.p);
     if (preview) return;
     writeLast(s.sync.p);
@@ -636,8 +658,70 @@ export function mountReader(root) {
     document.getElementById(`tab-${s.tab}`)?.focus({ preventScroll: true });
   }
 
+  // ---- what the server is told about the position -------------------------------------------------
+  // The server holds back pictures and chapter names past the position it knows (SPEC 7.5): it is sent with the requests
+  // that carry them and, as a hint only, reported with PUT .../reading once a move settles. The screen still gates by
+  // itself; this only changes what travels. "all" = the person has finished this book.
+  /** The reader's position as far as anything sent to the server may go: `s.p`, held to the load's cap until the sync answered. */
+  const sendP = () => (s.bootP != null ? Math.min(s.p, s.bootP) : s.p);
+  /** The position a picture file of art set `hash` is asked at: its own manifest's (the book being read, or a finished earlier
+   *  book whole), never the current book's for another book's file; null when no set of ours has that hash. */
+  function fileAtFor(hash) {
+    for (const set of s.art.sets.values()) if (set.manifest?.textHash === hash) return { at: set.at, key: set.key };
+    return null;
+  }
+  /** The load's cap on what the server is asked for ends: the sync has answered, or the person moved on purpose. */
+  function liftBoot() {
+    if (s.bootP == null) return;
+    s.bootP = null;
+    tellServer();
+  }
+  /** The position for the server. Until the first settled move after a load, no further than where the load asked (`bootP`). */
+  function serverAt() {
+    const p = s.bootP != null ? Math.min(s.p, s.bootP) : s.p;
+    const all = p >= 0.9999 || (s.sync?.on && s.sync.finished === true && s.bootP == null);
+    return currentAt(p, finishedSet() || [], { all });
+  }
+  const reachedCount = (p) => (s.map?.exact ? (s.map.chapters || []).filter((c) => s.map.blockStart(c.start) <= p + 1e-12).length : 0);
+  let serverTimer, lastTold = "";
+  /** After a move has settled: report the position (so picture files and the next requests are gated by it), then ask again
+   *  for the pictures and chapter names the new position reaches. A move back asks too, so what was held back drops out. */
+  function tellServer() {
+    clearTimeout(serverTimer);
+    if (disposed || preview || !s.key || !s.map) return;
+    serverTimer = setTimeout(async () => {
+      if (disposed || !s.key || !s.map) return;
+      const key = s.key, at = serverAt(), sent = `${key}|${at.p.toFixed(5)}|${at.finished.join(",")}`;
+      if (sent !== lastTold) { try { await api.putReading(key, at); lastTold = sent; } catch { /* asked again on the next settled move */ } }
+      if (disposed || s.key !== key) return;
+      if (s.art.fetchedP != null && Math.abs(at.p - s.art.fetchedP) > 1e-9) loadPictures(() => false, { movedOnly: true });
+      // A move back drops the titles an earlier, further position fetched: the map is asked for again at the new one.
+      const n = reachedCount(at.p);
+      if (s.titlesAt && n !== s.titlesAt.reached) { s.titlesAt.reached = n; retitle(at); }
+    }, 500);
+  }
+  /** More chapters are reached than the chapter map was fetched with: fetch it again and put the titles in place. */
+  async function retitle(at) {
+    const key = s.key;
+    let ed = null;
+    try { ed = s.hash ? await api.edition(s.hash, { at, indexKey: key }) : null; } catch {}
+    if (disposed || s.key !== key || !s.map) return;
+    let changed = false;
+    if (Array.isArray(ed?.chapters)) {
+      for (const c of ed.chapters) {
+        const m = s.map.chapters.find((x) => x.start === c.start);
+        if (m && typeof c.title === "string" && m.title !== c.title) { m.title = c.title; changed = true; }
+      }
+    }
+    await loadToc(key, () => disposed || s.key !== key, at);
+    if (!changed) return;
+    s.stepMemo = null; s.numMemo = null; s.placedMemo = null; s.art.memo = null;
+    paint();
+  }
+
   let urlTimer;
   function saveUrl() {
+    tellServer();
     clearTimeout(urlTimer);
     if (disposed) return;   // a page that is gone never writes the address or the Reading list
     urlTimer = setTimeout(() => {
@@ -920,7 +1004,7 @@ export function mountReader(root) {
     mergeWith({ key: s.key, view: s.view, id, onChanged: reloadAfterMerge });
   } } }, icon("layers"), "Same as another entry…"));
   const editor = createEditor({
-    key: () => s.key, hash: () => s.hash, chapters: () => s.map.chapters, seqAt: () => s.map.seqAt(s.p),
+    key: () => s.key, hash: () => s.hash, chapters: () => s.map.chapters, seqAt: () => s.map.seqAt(sendP()), at: () => serverAt(),
     docs: () => currentIndexes(), view: () => s.view, book: () => s.book,
     // The quiet line under an entry's names: the chapter holding a paragraph, by the book's own number.
     // A chapter after the position by its number only (chaptershown.js), as everywhere in the Reader.
@@ -1031,13 +1115,12 @@ export function mountReader(root) {
   // move goes through moveTo (the edit-form question and the Book Orbit line). Past the position a tick names nothing.
 
   /** The table of contents from the read route (same numbering as the chapter map); without it the chapter map is used. */
-  async function loadToc(key, stale) {
+  async function loadToc(key, stale, at = serverAt()) {
     if (!s.map?.exact) return;
     let list = null;
     try {
-      const res = await fetch(`/api/library/${encodeURIComponent(key)}/read/toc`, { headers: { "X-Lorekeeper": "1" } });
-      if (!res.ok) return;
-      const j = await res.json();
+      const j = await api.readToc(key, at);
+      if (!j) return;
       const raw = Array.isArray(j) ? j : j?.chapters;
       if (!Array.isArray(raw) || !raw.length) return;
       list = raw.filter((c) => c && Number.isInteger(c.n) && Number.isInteger(c.firstSeq) && Number.isInteger(c.lastSeq) && c.lastSeq >= c.firstSeq)
@@ -2287,7 +2370,7 @@ export function mountReader(root) {
   /** The books whose pictures may show: this one, and the finished earlier ones. */
   const pictureBooks = () => (s.series ? [s.book, ...(finishedSet() || [])] : [null]);
   /** The art sets of the books that may show, fetched in the chosen style. Runs after every load and style change. */
-  async function loadPictures(stale = () => false) {
+  async function loadPictures(stale = () => false, { movedOnly = false } = {}) {
     const mine = (s.art.loadSeq = (s.art.loadSeq || 0) + 1);
     s.art.loadedBooks = pictureBooks().map(bkKey).join(",");
     const gone = () => stale() || disposed || mine !== s.art.loadSeq;
@@ -2303,7 +2386,10 @@ export function mountReader(root) {
       s.art.hasProvider = list.length > 0;
       if (decide()) repaintPictures();
     });
-    const first = await loadArt(s.key, s.art.style);
+    const at = serverAt();
+    s.art.fetchedP = at.p;
+    s.art.at = at;
+    const first = await loadArt(s.key, s.art.style, at);
     if (gone()) return;
     s.art.styles = first?.styles || [];
     const slugs = s.art.styles.map((x) => x.slug);
@@ -2313,15 +2399,20 @@ export function mountReader(root) {
     // Every book's set is asked at once (a series used to wait for each in turn).
     const wanted = pictureBooks().map((book) => ({ book, key: s.bookKeys.get(bkKey(book)) || (book == null || book === s.book ? s.key : null) }))
       .filter((w) => w.key && want);
-    const loaded = await Promise.all(wanted.map((w) => (w.key === s.key && first?.slug === want ? first : loadArt(w.key, want))));
+    const loaded = await Promise.all(wanted.map((w) => (w.key === s.key && first?.slug === want ? first : loadArt(w.key, want, w.key === s.key ? at : WHOLE))));
     if (gone()) return;
     for (const [i, { book, key }] of wanted.entries()) {
       const got = loaded[i];
       const d = docOf(book);
       const hashes = new Set((d?.editions || []).filter((e) => e.builtFrom).map((e) => e.textHash));
       // The art set must be for this index's own edition: its anchors are the ones its pictures are compared against.
-      if (got && got.manifest && hashes.has(got.manifest.textHash)) sets.set(bkKey(book), { ...got, key, slug: want });
+      if (got && got.manifest && hashes.has(got.manifest.textHash)) sets.set(bkKey(book), { ...got, key, slug: want, at: key === s.key ? at : WHOLE });
     }
+    // A refetch made only because the position moved on repaints nothing when the server added nothing.
+    const sig = JSON.stringify([want, s.art.styles.map((x) => `${x.slug}:${x.pictures}`), [...sets].map(([bk, x]) => [bk, (x.manifest.pictures || []).map((p) => p.id), x.manifest.world?.text ?? null, Object.keys(x.screened || {})])]);
+    const same = movedOnly && s.art.sig === sig && s.art.sets.size === sets.size;
+    s.art.sig = sig;
+    if (same) { decide(); return; }
     s.art.sets = sets;
     s.art.slug = want;
     s.art.fresh = null;
@@ -2332,7 +2423,7 @@ export function mountReader(root) {
     // key is the server's, so ask it which chapters' screenings are fresh now (the estimate reports that, with no model call).
     const own = sets.get(bkKey(s.series ? s.book : null));
     if (own && want && Object.keys(own.screened || {}).length) {
-      api.artEstimate({ key: s.key, style: want }).then((r) => {
+      api.artEstimate({ key: s.key, style: want, p: at.p, finished: at.finished }).then((r) => {
         if (gone() || !Array.isArray(r?.chapters)) return;
         s.art.fresh = new Set(r.chapters.filter((c) => c && c.screened === true && typeof c.title === "string").map((c) => c.title));
         repaintPictures();
@@ -2381,7 +2472,7 @@ export function mountReader(root) {
     return list;
   }
   /** The plain URL of a picture file; placements add their own `sizes` (artImg) so only a variant is ever asked for. */
-  const picSrc = (p) => artUrl(p.rec, p.set.manifest.textHash, p.set.slug);
+  const picSrc = (p) => artUrl(p.rec, p.set.manifest.textHash, p.set.slug, { at: p.set.at, key: p.set.key });
   const bookRank = (b) => { if (!s.series) return 0; const o = s.series.orders[s.order] || []; const i = o.indexOf(b); return i < 0 ? -1 : i; };
   /** An entry's visible pictures (portraits, places, things), oldest first: by book in reading order, then by anchor. */
   function entityPictures(id) {
@@ -2460,7 +2551,7 @@ export function mountReader(root) {
         newPrompt: canEdit && s.art.hasProvider && canRewrite(p.rec) ? (rec) => redrawPicture(rec, caption(p), p.set.slug) : null,
         promptHiddenUntil: (rec) => promptHiddenUntil(rec, p.book),
         // the reader's frontier for a same-prompt redraw (a picture of the book being read; an earlier book's is whole)
-        position: p.set.key === s.key ? () => s.map.frontier(s.p) : null,
+        position: p.set.key === s.key ? () => s.map.frontier(sendP()) : null,
         // the finished earlier books, sent with a check and a fix (the same gate as a redraw)
         finished: () => (s.series ? finishedSet() || [] : []),
         figureName: figureName, figureThumb: (rec, f) => figureThumb(p, f), panelText: (id) => eventSummary(id, p.book) };
@@ -2591,14 +2682,14 @@ export function mountReader(root) {
     const set = s.art.sets.get(bkKey(s.series ? s.book : null));
     const { world, canEditWorld } = sheetWorld(set);
     // The position and finished books are asked at every call, so "Write it again" after a move writes for where the reader is.
-    const opened = openPictureSheet({ key: s.key, kind, target, title, moments, drawnLine, replaces, replacesStyle, figureName, through, refs, type,
+    const opened = openPictureSheet({ fileAt: (hash) => fileAtFor(hash), key: s.key, kind, target, title, moments, drawnLine, replaces, replacesStyle, figureName, through, refs, type,
       panelText: (id) => eventSummary(id, s.series ? s.book : null),
-      position: () => ({ p: s.map.frontier(s.p), finished: s.series ? finishedSet() || [] : [] }),
+      position: () => ({ p: s.map.frontier(sendP()), finished: s.series ? finishedSet() || [] : [] }),
       // A prompt written for a position the reader has since moved back from is never put on screen.
       reached: anchorReached,
       style: s.art.slug || null, bookStyle: s.art.bookStyle?.style || null, styles: s.art.styles, world, canEditWorld,
       // The art set's text hash only (never the server's guess for another edition), the style by the server's slug.
-      srcFor: (rec, slug) => (set?.manifest?.textHash ? artUrl(rec, set.manifest.textHash, slug) : null),
+      srcFor: (rec, slug) => (set?.manifest?.textHash ? artUrl(rec, set.manifest.textHash, slug, { at: set.at, key: set.key }) : null),
       canShow: (rec) => {
         const ords = ordsOf(s.doc);
         const front = s.map.frontier(s.p);
@@ -2686,7 +2777,8 @@ export function mountReader(root) {
   /** The Picture style sheet is offered for a book of this server with its book file (never a community preview). */
   const canBookStyle = () => !preview && s.art.hasBookStyle === true && Boolean(s.hash && s.map?.exact);
   /** Where the reader is, for the book's previews: the frontier anchor and the finished books (none before the first anchor). */
-  const previewsAt = () => { const p = s.map.frontier(s.p); return p == null ? null : { p, finished: s.series ? finishedSet() || [] : [] }; };
+  // Always an explicit position (p=0 before the first anchor), so the server never falls back to an older held one.
+  const previewsAt = () => ({ p: s.map.frontier(sendP()) ?? 0, finished: s.series ? finishedSet() || [] : [] });
   function openStyleSheet() {
     s.art.styleSheet?.close(true);
     const at = previewsAt();
@@ -3151,7 +3243,8 @@ export function mountReader(root) {
     // "Where it comes up": counted by the server from the book text, through the last block the reader has finished.
     // Without the book file there is no section. It sits after the details, before Connections (read-only in edit mode too).
     if (s.map?.cum) {
-      const seq = s.p >= 1 - 1e-12 ? s.map.cum.length - 1 : s.map.seqAt(s.p) - 1;
+      const pp = sendP();   // the capped position until the sync has answered
+      const seq = pp >= 1 - 1e-12 ? s.map.cum.length - 1 : s.map.seqAt(pp) - 1;
       const sec = mentionsSection(s.key, id, seq, { immediate: !refresh, order: s.series ? s.order : null, fin: s.series ? (finishedSet() || []).join(",") : null, rev: revision() });
       const nextSec = body.querySelector('[data-jump="rels"], [data-jump="events"]')
         || [...body.querySelectorAll(".d-sec")].find((d) => /^(Connections|Appears in)/.test(d.querySelector(":scope > .eyebrow")?.textContent || ""))
@@ -3227,10 +3320,10 @@ export function mountReader(root) {
 
   /** Where the view on screen is computed: what the request sends, and what the thread is compared against. */
   function askPosition() {
-    const anchor = s.map.frontier(s.p);
+    const anchor = s.map.frontier(sendP());
     const order = s.series ? s.series.orders[s.order] : null;
     const finished = s.series ? finishedSet() : null;
-    return { anchor, p: s.p, finished, order: s.series ? s.order : null, key: s.key, book: s.book, series: s.series?.id ?? null,
+    return { anchor, p: sendP(), finished, order: s.series ? s.order : null, key: s.key, book: s.book, series: s.series?.id ?? null,
       rank: order ? order.indexOf(s.book) : 0, ord: anchor ? s.doc.anchors.findIndex((a) => a.id === anchor) : -1 };
   }
   // ---- Ask: examples, sources, entry points -----------------------------------------------------
@@ -3264,7 +3357,7 @@ export function mountReader(root) {
    *  the book is every block), or null without its exact map. Passages the server sent all lie before it. */
   function askFrontierSeq() {
     if (!canRead() || !s.map.cum) return null;
-    return s.p >= 1 - 1e-12 ? s.map.cum.length : s.map.seqAt(s.p);
+    return sendP() >= 1 - 1e-12 ? s.map.cum.length : s.map.seqAt(sendP());
   }
   /** A passage of the book being read is labelled by the book's own chapter number (the chapter map), else the server's
    *  number, else its title; an earlier book's carries that book's short title. */
@@ -3343,7 +3436,7 @@ export function mountReader(root) {
     s.askPassage = sh;
     sh.cite = c;
     let r;
-    try { r = await api.readChapter(s.key, { seq: c.seq }); }
+    try { r = await api.readChapter(s.key, { seq: c.seq, at: serverAt() }); }
     catch { if (!sh.finished) sh.set(h("p.ask-err", "The passage could not be loaded.")); return; }
     if (sh.finished || disposed) return;
     if (!canOpenCite(c)) { sh.close(true); return; }

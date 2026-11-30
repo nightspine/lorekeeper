@@ -244,16 +244,31 @@ export function partLine(pr, status) {
   pr = pr || {};
   // Drawing pictures (the stage after the index, or an "Add pictures" run): "12 of 52 pictures".
   const art = Array.isArray(pr.art) ? pr.art : null;
-  if (art && (pr.last === "art" || pr.phase === "art" || !(Number(pr.chunks) > 0))) return `${Number(art[0]) || 0} of ${Number(art[1]) || 0} pictures`;
+  // The server leaves a total out while it holds back what lies past the reader's position: then the count alone ("12 pictures").
+  const count = (a) => (Number(a[1]) > 0 ? `${Number(a[0]) || 0} of ${Number(a[1])} pictures` : `${Number(a[0]) || 0} ${Number(a[0]) === 1 ? "picture" : "pictures"}`);
+  if (art && (pr.last === "art" || pr.phase === "art" || !(Number(pr.chunks) > 0))) return count(art);
   // A style previews run: "12 of 22 pictures" too.
-  if (Array.isArray(pr.previews)) return `${Number(pr.previews[0]) || 0} of ${Number(pr.previews[1]) || 0} pictures`;
+  if (Array.isArray(pr.previews)) return count(pr.previews);
+  // The part at `index` is done after `chunk_done` and after any stage that follows the parts (descriptions, arcs, pictures):
+  // the same count as the monitor's `chunk_done` events, whatever event came last.
+  const over = pr.last === "chunk_done" || ["portraits", "arcs", "art", "previews"].includes(pr.last);
   const n = Number(pr.chunks);
-  if (!Number.isFinite(n) || n <= 0) return "";
+  if (!Number.isFinite(n) || n <= 0) {
+    // No total of parts (held back): "part 3" while running, "3 parts" once some are finished, never "of 0".
+    const at = Number.isFinite(pr.index) ? pr.index : null;
+    if (status === "running" || status === "building") return at != null ? `part ${(pr.last === "chunk_done" ? at + 2 : at + 1)}` : "";
+    // A finished run's `last` is a later stage (portraits, arcs, pictures), so its parts are not counted: it says so.
+    if (status === "done") return "all parts done";
+    // Stopped or interrupted: the monitor and this line say the same, since `index` and the event count can disagree.
+    if (status === "stopped" || status === "failed" || status === "interrupted") return "stopped part way";
+    const done = at == null ? Number(pr.done) || 0 : over ? at + 1 : at;
+    return done > 0 ? `${done} ${done === 1 ? "part" : "parts"}` : "";
+  }
   if (status === "done") return `${n} of ${n} parts`;
   const idx = Number.isFinite(pr.index) ? pr.index : null;
   // Finished parts: after `chunk_done` the part at `index` is done; after anything else that part (and its phase
   // events: a run failing or stopping mid-part) was still being worked on. Only with no index does `done` count.
-  const finished = idx == null ? Number(pr.done) || 0 : pr.last === "chunk_done" ? idx + 1 : idx;
+  const finished = idx == null ? Number(pr.done) || 0 : over ? idx + 1 : idx;
   if (status === "running" || status === "building") {
     const working = pr.last === "chunk_done" && idx != null ? idx + 2 : idx != null ? idx + 1 : finished + 1;
     return `part ${Math.min(Math.max(1, working), n)} of ${n}`;

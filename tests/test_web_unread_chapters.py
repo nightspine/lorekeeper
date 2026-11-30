@@ -88,8 +88,8 @@ def test_the_estimate_with_a_position_names_unread_chapters_by_number_only(env):
         assert two["title"] is None and two["reached"] is False and "number" in two
     r = env.c.get("/api/art/estimate", params={**q, "until": "a7"})
     assert [(x["title"], x["reached"]) for x in r.json()["chapters"]] == [("Chapter One", True), (UNREAD, True)]
-    # without `until` (the Add pictures dialog, an author tool with no position) the rows are as before
-    plain = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink"}).json()
+    # without `until` but with `build=1` (the Add pictures dialog, a tool choosing chapters) the rows are as before
+    plain = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "build": 1}).json()
     assert [x["title"] for x in plain["chapters"]] == ["Chapter One", UNREAD]
     assert all("reached" not in x for x in plain["chapters"])
 
@@ -99,12 +99,12 @@ def test_the_estimate_with_a_position_names_unread_chapters_by_number_only(env):
 def test_read_by_seq_never_titles_the_chapter_after_the_readers_block(env):
     """`/read?seq=` is told where the reader is: the chapter after it starts after it, so `next` keeps its `n` (the Reader
     loads it by number) and loses its title. `?chapter=` has no position and is as before."""
-    r = env.c.get(f"/api/library/{KEY}/read", params={"seq": 3}).json()
+    r = env.c.get(f"/api/library/{KEY}/read", params={"seq": 3, "p": 0.2}).json()
     assert r["chapter"]["title"] == "Chapter One" and r["next"] == {"n": 2, "title": None}
     assert UNREAD not in str(r)
-    last = env.c.get(f"/api/library/{KEY}/read", params={"seq": 9}).json()     # the last chapter: no next
+    last = env.c.get(f"/api/library/{KEY}/read", params={"seq": 9, "p": 1}).json()     # the last chapter: no next
     assert last["next"] is None and last["prev"] == {"n": 1, "title": "Chapter One"}
-    plain = env.c.get(f"/api/library/{KEY}/read", params={"chapter": 1}).json()
+    plain = env.c.get(f"/api/library/{KEY}/read", params={"chapter": 1, "finished": "all"}).json()
     assert plain["next"] == {"n": 2, "title": UNREAD}
 
 
@@ -134,7 +134,7 @@ def test_a_previews_job_keeps_the_readers_block_and_chooses_among_reached_moment
     assert job["config"]["reach"] == 3 and job["config"]["upto"] == "a3"       # the route's, never the body's
     done = wait_for(env.c, job["id"])
     assert done["status"] == "done", done["error"]
-    log = " ".join(e.get("line", "") for e in env.c.get(f"/api/jobs/{job['id']}").json().get("log", []))
+    log = " ".join(e.get("line", "") for e in env.c.get(f"/api/jobs/{job['id']}?finished=all").json().get("log", []))
     assert UNREAD not in log
     assert previews(env, "a3").json()["scene"]["chapter"] == "Chapter One"
 
