@@ -818,41 +818,52 @@ def labels_in(text: str) -> list[str]:
 # reference). `reference_looks` finds those words by code in the text about such a figure. Small closed classes, no book's
 # words. Clothes, sex, role and "young" / "old" (who the figure is) stay the writer's; a number of years, "elderly", "middle-aged",
 # "boyish", or a body-size word before a person word ("a small girl", "a frail man") are the body's and are flagged.
-# words that are a look wherever they stand in a figure's text
-_LOOK_OF = {w: k for k, ws in {
-    "hair": ("haired", "hairline", "hairstyle", "curls", "curly", "ponytail", "braids", "braided", "bald", "balding", "beard",
-             "bearded", "moustache", "mustache", "sideburns", "whiskers", "stubble", "shaven", "shaved", "blond", "blonde", "brunette",
-             "redhead", "auburn", "tresses"),
-    "eyes": ("eyebrow", "eyebrows", "eyelashes", "lashes"),
-    "skin": ("complexion", "freckles", "freckled", "ruddy", "swarthy", "sallow", "tanned", "pallor", "pallid", "wrinkled",
-             "wrinkles"),
-    "face": ("cheekbones", "cheeks", "jaw", "jawline", "chin", "nose", "lips", "forehead", "facial", "features", "visage"),
-    "build": ("build", "physique", "stature", "shouldered", "muscled", "muscular"),
+# Words that are a look wherever they stand in a figure's text (never a verb or a piece of clothing or gear).
+_BARE_LOOK = {w: k for k, ws in {
+    "hair": ("haired", "hairline", "hairstyle", "curly", "ponytail", "bald", "balding", "beard", "bearded", "moustache", "mustache",
+             "sideburns", "whiskers", "stubble", "shaven", "blond", "blonde", "brunette", "redhead", "auburn", "tresses"),
+    "skin": ("complexion", "freckles", "freckled", "ruddy", "swarthy", "sallow", "pallor", "pallid"),
+    "build": ("physique", "stature", "muscular"),
 }.items() for w in ws}
-# a part of the body counts only with a describing word before it ("dark hair", "a scarred face"), not "his hair", "her eyes"
-_PART_NOUNS = {"hair": "hair", "hairs": "hair", "eyes": "eyes", "eye": "eyes", "skin": "skin", "face": "face", "faces": "face",
-               "brow": "eyes", "brows": "eyes"}
-# an adjective of build or age counts only on a person ("a small girl", "he is tall"), never on clothes or gear ("tall boots")
-_ADJ_KIND = {**{w: "build" for w in ("slight", "slender", "wiry", "lanky", "gaunt", "frail", "stout", "squat", "lean", "broad",
-                                     "tall", "willowy", "hulking", "portly", "scrawny", "spindly", "petite", "stocky", "burly",
-                                     "thin", "fat", "heavy", "big", "large", "short", "lithe", "sinewy", "slim", "towering", "hulking", "diminutive", "bony", "plump", "chubby")},
-             **{w: "age" for w in ("small", "little", "elderly", "middle-aged", "aged", "youthful", "boyish", "girlish", "older",
-                                   "teenage", "teenaged", "ageing", "aging")}}
+# a part of the body that is a look only with a describing word right before it ("a strong jaw", "dark eyes", "grey hair"),
+# never "his hair", "lifts her chin", "eyes the gate" (a verb), "then faces the road"
+_PART_KIND = {"hair": "hair", "hairs": "hair", "skin": "skin", "brow": "eyes", "brows": "eyes", "eyebrow": "eyes", "eyebrows": "eyes",
+              "lashes": "eyes", "eyelashes": "eyes", "eyes": "eyes", "eye": "eyes", "face": "face", "faces": "face",
+              "cheekbones": "face", "cheeks": "face", "jaw": "face", "jawline": "face", "chin": "face", "nose": "face",
+              "lips": "face", "forehead": "face", "features": "face"}
+# of those, the ones that are also a verb or that a pose uses ("faces", "eyes"): the describing word must itself stand after a
+# determiner, possessive or "with" ("with dark eyes", "his lean face")
+_PART_STRICT = {"eyes", "eye", "face", "faces", "chin", "nose", "jaw", "lips", "cheeks", "forehead"}
+_DESCRIBER_BEFORE = {"his", "her", "their", "its", "a", "an", "the", "with", "and", "of", "has", "have", "had"}
+_NOT_DESCRIBING = {"his", "her", "their", "its", "a", "an", "the", "into", "in", "at", "on", "to", "toward", "towards", "of", "from",
+                   "one", "each", "every", "our", "my", "your", "and", "with", "by", "own", "whole", "other", "no", "same",
+                   "straight", "away", "about", "up", "down", "then", "also", "now", "just", "still", "already", "he", "she",
+                   "they", "it", "who", "that", "which", "as", "while", "not", "never", "always", "both", "either", "or", "but",
+                   "turns", "turned", "turning", "lifts", "lifted", "raises", "raised", "covers", "covered", "hides", "hid"}
+# an adjective of build or age counts only on a person ("a small girl", "he is tall", ", tall and proud"), never on gear ("tall boots")
+_BUILD_ADJ = {"slight", "slender", "wiry", "lanky", "gaunt", "frail", "stout", "squat", "lean", "broad", "tall", "willowy", "hulking",
+              "portly", "scrawny", "spindly", "petite", "stocky", "burly", "thin", "fat", "heavy", "big", "large", "short", "lithe",
+              "sinewy", "slim", "towering", "diminutive", "bony", "plump", "chubby"}
+_SIZE_AGE_ADJ = {"small", "little"}                     # on a person only
+_AGE_ADJ = {"elderly", "middle-aged", "youthful", "boyish", "girlish", "older", "teenage", "teenaged", "ageing", "aging"}
 _ADJ_SKIP = {"and", "dark", "pale", "young", "old", "very", "quite", "rather", "slightly"}
-_ADJ_STOP = {"in", "with", "of", "on", "at", "by", "from", "to", "who", "whose", "that", "holding", "wearing", "carrying", "for",
-             "into", "over", "under", "while", "as", "is", "was", "stands", "stand"}
-_COPULA = {"is", "are", "was", "were", "looks", "looked", "appears", "seems", "very", "so", "but"}
-_BODY_PART_WORDS = {"cheekbones", "cheeks", "jaw", "jawline", "chin", "nose", "lips", "forehead", "beard", "moustache", "mustache",
-                    "eyebrows", "eyebrow", "lashes", "eyelashes", "features", "complexion"}
+_COPULA = {"is", "are", "was", "were", "looks", "looked", "appears", "seems"}
 _PERSON = {"man", "woman", "boy", "girl", "child", "figure", "person", "youth", "lad", "lass", "fellow", "one", "creature",
            "men", "women", "children", "adult", "teen", "teenager", "infant", "baby", "maiden", "elder", "stranger", "soldier"}
-_NUMBER_AGE = re.compile(r"\b(?:aged \w+|\w+ feet tall|\w+ly built|\w+ years old|of (?:about |around |nearly |some )?(?:\w+-)?(?:\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
-                         r"\d+)(?:-\w+)?|in (?:his|her|their) (?:\w+ies|teens|prime)|\d+-year-old)\b", re.I)
-_COMPOUND = re.compile(r"\b[\w]+-(haired|eyed|skinned|faced|bearded|browed|nosed|jawed|lipped|complexioned|built|shouldered|boned|limbed|cheeked|featured|"
-                       r"chested|necked|framed|statured)\b", re.I)
-_FACE_OK = {"his", "her", "their", "its", "a", "an", "the", "into", "in", "at", "on", "to", "toward", "towards", "of", "from",
-            "one", "each", "every", "our", "my", "your", "and", "with", "by", "own", "whole", "other", "no", "same", "straight",
-            "away", "about", "up", "down"}
+_NUM = (r"(?:\d+|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-\w+)?|\w+teen|one|two|three|four|five|six|seven|"
+        r"eight|nine|ten|eleven|twelve)")
+_PERSON_RX = "|".join(sorted(_PERSON - {"one", "figure"}))
+_NUMBER_AGE = re.compile(
+    rf"\b(?:(?:{_PERSON_RX})\s+of\s+(?:about |around |nearly |some )?{_NUM}\b|aged\s+(?:about |around |nearly )?{_NUM}\b|"
+    rf"{_NUM}\s+years\s+old\b|\d+-year-old\b|in\s+(?:his|her|their)\s+(?:twenties|thirties|forties|fifties|sixties|seventies|"
+    rf"eighties|nineties|teens)\b|(?:{_PERSON_RX})\s+(?:\w+ly\s+built)\b|(?:is|are|was|looks|looked)\s+\w+ly\s+built\b)", re.I)
+# the hyphen shapes ("a dark-haired man"); the first group are cut by code, the rest only reported
+_LOOK_SUFFIX = {"haired": "hair", "bearded": "hair", "eyed": "eyes", "browed": "eyes", "skinned": "skin", "complexioned": "skin",
+                "faced": "face", "nosed": "face", "jawed": "face", "lipped": "face", "cheeked": "face", "featured": "face",
+                "shouldered": "build", "boned": "build", "limbed": "build", "chested": "build"}
+_COMPOUND = re.compile(r"\b[A-Za-z]+-(" + "|".join(_LOOK_SUFFIX) + r")\b", re.I)
+_CUT_SUFFIX = ("haired", "eyed", "skinned", "faced", "bearded", "browed", "nosed", "jawed", "lipped", "complexioned", "cheeked",
+               "featured")
 _FACE_WORD = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
 _FIGURE_OPEN = re.compile(r"^\W*(?:he|she|his|her|they|their|him|them|it|its)\b", re.I)
 
@@ -861,7 +872,8 @@ LOOK_NAMES = {"hair": "hair", "eyes": "eyes", "skin": "skin", "face": "face", "b
 
 
 def _look_hits(seg: str) -> list[tuple[str, str]]:
-    """(kind, the words) of each body look word in a stretch of text about one figure, in the order found, one per kind."""
+    """(kind, the words as written) of each body look word in a stretch of text about one figure, one per kind, in the order
+    found. Precision over recall: a clothes word, a piece of gear, a pose and a verb are never hits."""
     words = _FACE_WORD.findall(seg)
     toks = [t.lower() for t in words]
     found: dict[str, str] = {}
@@ -869,42 +881,42 @@ def _look_hits(seg: str) -> list[tuple[str, str]]:
     def add(k: str, said: str) -> None:
         found.setdefault(k, said)
     for m in _COMPOUND.finditer(seg):
-        add({"haired": "hair", "bearded": "hair", "eyed": "eyes", "browed": "eyes", "skinned": "skin", "complexioned": "skin",
-             "faced": "face", "nosed": "face", "jawed": "face", "lipped": "face", "cheeked": "face",
-             "featured": "face"}.get(m.group(1).lower(), "build"), m.group(0))
+        add(_LOOK_SUFFIX[m.group(1).lower()], m.group(0))
     if m := _NUMBER_AGE.search(seg):
         add("age", m.group(0))
     for i, t in enumerate(toks):
         prev = toks[i - 1] if i else ""
-        if t in _PART_NOUNS:            # "dark eyes", "a scarred face": only when a describing word stands before it
-            if prev not in _FACE_OK and not prev.endswith("ing"):
-                add(_PART_NOUNS[t], f"{words[i - 1]} {words[i]}")
-        elif t in _ADJ_KIND:            # "a small girl", "is tall": only on a person, never on gear ("tall boots")
-            ahead = []
-            for u in toks[i + 1:i + 5]:
-                if u in _ADJ_STOP:
-                    break
-                ahead.append(u)
-            apposed = bool(re.search(r"[,;]\s*(?:and\s+|very\s+)?" + re.escape(words[i]) + r"\b", seg)) and not any(
-                u in _PERSON for u in ahead)
-            if _ADJ_KIND[t] == "age" and t not in ("small", "little", "aged") or any(u in _PERSON for u in ahead) \
-                    or prev in _COPULA or apposed:
-                add(_ADJ_KIND[t], words[i])
-        elif k := _LOOK_OF.get(t):
-            said = words[i]
-            if t in _BODY_PART_WORDS:       # "a strong jaw", "a thick beard": the describing words go with it
-                for n in (2, 1):
-                    pre = words[max(0, i - n):i]
-                    if len(pre) == n and not any(w.lower() in _FACE_OK or w.lower() in _ADJ_STOP for w in pre) and re.search(
-                            r"(?<![,;.:]\s)\b" + r"\s+".join(map(re.escape, pre)) + r"\s+" + re.escape(words[i]), seg):
-                        said = " ".join(pre + [words[i]])
-                        break
-            add(k, said)
+        if t in _PART_KIND:
+            if prev in _NOT_DESCRIBING or prev.endswith("ing") or not i:
+                continue
+            if t in _PART_STRICT and (i < 2 or toks[i - 2] not in _DESCRIBER_BEFORE):
+                continue
+            phrase = f"{words[i - 1]} {words[i]}"
+            if re.search(re.escape(words[i - 1]) + r"\s+" + re.escape(words[i]) + r"\b", seg):    # as it stands in the text
+                add(_PART_KIND[t], phrase)
+        elif t in _BARE_LOOK:
+            add(_BARE_LOOK[t], words[i])
+        elif t in _AGE_ADJ:
+            add("age", words[i])
+        elif t in _BUILD_ADJ or t in _SIZE_AGE_ADJ:
+            # on a person: a person word next (a describing word or one unknown word between), a copula before, or the end of the
+            # clause after it ("a Gold, tall and proud,")
+            j, gap = i + 1, 0
+            while j < len(toks) and (toks[j] in _BUILD_ADJ or toks[j] in _SIZE_AGE_ADJ or toks[j] in _ADJ_SKIP or _COMPOUND.fullmatch(words[j])):
+                j += 1
+            if j < len(toks) and toks[j] not in _PERSON:
+                gap, j = 1, j + 1
+            on_person = j < len(toks) and toks[j] in _PERSON and gap <= 1
+            after = re.search(re.escape(words[i]) + r"(?:\s+and\s+[\w-]+)?\s*(?:[,.;:!?]|$)", seg)
+            if on_person or prev in _COPULA or (after and re.search(r"[,;]\s*(?:and\s+)?" + re.escape(words[i]), seg)):
+                add("age" if t in _SIZE_AGE_ADJ else "build", words[i])
     return list(found.items())
 
 
 def _figure_spans(text: str) -> list[tuple[str, int, int]]:
-    """(label, start, end) of each stretch of `text` that is about one labelled figure (see `reference_look_hits`)."""
+    """(label, start, end) of each stretch of `text` that is about one labelled figure (see `reference_look_hits`). The words
+    that lead into a label that follows a comma ("a small old girl, figure B") are that label's: at the head of a sentence all
+    of them, after another label from the last article on ("greets a small old girl, figure B" is B's from "a")."""
     out: list[tuple[str, int, int]] = []
     owner = ""
     pos = 0
@@ -917,11 +929,19 @@ def _figure_spans(text: str) -> list[tuple[str, int, int]]:
                 out.append((owner, base, base + len(sent)))
             else:
                 owner = ""
+        starts = []                       # where each label's own stretch begins and where it leads in
         for n, m in enumerate(marks):
-            end = marks[n + 1].start() if n + 1 < len(marks) else len(sent)
-            if n == 0 and m.start() and sent[:m.start()].rstrip().endswith(","):
-                out.append((m.group(1), base, base + m.start()))
-            out.append((m.group(1), base + m.end(), base + end))
+            lead = m.start()
+            if sent[:m.start()].rstrip().endswith(","):
+                lo = marks[n - 1].end() if n else 0
+                arts = [a for a in re.finditer(r"\b(?:a|an|the)\b", sent[lo:m.start()], re.I)]
+                lead = lo + arts[-1].start() if n and arts else (0 if not n else m.start())
+            starts.append(lead)
+        for n, m in enumerate(marks):
+            end = starts[n + 1] if n + 1 < len(marks) else len(sent)
+            if starts[n] < m.start():
+                out.append((m.group(1), base + starts[n], base + m.start()))
+            out.append((m.group(1), base + m.end(), base + max(end, m.end())))
             owner = m.group(1)
     return out
 
@@ -929,10 +949,10 @@ def _figure_spans(text: str) -> list[tuple[str, int, int]]:
 def reference_look_hits(text: str, labels: set[str]) -> dict[str, list[tuple[str, str]]]:
     """The body looks a scene's text gives each figure label in `labels` (the labels whose figures have a reference
     picture), as (kind, words) with the kinds hair, eyes, skin, face, build and age. A figure's text runs from each of its
-    label's mentions to the next label or the end of the sentence; the words before a label that follows a comma at the
-    head of a sentence ("A thin young man with a scarred face, figure A, ...") are the figure's too; and a following
-    sentence with no label that opens with a pronoun ("He has grey hair.") goes on about the same figure. Only labels with
-    a hit are in the answer. Clothes, gear, sex and role words, "young" and "old" and a pose are never hits."""
+    label's mentions to the next label's stretch or the end of the sentence; the words that lead into a label after a comma
+    are that label's; and a following sentence with no label that opens with a pronoun ("He has grey hair.") goes on about
+    the same figure. Only labels with a hit are in the answer. Clothes, gear, sex and role words, "young" and "old", a pose
+    and a verb are never hits."""
     out: dict[str, list[tuple[str, str]]] = {}
     for lab, lo, hi in _figure_spans(text):
         if lab in labels:
@@ -942,34 +962,34 @@ def reference_look_hits(text: str, labels: set[str]) -> dict[str, list[tuple[str
     return out
 
 
+_CUT = re.compile(r"(?:\b(?P<art>an?|the)\s+)?(?P<chain>(?:[A-Za-z]+-(?:" + "|".join(_CUT_SUFFIX) + r")(?:,\s*|\s+and\s+|\s+))+)"
+                  r"(?=(?P<next>[A-Za-z]+))", re.I)
+
+
 def strip_looks(text: str, labels: set[str]) -> str:
-    """`text` with the look words `reference_look_hits` finds for `labels` taken out of the stretches about those figures
-    (the words and a "with" or "and" left hanging; nothing about any other figure or about clothes), so a writer that
-    would not leave them out is not obeyed by the image model over a reference picture. It may leave a clumsy phrase and
-    the caller checks the result again."""
-    for _ in range(4):                 # one hit of each kind at a time; a second use of the same kind is found next time
-        if not reference_look_hits(text, labels):
-            break
-        text = _strip_once(text, labels)
-    return text
-
-
-def _strip_once(text: str, labels: set[str]) -> str:
+    """`text` with the one kind of look word code may always cut taken out of the stretches about `labels`: a hyphen look
+    adjective in front of a noun ("a dark-haired man" -> "a man"), with the hit adjectives coordinated to it ("a dark-haired,
+    green-eyed man"), the article repaired to the word after. Nothing else is ever cut (a bare word like tall or aged may be
+    clothes or a verb); what is left stays in the text and the caller counts it."""
     for lab, lo, hi in reversed(_figure_spans(text)):
         if lab not in labels:
             continue
-        seg = text[lo:hi]
-        for _, said in _look_hits(seg):
-            seg = re.sub(r"(?<![\w-])" + re.escape(said) + r"(?![\w])", "", seg, count=1, flags=re.I)
-        seg = re.sub(r"\b(?:a|an|the)\s+(?=and\b|[,.;:]|\s*$)", "", seg)                 # an article left with nothing after it
-        seg = re.sub(r"\b(?:with|of)\s+(?:and\s+)?(?=[,.;:]|\s*$)", "", seg)       # "with  and ." left behind
-        seg = re.sub(r"\ban (?=[^aeiouAEIOU\W])", "a ", seg)
-        seg = re.sub(r"\b(with|and)\s+and\b", r"\1", seg)
-        seg = re.sub(r"\s+([,.;:])", r"\1", seg)
-        seg = re.sub(r",\s*,", ",", seg)
-        seg = re.sub(r"\s{2,}", " ", seg)
+
+        def cut(m: re.Match) -> str:
+            nxt = m.group("next").lower()
+            if nxt in {"and", "with", "in", "on", "at", "of", "who", "that", "is", "was", "stands", "stand"} or nxt in {
+                    x.lower() for x in _CUT_SUFFIX}:
+                return m.group(0)
+            art = m.group("art")
+            if not art:
+                return ""
+            if art.lower() in ("a", "an"):
+                art = ("an " if nxt[0] in "aeiou" else "a ")[:-1] if art.islower() else ("An" if nxt[0] in "aeiou" else "A")
+                return art + " "
+            return art + " "
+        seg = _CUT.sub(cut, text[lo:hi])
         text = text[:lo] + seg + text[hi:]
-    return re.sub(r"\s{2,}", " ", text).strip()
+    return text
 
 
 def reference_looks(text: str, labels: set[str]) -> dict[str, list[str]]:
@@ -2708,8 +2728,10 @@ class Illustrator:
         `refs` (a scene's: the labels whose figure has a reference picture, `reference_looks`): a usable text that describes
         such a figure's hair, eyes, skin, face or build (or age by the body) gets the same one rewrite, naming the figure and
         the look ("rewritten: look words for a figure with a reference"); of the two texts the rewrite is kept when it has
-        fewer such figures' looks, and one still describing a look is kept and counted ("kept: look words for a figure with a
-        reference"). Look words never drop a text, or the picture."""
+        fewer such figures' looks. A text still describing a look then has its hyphen look adjectives before a noun cut by
+        code (`strip_looks`, "fixed: look words cut for a figure with a reference" when none is left); anything else stays
+        in the text and is counted ("kept: look words for a figure with a reference"). Look words never drop a text, or the
+        picture."""
         model = model or self.text
         out = self._complete(prompt, schema, system, model)
         got, why = self._vet(out.get("text"), bi, anchor, source, words, finished, check)
@@ -2732,14 +2754,17 @@ class Illustrator:
                 with self.lock:
                     self.report.dropped["kept: figure not called by its label"] += 1
             if refs and text_ is not None and reference_looks(text_, refs):
-                # the writer left the look in twice: code takes the words out when what is left is still a usable text that
-                # keeps its labels, else the text stands as written
+                # the writer left the look in twice: code cuts the one kind that is always safe (a hyphen look adjective before a
+                # noun, `strip_looks`) when the cut text is still usable and keeps its labels; any look left stays and is counted
                 cut = strip_looks(text_, refs)
-                again_, _ = self._vet(cut, bi, anchor, source, words, finished, self._keeping(check, text_))
-                if again_ is not None and not reference_looks(again_, refs):
-                    with self.lock:
-                        self.report.dropped["fixed: look words cut for a figure with a reference"] += 1
-                    return again_
+                again_, _ = self._vet(cut, bi, anchor, source, words, finished, self._keeping(check, text_)) \
+                    if cut != text_ else (None, "")
+                if again_ is not None:
+                    text_ = again_
+                    if not reference_looks(text_, refs):
+                        with self.lock:
+                            self.report.dropped["fixed: look words cut for a figure with a reference"] += 1
+                        return text_
                 with self.lock:
                     self.report.dropped["kept: look words for a figure with a reference"] += 1
             return text_
