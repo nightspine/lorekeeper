@@ -77,6 +77,9 @@ curl -sL -o corpus/se-scarlet/scarlet.epub \
 
 uv run pytest
 uv run lorekeeper validate examples/sherlock-holmes/*-*.json --series examples/sherlock-holmes/series.json
+# With --epub, validate also errors on a name shown before the book first uses it ("spoiler: ..."); repair-names fixes
+# older indexes with no model (dry run, then --write after a backup).
+uv run lorekeeper repair-names INDEX --epub EPUB [--series S] [--prior INDEX...] [--write]
 uv run lorekeeper view examples/sherlock-holmes/study-in-scarlet.json \
   --series examples/sherlock-holmes/series.json --book study-in-scarlet --anchor ch2.para21
 

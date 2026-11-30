@@ -60,7 +60,11 @@ node tests/js/run_conformance.mjs        # the JavaScript gating port against th
 <p>Index documents conform if they pass every check in <a href="spec.html#64-validation">section 6.4</a>.</p>
 <pre><code>uv run lorekeeper validate my-book.lore.json
 uv run lorekeeper validate my-book.lore.json --epub my-book.epub   # also checks anchors and quoted text
-uv run lorekeeper validate book1.json book2.json --series series.json</code></pre>
+uv run lorekeeper validate book1.json book2.json --series series.json --epub book2.epub   # --epub is the last book's</code></pre>
+<p>With <code>--epub</code>, a name shown before the book first uses it is an error that starts with <code>spoiler:</code>. A name the book never uses, or uses only for a relative of the person ("only son of Lord Godalming"), is a warning. A table of contents or a cast list never counts as a use. A series book checked without its earlier books gets a warning instead of an error, since a returning character's name cannot be told from an early one.</p>
+<p>Older indexes can be fixed without a model. It moves each early name forward to its first use and changes nothing else. It prints what it would do unless you pass <code>--write</code>, which keeps a backup first.</p>
+<pre><code>uv run lorekeeper repair-names my-book.lore.json --epub my-book.epub            # dry run
+uv run lorekeeper repair-names my-book.lore.json --epub my-book.epub --write    # backup, then write</code></pre>
 
 </main>
 </div>
