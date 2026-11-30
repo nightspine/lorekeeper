@@ -7,7 +7,7 @@
 /** The entity type an entry picture is drawn as (an index's `type` → the wire kind). */
 export const KIND_OF_TYPE = { person: "portrait", creature: "portrait", group: "portrait", place: "place", object: "thing" };
 /** The default shape of each kind, before the entry's type is known. */
-export const SHAPE_OF = { plate: "landscape", event: "landscape", comic: "portrait", portrait: "portrait", place: "landscape", thing: "landscape" };
+export const SHAPE_OF = { plate: "landscape", event: "landscape", comic: "portrait", portrait: "portrait", face: "portrait", place: "landscape", thing: "landscape" };
 const SCENE_KINDS = new Set(["plate", "event", "comic"]);
 
 /** The frame a picture of this kind and type gets: "bust" (a person, an unknown type or none), "creature", "group" (a
