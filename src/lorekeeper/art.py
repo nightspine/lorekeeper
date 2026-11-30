@@ -839,10 +839,14 @@ _ADJ_KIND = {**{w: "build" for w in ("slight", "slender", "wiry", "lanky", "gaun
              **{w: "age" for w in ("small", "little", "elderly", "middle-aged", "aged", "youthful", "boyish", "girlish",
                                    "teenage", "teenaged", "ageing", "aging")}}
 _ADJ_SKIP = {"and", "dark", "pale", "young", "old", "very", "quite", "rather", "slightly"}
+_ADJ_STOP = {"in", "with", "of", "on", "at", "by", "from", "to", "who", "whose", "that", "holding", "wearing", "carrying", "for",
+             "into", "over", "under", "while", "as", "is", "was", "stands", "stand"}
 _COPULA = {"is", "are", "was", "were", "looks", "looked", "appears", "seems", "very", "so", "but"}
+_BODY_PART_WORDS = {"cheekbones", "cheeks", "jaw", "jawline", "chin", "nose", "lips", "forehead", "beard", "moustache", "mustache",
+                    "eyebrows", "eyebrow", "lashes", "eyelashes", "features", "complexion"}
 _PERSON = {"man", "woman", "boy", "girl", "child", "figure", "person", "youth", "lad", "lass", "fellow", "one", "creature",
            "men", "women", "children", "adult", "teen", "teenager", "infant", "baby", "maiden", "elder", "stranger", "soldier"}
-_NUMBER_AGE = re.compile(r"\b(?:aged \w+|\w+ years old|of (?:\w+-)?(?:\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
+_NUMBER_AGE = re.compile(r"\b(?:aged \w+|\w+ years old|of (?:about |around |nearly |some )?(?:\w+-)?(?:\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
                          r"\d+)(?:-\w+)?|in (?:his|her|their) (?:\w+ies|teens|prime)|\d+-year-old)\b", re.I)
 _COMPOUND = re.compile(r"\b[\w]+-(haired|eyed|skinned|faced|bearded|browed|nosed|jawed|lipped|complexioned|built|shouldered|boned|limbed|cheeked|featured|"
                        r"chested|necked|framed|statured)\b", re.I)
@@ -876,11 +880,26 @@ def _look_hits(seg: str) -> list[tuple[str, str]]:
             if prev not in _FACE_OK and not prev.endswith("ing"):
                 add(_PART_NOUNS[t], f"{words[i - 1]} {words[i]}")
         elif t in _ADJ_KIND:            # "a small girl", "is tall": only on a person, never on gear ("tall boots")
-            nxt = next((u for u in toks[i + 1:i + 4] if u not in _ADJ_KIND and u not in _ADJ_SKIP), "")
-            if nxt in _PERSON or prev in _COPULA:
+            ahead = []
+            for u in toks[i + 1:i + 5]:
+                if u in _ADJ_STOP:
+                    break
+                ahead.append(u)
+            apposed = bool(re.search(r"[,;]\s*(?:and\s+|very\s+)?" + re.escape(words[i]) + r"\b", seg)) and not any(
+                u in _PERSON for u in ahead)
+            if _ADJ_KIND[t] == "age" and t not in ("small", "little", "aged") or any(u in _PERSON for u in ahead) \
+                    or prev in _COPULA or apposed:
                 add(_ADJ_KIND[t], words[i])
         elif k := _LOOK_OF.get(t):
-            add(k, words[i])
+            said = words[i]
+            if t in _BODY_PART_WORDS:       # "a strong jaw", "a thick beard": the describing words go with it
+                for n in (2, 1):
+                    pre = words[max(0, i - n):i]
+                    if len(pre) == n and not any(w.lower() in _FACE_OK or w.lower() in _ADJ_STOP for w in pre) and re.search(
+                            r"(?<![,;.:]\s)\b" + r"\s+".join(map(re.escape, pre)) + r"\s+" + re.escape(words[i]), seg):
+                        said = " ".join(pre + [words[i]])
+                        break
+            add(k, said)
     return list(found.items())
 
 
@@ -942,7 +961,9 @@ def _strip_once(text: str, labels: set[str]) -> str:
         seg = text[lo:hi]
         for _, said in _look_hits(seg):
             seg = re.sub(r"(?<![\w-])" + re.escape(said) + r"(?![\w])", "", seg, count=1, flags=re.I)
+        seg = re.sub(r"\b(?:a|an|the)\s+(?=and\b|[,.;:]|\s*$)", "", seg)                 # an article left with nothing after it
         seg = re.sub(r"\b(?:with|of)\s+(?:and\s+)?(?=[,.;:]|\s*$)", "", seg)       # "with  and ." left behind
+        seg = re.sub(r"\ban (?=[^aeiouAEIOU\W])", "a ", seg)
         seg = re.sub(r"\b(with|and)\s+and\b", r"\1", seg)
         seg = re.sub(r"\s+([,.;:])", r"\1", seg)
         seg = re.sub(r",\s*,", ",", seg)
