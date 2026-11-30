@@ -354,7 +354,7 @@ wheels = [
 
 [[package]]
 name = "lorekeeper"
-version = "0.39.2"
+version = "0.39.3"
 source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },
