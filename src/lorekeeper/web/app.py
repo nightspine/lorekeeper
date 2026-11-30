@@ -670,7 +670,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             b = parsed(path_)
             mask_books[sig] = (b, book_rows(path_, b))
         book, rows = mask_books[sig]
-        at = at_of(reach_of(request, lambda: keys_of_hash(meta.get("textHash") or ""), p, finished), book)
+        at = at_of(reach_of(request, lambda: keys_of_hash(meta.get("textHash") or "", request), p, finished), book)
         return JobGate(rows, book, at)
 
     @app.get("/")
@@ -2018,9 +2018,30 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 return float(raw)
         raise HTTPException(422, "The position is not understood.")
 
-    def keys_of_hash(text_hash: str) -> list[str]:
-        return [k for k, it in library.scan().items()
-                if it["doc"].get("kind") == "index" and text_hash in {ed.get("textHash") for ed in it["doc"].get("editions", [])}]
+    hash_map: list = [None, {}]      # (signature of the index files, {textHash: [keys]})
+
+    def keys_of_hash(text_hash: str, request: Request | None = None) -> list[str]:
+        """The index keys that hold this edition. One scan of the library answers every edition: with a `request` it is made
+        once per request (a list of 40 runs asks 40 times)."""
+        def build() -> dict[str, list[str]]:
+            try:       # kept while no index file changes (the same stat signature the scan itself goes by)
+                sig = tuple((str(p), p.stat().st_mtime_ns) for _, _, p in library._paths())
+            except OSError:
+                sig = None
+            if sig is not None and hash_map[0] == sig:
+                return hash_map[1]
+            out: dict[str, list[str]] = {}
+            for k, it in library.scan().items():
+                if it["doc"].get("kind") == "index":
+                    for h in {ed.get("textHash") for ed in it["doc"].get("editions", [])}:
+                        out.setdefault(h, []).append(k)
+            hash_map[:] = [sig, out]
+            return out
+        if request is None:
+            return build().get(text_hash, [])
+        if not hasattr(request.state, "hash_keys"):
+            request.state.hash_keys = build()
+        return request.state.hash_keys.get(text_hash, [])
 
     def reach_of(request: Request, keys, p: str | None = None, finished: str | None = None,
                  doc: dict | None = None) -> Reach:
@@ -2031,6 +2052,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         pv = parse_p(p, doc)
         if pv is not None or whole:
             return Reach(whole, pv, fin if fin is not None else [], "request")      # absent: none finished (SPEC §7.1)
+        if not readings.any(who(request)):      # nothing reported: no need to look the keys up
+            return Reach(False, None, fin, None)
         held = readings.newest(who(request), keys() if callable(keys) else keys)
         if held is None:
             return Reach(False, None, fin, None)
