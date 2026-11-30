@@ -570,10 +570,10 @@ def test_a_first_portrait_is_planned_at_the_first_appearance_even_when_a_descrip
 def test_names_are_replaced_by_a_role_when_the_rewrite_still_names_someone():
     # Jonathan Harker's portrait was dropped with "dropped: name in prompt"
     def scene(p):
-        return ("A portrait of Mira, Oren's helper, " + PORTRAIT_SCENE[2:]) if is_portrait(p) else SCENE
+        return ("A portrait of Mira with Oren's helper, " + PORTRAIT_SCENE[2:]) if is_portrait(p) else SCENE
     il, rep, sink, t, im = run(text_=Text(scene=scene))
     [m] = [p for p in pics(sink, "portrait") if p["target"] == "mira"]
-    assert unframed(m["prompt"]).startswith("A portrait of the figure, the figure's helper, head-and-shoulders portrait")
+    assert unframed(m["prompt"]).startswith("A portrait of the figure with the figure's helper, head-and-shoulders portrait")
     names = il.names[0]
     assert names.strip("Mr. Oren's mill and the Stranger at the door; Dawn breaks.") == \
         "The figure's mill and the figure at the door; Dawn breaks."
@@ -1085,12 +1085,12 @@ def test_a_portrait_naming_itself_as_the_stranger_at_a_sentence_start_is_fixed_n
     assert rep.dropped["fixed: name replaced by a role"] >= 1 and not rep.dropped["dropped: name in prompt"]
 
 
-def test_a_hyphenated_name_in_the_scene_is_fixed_not_dropped():
+def test_a_hyphenated_name_in_the_scene_is_dropped_rather_than_spliced():
     def scene(p):
         return ("A half-Mira smile, " + PORTRAIT_SCENE[2:]) if is_portrait(p) else SCENE
     il, rep, sink, t, im = run(text_=Text(scene=scene))
-    [m] = [p for p in pics(sink, "portrait") if p["target"] == "mira"]
-    assert unframed(m["prompt"]).startswith("A half-figure smile, head-and-shoulders portrait") and "Mira" not in m["prompt"]
+    assert not [p for p in pics(sink, "portrait") if p["target"] == "mira"]
+    assert rep.skipped["dropped: name strip would corrupt the prompt"] >= 1
 
 
 def test_a_dropped_prompt_says_the_check_and_the_word_only_when_the_reader_has_met_it():
@@ -1535,13 +1535,21 @@ def test_group_names_are_allowed_in_a_prompt_and_person_names_are_not():
 
 
 def test_a_name_gets_one_rewrite_naming_it_and_then_code_replaces_it():
-    answers = iter([PORTRAIT_SCENE.replace("the figure", "Mira"), PORTRAIT_SCENE.replace("the figure", "Mira")])
+    # "portrait of Mira, ..." stands after a preposition: a safe place for the role word
+    named = PORTRAIT_SCENE.replace("portrait, the figure turned", "portrait of Mira turned")
+    answers = iter([named, named])
     il, t = fresh(text_=Text(scene=lambda p: next(answers)))
     pr = il.make_prompt(il.job("portrait", "mira", at="a11"))
     ws = writer_calls(t)
     assert len(ws) == 2 and "It was rejected: name in the text: Mira." in ws[1]
-    assert "Mira" not in pr.text and pr.body.startswith("A head-and-shoulders portrait, The figure turned") is False
-    assert "Mira" not in pr.body and il.report.dropped["fixed: name replaced by a role"] == 1
+    assert "portrait of the figure turned" in pr.body and "Mira" not in pr.body
+    assert il.report.dropped["fixed: name replaced by a role"] == 1
+    # a name where a role word would not read well is never replaced: the picture is dropped, with its own line
+    named = PORTRAIT_SCENE.replace("the figure turned", "the weary Mira turned")
+    answers = iter([named, named])
+    il, t = fresh(text_=Text(scene=lambda p: next(answers)))
+    with pytest.raises(art.Dropped, match="name strip would corrupt the prompt"):
+        il.make_prompt(il.job("portrait", "mira", at="a11"))
 
 
 def test_the_background_is_the_persons_own_note_only_and_an_automatic_one_is_set_aside():
@@ -5717,29 +5725,91 @@ def test_a_trim_that_would_lose_a_figure_label_is_not_used():
 @pytest.mark.parametrize("raw, want", [
     ("Figure B, Oren, a physician, waits.", "Figure B, a physician, waits."),
     ("Figure B (Oren) waits at the gate.", "Figure B waits at the gate."),
-    ("The elderly Oren waits. An old stooped Mira nods.", "The elderly figure waits. An old stooped figure nods."),
+    ("Figure A. Oren holds a letter.", "Figure A. The figure holds a letter."),
+    ("Oren waits by the door.", "The figure waits by the door."),
+    ("Oren's letter is sealed.", "The figure's letter is sealed."),
     ("Beside Oren a woman waits.", "Beside the figure a woman waits."),
-    ("The woman watches Oren.", "The woman watches the figure."),
+    ("A man waits near Mira's door.", "A man waits near the figure's door."),
+    ("A man stands like Oren.", "A man stands like the figure."),
+    ('"Oren waits," a woman says.', '"The figure waits," a woman says.'),
 ])
-def test_strip_reads_well_beside_labels_and_adjectives(raw, want):
+def test_safe_strip_replaces_a_name_only_where_it_reads_well(raw, want):
     names = names_for([ent("mira", "Mira", frm="a2"), ent("oren", "Oren", frm="a2")])
-    out = names.strip(raw)
+    out = names.safe_strip(raw)
     assert out == want and not names.find(out) and not art._Names.spliced(out)
+
+
+@pytest.mark.parametrize("raw", [
+    "the tall, pale Mira waits", "the tall and pale Mira waits", "the old, frail Mira waits", "the grey-haired, elderly Mira waits",
+    "poor Mira waits", "dear Mira waits by the gate", "his Mira's letter is sealed.", "the very old stooped tired Mira waits",
+    "Figure B, elderly Oren waits.", "Figure B, Oren waits.", "Figure B, Mira's letter is sealed.", "the letter Mira holds",
+    "the sealed letter Mira holds", "the door Mira opened", "the woman watching Mira", "the people Mira saw",
+    "Figure B, the physician Oren, waits.", "the two Miras wait here", "A half-Mira smile.", "The elderly Mira waits.",
+    "a man and Oren wait", "the man sees Mira", "the man holds Oren", "like the tall, pale Mira", "Jones and Oren wait.",
+])
+def test_safe_strip_refuses_a_name_where_a_role_word_would_not_read_well(raw):
+    names = names_for([ent("mira", "Mira", frm="a2"), ent("oren", "Oren", frm="a2")])
+    assert names.safe_strip(raw) is None, raw
 
 
 def test_spliced_finds_what_a_strip_must_never_leave():
     for bad in ("Figure B, the figure, a physician", "the elderly the figure", "Figure B the figure waits", "the figure the figure",
-                "a man waits 's door"):
+                "a man waits 's door", "the letter the figure holds"):
         assert art._Names.spliced(bad), bad
-    for good in ("the figure, the figure's helper", "a man beside the figure", "the old man watches the figure", "Figure B waits"):
+    for good in ("the figure, the figure's helper", "a man beside the figure", "Figure A. The figure holds a letter.",
+                 "the old man watches the figure", "Figure B waits", "A man stands like the figure."):
         assert not art._Names.spliced(good), good
 
 
-def test_a_text_the_strip_would_corrupt_is_dropped_with_its_own_line(monkeypatch):
-    # a strip that cannot be made safe drops the picture: here the strip is forced to leave a splice behind
-    monkeypatch.setattr(art._Names, "strip", lambda self, text, attributive=False: text.replace("Oren", "the figure").replace("Figure B, ", "Figure B, the figure, "))
-    scene, calls = _answers(NAMED, NAMED)
+@pytest.mark.parametrize("text_", [
+    "A woman waits by the gate and then Oren arrives.", "The weary Oren waits by the mill wheel in soft light.",
+    "Figure B, Oren waits by the mill wheel in soft light."])
+def test_a_text_the_safe_strip_refuses_is_dropped_with_its_own_line(text_):
+    # nothing is stubbed: the real strip refuses each of these, and no spliced text is filed
+    text_ = SCENE + " " + text_
+    scene, calls = _answers(text_, text_)
     il, t = fresh(text_=Text(scene=scene))
     with pytest.raises(art.Dropped, match="name strip would corrupt the prompt"):
         il.make_prompt(il.job("plate", "Two", at="a11"))
     assert not il.report.dropped["fixed: name replaced by a role"]
+
+
+@pytest.mark.parametrize("abbr", ["Dr.", "Mr.", "Mrs.", "Ms.", "St.", "Mt.", "Jr.", "Prof.", "Capt.", "Rev.", "J."])
+def test_trim_never_ends_on_an_abbreviation(abbr):
+    first = "One two three four five six seven eight."
+    text_ = f"{first} {abbr} Seward reads the letter now. Then more words follow here today."
+    assert art.Illustrator._cut_sentences(text_)[:2] == [first, f"{abbr} Seward reads the letter now."]
+    assert art.Illustrator._trim(text_, (1, 9)) == first            # not "... eight. Dr."
+    assert art.Illustrator._trim(f"{first} {abbr} Seward reads the letter now. {first}", (1, 9)) == first
+
+
+def _comic_answers(*pages):
+    calls = []
+
+    def comic(prompt):
+        calls.append(prompt)
+        return pages[min(len(calls) - 1, len(pages) - 1)]
+    return comic, calls
+
+
+def test_a_comic_whose_rewrite_only_runs_long_is_asked_for_a_shorter_page_not_stripped():
+    long_page = [PANEL + " " + " ".join(["Mist hangs low over the quiet yard."] * 12)] * 2        # over COMIC_PANEL_WORDS
+    bk, d = comic_doc()
+    comic, calls = _comic_answers([PANEL, PANEL + " Oren bars the door."], long_page, [PANEL, PANEL])
+    il, t = fresh(d, bk, text_=Text(comic=comic))
+    pr = il.make_prompt(il.job("comic", "Two", at="a8"))
+    assert len(calls) == 3 and "too long" in calls[2] and "Oren" not in pr.text and "the figure" not in pr.text
+    assert il.report.dropped["rewritten: shorter"] == 1 and not il.report.dropped["fixed: name replaced by a role"]
+    comic, calls = _comic_answers([PANEL, PANEL + " Oren bars the door."], long_page, long_page)       # still long: dropped
+    il, t = fresh(d, bk, text_=Text(comic=comic))
+    with pytest.raises(art.Dropped, match="prompt too long"):
+        il.make_prompt(il.job("comic", "Two", at="a8"))
+    assert len(calls) == 3 and not il.report.dropped["fixed: name replaced by a role"]
+
+
+def test_a_comic_panel_the_safe_strip_refuses_is_dropped_with_its_own_reason():
+    bad = PANEL + " The weary Oren bars the door."
+    bk, d = comic_doc()
+    il, t = fresh(d, bk, text_=Text(comic=lambda p: [PANEL, bad]))
+    with pytest.raises(art.Dropped, match="name strip would corrupt the prompt"):
+        il.make_prompt(il.job("comic", "Two", at="a8"))
