@@ -192,6 +192,9 @@ def test_a_container_that_only_wraps_text_is_no_separator(tmp_path):
     assert carry.separators(epub_of(one + "<ul><li></li></ul>" + two)) == {0}               # an empty one still separates
     div = '<div class="p">Alpha beta gamma delta epsilon zeta eta theta and more words follow here.</div>'
     assert carry.separators(epub_of("<div class='wrap'>" + div * 3 + "</div>")) == set()    # Calibre divs in a wordless wrapper
+    after = '<div class="p">Iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon.</div>'
+    assert carry.separators(epub_of(div + '<div class="wrap">' + after + "</div>")) == set()   # a wrapper after a kept div
+    assert carry.separators(epub_of(div + '<div class="gap"></div>' + after)) == {0}
     assert carry.separators(epub_of(one + "<p>* * *</p>" + two)) == {0}
 
 
