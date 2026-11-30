@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.42.1](https://github.com/nightspine/lorekeeper/compare/v0.42.0...v0.42.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* a hidden identity is never joined before the book reveals it (merge guard, reveal merges, early-join audit, split-entity) ([#276](https://github.com/nightspine/lorekeeper/issues/276)) ([6d9e315](https://github.com/nightspine/lorekeeper/commit/6d9e3158b3aecf6d9d485933f14e6248f1bdfc1f))
+
 ## [0.42.0](https://github.com/nightspine/lorekeeper/compare/v0.41.0...v0.42.0) (2026-11-30)
 
 
