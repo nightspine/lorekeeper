@@ -15,12 +15,25 @@ export function currentAt(p, finished = [], { all = false } = {}) {
   return { p: whole ? 1 : p, finished: [...(whole ? ["all"] : []), ...(finished || [])] };
 }
 
+/** `p` as the server is sent it: a fraction rounded *down* to 6 decimals (never up: doubt may only under-reveal), 0 and 1
+ *  kept; anything that is not a finite number (an anchor id) passes through unchanged. */
+export function floorP(p) {
+  if (typeof p !== "number" && !(typeof p === "string" && /^[0-9]*\.?[0-9]+$/.test(p))) return p;
+  const v = Number(p);
+  if (!Number.isFinite(v)) return p;
+  if (v <= 0) return 0;
+  if (v >= 1) return 1;
+  // 1e-7 absorbs binary noise (0.57 * 1e6 is 569999.9999999999) without ever adding a whole millionth
+  const f = Math.floor(v * 1e6 + 1e-7) / 1e6;
+  return f > v ? Math.floor(v * 1e6) / 1e6 : f;
+}
+
 /** Query pairs: `p` when there is one, `finished` ("a,b", empty when none is finished, so no server default is leaned on),
  *  `i` when the position is for one index. Nothing at all without a position. */
 export function positionPairs(at, key = null) {
   const out = [];
   const hasP = at && at.p != null && at.p !== "";
-  if (hasP) out.push(["p", String(at.p)]);
+  if (hasP) out.push(["p", String(floorP(at.p))]);
   const fin = at && Array.isArray(at.finished) ? at.finished : null;
   if (fin && (hasP || fin.length)) out.push(["finished", fin.join(",")]);
   if (out.length && key) out.push(["i", String(key)]);

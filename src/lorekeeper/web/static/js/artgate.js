@@ -111,3 +111,87 @@ export function panelCaptions(panels, text) {
   cleanPanels(panels).forEach((id, n) => { const t = text ? text(id) : null; if (typeof t === "string" && t) out.push({ n: n + 1, text: t }); });
   return out;
 }
+
+// ---- faces (one picture of a character's face; mirrors shown.face_shown, tested by tests/fixtures/face_gate.json) ----
+
+/** entity id → the ordinal, in `ords` (this book's anchors), of its first appearance in this book: the earliest of its own
+ *  `from` and its names' `from`. An entity with no anchor of this book is left out (shown.first_appearances). */
+export function firstAppearances(doc, ords) {
+  const out = new Map();
+  for (const e of Array.isArray(doc?.entities) ? doc.entities : []) {
+    if (!e || typeof e.id !== "string") continue;
+    const at = [e.from, ...(Array.isArray(e.names) ? e.names.map((n) => n?.from) : [])].filter((a) => typeof a === "string" && ords.has(a)).map((a) => ords.get(a));
+    if (at.length) out.set(e.id, Math.min(...at));
+  }
+  return out;
+}
+
+/**
+ * Whether a face (a record of kind "face") may show to a reader of this book. `here`: the face is filed in this book, so its
+ * `from` (an anchor of this book) is compared with `position` (an ordinal; -1 before the first anchor), or `whole` says the
+ * book is fully read. Otherwise it is an EARLIER book's face (`earlierFaces` of the manifest): its anchors are never compared
+ * with this book's. It shows when that book is finished (`bookFinished`) and also when the character has appeared in this
+ * book by `position` (`firsts`, from `firstAppearances`), finished or not. That is the one exception to "an unfinished earlier
+ * book shows nothing": a face is made from first-description facts only and the reader has already met the character here.
+ * Its `faceFacts` sentences are not covered by it: each follows its own item. Never run `earlierFaces` through `visibleArt`.
+ */
+export function visibleFace(rec, { here = false, ords = new Map(), firsts = new Map(), position = -1, whole = false, bookFinished = false } = {}) {
+  if (!rec || rec.kind !== "face" || typeof rec.id !== "string" || typeof rec.target !== "string") return false;
+  if (here) return visibleAt(rec.from, ords, position, whole === true);
+  if (bookFinished === true) return true;
+  const seen = firsts.get(rec.target);
+  return seen != null && (whole === true || (Number.isInteger(position) && position >= 0 && seen <= position));
+}
+
+/** The sentences of a face's `faceFacts` to show under "Drawn from:": the server already holds back the ones past the
+ *  position, so this only checks the shape ({ item, book, text } strings) and drops duplicates. */
+export function faceFactLines(rec) {
+  const out = [];
+  for (const f of Array.isArray(rec?.faceFacts) ? rec.faceFacts : []) {
+    if (f && typeof f.text === "string" && f.text.trim() && !out.includes(f.text.trim())) out.push(f.text.trim());
+  }
+  return out;
+}
+
+/** The earlier books' faces (the manifest's `earlierFaces`) a reader may see: only those of a book in `before` (the books
+ *  before this one in reading order), not already `have` (keys `textHash/id`), and shown by `visibleFace` with `here: false`
+ *  (`finished` is a Set of finished book keys). */
+export function earlierFacesShown(list, { before = new Set(), have = new Set(), ords = new Map(), firsts = new Map(), position = -1, finished = new Set() } = {}) {
+  return (Array.isArray(list) ? list : []).filter((rec) => rec && before.has(rec.book) && !have.has(`${rec.textHash}/${rec.id}`)
+    && visibleFace(rec, { here: false, ords, firsts, position, whole: false, bookFinished: finished.has(rec.book) }));
+}
+
+/** The one face that stands for a character: of the visible `faces` ([{ rec, ... }]) the one targeting `id` that is latest by
+ *  `rank(face)` = [book rank, anchor ordinal] (the latest book, then the latest anchor), or null. Every place that shows a
+ *  character's picture (hero, Who's who, Cast, the map panel, the Read card) asks this one choice. */
+export function latestFace(faces, id, rank) {
+  const mine = (Array.isArray(faces) ? faces : []).filter((f) => f?.rec?.target === id);
+  mine.sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1]; });
+  return mine.at(-1) || null;
+}
+
+/**
+ * The sentences of a face's `faceFacts` ([{ item, book, text }]) a reader may see, checked in the browser as the server checks
+ * them. A sentence shows when its `book` is the current book and its `item` id is in `viewIds` (a Set of the item ids the
+ * reader's view holds, which holds only what is visible), or when its `book` is an earlier book in `finished` (a Set of
+ * finished book keys). Gives `{ lines, all }`: the shown sentences (each once), and whether every sentence passed, the only
+ * case in which the prompt, or any other text drawn from them, may show.
+ */
+export function gateFaceFacts(facts, { book = null, viewIds = new Set(), finished = new Set() } = {}) {
+  const list = Array.isArray(facts) ? facts : [];
+  const lines = [];
+  let all = true;
+  for (const f of list) {
+    const ok = f && typeof f.text === "string" && typeof f.book === "string" && typeof f.item === "string"
+      && ((f.book === book && viewIds.has(f.item)) || (f.book !== book && finished.has(f.book)));
+    if (!ok) { all = false; continue; }
+    const t = f.text.trim();
+    if (t && !lines.includes(t)) lines.push(t);
+  }
+  return { lines, all };
+}
+
+/** What a face prompt was asked for: the reader's frontier and finished books, as one key. The words on an open face sheet are
+ *  stale as soon as the key now differs from the one they were asked with. */
+export const faceAskKey = (at) => JSON.stringify([at?.p ?? null, [...(Array.isArray(at?.finished) ? at.finished : [])].sort()]);
+export const faceWordsStale = (asked, at) => asked !== faceAskKey(at);

@@ -388,6 +388,7 @@ class Identity:
             entry = self._commit(gid, items, docs, changed, {
                 "keepNames": [ents[k][0] if ents[k] else k for k, _ in done],
                 "dropNames": [ents[d][0] if ents[d] else d for _, d in done], "auto": auto,
+                "pairs": [[k, d] for k, d in done],     # ids, so pictures drawn for a dropped id find the kept one
                 **({"manual": True} if manual else {}), **({"undistinct": gone} if gone else {}),
                 **({"because": {k: v for k, v in because.items() if tuple(k.split("|")) in set(done)}} if because else {})})
             if gone:
@@ -506,36 +507,108 @@ class Identity:
                 return (e, snap) if snap.is_dir() else None
         return None
 
+    OLDER_UNDOABLE = ("add", "delete", "redraw", "refs")     # pictures ops that may be undone while newer entries exist
+    TOUCHED = "A later change touches this picture; undo that first."
+
+    @staticmethod
+    def _art_ids(a: dict) -> set[str]:
+        """Every picture id a pictures entry names: added, removed, `id` (refs) and a run's `also`."""
+        ids: set[str] = set()
+        for k in ("added",):
+            ids.update(x for x in a.get(k) or [] if isinstance(x, str))
+        ids.update(r["id"] for r in a.get("removed") or [] if isinstance(r, dict) and isinstance(r.get("id"), str))
+        if isinstance(a.get("id"), str):
+            ids.add(a["id"])
+        for m in a.get("also") or []:
+            if isinstance(m, dict):
+                ids.update(x for x in m.get("added") or [] if isinstance(x, str))
+        return ids
+
+    @classmethod
+    def art_older_conflict(cls, entry: dict, later: list[dict]) -> str | None:
+        """Why a pictures entry that is not the latest may not be undone (None: it may). Conservative: anything that is not
+        plainly an unrelated change to other pictures counts as touching."""
+        a = entry.get("art")
+        if entry.get("kind") != "art" or not isinstance(a, dict) or a.get("op") not in cls.OLDER_UNDOABLE:
+            return "only the latest change can be undone"
+        mine, h, style = cls._art_ids(a), a.get("textHash"), a.get("style")
+        for e in later:
+            if e.get("kind") != "art":
+                continue
+            b = e.get("art")
+            if not isinstance(b, dict):
+                return cls.TOUCHED
+            if b.get("op") == "world" and b.get("textHash") == h:
+                return cls.TOUCHED
+            if b.get("op") == "remove-sets" and b.get("textHash") == h:
+                sets = b.get("sets")
+                if not isinstance(sets, list) or style in sets:
+                    return cls.TOUCHED
+            if mine & cls._art_ids(b):
+                return cls.TOUCHED
+        return None
+
+    def entry(self, key: str, entry_id: str) -> dict | None:
+        gid, _ = self.group(key)
+        return next((e for e in self._journal(gid) if e["id"] == entry_id), None)
+
+    def removed_pictures(self, key: str, text_hash: str, limit: int | None = 20) -> list[tuple[dict, Path]]:
+        """(entry, snapshot folder) of live `delete` entries of this edition that may still be undone, newest first."""
+        gid, _ = self.group(key)
+        journal = self._journal(gid)
+        out = []
+        for i in range(len(journal) - 1, -1, -1):
+            e = journal[i]
+            a = e.get("art") if e.get("kind") == "art" else None
+            if not (isinstance(a, dict) and a.get("op") == "delete" and a.get("textHash") == text_hash):
+                continue
+            snap = self.dir / e["id"]
+            if not snap.is_dir():
+                continue
+            if i != len(journal) - 1 and self.art_older_conflict(e, journal[i + 1:]):
+                continue
+            out.append((e, snap))
+            if limit is not None and len(out) >= limit:
+                break
+        return out
+
     def undo(self, key: str, merge_id: str, revert=None) -> dict:
-        """Undo the latest entry of the group. `revert(entry, snapshot folder)` is called for a pictures entry before its
-        snapshot goes, and does the whole of its undo."""
+        """Undo the latest entry of the group, or an older pictures entry (add, delete, redraw, refs) that no later entry
+        touches. `revert(entry, snapshot folder)` is called for a pictures entry before its snapshot goes, and does the whole
+        of its undo; an older entry leaves the journal in place and the later ones stay."""
         with self._lock:
             gid, items = self.group(key)
             journal = self._journal(gid)
-            if not journal or journal[-1]["id"] != merge_id:
+            idx = next((i for i, e in enumerate(journal) if e["id"] == merge_id), None)
+            if idx is None:
                 raise LookupError("only the latest change can be undone")
+            entry = journal[idx]
+            if idx != len(journal) - 1:
+                why = self.art_older_conflict(entry, journal[idx + 1:])
+                if why:
+                    raise LookupError(why)
             if self._busy(items):
                 raise RuntimeError("a build is writing one of these indexes; undo once it has finished")
             snap = self.dir / merge_id
-            if journal[-1].get("kind") == "art":
+            if entry.get("kind") == "art":
                 if revert is None:
                     raise LookupError("this change to the pictures is undone from the pictures")
-                revert(journal[-1], snap)
-            for f in journal[-1]["files"]:
+                revert(entry, snap)
+            for f in entry["files"]:
                 p = Path(f)
                 shutil.copy2(snap / p.name, p)
                 state = snap / (p.name + ".state")
                 if state.exists():
                     shutil.copy2(state, p.with_name(p.name + ".state"))
             shutil.rmtree(snap)
-            back = journal[-1].get("undistinct")
+            back = entry.get("undistinct")
             if back:    # a hand merge had taken these pairs out of "not the same"
                 def put_back(st):
                     lst = st.setdefault("distinct", {}).setdefault(gid, [])
                     lst.extend(p for p in back if p not in lst)
                 self.catalog.update_state(put_back)
-            return {"undone": merge_id, "kind": journal[-1].get("kind", "merge"), "what": journal[-1].get("what"),
-                    **({"art": journal[-1]["art"]} if journal[-1].get("art") else {})}
+            return {"undone": merge_id, "kind": entry.get("kind", "merge"), "what": entry.get("what"),
+                    **({"art": entry["art"]} if entry.get("art") else {})}
 
     def _journal(self, gid: str) -> list[dict]:
         if not self.dir.is_dir():

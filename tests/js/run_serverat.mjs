@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const js = join(here, "../../src/lorekeeper/web/static/js");
-const { WHOLE, currentAt, positionPairs, positionQuery, withPosition } = await import(join(js, "serverat.js"));
+const { WHOLE, floorP, currentAt, positionPairs, positionQuery, withPosition } = await import(join(js, "serverat.js"));
 const { isArtBase, variantUrl, srcsetFor, sizedUrl } = await import(join(js, "artsrc.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
@@ -14,6 +14,18 @@ const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e
 test("the book being read sends p, finished and its index", () => {
   assert.equal(positionQuery(currentAt(0.03, []), "k1"), "p=0.03&finished=&i=k1");
   assert.equal(positionQuery(currentAt(0.4, ["b1", "b2"]), "k2"), "p=0.4&finished=b1%2Cb2&i=k2");
+});
+test("p is floored at 6 decimals, never rounded up", () => {
+  assert.equal(floorP(0.9534053744127404), 0.953405);
+  assert.equal(floorP(0.30000000000000004), 0.3);
+  assert.equal(floorP(0.57), 0.57);
+  assert.equal(floorP(0.9999999), 0.999999);
+  assert.equal(floorP(1), 1);
+  assert.equal(floorP(0), 0);
+  assert.equal(floorP("a3"), "a3");
+  assert.equal(positionQuery(currentAt(0.9534053744127404, []), "k"), "p=0.953405&finished=&i=k");
+  assert.deepEqual(currentAt(0.9999999, []).finished, ["all"]);
+  for (const v of [0.1234567, 0.7777777, 0.0000009, 0.5000001]) assert.ok(floorP(v) <= v);
 });
 test("a move back changes the query", () => {
   assert.notEqual(positionQuery(currentAt(0.4, []), "k"), positionQuery(currentAt(0.1, []), "k"));

@@ -1,6 +1,8 @@
 // Tiny DOM helpers. Index content is untrusted (indexes may come from anyone), so text always
 // goes through textContent — there is no innerHTML anywhere in the app except fixed SVG icons.
 
+import { lingerTimer } from "./lingertimer.js";
+
 const ICONS = {
   "book-open": '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
   wand: '<path d="m15 4 1.5-1.5M20 9l1.5-1.5M18 4l-1 1M14 2v2M22 10h-2M4 20 15 9"/><path d="m17 7-2-2"/>',
@@ -158,7 +160,7 @@ const MAX_TOASTS = 4;
  *  error (a person may be reading something else when it arrives). `host` is the element the toast
  *  goes into (the page's stack by default; the entry drawer passes its own, since a modal dialog
  *  makes the rest of the page inert). At most four toasts are held: the oldest non-busy one goes first. */
-export function toast(message, kind = "ok", { host = null, action = null } = {}) {
+export function toast(message, kind = "ok", { host = null, action = null, linger = null } = {}) {
   const dismiss = h("button.icon-btn.small.toast-dismiss", { type: "button", "aria-label": "Dismiss", title: "Dismiss" }, icon("x"));
   const el = h(`div.toast.${kind}`, { role: kind === "error" ? "alert" : "status" },
     kind === "busy" ? h("span.spinner", { "aria-hidden": "true" }) : icon(kind === "error" ? "alert" : "check-circle"),
@@ -170,7 +172,18 @@ export function toast(message, kind = "ok", { host = null, action = null } = {})
   stack.append(el);
   const old = [...stack.children].filter((t) => t !== el && !t.classList.contains("busy"));
   for (const t of old.slice(0, Math.max(0, stack.children.length - MAX_TOASTS))) t.remove();
-  if (kind === "ok") setTimeout(() => el.remove(), action ? 9000 : 3800);
+  if (kind === "ok") {
+    // `linger` (ms) keeps an Undo toast longer; hovering or focusing it holds the timer, leaving restarts it.
+    const ms = linger || (action ? 9000 : 3800);
+    if (linger) {
+      // hover or focus inside the toast holds it; it restarts only when neither does
+      const tm = lingerTimer(ms, () => el.remove());
+      el.addEventListener("mouseenter", () => tm.enter());
+      el.addEventListener("mouseleave", () => tm.leave(el.contains(document.activeElement)));
+      el.addEventListener("focusin", () => tm.focusIn());
+      el.addEventListener("focusout", (e) => tm.focusOut(Boolean(e.relatedTarget && el.contains(e.relatedTarget)), el.matches(":hover")));
+    } else setTimeout(() => el.remove(), ms);
+  }
   return () => el.remove();
 }
 
@@ -257,6 +270,13 @@ export function lockScroll() {
   const b = document.body;
   b.style.top = `-${lockedAt}px`;
   b.classList.add("scroll-locked");
+}
+/** Scroll the page by `d` pixels, also while a modal pins it: the pinned page is moved and is put back at the new place
+ *  when the lock is released (a plain scrollBy does nothing to a pinned page, and the release would restore the old one). */
+export function scrollPageBy(d) {
+  if (!locks) { window.scrollBy(0, d); return; }
+  lockedAt = Math.max(0, lockedAt + d);
+  document.body.style.top = `-${lockedAt}px`;
 }
 export function unlockScroll() {
   if (!locks || --locks) return;

@@ -1,4 +1,4 @@
-import { positionPairs } from "./serverat.js";
+import { floorP, positionPairs } from "./serverat.js";
 
 /**
  * The query string of a mentions request. `fin` is "key,key" of the finished earlier books, "" for none (sent as
@@ -234,6 +234,13 @@ export const api = {
    *  `text` and the provider's `reason`; answers the prompt route's shape. */
   artSoften: (key, body, signal) => request("POST", `/api/library/${encodeURIComponent(key)}/art/soften`, body, { signal }),
   artDraw: (key, body, signal) => request("POST", `/api/library/${encodeURIComponent(key)}/art/draw`, body, { signal }),
+  /** Pictures taken out that can still be restored (newest first, gated by the position). Null on an older server. */
+  artRemoved: async (key, at = null) => {
+    const q = new URLSearchParams(atPairs(at, key)).toString();
+    const res = await fetch(`/api/library/${encodeURIComponent(key)}/art/removed${q ? `?${q}` : ""}`);
+    if (!res.ok) return null;
+    return res.json();
+  },
   artDelete: (key, id) => request("DELETE", `/api/library/${encodeURIComponent(key)}/art/${encodeURIComponent(id)}`),
   /** Draw the saved prompt again. The record's own reference pictures (`userRefs`) go again unless `refs` is given
    *  ([{ sha, note? }], [] for none). */
@@ -258,7 +265,7 @@ export const api = {
   /** { pictures, price, chapters } for the Pictures choices; `key` may be empty before a first build (the server then counts roughly or 404s). */
   // `chapters` is a list of plan numbers, sent as "1,3,4"; an empty list is sent as "chapters=" (no chapter), absent as all.
   artEstimate: (q) => request("GET", `/api/art/estimate?${new URLSearchParams(Object.entries(q)
-    .map(([k, v]) => [k, Array.isArray(v) ? v.join(",") : v])
+    .map(([k, v]) => [k, Array.isArray(v) ? v.join(",") : (k === "p" || k === "until") ? floorP(v) : v])
     .filter(([k, v]) => v != null && (v !== "" || Array.isArray(q[k]))).map(([k, v]) => [k, String(v)]))}`),
   /** The standalone "Add pictures" run on an existing index: a job of kind "art". */
   artRun: (key, art) => request("POST", `/api/library/${encodeURIComponent(key)}/art/run`, { art }),

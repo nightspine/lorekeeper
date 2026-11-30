@@ -8,6 +8,8 @@ import { choiceSentence, composePrompt, promptParts, restyle, squash } from "./a
 import { cleanPanels, panelCaptions } from "./artgate.js";
 import { shapeFor } from "./artkind.js";
 import { confirmDialog } from "./build.js";
+import { doneWhere } from "./chapterpics.js";
+import { deleteMessage, deleteTitle, UNDO_LINGER } from "./artremoved.js";
 import { startStyle } from "./bookstyle.js";
 import { clear, foldList, h, icon, loading, sheet, showModalLocked, closeLocked, toast } from "./dom.js";
 import { galleryName, gallerySentence, loadStyles, savedStyle, styleRow } from "./styles.js";
@@ -86,8 +88,8 @@ export const setArtDefaults = (d) => write("lk-art-defaults", JSON.stringify({ .
 
 // ---- the gating helper: the one rule (artgate.js, dependency-free so Node can test it) --------------
 
-export { lightboxHides, refParts, sheetWorld, unfinishedSources, visibleArt, visibleAt, visibleWorld } from "./artgate.js";
-import { refParts } from "./artgate.js";
+export { earlierFacesShown, faceAskKey, faceFactLines, faceWordsStale, gateFaceFacts, firstAppearances, latestFace, lightboxHides, refParts, sheetWorld, unfinishedSources, visibleArt, visibleAt, visibleFace, visibleWorld } from "./artgate.js";
+import { faceAskKey, faceFactLines, faceWordsStale, refParts } from "./artgate.js";
 import { withPosition } from "./serverat.js";
 import { fallbackWidth, SIZES, sizedUrl, srcsetFor, variantUrl } from "./artsrc.js";
 export { SIZES };
@@ -111,6 +113,14 @@ export function loadArt(key, style = null, at = null) {
   }
   return cache.get(k).promise;
 }
+/** The faces of earlier books the manifest carries (`earlierFaces`): face records only, each with its own book, edition and
+ *  file address. They are never run through `visibleArt` (another book's anchors); `visibleFace` decides. */
+function cleanEarlierFaces(list) {
+  return (Array.isArray(list) ? list : []).filter((r) => r && r.kind === "face" && typeof r.id === "string" && ID_RE.test(r.id) && typeof r.target === "string"
+    && typeof r.book === "string" && typeof r.textHash === "string" && faceUrl(r.url));
+}
+/** A face's file address as the server sends it (`/api/art/<hash>/<style>/<id>`, an earlier book's with `?i=<key>`), or null. */
+export const faceUrl = (u) => (typeof u === "string" && /^\/api\/art\/[A-Za-z0-9:_-]{1,128}\/[a-z0-9-]{1,64}\/[A-Za-z0-9_-]{1,64}(\?[A-Za-z0-9=&%,._:-]{0,300})?$/.test(u) ? u : null);
 function normalise(r) {
   const manifest = r.manifest && typeof r.manifest === "object" ? r.manifest : r;
   const styles = (Array.isArray(r.styles) ? r.styles : []).filter((x) => typeof x === "string" || (x && typeof x.slug === "string"))
@@ -119,7 +129,7 @@ function normalise(r) {
     // A style with no pictures yet (the prompt route writes a set's world note before anything is drawn) is not offered.
     .filter((x) => x.pictures !== 0);
   const screened = r.screened && typeof r.screened === "object" ? r.screened : manifest.screened && typeof manifest.screened === "object" ? manifest.screened : {};
-  return { manifest: { ...manifest, pictures: Array.isArray(manifest.pictures) ? manifest.pictures : [] }, styles, screened, slug: typeof r.slug === "string" ? r.slug : null };
+  return { manifest: { ...manifest, pictures: Array.isArray(manifest.pictures) ? manifest.pictures : [], earlierFaces: cleanEarlierFaces(r.earlierFaces ?? manifest.earlierFaces) }, styles, screened, slug: typeof r.slug === "string" ? r.slug : null };
 }
 /** Forget what was fetched for an index (after a draw, a redraw, a delete or an undo). */
 export function forgetArt(key = null) {
@@ -463,7 +473,7 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
     const fixed = fixLines(r);
     clear(how, h("details.lb-details", h("summary", icon("chevron"), "How this was drawn"),
       hiddenUntil ? h("div.lb-details-body", h("p.lb-hidden", `How this was drawn is hidden until you finish ${hiddenUntil}.`)) : h("div.lb-details-body",
-        typeof r.prompt === "string" && r.prompt ? h("div.lb-prompt", h("span.label", "Prompt"), h("p", r.prompt)) : null,
+        h("div.lb-prompt-slot", promptBlocks(it)),
         fixed.length ? h("ul.lb-fixes", { "aria-label": "Fixes" }, fixed.map((x) => h("li", h("span", x.line), x.created && when(x.created) ? h("span.subtle", ` ${when(x.created)}`) : null))) : null,
         h("div.lb-figs", lbFigures(it)),
         userRefsBox(it),
@@ -471,6 +481,24 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
         typeof r.styleRef === "string" && r.styleRef ? h("p.lb-styleref", "Style from your reference picture.") : null,
         h("dl.lb-facts", facts.map(([k, v]) => [h("dt", k), h(k === "Model" ? "dd.lb-model" : k === "Prompt written by" ? "dd.lb-writer" : "dd", v)])))));
     paintActs();
+  }
+  /** For a face: the sentences "Drawn from:" and whether the drawing text may show. The browser gates them too (`it.faceGate`,
+   *  artgate `gateFaceFacts`): a sentence shows only when its item is in the view or its book is finished, and the prompt only
+   *  when every sentence passes. Without a gate, what the server sent. */
+  function faceView(it) {
+    const r = it.rec;
+    if (r.kind !== "face") return null;
+    const sent = faceFactLines(r);
+    const g = it.faceGate ? it.faceGate(r) : null;
+    return g ? { lines: g.lines, all: g.all } : { lines: sent, all: true };
+  }
+  /** "Drawn from:" (a face) and the prompt, as the reader may see them now; rebuilt in place on every refresh. */
+  function promptBlocks(it) {
+    const r = it.rec, fv = faceView(it);
+    return [
+      fv && fv.lines.length ? h("div.lb-facts-from", h("span.label", "Drawn from:"), h("ul.lb-face-facts", fv.lines.map((t) => h("li", t)))) : null,
+      typeof r.prompt === "string" && r.prompt && (!fv || fv.all) ? h("div.lb-prompt", h("span.label", "Prompt"), h("p", r.prompt)) : null,
+    ];
   }
   /** The picture, and over a comic page with known panel boxes a "Fix panel N" button per panel (shown on hover or focus of
    *  the picture, and only with a hover pointer: on a touch screen the list below is the way there). */
@@ -617,7 +645,7 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
       }
     });
     clear(acts, h("div.lb-fix", h("p.hint", said), fixHint(), list, add, wearBox,
-      h("label.label", { for: "lb-fix-note" }, "Anything else, optional"), note, err, price, h("div.btns", cancel, go_)));
+      it.rec.kind === "face" ? null : h("label.label", { for: "lb-fix-note" }, "Anything else, optional"), it.rec.kind === "face" ? null : note, err, price, h("div.btns", cancel, go_)));
     ready();
     (error ? go_ : rows[0].input).focus();
   }
@@ -807,6 +835,8 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
   function refresh() {
     const box = how.querySelector(".lb-figs");
     if (box) clear(box, lbFigures(items[i]));
+    const slot = how.querySelector(".lb-prompt-slot");
+    if (slot) clear(slot, promptBlocks(items[i]));
     // "For figure A, Mina": the name comes and goes with the view, as the figure lines do
     const refsNow = new Map(cleanUserRefs(items[i]?.rec?.userRefs).map((r) => [r.sha, r]));
     for (const p of how.querySelectorAll(".lb-ref-for")) p.textContent = appliesLine(refsNow.get(p.dataset.sha)?.appliesTo, items[i].rec, items[i].figureName || undefined);
@@ -829,7 +859,8 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
     const id = r?.undo ?? r?.journal ?? null;
     // While the lightbox is open its own stack; after it closed, the modal it was opened from (the entry drawer, a sheet),
     // since a modal makes the page's stack unreachable.
-    toast(done, "ok", { host: dlg.open ? toasts : modalToasts(), action: id ? { label: "Undo", run: async () => {
+    if (done !== "Picture deleted" && it.rec?.id) it.drewNow = it.rec.id;   // the Delete confirm says so for this version
+    toast(done, "ok", { host: dlg.open ? toasts : modalToasts(), linger: id ? UNDO_LINGER : null, action: id ? { label: "Undo", run: async () => {
       if (dlg.open) close();   // the picture on screen is the one being undone
       try { await api.undo(it.key, id); forgetArt(it.key); toast("Undone", "ok", { host: modalToasts() }); onChanged?.(); } catch (e) { toast(e.message, "error", { host: modalToasts() }); }
     } } : null });
@@ -852,7 +883,8 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
     choices[0].focus();
   }
   function sameNote(it) {
-    const note = h("textarea.input.lb-note", { rows: "2", placeholder: "What to change, for example: in daylight, closer to the face", "aria-label": "What to change" });
+    const isFaceRec = it.rec.kind === "face";   // a face takes no note: no note field is built, it is drawn at once
+    const note = isFaceRec ? { value: "" } : h("textarea.input.lb-note", { rows: "2", placeholder: "What to change, for example: in daylight, closer to the face", "aria-label": "What to change" });
     const go_ = h("button.btn.primary", { type: "button" }, "Redraw");
     const cancel = h("button.btn.quiet", { type: "button", on: { click: () => paint() } }, "Cancel");
     const err = h("p.hint.field-error", { role: "alert" });
@@ -869,19 +901,20 @@ export function openLightbox(items, index = 0, { onChanged = null } = {}) {
         undoable(it, r, "Picture redrawn");
         onChanged?.();
       } catch (e) {
-        clear(acts, h("div.lb-redraw", note, err, h("div.btns", cancel, go_)));
+        clear(acts, h("div.lb-redraw", isFaceRec ? null : note, err, h("div.btns", cancel, go_)));
         err.textContent = e.code === "refused" ? `The provider would not draw it: ${e.message}` : e.message;
         go_.disabled = false; cancel.disabled = false;
       }
     });
     // the record's own reference pictures go again as stored (the route reuses them)
+    if (isFaceRec) { go_.click(); return; }
     const withRefs = withRefsPhrase(cleanUserRefs(it.rec.userRefs).length);
     clear(acts, h("div.lb-redraw", h("label.label", "Redraw with a note, optional"), note,
       withRefs ? h("p.hint.lb-redraw-refs", `Drawn again ${withRefs}.`) : null, err, h("div.btns", cancel, go_)));
     note.focus();
   }
   async function remove(it) {
-    if (!(await confirmDialog({ title: "Delete this picture?", message: "It goes from this art set. Undo brings it back.", confirmLabel: "Delete" }))) return;
+    if (!(await confirmDialog({ title: deleteTitle(it.caption, it.rec?.kind), message: deleteMessage(it.drewNow && it.drewNow === it.rec?.id), confirmLabel: "Delete" }))) return;
     try {
       const r = await api.artDelete(it.key, it.rec.id);
       forgetArt(it.key);
@@ -1183,7 +1216,7 @@ export async function openPictureSheet(opts) {
   // The Settings model when it is the Settings provider's, else the provider's default (null: an older server picks).
   st.model = modelFor(st.provider, st.provider.id === d.provider ? d.model : null);
   // A portrait, place or thing starts from the Settings portrait image model, when one is chosen and can draw.
-  const forPortraits = ENTITY_KINDS.has(st.kind) ? portraitImageChoice(provs, d.portraitProvider, d.portraitModel) : null;
+  const forPortraits = ENTITY_KINDS.has(st.kind) || st.kind === "face" ? portraitImageChoice(provs, d.portraitProvider, d.portraitModel) : null;
   if (forPortraits) { st.provider = provs.find((p) => p.id === forPortraits.provider); st.model = forPortraits.model; }
   st.quality = fitQuality(st.provider, st.model, st.quality);
   // The style as sent to the server (a known slug, or the person's words), and the folder slug pictures are filed under:
@@ -1209,12 +1242,13 @@ export async function openPictureSheet(opts) {
   const abort = () => { gen++; ctrl?.abort(); ctrl = null; st.busy = false; };
 
   const body = h("div.art-sheet-body");
+  const isFace = opts.kind === "face";   // one face for the character: the words are the server's, shape and references are not offered
   const drawBtn = h("button.btn.primary", { type: "button", disabled: true }, icon("sparkle"), "Draw");
   const through = Boolean(opts.through) && opts.kind === "portrait" && !(typeof opts.replaces === "string" && opts.replaces);
   const startBtn = h("button.btn.primary", { type: "button", disabled: true, hidden: true }, icon("sparkle"), "Start");
   const footNote = h("span.art-price.num", { role: "status" });
   const replaces = typeof opts.replaces === "string" && ID_RE.test(opts.replaces) ? opts.replaces : null;
-  const sh = sheet({ title: `${replaces ? "Redraw" : opts.kind === "comic" ? "Make a comic" : "Draw a picture"}${opts.title ? `: ${opts.title}` : ""}`, className: "art-sheet", content: body,
+  const sh = sheet({ title: isFace ? `Draw ${opts.title || "their"}${opts.title ? "'s" : ""} face` : `${replaces ? "Redraw" : opts.kind === "comic" ? "Make a comic" : "Draw a picture"}${opts.title ? `: ${opts.title}` : ""}`, className: "art-sheet", content: body,
     footer: h("div.art-foot", footNote, drawBtn, startBtn),
     // Always closable: a prompt in flight is abandoned; a drawing already sent is not (the server files it either way), and
     // when it lands its toast, with Undo for a redraw, shows where the sheet was opened from. An edited prompt is asked about first.
@@ -1237,7 +1271,7 @@ export async function openPictureSheet(opts) {
     } });
   let undoRedraw = null;   // after a redraw with a new prompt: puts the old picture back
   // The person's own reference pictures (not for "Through the book so far", a run). A redraw starts from the old picture's.
-  let refs = refsRow({ key: opts.key, kind: opts.kind, subject: () => (opts.figureName && typeof opts.target === "string" ? opts.figureName(opts.target) : null),
+  let refs = isFace ? null : refsRow({ key: opts.key, kind: opts.kind, subject: () => (opts.figureName && typeof opts.target === "string" ? opts.figureName(opts.target) : null),
     initial: replaces ? opts.refs || [] : [], onChange: () => { paintPath(); paintFoot(); } });
   /** Which way the pictures go with the image model chosen now, as one quiet line under the row. */
   function refRoute() {
@@ -1257,13 +1291,21 @@ export async function openPictureSheet(opts) {
   sh.listed = () => [sh.current(), ...(opts.moments || []).map((m) => ({ kind: m.kind, target: m.target }))];
   /** The anchors the text on screen was written up to: the prompt's (the picture's own, any world-note hold included) and
    *  the world note's own anchor. The Reader checks them against the position as it checks the moments. */
+  sh.faceRec = () => st.faceRec;
+  /** The position or the finished books moved under an open face sheet: the words on screen were written for the old ones, so
+   *  they are taken down at once and the server is asked again with the new `p` and `finished` (the face's facts follow them). */
+  sh.faceMoved = () => {
+    if (!isFace || st.closed || st.drawing || !faceWordsStale(st.faceAt, here())) return;
+    st.prompt = st.written = ""; st.ready = false; st.parts = null; st.sentence = null; textarea.value = "";
+    write();
+  };
   sh.anchors = () => [st.anchor, opts.world?.from].filter((a) => typeof a === "string");
   /** The position moved back before that text: drop the prompt and the World line and write a new prompt here. */
   sh.reposition = ({ world = null, canEditWorld = false } = {}) => {
     opts.world = world || null;
     opts.canEditWorld = canEditWorld;   // decided again for the position now: a note hidden here is never written over
     st.prompt = st.written = "";
-    st.anchor = null; st.promptFor = null; st.asked = null; st.price = null; st.parts = null; st.sentence = null; st.missing = false; st.figures = []; st.panels = [];
+    st.anchor = null; st.faceRec = null; st.promptFor = null; st.asked = null; st.price = null; st.parts = null; st.sentence = null; st.missing = false; st.figures = []; st.panels = [];
     if (st.mode === "through") { paintFoot(); return; }   // counted again up to the position now; the prompt waits for "now"
     write();
   };
@@ -1274,13 +1316,14 @@ export async function openPictureSheet(opts) {
     if (!st.closed) styleRowNow?.moved();
   };
 
-  const textarea = h("textarea.input.art-prompt", { rows: "7", "aria-label": "Prompt", spellcheck: "true" });
+  const textarea = h("textarea.input.art-prompt", { rows: "7", "aria-label": "Prompt", spellcheck: "true", ...(isFace ? { readonly: "" } : {}) });
   textarea.addEventListener("input", () => { st.prompt = textarea.value; paintFoot(); paintFigures(); });
   const err = h("div.art-error", { role: "alert" });
 
   /** Is a reply's anchor still reached at the position now? A reply written further on than the reader is now (they moved
    *  back while it was being written) is never put on screen. `opts.reached` comes from the Reader; without it, yes. */
-  const reachedNow = (r) => !(opts.reached && typeof r?.anchor === "string" && !opts.reached(r.anchor));
+  // (a face is filed at an anchor of its own book, which may be an earlier one: never compared with this book's)
+  const reachedNow = (r) => !(opts.reached && typeof r?.anchor === "string" && (!isFace || faceFiled(r)) && !opts.reached(r.anchor));
   /** A reply came back for a position the reader has left: drop it and what it replaced, and write the prompt again here,
    *  once; a second miss says so and waits for the person. */
   function moved(retried) {
@@ -1292,6 +1335,18 @@ export async function openPictureSheet(opts) {
       h("button.btn", { type: "button", on: { click: () => write() } }, "Write it again"));
     paintFoot();
   }
+  /** An error line; "Their face is drawn." gets a link that opens that face (the Reader's lightbox). */
+  /** A face is filed in the set of the book its facts come from: this book (its anchor is then one of this book's and the sheet
+   *  drops it when a move puts the frontier before it) or an earlier one (the sheet keeps it while it still passes the gate). */
+  const faceFiled = (r) => Boolean(opts.faceHere?.(r?.textHash));
+  st.faceRec = null;
+  const rememberFace = (r) => {
+    st.faceRec = isFace && typeof r?.anchor === "string" && typeof r?.textHash === "string" && typeof r?.book === "string" && !faceFiled(r)
+      ? { id: "face", kind: "face", target: st.target, from: r.anchor, book: r.book, textHash: r.textHash } : null;
+  };
+  const errLine = (e, text) => (e.code === "has-face" && opts.openFace
+    ? h("p", `${text} `, h("button.linkish", { type: "button", on: { click: () => { sh.close(true); opts.openFace(); } } }, "Open it"))
+    : h("p", text));
   async function write(how) {
     const retried = how?.retried === true;
     abort();
@@ -1301,7 +1356,9 @@ export async function openPictureSheet(opts) {
     clear(body, modePick(), loading("Writing a prompt from what you have read…"));
     paintFoot();
     const asked = { style: styleText(), quality: st.quality, provider: st.provider.id, model: st.model, shape: st.shape };
-    const writer = textChoice(writers, st.writer);
+    const writer = isFace ? null : textChoice(writers, st.writer);
+    st.softened = false;
+    st.faceAt = faceAskKey(here());
     try {
       const r = await api.artPrompt(opts.key, { kind: st.kind, target: st.target, style: asked.style, shape: asked.shape,
         quality: asked.quality, provider: asked.provider, ...(asked.model ? { model: asked.model } : {}), ...(writer ? { writer } : {}), ...here() }, ctrl.signal);
@@ -1309,6 +1366,7 @@ export async function openPictureSheet(opts) {
       if (!reachedNow(r)) { st.busy = false; ctrl = null; moved(retried); return; }
       st.parts = promptParts(r);
       st.missing = false;
+      st.ready = true;   // a face's words may be held back (a sentence not yet revealed): drawing does not need them
       if (st.parts) {
         // Built here from its parts, in the style chosen now (it may have changed while the prompt was being written).
         st.sentence = sentenceNow() ?? squash(st.parts.style);
@@ -1320,7 +1378,8 @@ export async function openPictureSheet(opts) {
       st.figures = cleanFigures(r.figures);
       st.panels = cleanPanels(r.panels);
       st.price = typeof r.price === "number" ? r.price : null;
-      st.anchor = typeof r.anchor === "string" ? r.anchor : null;
+      st.anchor = typeof r.anchor === "string" && (!isFace || faceFiled(r)) ? r.anchor : null;
+      rememberFace(r);
       st.asked = asked;
       st.promptStyle = asked.style;
       st.promptFor = { kind: st.kind, target: st.target };
@@ -1336,11 +1395,11 @@ export async function openPictureSheet(opts) {
         // A prompt was already on screen: keep it, with the style and moment it was written for, and say why the new one failed.
         Object.assign(st, st.promptFor);
         paint();
-        clear(err, h("p", why));
+        clear(err, errLine(e, why));
         return;
       }
-      clear(body, modePick(), h("div.art-error", { role: "alert" }, h("p", why)),
-        e.code === "not-visible" || e.code === "too-few-moments" ? null : h("button.btn", { type: "button", on: { click: write } }, "Try again"));
+      clear(body, modePick(), h("div.art-error", { role: "alert" }, errLine(e, why)),
+        NO_RETRY.has(e.code) ? null : h("button.btn", { type: "button", on: { click: write } }, "Try again"));
       paintFoot();
     }
   }
@@ -1354,7 +1413,7 @@ export async function openPictureSheet(opts) {
     clear(err, loading("Rewriting the prompt so it can be drawn…"));
     paintFoot();
     const asked = { style: styleText(), quality: st.quality, provider: st.provider.id, model: st.model, shape: st.shape };
-    const writer = textChoice(writers, st.writer);
+    const writer = isFace ? null : textChoice(writers, st.writer);
     try {
       const r = await api.artSoften(opts.key, { kind: st.kind, target: st.target, style: asked.style, shape: asked.shape,
         quality: asked.quality, provider: asked.provider, ...(asked.model ? { model: asked.model } : {}), ...(writer ? { writer } : {}), text, reason, ...here() }, ctrl.signal);
@@ -1368,26 +1427,31 @@ export async function openPictureSheet(opts) {
       } else if (typeof r.prompt === "string" && r.prompt) {
         st.parts = null; st.sentence = null;
         st.prompt = st.written = r.prompt;
+      } else if (isFace) {
+        // the server holds a face's words back while a sentence of them is not revealed yet: it is drawn from its own copy
+        st.parts = null; st.sentence = null; st.prompt = st.written = "";
       } else throw new Error("No prompt came back");
+      if (isFace) st.softened = true;
       st.missing = false;
       st.figures = cleanFigures(r.figures);
       if (Array.isArray(r.panels)) st.panels = cleanPanels(r.panels);
       if (typeof r.price === "number") st.price = r.price;
-      if (typeof r.anchor === "string") st.anchor = r.anchor;
+      if (typeof r.anchor === "string" && (!isFace || faceFiled(r))) st.anchor = r.anchor;
+      rememberFace(r);
       st.asked = asked; st.promptStyle = asked.style;
       st.busy = false; ctrl = null;
       textarea.value = st.prompt;
       paintStyleNote();
       paintFigures();
       paintPanels();
-      clear(err, h("p.art-ok", "Rewritten so it can be drawn. Read it, change anything, then Draw."));
+      clear(err, h("p.art-ok", isFace ? "Rewritten so it can be drawn. Draw it when you are ready." : "Rewritten so it can be drawn. Read it, change anything, then Draw."));
       paintFoot();
       textarea.focus();
     } catch (e2) {
       if (mine !== gen || st.closed) return;
       st.busy = false; ctrl = null;
-      clear(err, h("p", promptError(e2).replace(/^Couldn't write a prompt/, "Couldn't rewrite it")),
-        e2.code === "not-visible" || e2.code === "too-few-moments" ? null : h("button.btn", { type: "button", on: { click: () => soften(text, reason) } }, "Try again"));
+      clear(err, errLine(e2, promptError(e2).replace(/^Couldn't write a prompt/, "Couldn't rewrite it")),
+        NO_RETRY.has(e2.code) ? null : h("button.btn", { type: "button", on: { click: () => soften(text, reason) } }, "Try again"));
       paintFoot();
     }
   }
@@ -1497,6 +1561,21 @@ export async function openPictureSheet(opts) {
         writers.length ? h("div.art-field", h("label.label", { for: "art-writer" }, "Prompts written by"),
           writerSelect({ id: "art-writer", provs: writers, value: st.writer, tier: "strong", onChange: (c) => { st.writer = c; } })) : null,
         err);
+      paintFoot();
+      return;
+    }
+    if (isFace) {
+      clear(body,
+        h("p.hint.art-face-note", "One face for this character, written from what the book has said about how they look, up to where you are. The words can't be edited."),
+        st.prompt ? h("div.art-field", h("label.label", { for: "art-prompt" }, "Prompt"), textarea) : null,
+        h("div.art-field", h("label.label", { for: "art-style-row" }, "Style"), styleChoice, styleNote),
+        h("div.art-row",
+          h("div.art-field", h("span.label", "Quality"), qualitySeg),
+          provSel ? h("div.art-field", h("label.label", "Draw with"), provSel) : null),
+        modelPick ? h("div.art-field", models.length <= 3 ? h("span.label", "Model") : h("label.label", { for: "art-model" }, "Model"), modelPick) : null,
+        err);
+      textarea.id = "art-prompt";
+      paintStyleNote();
       paintFoot();
       return;
     }
@@ -1665,7 +1744,7 @@ export async function openPictureSheet(opts) {
     // While a reference picture uploads, Draw is off: nothing is drawn without a picture the person just added, and a
     // picture whose upload fails stays said under the row with nothing drawn.
     const uploading = Boolean(refs?.busy());
-    const ok = st.prompt.trim().length > 0 && Boolean(styleText()) && !st.busy && !uploading && !stale;
+    const ok = (st.prompt.trim().length > 0 || (isFace && st.ready)) && Boolean(styleText()) && !st.busy && !uploading && !stale;
     drawBtn.disabled = !ok;
     const pr = price();
     // Without the image table the price is the prompt route's, for the choices it was asked with; other choices say so
@@ -1721,7 +1800,8 @@ export async function openPictureSheet(opts) {
     footNote.textContent = "";
     try {
       const r = await api.artDraw(opts.key, { kind: st.kind, target: st.target, style: styleText(), shape: st.shape, quality: st.quality,
-        prompt: st.prompt, provider: st.provider.id, ...(st.model ? { model: st.model } : {}), ...(replacing ? { replaces } : {}),
+        // a face is drawn from the server's own words (never the person's): none are sent, only that a rewrite was asked for
+        ...(isFace ? (st.softened ? { softened: true } : {}) : { prompt: st.prompt }), provider: st.provider.id, ...(st.model ? { model: st.model } : {}), ...(replacing ? { replaces } : {}),
         // a redraw sends its list even when empty, so pictures taken out here are not carried over from the old picture
         ...(userRefs.length || replacing ? { refs: userRefs } : {}),
         ...checkConfig(artDefaults()), ...here() });
@@ -1756,10 +1836,11 @@ export async function openPictureSheet(opts) {
       refs?.settle();
       // The new picture shows here only if it may show at the position (its anchor is the item's own, which is visible,
       // but the server decides the anchor; the Reader checks it as it checks every picture).
-      const src = slug && opts.srcFor && (!opts.canShow || opts.canShow(rec)) ? opts.srcFor(rec, slug) : null;
+      const src = isFace ? faceUrl(rec?.url) : slug && opts.srcFor && (!opts.canShow || opts.canShow(rec)) ? opts.srcFor(rec, slug) : null;
       const added = replacing ? "Drawn. It takes the old picture's place in the art set." : "Drawn and added to the art set.";
+      const where = doneWhere(rec?.kind || st.kind);   // a picture that is not a plate says where it lives
       clear(body, h("div.art-done", src ? artImg(src, opts.title, "art-done-img", { eager: true, sizes: "(max-width: 640px) 100vw, 560px", px: 560 }) : null,
-        h("p", src ? added : `${added} It shows where it belongs in the book.`),
+        h("p", where ? where : src ? added : `${added} It shows where it belongs in the book.`),
         autoFixed(rec) ? h("p.hint.art-fixed", "Redrawn: the first try had a drawing fault.") : null,
         leftOutLine(r?.refsLeftOut ?? rec?.refsLeftOut) ? h("p.hint.art-left-out", leftOutLine(r?.refsLeftOut ?? rec?.refsLeftOut)) : null,
         // a picture tied to a figure the text drawn no longer used went to the whole scene: said once
@@ -1785,10 +1866,14 @@ export async function openPictureSheet(opts) {
         // The person stays in control: a rewrite of the same moment, told so it can be drawn, goes into the prompt box to be
         // read before Draw. A second refusal offers it again.
         const fix = h("button.btn", { type: "button", on: { click: () => soften(sent, e.message || "") } }, icon("sparkle"), "Rewrite it so it can be drawn");
-        clear(err, h("p", `The provider would not draw this: ${e.message}. Change the prompt and try again, or have it rewritten.`), fix);
-      } else clear(err, h("p", e.code === "not-visible" || e.code === "too-few-moments" || e.code === "bad-position" ? promptError(e) : `Couldn't draw it: ${e.message}`));
+        // a face's words are the server's: a rewrite needs them in hand (they are held back while a sentence is not revealed)
+        clear(err, h("p", `The provider would not draw this: ${e.message}. ${isFace ? "Try again, or have it rewritten." : "Change the prompt and try again, or have it rewritten."}`), isFace && !sent ? null : fix);
+      } else clear(err, e.code === "not-visible" || e.code === "too-few-moments" || e.code === "bad-position" || e.code === "no-face" || e.code === "has-face" ? errLine(e, promptError(e)) : h("p", `Couldn't draw it: ${e.message}`));
       paintFoot();
       textarea.focus();
+      // A move or a finished-book change while the draw was in flight was ignored (`faceMoved` waits for a draw): the words
+      // restored above are for the old ones, so they come down and are asked for again now.
+      if (isFace) sh.faceMoved();
     }
   });
   write();
@@ -1820,7 +1905,10 @@ function runError(e, what) {
 /** One sentence for a prompt the server could not write. "dropped" is the pipeline's own check refusing what the model wrote
  *  (a name, hindsight wording...): asking again usually gives a usable one. `why` names the check and the word it caught
  *  ("a name the picture must not show: Hagrid"), when the server could say it without revealing anything. */
+const NO_RETRY = new Set(["not-visible", "too-few-moments", "no-face", "has-face"]);
 function promptError(e) {
+  if (e.code === "no-face") return "The book hasn't said how they look yet.";
+  if (e.code === "has-face") return "Their face is drawn.";
   if (e.code === "not-visible") return "This isn't revealed at your position yet.";
   if (e.code === "too-few-moments") return "A comic needs at least two moments of this chapter that you have reached. Read on and try again.";
   if (e.code === "bad-position") return "Your position doesn't fit this book. Move the position and try again.";
@@ -1846,6 +1934,8 @@ function promptError(e) {
  */
 // The portrait choice: `st.cast` is "main", "all" or "none"; the job config sends "main", "all" or false, the estimate the word.
 const CAST_SUMMARY = { main: ", main characters' portraits", all: ", everyone's portraits", none: "" };
+// The face choice: `st.faces` is "none", "cast" or "all"; the config sends "cast", "all" or false, the estimate the word.
+const FACE_SUMMARY = { none: "", cast: ", main characters' faces", all: ", everyone's faces" };
 const LEVEL_SUMMARY = { main: "one per chapter", all: "every moment", none: "no chapter pictures" };
 export const NOTHING_CHOSEN = "Choose at least one chapter, or portraits.";
 export const ALL_DRAWN = "Everything you chose is already drawn.";
@@ -1867,7 +1957,7 @@ export function chapterCount(c) {
 export function picturesForm({ estimate, fallback = null, open = false, always = false, idPrefix = "art", chapters: listChapters = false, chapterName = null, titlesControl = null, onChange = null, runProvider = null, book = null, bookStyle = null } = {}) {
   const d = artDefaults();
   // The style is a slug (built-in, or custom saved on this server), or an older default typed as words, sent as it is.
-  const st = { on: always, style: d.style, level: "main", cast: "main",
+  const st = { on: always, style: d.style, level: "main", cast: "main", faces: "none",
     quality: d.quality, provider: null, model: null, cap: d.cap,
     // The Models group: each responsibility's text model (null: the server's default) and the portraits' image model
     // (null provider: the same as scenes), from the Settings defaults.
@@ -1887,7 +1977,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
   // last estimate (it counts only pictures still to draw) and applies only to the book page dialog, where the run draws
   // pictures and nothing else: on the build form the index is written again and the pictures follow the new one.
   let allDrawn = false;
-  const choiceReason = () => (st.on && noScenes() && st.cast === "none" ? NOTHING_CHOSEN : "");
+  const choiceReason = () => (st.on && noScenes() && st.cast === "none" && st.faces === "none" ? NOTHING_CHOSEN : "");
   // With no image key a form whose only job is drawing (`always`, the book page dialog) has nothing to start; the build form
   // still builds the index, so for it the key is only said in its Pictures group.
   const noKey = () => Boolean(always && provs && !provs.length);
@@ -1987,7 +2077,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
     if (provs) paint();
   });
   function paint() {
-    sum.textContent = st.on ? `${styleLabel(slug())}, ${LEVEL_SUMMARY[st.level]}${CAST_SUMMARY[st.cast]}` : "Off";
+    sum.textContent = st.on ? `${styleLabel(slug())}, ${LEVEL_SUMMARY[st.level]}${CAST_SUMMARY[st.cast]}${FACE_SUMMARY[st.faces]}` : "Off";
     if (provs && !provs.length) {
       clear(body, h("p.hint", "Pictures need a Gemini or OpenAI key. Add one in ", h("a", { href: "#/settings/cloud" }, "Settings, Cloud models"), "."));
       line.textContent = "";
@@ -2027,6 +2117,10 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
         radio("cast", "main", "Main characters", "The recurring characters, up to 30 a book."),
         radio("cast", "all", "Everyone with a part"),
         radio("cast", "none", "No portraits"))),
+      h("div.field", h("span.label", "Faces"), h("div.prows", { role: "radiogroup", "aria-label": "Faces" },
+        radio("faces", "cast", "Main characters", "One plain face for each, drawn from what the book says of how they look."),
+        radio("faces", "all", "Everyone"),
+        radio("faces", "none", "No faces"))),
       h("div.field", h("span.label", "Quality"), h("div.seg", { role: "group", "aria-label": "Quality" },
         QUALITIES.map(([k, l]) => h("button", { type: "button", "aria-pressed": String(st.quality === k), disabled: !st.on || !levels.includes(k),
           title: levels.includes(k) ? null : `This model has no ${l} quality`, on: { click: () => { st.quality = k; paint(); } } }, l)))),
@@ -2081,7 +2175,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
     const asked = listChapters ? chapterParam() : undefined;
     try {
       const pc = portraitImageChoice(provs || [], st.pProvider, st.pModel);
-      r = await estimate?.({ style: slug(), level: st.level, portraits: st.cast, quality: st.quality, provider: st.provider.id, model: st.model,
+      r = await estimate?.({ style: slug(), level: st.level, portraits: st.cast, faces: st.faces, quality: st.quality, provider: st.provider.id, model: st.model,
         ...(pc ? { portraitProvider: pc.provider, ...(pc.model ? { portraitModel: pc.model } : {}) } : {}),
         ...(listChapters ? { chapters: asked } : {}), ...checkQuery(artDefaults()) });
     } catch { r = null; }
@@ -2126,7 +2220,7 @@ export function picturesForm({ estimate, fallback = null, open = false, always =
   return {
     el,
     runProviderChanged,
-    config: () => (st.on && st.provider && slug() ? { style: slug(), level: st.level, portraits: st.cast === "none" ? false : st.cast, quality: st.quality,
+    config: () => (st.on && st.provider && slug() ? { style: slug(), level: st.level, portraits: st.cast === "none" ? false : st.cast, faces: st.faces === "none" ? false : st.faces, quality: st.quality,
       provider: st.provider.id, model: st.model || null, cap: st.cap, ...(listChapters && chapterParam() ? { chapters: chapterParam() } : {}), ...models(),
       ...checkConfig(artDefaults()) } : null),
     refresh,

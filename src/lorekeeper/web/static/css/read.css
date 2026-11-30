@@ -126,3 +126,31 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
 }
 /* In a sheet the sheet's title already names the entry. */
 .rd-card.in-sheet .rd-card-ent:only-child .rd-card-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Pictures of key moments in the text (read.js, keymoments.js): after an event's anchor paragraph, its picture at the
+   column's width with a short caption, or for a key moment with none a quiet one-line placeholder. The picture's box has
+   its shape before the file arrives, so loading never moves the text; a tall one is kept within the screen. */
+.read-figs { display: grid; gap: 20px; margin: 20px 0 24px; }
+.read-fig { margin: 0; min-width: 0; font-family: var(--font-ui); }
+.read-fig[hidden] { display: none; }
+.read-fig-pic { --ar: 1.7778; display: block; width: 100%; max-width: calc(70vh * var(--ar)); margin: 0 auto; padding: 0; border: 0; border-radius: var(--radius); overflow: hidden; background: var(--pane-2); cursor: zoom-in; }
+.read-fig-pic:focus-visible { outline: 2px solid var(--beacon); outline-offset: 2px; }
+.read-fig-img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.read-fig-cap { margin: 6px 0 0; font: 500 12px/1.4 var(--font-ui); color: var(--text-3); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.read-fig-empty { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 8px 6px 12px; border: 1px dashed var(--line-2); border-radius: var(--radius); }
+.read-fig-icon { flex: none; display: inline-flex; color: var(--text-3); }
+.read-fig-icon .svg-icon { width: 16px; height: 16px; }
+.read-fig-sum { flex: 1 1 auto; min-width: 0; margin: 0; font: 500 var(--text-s)/1.4 var(--font-ui); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.read-fig-draw { flex: none; }
+/* The Aa menu's "Pictures in the text": the label over its choices, which wrap rather than widen the menu. */
+.read-pref-stack { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 0; }
+.read-seg-wide { display: flex; }
+.read-seg-wide .read-seg-btn { flex: 1 1 0; min-width: 0; padding: 6px 8px; line-height: 1.25; white-space: normal; }
+@media (max-width: 640px) {
+  .read-fig-draw.btn.small { min-height: 44px; }
+  .read-fig-empty { padding: 4px 4px 4px 12px; }
+}
+/* A chapter's latest comic beside its plates at the chapter's end, at the column's width. */
+.read-plates .tl-comic { max-width: none; }
+.read-plates > * + .tl-comic { margin-top: 20px; }

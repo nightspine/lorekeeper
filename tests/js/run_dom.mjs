@@ -21,7 +21,7 @@ globalThis.Node = FakeNode;
 globalThis.document = { createElement: (t) => new FakeElement(t), createTextNode: (t) => new FakeText(t) };
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { h, clear } = await import(join(here, "../../src/lorekeeper/web/static/js/dom.js"));
+const { h, clear, lockScroll, scrollPageBy, unlockScroll } = await import(join(here, "../../src/lorekeeper/web/static/js/dom.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 function styleRow() { return "source code that must never show"; }
@@ -53,6 +53,50 @@ test("clear() and nested arrays skip a function too", () => {
 test("with LK_STRICT_DOM a function child throws", () => {
   globalThis.LK_STRICT_DOM = true;
   try { assert.throws(() => h("div", "a", styleRow), /styleRow/); } finally { delete globalThis.LK_STRICT_DOM; }
+});
+
+// scrollPageBy: the reading view keeps its paragraph in place also while a sheet pins the page (lockScroll).
+function fakeWindow(y) {
+  const calls = [];
+  const win = { scrollY: y, scrollBy: (x, d) => { calls.push(["by", d]); win.scrollY += d; }, scrollTo: (x, to) => { calls.push(["to", to]); win.scrollY = to; } };
+  const classes = new Set();
+  const body = { style: { top: "" }, classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) } };
+  globalThis.window = win;
+  globalThis.document.body = body;
+  return { win, body, calls, classes };
+}
+test("scrollPageBy without a lock is window.scrollBy", () => {
+  const { win, calls, body } = fakeWindow(500);
+  scrollPageBy(120);
+  assert.deepEqual(calls, [["by", 120]]);
+  assert.equal(win.scrollY, 620);
+  assert.equal(body.style.top, "");
+});
+test("scrollPageBy under a lock moves the pinned body and the offset unlockScroll restores", () => {
+  const { win, calls, body, classes } = fakeWindow(800);
+  lockScroll();
+  assert.equal(body.style.top, "-800px");
+  assert.ok(classes.has("scroll-locked"));
+  scrollPageBy(-250);             // something above the paragraph went away while the sheet was open
+  assert.equal(body.style.top, "-550px");
+  scrollPageBy(40);
+  assert.equal(body.style.top, "-590px");
+  assert.deepEqual(calls, []);    // a pinned page is never scrolled
+  unlockScroll();
+  assert.deepEqual(calls, [["to", 590]]);
+  assert.equal(win.scrollY, 590);
+  assert.equal(body.style.top, "");
+  assert.ok(!classes.has("scroll-locked"));
+});
+test("scrollPageBy under a lock never pins above the top of the page; nested locks restore once", () => {
+  const { calls, body } = fakeWindow(100);
+  lockScroll(); lockScroll();
+  scrollPageBy(-300);
+  assert.equal(body.style.top, "-0px");
+  unlockScroll();
+  assert.deepEqual(calls, []);    // still locked by the outer modal
+  unlockScroll();
+  assert.deepEqual(calls, [["to", 0]]);
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }

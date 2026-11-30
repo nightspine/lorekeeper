@@ -163,7 +163,10 @@ dialog.lightbox::backdrop { background: rgba(3, 5, 8, .86); backdrop-filter: blu
 .lb-details > summary .svg-icon { width: 14px; height: 14px; transition: transform var(--dur-fast); }
 .lb-details[open] > summary .svg-icon { transform: rotate(90deg); }
 .lb-details-body { display: grid; gap: 12px; padding-top: 8px; }
-.lb-prompt { display: grid; gap: 4px; }
+.lb-prompt, .lb-facts-from { display: grid; gap: 4px; }
+.lb-face-facts { margin: 0; padding-left: 18px; max-width: 72ch; font-size: var(--text-sm); line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
+.art-face-note { margin: 0 0 8px; }
+.art-prompt[readonly] { color: var(--text-2); }
 .lb-styleref { margin: 0; color: var(--text-2); font-size: var(--text-sm); }
 .lb-prompt p { margin: 0; max-width: 72ch; font-size: var(--text-base); line-height: 1.55; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .lb-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; font-size: var(--text-sm); }

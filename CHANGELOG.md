@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.41.0](https://github.com/nightspine/lorekeeper/compare/v0.40.0...v0.41.0) (2026-11-30)
+
+
+### Features
+
+* pictures of key moments in the Read tab's text, with a placeholder to draw the missing ones ([#267](https://github.com/nightspine/lorekeeper/issues/267)) ([c37798c](https://github.com/nightspine/lorekeeper/commit/c37798c87599550e5b48eff1bd0e3f71a23d7835))
+
+## [0.40.0](https://github.com/nightspine/lorekeeper/compare/v0.39.3...v0.40.0) (2026-11-30)
+
+
+### Features
+
+* the character's face is the Reader's picture of them, in every book of a series ([#266](https://github.com/nightspine/lorekeeper/issues/266)) ([976484c](https://github.com/nightspine/lorekeeper/commit/976484c65e5ffc7bf20d1128287f432ad306f8ca))
+
+## [0.39.3](https://github.com/nightspine/lorekeeper/compare/v0.39.2...v0.39.3) (2026-11-30)
+
+
+### Features
+
+* one face portrait per character per series (pipeline and CLI) ([#261](https://github.com/nightspine/lorekeeper/issues/261)) ([5d2c38c](https://github.com/nightspine/lorekeeper/commit/5d2c38c105ea8299f1f09b8cd033c99ba75f55c5))
+
+
+### Bug Fixes
+
+* a picture drawn from a chapter row shows in that row, and removed pictures can be restored from the book page ([#263](https://github.com/nightspine/lorekeeper/issues/263)) ([10cccf7](https://github.com/nightspine/lorekeeper/commit/10cccf7fb141a2c342b2eda51dc6bc84e0f38aa0))
+
+
+### Miscellaneous Chores
+
+* release 0.39.3, a patch while the faces feature waits for its server and Reader parts ([#264](https://github.com/nightspine/lorekeeper/issues/264)) ([651c894](https://github.com/nightspine/lorekeeper/commit/651c894586a9d0550aacc4694f9dd4f80b1084b9))
+
+## [0.39.2](https://github.com/nightspine/lorekeeper/compare/v0.39.1...v0.39.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* the server accepts a reading position with any number of decimals, so pictures and chapter maps show at every position ([#258](https://github.com/nightspine/lorekeeper/issues/258)) ([4f9dddc](https://github.com/nightspine/lorekeeper/commit/4f9dddcce5e5c011a6e6ac1a8f95bdb17be2e48b))
+
+## [0.39.1](https://github.com/nightspine/lorekeeper/compare/v0.39.0...v0.39.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* a write to an older version never makes it the book's default ([#254](https://github.com/nightspine/lorekeeper/issues/254)) ([7281723](https://github.com/nightspine/lorekeeper/commit/7281723e5e1c77da8846035f06b04b073e5a679a))
+* pictures drawn against another version of a book's index reach their entry, and old event pictures never show on the wrong event (QA-037) ([#242](https://github.com/nightspine/lorekeeper/issues/242)) ([aeccbb8](https://github.com/nightspine/lorekeeper/commit/aeccbb8fa4825cb095b3601c4468c962ab63ae25))
+* the backfills read story sections only, never a cast list or other front matter ([#256](https://github.com/nightspine/lorekeeper/issues/256)) ([3489040](https://github.com/nightspine/lorekeeper/commit/34890408df468355abe8cfd43b54233f05fab836))
+
 ## [0.39.0](https://github.com/nightspine/lorekeeper/compare/v0.38.1...v0.39.0) (2026-11-30)
 
 
