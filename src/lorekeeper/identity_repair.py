@@ -4,7 +4,8 @@ Three faults the generator used to make (see `merge.two_people`, `merge.relative
 
 1. An entry that holds the names of two people ("Arthur Holmwood" and "Quincey P. Morris"). The names that belong
    to the other person (by core words: "Quincey", "Morris", "Mr. Morris") leave and form their own entry, or fold
-   into the one entry that already is that person (`merge.merge`). The entry keeps the group of its earliest name.
+   into the one entry that already is that person (`merge.merge`). The entry keeps the group its id is made of
+   (else its display name, else the one most facets name).
    A facet or tie moves with them only when its text names the other person and none of the names that stay; an
    event listing the entry lists the new entry instead when its summary names only the other person, both when
    it names both, and is left alone when it names neither. A bare given name that fits no group ("Jack") is
@@ -14,7 +15,8 @@ Three faults the generator used to make (see `merge.two_people`, `merge.relative
    phrase, `generate.names_a_relative`) and never as an apposition ("Lucy, Mrs. Westenra"). It then folds into the
    one entry that already carries it, else becomes its own entry. `merge.canonicalize` then picks the display name.
 3. An entry made only from the book's credits (`credits_only`): every name appears only in front or back matter
-   (title page, dedication, imprint, licence: sections before the first story chapter, and trailing sections the
+   (title page, imprint, licence: sections before the first story chapter, a short "To ..." block on a page of
+   short blocks or in a dedication section, and trailing sections the
    web app's `NOT_STORY` rule calls not-story) and the story text never uses any of them. It is removed with its
    ties and its place in events (an event left with no entity is removed too). Every type is covered: a licence
    boilerplate "group" is as much a credit as an author "person".
@@ -41,6 +43,7 @@ VOICE = re.compile(r"^(introduction|author[’']?s note|foreword|preface|afterwo
 
 
 DEDICATION_WORDS = 15
+DEDICATION_PAGE_WORDS = 40
 DEDICATION_OPENERS = ("to", "for", "dedicated")
 
 
@@ -65,9 +68,15 @@ def front_blocks(blocks: list[Block], chapters=None) -> set[int]:
                  n if toc else next((b.seq for b in blocks if len(b.words) > validate.PROSE_WORDS), n))
     out: set[int] = set()
     # a dedication: a short block before the first story chapter that opens "To ...", "For ..." or "Dedicated ...",
-    # whichever spine document it sits in
+    # and either sits on a page of short blocks only (its spine document holds none over DEDICATION_PAGE_WORDS words)
+    # or in a toc section titled as a dedication; "For three days they rode..." beside long paragraphs is story
+    long_spines = {b.spine for b in blocks if len(b.words) > DEDICATION_PAGE_WORDS}
+
+    def titled_dedication(seq: int) -> bool:
+        title = next((t for t, st in reversed(toc) if st <= seq), "")
+        return bool(re.search(r"dedicat", title or "", re.I))
     out.update(b.seq for b in blocks[:min(first, n)] if b.words and len(b.words) <= DEDICATION_WORDS
-               and b.words[0] in DEDICATION_OPENERS)
+               and b.words[0] in DEDICATION_OPENERS and (b.spine not in long_spines or titled_dedication(b.seq)))
     start0 = toc[0][1] if toc else first
     out.update(range(0, min(start0, first, n)))
     for k, (title, start) in enumerate(toc):
@@ -198,9 +207,10 @@ def _earliest(names: list[dict], o: dict[str, int]) -> dict:
 
 def _split_groups(ent: dict, o: dict[str, int], doc: dict | None = None) -> tuple[list[str], list[list[dict]], list[dict]]:
     """For an entry with `merge.two_people` conflicts: (stay, [other people's name lists], undecided names).
-    Each full personal name in a conflict starts a group; the group of the entry's earliest name stays. A name
-    joins the one group whose identifying words hold its core; a name fitting none or several is undecided and
-    stays."""
+    Each full personal name in a conflict starts a group. A name joins the one group whose identifying words hold
+    its core; a name fitting none or several is undecided and stays. The group that keeps the entry's id is chosen
+    by, in order: the identifying words the id is made of (titles, particles and initials ignored), the entry's
+    display name, the most facets naming it; never by anchor order."""
     names = ent["names"]
     pairs = merge.two_people([n["value"] for n in names])
     involved = {x for p in pairs for x in p}

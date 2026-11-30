@@ -406,3 +406,27 @@ def test_real_dracula_dedication_is_credits_and_the_note_is_story(name):
     assert 10 in front and 39 not in front                     # "TO MY DEAR FRIEND HOMMY-BEG"; "How these papers..."
     hommy = {"id": "h", "type": "person", "names": [nm("Hommybeg", "x"), nm("Hommy-Beg", "x")], "facets": []}
     assert ir.credits_only(hommy, book.blocks, book.chapters)
+
+
+def test_a_narrative_lead_in_that_opens_with_for_is_story():
+    """"For three days ..." beside long paragraphs in its spine document is not a dedication."""
+    book = make_book()
+    blocks = list(book.blocks)
+    t = "For three days Ivor Quill rode toward the coast."
+    blocks[2] = epub.Block(2, 9, text.words(t), t)       # a spine document of its own, after the title page
+    long = " ".join(["word"] * 45)
+    blocks[1] = epub.Block(1, 9, text.words(long), long)
+    book = epub.Book(blocks=blocks, chapters=book.chapters)
+    assert 2 not in ir.front_blocks(book.blocks, book.chapters)
+    ivor = {"id": "i", "type": "person", "names": [nm("Ivor Quill", "a0")], "facets": []}
+    assert not ir.credits_only(ivor, book.blocks, book.chapters)
+
+
+def test_a_to_block_in_a_section_titled_as_a_dedication_is_one_even_beside_long_text():
+    book = make_book()
+    blocks = list(book.blocks)
+    long = " ".join(["word"] * 45)
+    blocks[2] = epub.Block(2, 0, text.words(long), long)
+    book = epub.Book(blocks=blocks, chapters=[epub.Chapter("Dedication", 0), epub.Chapter("Chapter I", 3),
+                                              epub.Chapter("Chapter II", 8)])
+    assert 1 in ir.front_blocks(book.blocks, book.chapters)
