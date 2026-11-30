@@ -40,16 +40,19 @@ from .generate import is_scene_break
 
 VERSION = "0.1"
 
+# Each sentence names the medium first and, where a medium usually drifts into photographs, says what the picture is made of
+# (brushwork, line, paint); no camera, film or lens words, which pull toward a photograph (both providers' guides: name the
+# medium; camera terms are cues for a photograph's appearance). No artist, no subject.
 STYLES: dict[str, str] = {
-    "digital-art": "Digital art, clean detailed rendering, rich colour, soft cinematic lighting.",
-    "comic-strip": "Comic strip panel, bold ink outlines, flat colour, halftone shading.",
-    "anime": "Anime illustration, clean line art, expressive faces, soft cel shading.",
-    "realism": "Realistic painting, natural proportions, careful detail, natural light.",
-    "hand-drawn": "Hand-drawn illustration, loose pencil and pen lines, light washes of colour on paper.",
-    "oil-painting": "Oil painting, visible brushwork, deep colour, dramatic chiaroscuro.",
-    "epic-sci-fi": "Epic science-fiction concept art, vast scale, hard-surface detail, glowing light against dark.",
-    "watercolour": "Watercolour painting, translucent washes, soft edges, pale paper showing through.",
-    "ink": "Black ink drawing, fine cross-hatching, strong contrast, aged paper.",
+    "digital-art": "A digitally painted illustration with visible painterly brushwork, simplified forms, rich colour and softly modelled light, like a book illustration.",
+    "comic-strip": "A comic-book illustration drawn with bold black ink outlines, flat areas of colour and halftone dot shading.",
+    "anime": "An anime-style illustration drawn with clean line art, expressive faces and flat cel-shaded colour.",
+    "realism": "A realistic painting in oils, with natural proportions, careful detail, natural light and visible brushwork, painted rather than photographed.",
+    "hand-drawn": "A hand-drawn illustration in loose pencil and pen lines with light washes of colour, on paper.",
+    "oil-painting": "An oil painting with visible brushwork, deep colour and strong contrast of light and dark.",
+    "epic-sci-fi": "Epic science-fiction concept art, digitally painted, of vast scale, with hard-surface detail and glowing light against dark.",
+    "watercolour": "A watercolour painting with translucent washes, soft edges and pale paper showing through.",
+    "ink": "A black-and-white ink drawing with fine cross-hatching and strong contrast, on aged paper.",
 }
 # slug -> sentence of each style a person saved in the web app (`web/styles.py` keeps it in step with styles.json, a
 # deleted one included so its art sets still draw in its words); a style is passed around by its slug like a listed one
@@ -295,15 +298,22 @@ Return "text": the prompt."""
 # The crop is at mid-chest, so the arms, hands, waist, legs and feet are never in a portrait: a longer crop let the image model
 # draw the whole figure to fit the gear the text described, small in a tall frame. Scenes still draw the rest from their text
 # (CHEST_UP goes with a portrait used as a scene's reference).
-PORTRAIT_FRAME = ("Close portrait cropped at mid-chest: the head, neck, shoulders and upper chest fill the picture (for a "
+PORTRAIT_FRAME = ("A head-and-shoulders picture cropped at mid-chest: the head, neck, shoulders and upper chest fill the picture (for a "
                   "creature, its head and the top of its body), and the arms below the shoulders, the hands, the waist, the "
                   "legs and the feet are out of frame. The figure is turned three-quarters toward the viewer, at rest, looking "
                   "toward the viewer.")
 # ...and repeated at the end of the body, since a frame stated only at the start drifts once the text describes the figure
 PORTRAIT_CROP = "Nothing below mid-chest is shown."
+# the frame of portraits drawn until this change: the same crop, opened "Close portrait", a photograph's term that pulled a digital-art
+# set toward photographs; still recognised everywhere an older frame is (`unframed`, `reframed`, `OLDER_FRAMES`)
+PORTRAIT_FRAME_MID = ("Close portrait cropped at mid-chest: the head, neck, shoulders and upper chest fill the picture (for a "
+                      "creature, its head and the top of its body), and the arms below the shoulders, the hands, the waist, the "
+                      "legs and the feet are out of frame. The figure is turned three-quarters toward the viewer, at rest, looking "
+                      "toward the viewer.")
 # the frame of portraits drawn before the crop was fixed at mid-chest: a "same prompt" redraw swaps it (`reframed`)
 PORTRAIT_FRAME_OLD = ("Portrait, head and shoulders to half length, the figure turned three-quarters toward the viewer, at rest, "
                       "looking toward the viewer.")
+OLDER_FRAMES = (PORTRAIT_FRAME_MID, PORTRAIT_FRAME_OLD)
 PORTRAIT_WORDS = (25, 110)      # what the checks accept; the writer is asked for 40 to 90
 _SCENE_FORM = ("60 to 150 words, plain sentences in the present tense: the subject first, then the setting as far as the material "
                "gives it, then light and mood.")
@@ -731,7 +741,7 @@ def unframed(text: str) -> str:
     text = " ".join(str(text or "").split())
     if m := _COMIC_FRAME_RX.match(text):
         return text[m.end():]
-    for frame in (PORTRAIT_FRAME, PORTRAIT_FRAME_OLD, CREATURE_FRAME, GROUP_FRAME):
+    for frame in (PORTRAIT_FRAME, *OLDER_FRAMES, CREATURE_FRAME, GROUP_FRAME):
         if text.startswith(frame):
             text = text[len(frame):].lstrip()
             break
@@ -755,8 +765,8 @@ def reframed(kind: str, prompt: str, style: str = "", frame: str = "bust") -> st
     already framed by type, a person's own words) is as given."""
     if frame in ("creature", "group"):
         head, close = FRAME_WORDS[frame]
-        # where it is: a redraw's note may come first ("Make it night. Close portrait cropped at mid-chest: ...")
-        old = next((f for f in (PORTRAIT_FRAME, PORTRAIT_FRAME_OLD) if f in prompt), None)
+        # where it is: a redraw's note may come first ("Make it night. A head-and-shoulders picture cropped at mid-chest: ...")
+        old = next((f for f in (PORTRAIT_FRAME, *OLDER_FRAMES) if f in prompt), None)
         if kind != "portrait" or old is None:
             return prompt
         text = prompt.replace(old, head, 1)
