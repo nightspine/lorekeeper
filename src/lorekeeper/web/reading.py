@@ -52,6 +52,9 @@ class Readings:
         return {"p": float(p), "finished": fin[:MAX_FINISHED],
                 "at": at if isinstance(at, (int, float)) and not isinstance(at, bool) else 0}
 
+    def any(self, user: str) -> bool:
+        return bool(self._read()["users"].get(user))
+
     def get(self, user: str, key: str) -> dict | None:
         return self.clean((self._read()["users"].get(user) or {}).get(key))
 

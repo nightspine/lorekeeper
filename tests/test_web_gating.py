@@ -311,3 +311,114 @@ def test_a_removed_index_forgets_its_held_position(tmp_path):
     r.put("u", "other", 0.2, [])
     r.forget("k")
     assert r.get("u", "k") is None and r.get("u", "other")["p"] == 0.2
+
+
+# ---- round 3: every free-text path of a run is closed
+
+def test_reason_is_kept_only_as_one_of_the_runs_own_codes(drawn, run):
+    jid = run
+    ev = drawn.jobs.events[jid]
+    ev.append({"n": len(ev), "t": "now", "type": "stopped", "reason": "no-key", "provider": "gemini"})
+    ev.append({"n": len(ev), "t": "now", "type": "note", "reason": "name in the text: RENFIELD"})
+    j = drawn.jobs.jobs[jid]
+    j.report = {**(j.report or {}), "art": {**j.report["art"], "reasons": [{"target": "x", "reason": "refused: provider declined (ZEBRA)"}],
+                                             "skipped": {"dropped: name in prompt (RENFIELD)": 1}}}
+    body = drawn.c.get(f"/api/jobs/{jid}?p=0.1").text
+    assert "RENFIELD" not in body and "ZEBRA" not in body and "declined" not in body
+    text, evs = sse(drawn.c, f"/api/jobs/{jid}/events?p=0.1", len(ev) - 1)
+    assert "RENFIELD" not in text and evs[-2]["reason"] == "no-key" and "reason" not in evs[-1]
+    whole = drawn.c.get(f"/api/jobs/{jid}?finished=all").text
+    assert "RENFIELD" in whole and "ZEBRA" in whole
+
+
+def test_with_no_book_file_a_known_position_still_holds_the_totals(drawn, run):
+    jid = run
+    j = drawn.jobs.jobs[jid]
+    j.book_id, j.config["index_key"] = "gone", "nope"
+    j.progress = {**j.progress, "art": [3, 9], "total": 9, "chunks": 4, "cost": 1.2}
+    body = drawn.c.get(f"/api/jobs/{jid}?p=0.1").json()
+    assert body["progress"]["art"] == [3] and "total" not in body["progress"] and "chunks" not in body["progress"]
+    assert "cost" not in body["progress"] and "drawn" not in body["report"]["art"]
+    assert drawn.c.get(f"/api/jobs/{jid}").json()["progress"]["art"] == [3, 9]      # no position: as before
+
+
+def test_an_error_is_a_generic_sentence_unless_the_book_is_read(drawn, run):
+    jid = run
+    drawn.jobs.jobs[jid].error = "KeyError: 'RENFIELD in Chapter Two'"
+    ev = drawn.jobs.events[jid]
+    ev.append({"n": len(ev), "t": "now", "type": "failed", "error": "KeyError: 'RENFIELD'", "trace": "RENFIELD"})
+    for q in ("", "?p=0.1"):
+        got = drawn.c.get(f"/api/jobs/{jid}{q}").json()
+        assert got["error"] == "The run stopped with an error. Mark the book read to see it." and "RENFIELD" not in json.dumps(got)
+    text, _ = sse(drawn.c, f"/api/jobs/{jid}/events", len(ev) - 1)
+    assert "RENFIELD" not in text and "The run stopped" in text
+    assert "RENFIELD" in drawn.c.get(f"/api/jobs/{jid}?finished=all").json()["error"]
+    # the no-key object names only a provider and is kept
+    drawn.jobs.jobs[jid].report = {"noKey": {"provider": "gemini", "what": "an image key"}}
+    assert drawn.c.get(f"/api/jobs/{jid}").json()["report"]["noKey"]["provider"] == "gemini"
+
+
+def test_a_bracket_line_is_kept_only_when_the_rest_is_exactly_a_chapter_title(drawn, run):
+    jid = run
+    ev = drawn.jobs.events[jid]
+    for line in ("[4] drew plate PICTUREID for the stranger", "[5] Chapter One", "[6] Chapter One, and RENFIELD"):
+        ev.append({"n": len(ev), "t": "now", "type": "log", "line": line})
+    _, evs = sse(drawn.c, f"/api/jobs/{jid}/events?p=0.45", len(ev) - 1)
+    assert [e["line"] for e in evs[-3:]] == [None, "[5] Chapter One", None]
+
+
+def test_stop_and_resume_replies_honour_read_and_finished(drawn, run):
+    jid = run
+    drawn.jobs.jobs[jid].error = "RENFIELD"
+    for verb in ("stop", "resume"):
+        plain = drawn.c.post(f"/api/jobs/{jid}/{verb}")
+        if plain.status_code == 200:
+            assert "RENFIELD" not in plain.text
+            assert "RENFIELD" in drawn.c.post(f"/api/jobs/{jid}/{verb}?finished=all").text
+            assert "RENFIELD" in drawn.c.post(f"/api/jobs/{jid}/{verb}", json={"read": KEY}).text
+
+
+def test_the_estimate_counts_only_what_lies_at_or_before_the_position(drawn):
+    q = f"/api/art/estimate?key={KEY}&style=ink&level=all"
+    early = {r["n"]: r for r in drawn.c.get(q + "&p=0.45").json()["chapters"]}
+    late = {r["n"]: r for r in drawn.c.get(q + "&p=0.55").json()["chapters"]}
+    whole = {r["n"]: r for r in drawn.c.get(q + "&build=1").json()["chapters"]}
+    assert early[2] == {"n": 2, "number": early[2]["number"], "reached": False, "title": None}
+    assert late[2]["reached"] and late[2]["events"] == 0 and late[2]["pictures"] == 0 < whole[2]["pictures"]
+    assert late[1]["events"] <= whole[1]["events"]
+    # the price follows what shows
+    assert drawn.c.get(q + "&p=0.55").json()["price"] <= drawn.c.get(q + "&build=1").json()["price"]
+
+
+def test_the_config_of_a_run_has_no_target_ids_unless_the_book_is_read(drawn, run):
+    jid = run
+    j = drawn.jobs.jobs[jid]
+    j.config["art"] = {**j.config["art"], "entities": ["mira"], "until": {"p": "a5"}, "finished": ["one"], "chapters": [1]}
+    j.config["entities"] = ["mira"]
+    got = drawn.c.get(f"/api/jobs/{jid}").json()["config"]
+    assert "entities" not in got and not {"entities", "until", "finished"} & set(got["art"]) and got["art"]["chapters"] == [1]
+    assert drawn.c.get(f"/api/jobs/{jid}?finished=all").json()["config"]["art"]["entities"] == ["mira"]
+
+
+def test_the_uploaded_books_name_unread_sections_unless_the_build_form_asks(env, tmp_path):
+    from .test_generate import make_epub
+    path = make_epub(tmp_path / "upload2.epub", title="Another Tale")
+    assert env.c.post("/api/books", files={"file": ("u.epub", path.read_bytes(), "application/epub+zip")}).status_code == 200
+    plain = env.c.get("/api/books")
+    assert "Chapter Two" not in plain.text and plain.json()[0]["chapters"][1]["start"] > 0
+    assert [c["title"] for c in env.c.get("/api/books?build=1").json()[0]["chapters"]] == ["Chapter One", "Chapter Two"]
+    assert env.c.get("/api/books?finished=all").json()[0]["chapters"][1]["title"] == "Chapter Two"
+
+
+def test_the_catalog_runs_follow_the_request_position(env, drawn, run, tmp_path):
+    from .test_generate import make_epub
+    path = make_epub(tmp_path / "u3.epub", title="Third Tale")
+    bid = env.c.post("/api/books", files={"file": ("u.epub", path.read_bytes(), "application/epub+zip")}).json()["id"]
+    key = next(b["key"] for b in env.c.get("/api/catalog").json()["books"] if b.get("localId") == bid)
+    j = env.jobs.jobs[run]
+    j.book_id = bid
+    j.config["catalog_key"] = key
+    j.progress = {**j.progress, "total": 9}
+    runs = env.c.get(f"/api/catalog/books/{key}?p=0.1").json()["runs"]
+    assert runs and "total" not in runs[0]["progress"]
+    assert env.c.get(f"/api/catalog/books/{key}").json()["runs"][0]["progress"]["total"] == 9
