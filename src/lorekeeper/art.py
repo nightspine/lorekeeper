@@ -538,7 +538,7 @@ assert COMIC_WRITER.count("far enough apart") == 1
 # plain picture words: no lens, shot-type jargon or "cinematic" (camera words pulled ink drawings toward photographs), and a
 # quiet moment stays quiet (a carriage that stops was drawn galloping when the motion rule applied to every moment).
 SCENE_STAGING = """- Staging: say in one clause where the picture is seen from and how near, in plain words ("seen from low down", "from across the room", "close on the two of them"), chosen from the moment: far for a journey or a place, near for two people facing each other, low or high where that shows who has the power.
-- When the moment is an action (a blow, a fall, a chase, a struggle), draw the instant in the middle of it, not before or after: say the direction of the movement, which way each body leans, where the weight is and where the bodies touch, as the passages give them.
+- When the moment is an action (a blow, a fall, a chase, a struggle), draw the instant in the middle of it, as it is happening, never what led to it or what follows: say the direction of the movement, which way each body leans, where the weight is and where the bodies touch, as the passages give them.
 - When the moment is quiet (talk, a meal, a wait, a stop, an arrival), draw it still: no motion, and the figures turned toward each other or toward the thing that matters, not lined up facing the viewer.
 """
 SCENE_WRITER = SCENE_WRITER.replace(_NO_TEXT_RULE, SCENE_STAGING + _NO_TEXT_RULE)
