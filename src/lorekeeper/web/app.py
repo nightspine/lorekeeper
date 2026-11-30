@@ -4337,6 +4337,59 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         return f"style previews: queued, {plan['pictures']} pictures, {cost}"
     jobs.after_build = after_build
 
+    @app.get("/api/library/{key}/art/removed")
+    def art_removed(key: str, request: Request, p: str | None = None, finished: str | None = None):
+        """The pictures taken out (op `delete`) that can still be put back with `POST .../undo/{entry}`: the live journal
+        entries of this book's group no later change touches, newest first, at most 20, each as
+        {entry, at, what, kind, target, chapter, style, url}. Gated like the picture itself (`gate_art`: the position `p` and
+        `finished`, else the one the Reader reported; nothing past it is listed, an unread chapter is named by its number
+        only). `url` serves the kept file (`.../art/removed/{entry}/file`)."""
+        try:
+            ctx = art_index(key)
+            p, finished = with_held(request, key, ctx, p, finished)
+            return {"removed": removed_items(ctx, key, request, p, finished)}
+        except ArtRefusal as e:
+            return art_error(e.status, e.code, e.detail)
+
+    def removed_items(ctx: dict, key: str, request: Request, p, finished, only: str | None = None) -> list[dict]:
+        found = []
+        for e, snap in identity.removed_pictures(key, ctx["hash"]):
+            if only is not None and e["id"] != only:
+                continue
+            a = e["art"]
+            rec = next((r for r in a.get("removed") or [] if isinstance(r, dict) and isinstance(r.get("id"), str)), None)
+            name = rec.get("file") if rec else None
+            if rec is None or not (isinstance(name, str) and artstore.FILE.fullmatch(name) and name.startswith(f"{rec['id']}.")):
+                continue
+            f = (snap / name).resolve()
+            if not f.is_relative_to(snap.resolve()) or not f.is_file():
+                continue
+            found.append((e, rec, f))
+        if not found:
+            return []
+        fin = art_finished(ctx, {"finished": None if finished is None else [k for k in finished.split(",") if k.strip()]})
+        out = {"pictures": [{**rec, "_entry": e["id"]} for e, rec, _ in found], "styles": [], "world": None}
+        out = gate_art(ctx, key, out, request, p, ",".join(fin) if finished is not None else None)
+        at = {e["id"]: e for e, _, _ in found}
+        return [{"entry": r["_entry"], "at": at[r["_entry"]]["at"], "what": at[r["_entry"]].get("what"), "kind": r.get("kind"),
+                 "target": r.get("target"), "chapter": r.get("chapter"), "style": at[r["_entry"]]["art"].get("style"),
+                 "url": f"/api/library/{key}/art/removed/{r['_entry']}/file"} for r in out["pictures"]]
+
+    @app.get("/api/library/{key}/art/removed/{entry}/file")
+    def art_removed_file(key: str, entry: str, request: Request, p: str | None = None, finished: str | None = None):
+        """The file of a removed picture still in the list, with the same gate; 404 otherwise. `no-cache`."""
+        try:
+            ctx = art_index(key)
+            p, finished = with_held(request, key, ctx, p, finished)
+            if not removed_items(ctx, key, request, p, finished, only=entry):
+                return art_error(404, "no-picture", "no such picture")
+            e, snap = next((e, s) for e, s in identity.removed_pictures(key, ctx["hash"]) if e["id"] == entry)
+            rec = next(r for r in e["art"]["removed"] if isinstance(r, dict) and r.get("id"))
+        except ArtRefusal as ex:
+            return art_error(ex.status, ex.code, ex.detail)
+        mime = rec.get("mime") if rec.get("mime") in ("image/png", "image/jpeg", "image/webp") else "image/png"
+        return FileResponse(snap / rec["file"], media_type=mime, headers={"Cache-Control": "no-cache"})
+
     @app.get("/api/library/{key}/art/{pid}/before")
     def art_before(key: str, pid: str, request: Request, p: str | None = None, finished: str | None = None,
                    w: int | None = None, thumb: int | None = None):
@@ -4496,10 +4549,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         """Undo the latest journal entry, a merge, a hand edit or a change to the pictures (both routes do the same).
         Pictures are not part of the index, so their changes undo on a community index too."""
         try:
-            last = identity.latest(key)
+            last = identity.entry(key, merge_id)    # any live entry: an older pictures one is checked by `identity.undo`
         except KeyError as e:
             raise HTTPException(404, "no such index") from e
-        art_entry = (last or {}).get("kind") == "art" and last["id"] == merge_id
+        art_entry = (last or {}).get("kind") == "art" and isinstance(last.get("art"), dict)
         if not art_entry:
             not_community(key)
         elif any(jobs.drawing(h_) for h_ in [last["art"]["textHash"], *(a["textHash"] for a in last["art"].get("also", []))]):

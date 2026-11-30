@@ -2254,3 +2254,102 @@ def test_the_art_manifest_304_says_what_the_200_says(env):
         assert r.headers["vary"].lower().count("accept-encoding") == 1
         assert r.headers["etag"].startswith("W/")       # the same tag names the gzip and the plain body
     assert plain.headers["etag"] == gz.headers["etag"]
+
+
+# ---- undoing an older pictures change, and the list of removed pictures
+
+
+def draw_event(env, target):
+    got = env.c.post(f"/api/library/{KEY}/art/prompt", json={"kind": "event", "target": target, "style": "ink"}).json()
+    r = env.c.post(f"/api/library/{KEY}/art/draw", json={"kind": "event", "target": target, "style": "ink", "prompt": got["prompt"]})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def removed(env, query="?p=1"):
+    r = env.c.get(f"/api/library/{KEY}/art/removed{query}")
+    assert r.status_code == 200, r.text
+    return r.json()["removed"]
+
+
+def test_an_older_delete_is_undone_with_later_unrelated_pictures_in_place(env):
+    env.key()
+    run_set(env, portraits=False)
+    a = pictures(env)[0]
+    deleted = env.c.delete(f"/api/library/{KEY}/art/{a['id']}").json()["undo"]
+    b, c = draw_event(env, "e5"), draw_event(env, "e5")
+    assert [x["entry"] for x in removed(env)] == [deleted]
+    r = env.c.post(f"/api/library/{KEY}/undo/{deleted}")
+    assert r.status_code == 200, r.text
+    ids = {p["id"] for p in pictures(env)}
+    assert {a["id"], b["id"], c["id"]} <= ids and env.c.get(a["url"]).status_code == 200
+    assert not (env.data / "merges" / deleted).exists() and removed(env) == []     # the entry left the journal, the later two stay
+    assert env.c.post(f"/api/library/{KEY}/undo/{c['undo']}").status_code == 200   # the latest still undoes as before
+
+
+def test_a_later_change_to_the_same_picture_refuses_the_older_undo(env):
+    env.key()
+    run_set(env, portraits=False)
+    a = pictures(env)[0]
+    drawn = draw_event(env, "e5")
+    deleted = env.c.delete(f"/api/library/{KEY}/art/{drawn['id']}").json()["undo"]
+    new = env.c.post(f"/api/library/{KEY}/art/{a['id']}/redraw", json={})
+    assert new.status_code == 200, new.text
+    # the draw entry names the picture the delete removed: refused, nothing changes
+    r = env.c.post(f"/api/library/{KEY}/undo/{drawn['undo']}")
+    assert r.status_code == 409 and "undo that first" in r.json()["detail"]
+    assert r.status_code == 409 and drawn["id"] not in {p["id"] for p in pictures(env)}
+    # the redraw replaced `a`: a later entry touches it, so the delete of `a`'s kind of change is refused too
+    first = env.c.delete(f"/api/library/{KEY}/art/{new.json()['id']}").json()["undo"]
+    draw_event(env, "e5")
+    assert env.c.post(f"/api/library/{KEY}/undo/{deleted}").status_code == 200       # unrelated later entries do not block
+    assert first and env.c.post(f"/api/library/{KEY}/undo/{first}").status_code == 200
+
+
+def test_an_older_entry_that_is_not_a_pictures_one_still_needs_to_be_the_latest(env):
+    env.key()
+    run_set(env, portraits=False)
+    a = pictures(env)[0]
+    env.c.delete(f"/api/library/{KEY}/art/{a['id']}")
+    world = env.c.put(f"/api/library/{KEY}/art/world", json={"style": "ink", "text": "A valley of mills."}).json()["undo"]
+    deleted = removed(env)
+    assert deleted == []                      # a later world note touches every picture of the edition
+    older = latest_entry(env)["id"]
+    assert older == world
+    draw_event(env, "e5")
+    r = env.c.post(f"/api/library/{KEY}/undo/{world}")           # `world` stays latest-only
+    assert r.status_code == 409 and "latest" in r.json()["detail"]
+    assert env.c.post(f"/api/library/{KEY}/undo/nonexistent00").status_code == 409
+
+
+def test_the_removed_list_is_gated_by_position_and_skips_undone_entries(env):
+    env.key()
+    run_set(env, portraits=False)
+    pics = pictures(env)
+    gone = [env.c.delete(f"/api/library/{KEY}/art/{p['id']}").json()["undo"] for p in pics]
+    full = removed(env)
+    assert [x["entry"] for x in full] == gone[::-1] and all(x["url"].endswith("/file") for x in full)
+    assert env.c.get(full[0]["url"] + "?p=1").status_code == 200
+    none = removed(env, "?p=0")
+    assert len(none) < len(full)
+    held = {x["entry"] for x in full} - {x["entry"] for x in none}
+    for ent in held:
+        assert env.c.get(f"/api/library/{KEY}/art/removed/{ent}/file?p=0").status_code == 404
+        assert ent not in json.dumps(none)
+    assert env.c.get(f"/api/library/{KEY}/art/removed/nothere/file?p=1").status_code == 404
+    env.c.post(f"/api/library/{KEY}/undo/{gone[0]}")           # an undone entry is no longer listed or served
+    assert gone[0] not in {x["entry"] for x in removed(env)}
+    assert env.c.get(f"/api/library/{KEY}/art/removed/{gone[0]}/file?p=1").status_code == 404
+
+
+def test_restoring_through_the_undo_route_shows_the_record_in_the_manifest_again(env):
+    env.key()
+    run_set(env, portraits=False)
+    a = pictures(env)[0]
+    env.c.delete(f"/api/library/{KEY}/art/{a['id']}")
+    draw_event(env, "e5")
+    item = removed(env)[0]
+    assert item["kind"] == a["kind"] and item["style"] == "ink"
+    assert a["id"] not in {p["id"] for p in pictures(env)}
+    assert env.c.post(f"/api/library/{KEY}/undo/{item['entry']}").status_code == 200
+    assert a["id"] in {p["id"] for p in pictures(env)}
