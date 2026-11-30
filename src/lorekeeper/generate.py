@@ -160,13 +160,9 @@ KIN_WORDS = TIE_WORDS + ("grandmother", "grandfather", "stepmother", "stepfather
 
 def names_a_relative(name: str, texts) -> bool:
     """True when any of the texts uses `name` for a relative or companion of the subject ("her mother Mrs.
-    Westenra", "daughter of Mrs. Westenra", "Mrs. Westenra's daughter"): that name belongs to another person."""
-    kin = "|".join(sorted(KIN_WORDS, key=len, reverse=True))
-    n = re.escape(name)
-    pats = (rf"\b(?:her|his|their|its|my|your|our)\s+(?:{kin})s?\s*,?\s+{n}(?![\w'’])",
-            rf"\b(?:{kin})s?\s+(?:of|to)\s+(?:the\s+late\s+)?{n}(?![\w'’])",
-            rf"(?<![\w'’]){n}['’]s\s+(?:{kin})\b")
-    return any(re.search(p, t, re.I) for t in texts if t for p in pats)
+    Westenra", "daughter of Mrs. Westenra", "Mrs. Westenra's daughter"): that name belongs to another person.
+    The patterns are `validate.kin_phrase`'s."""
+    return validate.kin_phrase(name, texts, KIN_WORDS)
 
 
 # A kin or role word is never a person's name by itself: "Mama" means a different person to each character,
@@ -180,6 +176,8 @@ BARE_WORDS = frozenset({
 _BARE_LEAD = {"the", "a", "an", "my", "his", "her", "their", "our", "your", "its", "this", "that", "old", "young", "little",
               "poor", "dead", "late"}   # no "big"/"elder"...: "Big Brother" is a name
 KIN_NOT_NAME = "dropped: kin or role word, not a name"
+NAME_LATER = "dropped: name used only later in the book"   # its first use lies past the text indexed so far
+NAME_MOVED = "moved: name to its first use"
 # A description entity whose notes say the text keeps its identity back is not folded into whoever turns out to be it.
 HIDDEN_IDENTITY = re.compile(r"\b(identity|unnamed|nameless|unidentified|unknown (?:man|woman|person|figure|stranger|girl|boy)|"
                              r"true name|real name|disguis\w*|conceal\w*|masked|veiled|hooded)\b", re.IGNORECASE)
@@ -788,6 +786,12 @@ class Generator:
                      if opts.book_kind else bookkind.infer(book))
         self.book_shingles = text.shingles([w for b in book.blocks for w in b.words], MAX_COPY)
         self._eligible = self._eligible_blocks()
+        self._use_seqs: set[int] | None = None       # blocks that may hold a name's first use
+        self._word_seqs: dict[str, list[int]] | None = None
+        self._first_use: dict[tuple, int | None] = {}
+        self._prior_names: dict[str, set[str]] | None = None
+        self._own_first: dict[tuple, int | None] = {}
+        self._had_names: set[tuple[str, str]] = set()
 
         self.anchors: dict[int, str] = {}          # seq → anchor id
         self.seq_of: dict[str, int] = {}           # anchor id → seq
@@ -1089,6 +1093,75 @@ class Generator:
             self._merge_entities(desc, named)
             self.stats["merged: kin description into the named relative"] += 1
 
+    def _guard_names(self) -> None:
+        """The last line of defence, after every part, whichever path wrote a name (a new entity, an added
+        name, a merge or fold inside the run, an index resumed from an older run): a name anchored before the
+        book first uses it moves forward to that first use when it lies inside the text indexed so far, else
+        it goes. An earlier book's name for the entity is exempt. The entity's `from` stays its earliest name,
+        and its facets, ties and events never come before it; an entity left with no name goes with what it
+        alone held up (its ties; its place in events)."""
+        for eid, e in list(self.entities.items()):
+            kept, changed = [], False
+            for n in e["names"]:
+                s = self.seq_of.get(n["from"])
+                had = (eid, n["value"].casefold()) in self._had_names
+                to = s if s is None else self.name_seq(n["value"], s, eid, new=not had)
+                if to is not None and to != s:
+                    snapped = self.snap_forward(to)
+                    if snapped is not None:
+                        n["from"] = self.anchor(snapped)
+                        self.stats[NAME_MOVED] += 1
+                    to = snapped
+                if to is None:
+                    self.stats[NAME_LATER] += 1
+                    changed = True
+                    continue
+                changed = changed or to != s
+                kept.append(n)
+            if not changed:
+                continue
+            if not kept:
+                self._drop_entity(eid)
+                continue
+            e["names"] = kept
+            first = min(self.seq_of[n["from"]] for n in kept)
+            e["from"], self.entity_from[eid] = self.anchor(first), first
+            self._not_before(eid, first)
+
+    def _not_before(self, eid: str, first: int) -> None:
+        """Move what belongs to an entity, or names it, forward to the entity's `from` (later only)."""
+        a = self.anchor(first)
+        def move(item: dict) -> None:
+            if self.seq_of.get(item["from"], first) < first:
+                item["from"] = a
+                if item.get("id") in self.item_seq:
+                    self.item_seq[item["id"]] = first
+        for f in self.entities[eid]["facets"]:
+            move(f)
+        for r in self.relations:
+            if eid in (r["src"], r["dst"]):
+                move(r)
+        for ev in self.events:
+            if eid in ev["entities"] or (ev.get("setting") or {}).get("place") == eid:
+                move(ev)
+
+    def _drop_entity(self, eid: str) -> None:
+        """Take an entity out of the run: its ties go, events and settings stop naming it."""
+        self.entities.pop(eid, None)
+        self.entity_from.pop(eid, None)
+        gone = {r["id"] for r in self.relations if eid in (r["src"], r["dst"])}
+        self.relations[:] = [r for r in self.relations if r["id"] not in gone]
+        for r in self.relations:
+            if set(r.get("replaces", [])) & gone:
+                r["replaces"] = [x for x in r["replaces"] if x not in gone]
+                if not r["replaces"]:
+                    del r["replaces"]
+        for ev in self.events:
+            if eid in ev["entities"]:
+                ev["entities"] = [x for x in ev["entities"] if x != eid]
+            if (ev.get("setting") or {}).get("place") == eid:
+                ev["setting"] = {k: v for k, v in ev["setting"].items() if k != "place"}
+
     # ---- names that fit more than one entity -----------------------------------------------
 
     def _family(self) -> set[str]:
@@ -1327,42 +1400,162 @@ class Generator:
         best = merge.rank_names([*self._names(eid), name], {}, merge.family_names([{"entities": people}]))[0]
         return "primary" if best == name else "alias"
 
+    # ---- where a name may be anchored ------------------------------------------------------
+    # A name's first use is the first block of the book, a table of contents or cast list aside
+    # (`validate.counts_as_use`), whose words hold the name's words as a contiguous run: the rule
+    # `validate.first_uses` and `registry.spoiler_gate` apply to a finished index. A name is never
+    # anchored before it, so no position shows a name the reader has not read yet.
+
+    def _uses(self) -> set[int]:
+        if self._use_seqs is None:
+            self._use_seqs = validate.counts_as_use(self.book.blocks, self.book.chapters)
+        return self._use_seqs
+
+    def _has(self, seq: int, t) -> bool:
+        if not t or seq not in self._uses():
+            return False
+        w, t = self.book.blocks[seq].words, list(t)
+        return any(w[i:i + len(t)] == t for i in range(len(w) - len(t) + 1))
+
+    def _own(self, eid: str | None) -> tuple[str, ...]:
+        """The names a relative use is read against: a person's or creature's own names, else none."""
+        if not eid or eid not in self._ids() or self._type(eid) not in ("person", "creature"):
+            return ()
+        return tuple(self._names(eid))
+
+    def _relative(self, name: str, own: tuple[str, ...], seq: int) -> bool:
+        """Block `seq` uses `name` for a relative of the entity with these names, not for it ("the Hon. Arthur
+        Holmwood, only son of Lord Godalming"): `validate.relative_use`, the validator's and the repair's rule."""
+        if not own:
+            return False
+        said = [x for x in validate.sentences(self.book.blocks[seq].raw) if self._words_in(name, x)]
+        return bool(said) and all(validate.is_relative_use(name, list(own), x) for x in said)
+
+    @staticmethod
+    def _words_in(name: str, sentence: str) -> bool:
+        t, w = text.words(name), text.words(sentence)
+        return bool(t) and any(w[i:i + len(t)] == t for i in range(len(w) - len(t) + 1))
+
+    def first_use(self, name: str, eid: str | None = None) -> int | None:
+        """The seq of the name's first use in the whole book, or None when the book never uses it. With a
+        person or creature `eid`, its own first use: a block naming that entity's relative by it does not count."""
+        t = tuple(text.words(name))
+        if not t:
+            return None
+        own = self._own(eid)
+        if own:
+            key = (t, name, own)
+            if key not in self._own_first:
+                general = self.first_use(name)
+                seqs = [] if general is None else [q for q in self._seqs_with(t) if q >= general]
+                self._own_first[key] = next((q for q in seqs if self._has(q, t) and not self._relative(name, own, q)),
+                                            None)
+            return self._own_first[key]
+        if t not in self._first_use:
+            self._first_use[t] = next((q for q in self._seqs_with(t) if self._has(q, t)), None)
+        return self._first_use[t]
+
+    def _seqs_with(self, t: tuple) -> list[int]:
+        """Counted blocks holding the rarest of these words, in reading order (a superset of the uses)."""
+        if self._word_seqs is None:
+            self._word_seqs = {}
+            for seq in sorted(self._uses()):
+                for w in set(self.book.blocks[seq].words):
+                    self._word_seqs.setdefault(w, []).append(seq)
+        return min((self._word_seqs.get(w, []) for w in set(t)), key=len)
+
+    def _prior_name(self, eid: str | None, name: str) -> bool:
+        """An earlier book already gives this entity this name: the reader has met it, wherever this book uses it."""
+        if self._prior_names is None:
+            self._prior_names = validate.prior_names(self.opts.prior)   # the validator's exemption, carried names too
+        return bool(eid) and name.casefold() in self._prior_names.get(eid, set())
+
+    def name_seq(self, name: str, seq: int, eid: str | None = None, new: bool = True) -> int | None:
+        """Where a name may be revealed when something asks for `seq`, or None for nowhere:
+        - an earlier book's name for this entity: at `seq`;
+        - the book's first use of the name (`first_use`) after `seq`: forward to it when it lies inside the text
+          indexed so far, else nowhere; a name the book never uses stays at `seq`;
+        - for a person or creature, its own first use (a block naming its relative by the name does not count,
+          "only son of Lord Godalming" beside "Arthur Holmwood"): forward to the first own use after `seq` inside
+          the indexed text. With none there, a `new` name (joining the entity now) goes, while one the entity
+          already had (from an earlier part or a resumed index) stays where it was asked for, never moved onto a
+          block that names its relative."""
+        if self._prior_name(eid, name):
+            return seq
+        first = self.first_use(name)
+        end = getattr(self, "_indexed_end", len(self.book.blocks) - 1)
+        asked = seq
+        if first is not None and first > seq:
+            if first > end:
+                return None
+            seq = first
+        if first is None or not self._own(eid):
+            return seq
+        own = self.first_use(name, eid)
+        if own is not None and own <= seq:
+            return seq
+        if own is not None and own <= end:
+            return own
+        # No own use inside the indexed text: a name joining now goes. One the entity already had stays where it
+        # was, never slid onto the block that names its relative; a later part moves it to the own use.
+        return None if new else asked
+
+    def _core_ok(self, name: str, seq: int, eid: str | None = None) -> bool:
+        """May a block holding only the name's core ("Dracula", "chapel") carry the name? For a name with a title
+        or an article, only once the book has used it as written ("Count Dracula") at or before that block: its
+        bare rest ("Harker" for "Mrs. Harker") may be someone else, and may be all the passage says. For a name
+        with neither, also when the book never uses it as written (a note: "Quincey (the American)")."""
+        first = self.first_use(name, eid)
+        if merge._titles(name):
+            return first is not None and first <= seq
+        return first is None or first <= seq
+
     def find(self, name: str, chunk: Chunk) -> int | None:
-        """The first block of the chunk that uses this name (as written, or without its titles)."""
-        targets = [t for t in (text.words(name), list(self._core(name))) if t]
+        """The first block of the chunk that uses this name: as written, or by its core alone where
+        `_core_ok` allows it."""
+        exact, core = text.words(name), list(self._core(name))
         for seq in range(chunk.start, chunk.end + 1):
-            w = self.book.blocks[seq].words
-            if any(w[i:i + len(t)] == t for t in targets for i in range(len(w) - len(t) + 1)):
+            if self._has(seq, exact) or (core and self._has(seq, core) and self._core_ok(name, seq)):
                 return seq
         return None
 
     def earliest_mention(self, name: str, at: int) -> int:
         """The first block, in the part of the book being indexed, that uses this name as a name:
         the exact capitalized form, and a one-word name only mid-sentence ("said Fang", not "Fang
-        marks…" at a sentence start, where any word is capitalized)."""
+        marks…" at a sentence start, where any word is capitalized). Never before the name's first
+        use: a bare form found earlier ("Holmes" for "Sherlock Holmes") does not count."""
         bare = " ".join(w for w in name.split() if merge._plain(w.rstrip(".").casefold()) not in HONORIFICS) or name
         # A titled name is found only as written: the bare rest ("Harker" in "Mrs. Harker") may be someone else.
         forms = {name} if merge._titles(name) else {name, bare}
         pats = [re.compile((r"(?<=[a-z,;:] )" if len(f.split()) == 1 else r"(?<![\w'’])") + re.escape(f) + r"(?![\w'’])")
                 for f in forms if f[:1].isupper()]
-        for seq in range(self.scope_start, at):
-            if any(p.search(self.book.blocks[seq].raw) for p in pats):
+        first = self.first_use(name)
+        start = self.scope_start if first is None else max(self.scope_start, first)
+        for seq in range(start, at):
+            if seq in self._uses() and any(p.search(self.book.blocks[seq].raw) for p in pats):
                 return seq
         return at
 
-    def first_mention(self, name: str, chunk: Chunk, hint: int) -> int:
-        """Correct the model's first-paragraph guess when the name visibly occurs elsewhere in the chunk."""
-        target = text.words(name)
+    def first_mention(self, name: str, chunk: Chunk, also: str | None = None, eid: str | None = None) -> int | None:
+        """The first block of the chunk that uses the name as written. Failing that, a block that uses the
+        couple it was named in (`also`: "Mr. and Mrs. Dursley") when the book has used the name itself by then
+        or never does, or its core where `_core_ok` allows it. None when no block of the chunk may
+        carry it: the model's cited paragraph is never taken on trust, since it may only say "Harker". With
+        `eid`, a block that names that person's relative by the name does not count (`_relative`)."""
+        exact, own = text.words(name), self._own(eid)
+        for seq in range(chunk.start, chunk.end + 1):
+            if self._has(seq, exact) and not self._relative(name, own, seq):
+                return seq
+        first = self.first_use(name, eid)
+        if also:
+            for seq in range(chunk.start, chunk.end + 1):
+                if self._has(seq, text.words(also)):
+                    return seq if first is None or first <= seq else None
         core = list(self._core(name))
-        def has(seq: int, t: list[str]) -> bool:
-            w = self.book.blocks[seq].words
-            return any(w[i:i + len(t)] == t for i in range(len(w) - len(t) + 1))
-        for t in ((target,) if merge._titles(name) else (target, core)):
-            if t:
-                for seq in range(chunk.start, chunk.end + 1):
-                    if has(seq, t):
-                        return seq
-        return hint
+        for seq in range(chunk.start, chunk.end + 1):
+            if core and self._has(seq, core) and self._core_ok(name, seq, eid):
+                return seq
+        return None
 
     def new_entity_id(self, name: str) -> str:
         base = slug(name)
@@ -1502,6 +1695,9 @@ class Generator:
         known, context = self._context(chunk)
         passage = self._passage(chunk)
         self._chunk_len = chunk.end - chunk.start + 1
+        self._indexed_end = chunk.end
+        # Names each entity already had: the guard leaves one of these with no own use where it is.
+        self._had_names = {(eid, n["value"].casefold()) for eid, e in self.entities.items() for n in e["names"]}
         self.on_phase("extract")
         self._bridge = self.bridge_text(chunk)
         raw = self.llm.complete(SYSTEM, EXTRACT.format(
@@ -1598,7 +1794,12 @@ class Generator:
                 # sequels): it could name someone before the text does.
                 self.stats["dropped: not named in the passage"] += 1
                 continue
-            at = self.first_mention(name, chunk, at)
+            used = self.first_mention(name, chunk, also=ne.get("_couple"))
+            if used is None and verdict == "name":
+                self.stats["dropped: not named in the passage"] += 1   # the cited paragraph may say only "Harker"
+                continue
+            # A description wrapped around a known entity adds no name: the cited paragraph only says where it joins.
+            at = at if used is None else used
             if verdict == "known":
                 # A description wrapped around someone known ("Celene's brother Gabriel"): that entity.
                 eid = value if value in self.entities else self._localize(value, at)
@@ -1617,7 +1818,10 @@ class Generator:
             else:
                 # Introduced where the text first uses the name, even if the model only picked it up
                 # now: showing a name the reader has already read is never a spoiler.
-                at = self.earliest_mention(name, at)
+                at = self.name_seq(name, self.earliest_mention(name, at))
+                if at is None:
+                    self.stats[NAME_LATER] += 1
+                    continue
                 snapped = self.snap_forward(at)
                 if snapped is None:
                     self.stats["dropped: no anchor"] += 1
@@ -1684,7 +1888,10 @@ class Generator:
                 continue
             if eid and at is not None and nn.get("name"):
                 # A claim like any other: the checker must find the passage using this name for this individual.
-                at_name = self.first_mention(nn["name"], chunk, at)
+                at_name = self.first_mention(nn["name"], chunk, eid=eid)
+                if at_name is None:
+                    self.stats["dropped: not named in the passage"] += 1
+                    continue
                 cands.append(Candidate("name", f"nm{len(cands)}", clean_name(nn["name"]), at_name, [at_name],
                                        {"entity": eid}))
 
@@ -1839,6 +2046,7 @@ class Generator:
             self._commit(c)
         self._commit_summary(chunk)
         self._fold_kin_descriptions()
+        self._guard_names()
         self.done.append(chunk.key)
 
         delta = {k: v - before.get(k, 0) for k, v in self.stats.items() if v != before.get(k, 0)}
@@ -2141,7 +2349,11 @@ class Generator:
             # "Harker" is Jonathan and Mina alike: a family name says nothing about who this is.
             self.stats["dropped: family surname, not a name"] += 1
             return
-        snapped = self.snap_forward(max(seq, self.entity_from[eid]))
+        at = self.name_seq(name, max(seq, self.entity_from[eid]), eid)
+        if at is None:
+            self.stats[NAME_LATER] += 1   # the book uses it only past the text indexed so far
+            return
+        snapped = self.snap_forward(at)
         if snapped is None:
             return
         e["names"].append({"value": name, "kind": kind if kind in ("alias", "title", "nickname", "primary")
@@ -2384,7 +2596,7 @@ def run(book: Book, llm: LLM, opts: Options, epub_path: str | Path, out: str | P
                 "stats": {}, "validation_errors": [], "usage": None}
 
     doc = json.loads(out.read_text())
-    errors = [str(e) for e in validate.check_index(doc) + validate.check_against_book(doc, book.blocks)
+    errors = [str(e) for e in validate.check_index(doc) + validate.check_against_book(doc, book.blocks, chapters=book.chapters)
               if e.level == "error"]
     usage = getattr(llm, "usage", None)
     report = {"model": llm.name, "chunks": len(chunks), "stopped": stopped, "bookKind": gen.kind.as_dict(),
