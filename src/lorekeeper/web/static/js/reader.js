@@ -324,6 +324,12 @@ export function mountReader(root) {
     if (disposed || s.key !== key || stale()) return;   // a reply for a load that has been replaced never touches s.sync or pendingMove
     if (!r || !r.synced) {
       if (!poll || !s.sync.on) { s.sync = { on: false, override: false, reason: r?.reason }; paintSource(); }
+      else if (r?.reason === "signed-out" && !s.sync.signedOut) {
+        // Signed out while a live sync is on: it won't come back by itself, so say so now. The position stays, and so does
+        // Book Orbit's last line (a move past it still asks); a later synced reply, after signing in again, replaces this.
+        s.sync.signedOut = true;
+        paintSource();
+      }
       return;
     }
     const p = syncedP(r);
@@ -455,7 +461,8 @@ export function mountReader(root) {
     }
     const back = () => h("button.linkish", { type: "button", on: { click: backToSynced } },
       `Back to Book Orbit's position (${Math.round(y.p * 100)}%)`);
-    if (y.on && y.override) clear(el.source, y.ahead && s.p > y.p + 1e-9 ? "Ahead of where Book Orbit says you are" : "Moved by hand", back());
+    if (y.on && y.signedOut) clear(el.source, h("span", signedOutLine()), y.override ? back() : null);
+    else if (y.on && y.override) clear(el.source, y.ahead && s.p > y.p + 1e-9 ? "Ahead of where Book Orbit says you are" : "Moved by hand", back());
     else if (y.on && y.finished) {
       clear(el.source, h("span.dot-live", { "aria-hidden": "true" }), "Finished in Book Orbit");
     } else if (y.on) {
