@@ -3,9 +3,10 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { cleanPanels, lightboxHides, panelCaptions, refParts, sheetWorld, visibleArt, visibleAt, visibleWorld, unfinishedSources } = await import(join(here, "../../src/lorekeeper/web/static/js/artgate.js"));
+const { faceFactLines, firstAppearances, visibleFace, cleanPanels, lightboxHides, panelCaptions, refParts, sheetWorld, visibleArt, visibleAt, visibleWorld, unfinishedSources } = await import(join(here, "../../src/lorekeeper/web/static/js/artgate.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -160,6 +161,19 @@ test("a comic's panels and their captions come only from the view the reader has
   assert.deepEqual(panelCaptions(["e1"], () => ""), []);
   assert.deepEqual(panelCaptions(["e1"], null), []);
   assert.deepEqual(panelCaptions(undefined, text), []);
+});
+
+const faceVectors = JSON.parse(readFileSync(join(here, "../fixtures/face_gate.json"), "utf8"));
+test("a face: the shared vectors (shown.face_shown)", () => {
+  const ords = new Map(Object.entries(faceVectors.ords));
+  const firsts = firstAppearances(faceVectors.doc, ords);
+  for (const c of faceVectors.cases) {
+    assert.equal(visibleFace(c.rec, { here: c.here, ords, firsts, position: c.position, whole: c.whole, bookFinished: c.bookFinished }), c.expect, c.name);
+  }
+});
+test("a face's facts: strings only, each once", () => {
+  assert.deepEqual(faceFactLines({ faceFacts: [{ item: "f1", book: "b", text: "Dark hair." }, { text: " Dark hair. " }, { text: "" }, null, { text: 3 }, { text: "Grey eyes." }] }), ["Dark hair.", "Grey eyes."]);
+  assert.deepEqual(faceFactLines({}), []);
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }

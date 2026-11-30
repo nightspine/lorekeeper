@@ -360,3 +360,16 @@ def test_a_run_draws_the_cast_faces_first_and_files_them_with_their_facts(env):
     assert not [p for p in pics if p["kind"] != "face"]
     m = env.c.get(f"/api/library/{KEY}/art", params={"style": "ink", "finished": "all", "p": 1}).json()
     assert {p["id"] for p in m["pictures"] if p["kind"] == "face"} == {p["id"] for p in faces_}
+
+
+def test_the_face_gate_vectors_shared_with_the_browser():
+    """tests/fixtures/face_gate.json is read by tests/js/run_artgate.mjs too: both sides agree on every case."""
+    import json
+    from pathlib import Path
+    from lorekeeper import shown
+    data = json.loads((Path(__file__).parent / "fixtures" / "face_gate.json").read_text("utf-8"))
+    firsts = shown.first_appearances(data["doc"], data["ords"])
+    for c in data["cases"]:
+        got = shown.face_shown(c["rec"], here=c["here"], ords=data["ords"], firsts=firsts, position=c["position"],
+                               whole=c["whole"], book_finished=c["bookFinished"])
+        assert got is c["expect"], c["name"]

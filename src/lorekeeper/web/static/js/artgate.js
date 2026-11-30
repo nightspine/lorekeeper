@@ -111,3 +111,44 @@ export function panelCaptions(panels, text) {
   cleanPanels(panels).forEach((id, n) => { const t = text ? text(id) : null; if (typeof t === "string" && t) out.push({ n: n + 1, text: t }); });
   return out;
 }
+
+// ---- faces (one picture of a character's face; mirrors shown.face_shown, tested by tests/fixtures/face_gate.json) ----
+
+/** entity id → the ordinal, in `ords` (this book's anchors), of its first appearance in this book: the earliest of its own
+ *  `from` and its names' `from`. An entity with no anchor of this book is left out (shown.first_appearances). */
+export function firstAppearances(doc, ords) {
+  const out = new Map();
+  for (const e of Array.isArray(doc?.entities) ? doc.entities : []) {
+    if (!e || typeof e.id !== "string") continue;
+    const at = [e.from, ...(Array.isArray(e.names) ? e.names.map((n) => n?.from) : [])].filter((a) => typeof a === "string" && ords.has(a)).map((a) => ords.get(a));
+    if (at.length) out.set(e.id, Math.min(...at));
+  }
+  return out;
+}
+
+/**
+ * Whether a face (a record of kind "face") may show to a reader of this book. `here`: the face is filed in this book, so its
+ * `from` (an anchor of this book) is compared with `position` (an ordinal; -1 before the first anchor), or `whole` says the
+ * book is fully read. Otherwise it is an EARLIER book's face (`earlierFaces` of the manifest): its anchors are never compared
+ * with this book's. It shows when that book is finished (`bookFinished`) and also when the character has appeared in this
+ * book by `position` (`firsts`, from `firstAppearances`), finished or not. That is the one exception to "an unfinished earlier
+ * book shows nothing": a face is made from first-description facts only and the reader has already met the character here.
+ * Its `faceFacts` sentences are not covered by it: each follows its own item. Never run `earlierFaces` through `visibleArt`.
+ */
+export function visibleFace(rec, { here = false, ords = new Map(), firsts = new Map(), position = -1, whole = false, bookFinished = false } = {}) {
+  if (!rec || rec.kind !== "face" || typeof rec.id !== "string" || typeof rec.target !== "string") return false;
+  if (here) return visibleAt(rec.from, ords, position, whole === true);
+  if (bookFinished === true) return true;
+  const seen = firsts.get(rec.target);
+  return seen != null && (whole === true || (Number.isInteger(position) && position >= 0 && seen <= position));
+}
+
+/** The sentences of a face's `faceFacts` to show under "Drawn from:": the server already holds back the ones past the
+ *  position, so this only checks the shape ({ item, book, text } strings) and drops duplicates. */
+export function faceFactLines(rec) {
+  const out = [];
+  for (const f of Array.isArray(rec?.faceFacts) ? rec.faceFacts : []) {
+    if (f && typeof f.text === "string" && f.text.trim() && !out.includes(f.text.trim())) out.push(f.text.trim());
+  }
+  return out;
+}
