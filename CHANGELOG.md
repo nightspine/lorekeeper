@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.0](https://github.com/nightspine/lorekeeper/compare/v0.39.3...v0.40.0) (2026-11-30)
+
+
+### Features
+
+* the character's face is the Reader's picture of them, in every book of a series ([#266](https://github.com/nightspine/lorekeeper/issues/266)) ([976484c](https://github.com/nightspine/lorekeeper/commit/976484c65e5ffc7bf20d1128287f432ad306f8ca))
+
 ## [0.39.3](https://github.com/nightspine/lorekeeper/compare/v0.39.2...v0.39.3) (2026-11-30)
 
 
