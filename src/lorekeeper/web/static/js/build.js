@@ -249,6 +249,8 @@ export function partLine(pr, status) {
     // No total of parts (held back): "part 3" while running, "3 parts" once some are finished, never "of 0".
     const at = Number.isFinite(pr.index) ? pr.index : null;
     if (status === "running" || status === "building") return at != null ? `part ${(pr.last === "chunk_done" ? at + 2 : at + 1)}` : "";
+    // A finished run's `last` is a later stage (portraits, arcs, pictures), so its parts are not counted: it says so.
+    if (status === "done") return "all parts done";
     const done = at == null ? Number(pr.done) || 0 : pr.last === "chunk_done" ? at + 1 : at;
     return done > 0 ? `${done} ${done === 1 ? "part" : "parts"}` : "";
   }

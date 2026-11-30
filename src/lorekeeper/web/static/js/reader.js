@@ -239,12 +239,15 @@ export function mountReader(root) {
       // be pulled back by the sync: its answer is waited for (1.5 s at most) and the lower of the saved position and Book
       // Orbit's is used; with no answer in time, none (0), and the settled position asks again. Nothing ahead is requested.
       let seedP = keepPosition ? s.p : readingList().find((e) => e.key === key)?.p ?? s.p;
+      let capped = Boolean(posReq);
       if (posReq) {
         const early = await Promise.race([posReq, new Promise((res) => setTimeout(() => res(undefined), 1500))]);
-        if (early === undefined) seedP = 0;
+        if (early === undefined) seedP = 0;   // no answer yet: nothing is asked beyond the start until the sync has answered
         else if (early?.synced) { const bp = early.finished === true ? 1 : Number.isFinite(early.p) ? early.p : null; if (bp != null) seedP = Math.min(seedP, bp); }
+        else capped = false;   // a definite "not synced": the saved position is the position
       }
-      s.bootP = seedP;
+      // The cap (`bootP`) stays until syncPosition has answered or the person moves on purpose, never a timer (liftBoot).
+      s.bootP = capped ? seedP : null;
       s.titlesAt = { p: seedP, reached: -1 };
       for (const hsh of hashes) { const ed = await api.edition(hsh, { at: currentAt(seedP, []), indexKey: key }); if (ed) return { ed, hsh }; }
       return { ed: null, hsh: null };
@@ -301,6 +304,7 @@ export function mountReader(root) {
       repaintDupes();   // only the notice, and only when it differs: the tabs (and a search being typed in) stay as they are
     });
     if (!preview) await syncPosition(key, { reply: posReq, stale });
+    if (!stale()) liftBoot();   // the sync has answered (a position, finished, or not synced): ask at the position it settled
     return !stale();
   }
 
@@ -378,11 +382,11 @@ export function mountReader(root) {
   /** Resolves true when the change may go ahead (nothing typed, or the person discards it). A deliberate change
    *  also drops a waiting sync: the person has just said where they are. */
   function okToMove(message = "Moving your position closes the form you were editing.") {
-    if (!drawerDirty()) { dropPending(); return Promise.resolve(true); }
+    if (!drawerDirty()) { dropPending(); liftBoot(); return Promise.resolve(true); }
     if (asking) return asking;
     asking = confirmDialog({ title: "Discard what you wrote?", message, confirmLabel: "Discard", cancelLabel: "Keep editing" }).then((ok) => {
       asking = null;
-      if (ok) { dropPending(); if (s.drawer) openDrawer(s.drawer, { refresh: true, discard: true }); }   // drops the forms; the change then refreshes or closes the entry
+      if (ok) { dropPending(); liftBoot(); if (s.drawer) openDrawer(s.drawer, { refresh: true, discard: true }); }   // drops the forms; the change then refreshes or closes the entry
       return ok;
     });
     return asking;
@@ -642,6 +646,12 @@ export function mountReader(root) {
   // The server holds back pictures and chapter names past the position it knows (SPEC 7.5): it is sent with the requests
   // that carry them and, as a hint only, reported with PUT .../reading once a move settles. The screen still gates by
   // itself; this only changes what travels. "all" = the person has finished this book.
+  /** The load's cap on what the server is asked for ends: the sync has answered, or the person moved on purpose. */
+  function liftBoot() {
+    if (s.bootP == null) return;
+    s.bootP = null;
+    tellServer();
+  }
   /** The position for the server. Until the first settled move after a load, no further than where the load asked (`bootP`). */
   function serverAt() {
     const p = s.bootP != null ? Math.min(s.p, s.bootP) : s.p;
@@ -657,7 +667,6 @@ export function mountReader(root) {
     if (disposed || preview || !s.key || !s.map) return;
     serverTimer = setTimeout(async () => {
       if (disposed || !s.key || !s.map) return;
-      s.bootP = null;
       const key = s.key, at = serverAt(), sent = `${key}|${at.p.toFixed(5)}|${at.finished.join(",")}`;
       if (sent !== lastTold) { try { await api.putReading(key, at); lastTold = sent; } catch { /* asked again on the next settled move */ } }
       if (disposed || s.key !== key) return;
@@ -2649,7 +2658,7 @@ export function mountReader(root) {
     const set = s.art.sets.get(bkKey(s.series ? s.book : null));
     const { world, canEditWorld } = sheetWorld(set);
     // The position and finished books are asked at every call, so "Write it again" after a move writes for where the reader is.
-    const opened = openPictureSheet({ key: s.key, kind, target, title, moments, drawnLine, replaces, replacesStyle, figureName, through, refs, type,
+    const opened = openPictureSheet({ fileAt: () => ({ at: serverAt(), key: s.key }), key: s.key, kind, target, title, moments, drawnLine, replaces, replacesStyle, figureName, through, refs, type,
       panelText: (id) => eventSummary(id, s.series ? s.book : null),
       position: () => ({ p: s.map.frontier(s.p), finished: s.series ? finishedSet() || [] : [] }),
       // A prompt written for a position the reader has since moved back from is never put on screen.

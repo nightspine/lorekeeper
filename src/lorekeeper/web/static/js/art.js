@@ -99,7 +99,8 @@ const FRESH_MS = 30000;   // a run may add pictures meanwhile: an answer older t
 export function loadArt(key, style = null, at = null) {
   // The server holds back what lies past the position it is told (`at` = { p, finished }), so a manifest is kept per position.
   const base = `${key}\n${style || ""}`;
-  const k = `${base}\n${at && at.p != null ? `${at.p}|${(at.finished || []).join(",")}` : ""}`;
+  // no position, a position and a whole book are three different questions: three entries
+  const k = `${base}\n${at ? `${at.p ?? "whole"}|${(at.finished || []).join(",")}` : "none"}`;
   const hit = cache.get(k);
   if (!hit || Date.now() - hit.at > FRESH_MS) {
     for (const old of [...cache.keys()]) if (old !== k && old.startsWith(`${base}\n`)) cache.delete(old);
@@ -1404,7 +1405,7 @@ export async function openPictureSheet(opts) {
   const figuresBox = h("div.art-figures-box");
   function paintFigures() {
     // the reply's `ref` is the reference's URL (a string; `{url}` accepted too), only ever an /api/art/<hash>/<set>/<id> address
-    const pic = (f) => refParts(f.ref)?.url || null;
+    const pic = (f) => { const u = refParts(f.ref)?.url || null; const fa = opts.fileAt?.(); return u && fa ? withPosition(u, fa.at, fa.key) : u; };
     clear(figuresBox, figureLines(st.figures, { text: st.prompt, name: opts.figureName || undefined, thumb: pic }));
     // the reference pictures' "Applies to" choices follow the same figures: labels in the text now, names from the view
     if (refs) {

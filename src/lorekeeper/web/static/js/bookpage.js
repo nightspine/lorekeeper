@@ -2,14 +2,13 @@
 import { api } from "./api.js";
 import { parseHash, setAppbarTitle } from "./app.js";
 import { bookNo, buildDialog, builtWith, cover, modal, NO_EPUB, numWord, startBuild, statusChip } from "./build.js";
-import { loadArt, picturesForm } from "./art.js";
+import { picturesForm } from "./art.js";
 import { loadBookStyle, pictureStyleRow } from "./bookpreviews.js";
 import { openShare } from "./community.js";
 import { clear, crumbs, fmtInt, h, icon, loadError, loading, STATUS_LABEL, toast } from "./dom.js";
 import { rowAction } from "./library.js";
 import { chapterShown, placed } from "./chaptershown.js";
-import { currentAt } from "./serverat.js";
-import { reachOf, readingList, titlesRevealed } from "./reading.js";
+import { reachOf, titlesRevealed } from "./reading.js";
 import { titlesToggle } from "./chaptertitles.js";
 
 const when = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
@@ -161,13 +160,9 @@ export function mountBook(root) {
    *  an "Add pictures" run on the index as it is, then opens that run. */
   function picturesButton(d, b) {
     const btn = h("button.btn.quiet", { type: "button", on: { click: () => openPictures(d, b) } }, icon("sparkle"), h("span.lbl", "Add pictures"));
-    loadArt(d.key, null, readerAt(d.key)).then((a) => { if (a?.styles?.length && btn.isConnected) btn.querySelector(".lbl").textContent = "More pictures"; });
+    // Whether the book has pictures comes from the stored-files inventory (SPEC §7.5), not from a manifest: no picture or prompt is fetched.
+    api.artSets().then((sets) => { if (Array.isArray(sets) && sets.some((e) => e.key === d.key && e.styles?.length) && btn.isConnected) btn.querySelector(".lbl").textContent = "More pictures"; }).catch(() => {});
     return btn;
-  }
-  /** Where the person is in this book (the Reading list's position), for the server: pictures past it are held back. Null when unknown. */
-  function readerAt(key) {
-    const p = readingList().find((e) => e.key === key)?.p;
-    return Number.isFinite(p) ? currentAt(p) : null;
   }
   function openPictures(d, b) {
     const m = modal("Add pictures", { width: 640 });

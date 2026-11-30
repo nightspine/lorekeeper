@@ -124,7 +124,8 @@ export const api = {
   setProvider: (id, body) => request("PUT", `/api/providers/${encodeURIComponent(id)}`, body),
   deleteProvider: (id) => request("DELETE", `/api/providers/${encodeURIComponent(id)}`),
   claude: (fresh = false) => request("GET", `/api/claude${fresh ? "?fresh=true" : ""}`),   // legacy alias, kept for the older build dialog
-  books: () => request("GET", "/api/books"),
+  /** The uploaded books. `build` is the build form only (it chooses what to index, so section titles come whole); everything else asks without. */
+  books: ({ build = false } = {}) => request("GET", `/api/books${build ? "?build=1" : ""}`),
   deleteBook: (id) => request("DELETE", `/api/books/${id}`),
   jobs: () => { const read = readBooks().filter((x) => /^[\w.:-]{1,200}$/.test(x)); return request("GET", `/api/jobs${read.length ? `?read=${encodeURIComponent(read.join(","))}` : ""}`); },
   /** One run; `all` says the person has read the whole book ("I've read this book"), so its chapter names and totals come whole. */
