@@ -63,7 +63,7 @@ export function mountBuild(root) {
   start();
   async function start() {
     let books;
-    try { books = await api.books(); } catch (e) { if (!gone) clear(page, loadError("load the build form", e, retry)); return; }
+    try { books = await api.books({ build: true }); } catch (e) { if (!gone) clear(page, loadError("load the build form", e, retry)); return; }
     const from = params.get("from") ? await api.job(params.get("from")).catch(() => null) : null;
     if (gone) return;
     const book = books.find((b) => b.id === parts[0]);
@@ -608,6 +608,14 @@ export function mountStudio(root) {
       return clear(mainCol, loadError("open the run", e, () => monitor(jobId)));
     }
     if (disposed) return;
+    // "I've read this book" (per book, in this browser): the server then sends the run's chapter names and totals whole.
+    // Without it a run shows unread chapters by number, so ask again once the flag is known.
+    let readIt = false;
+    try { readIt = localStorage.getItem(`lk-reveal-${job.book_id}`) === "1"; } catch {}
+    if (readIt) {
+      try { job = await api.job(jobId, { all: true }); } catch { /* the masked record stands */ }
+      if (disposed) return;
+    }
 
     const m = { status: job.status, chunks: 0, wordsTotal: 0, wordsDone: 0, current: null, phase: null, stats: {},
       chunkTimes: [], feed: [], recap: null, summary: null, logs: [],
@@ -639,7 +647,7 @@ export function mountStudio(root) {
     // Chapter titles in the log and the progress line: a chapter past where the person is (their Reading list position
     // for this book, else nothing read) by its number only until they say they have read the book (chaptershown.js).
     // Until the book's chapters are known nothing of the log is shown.
-    let chs = null, reach = null, built = false;
+    let chs = null, reach = null, built = false, restart = null;
     // Withheld entirely (null) while the chapter list is unknown or empty (chaptershown.js maskRunText).
     const mask = (t) => (revealed || t == null ? t : maskRunText(t, chs, reach, tidyTitle));
     Promise.all([api.books().catch(() => null), api.catalogShared().catch(() => null)]).then(([books, cat]) => {
@@ -652,9 +660,11 @@ export function mountStudio(root) {
       schedule();
     });
     function setRevealed(on) {
+      const was = revealed;
       revealed = on;
       try { on ? localStorage.setItem(revealKey, "1") : localStorage.removeItem(revealKey); } catch {}
       if (built) { paintLog(true); schedule(); }
+      if (built && was !== on && on !== readIt) restart?.();   // the log and totals come again, whole or by number
       el.shield.style.display = on ? "none" : "";
       el.feed.style.display = el.recapCard.style.display = on ? "" : "none";
       clear(el.foundHead, h("h3", "Discoveries"), on
@@ -755,7 +765,7 @@ export function mountStudio(root) {
     // The actions repaint only when what they offer changes (the 1 s tick would otherwise take focus off Stop).
     let actionsKey = "";
     function paintActions() {
-      const key = `${m.status}|${m.wordsDone > 0}`;
+      const key = `${m.status}|${m.wordsDone > 0 || m.chunkTimes.length > 0}`;
       if (key === actionsKey) return;
       actionsKey = key;
       const keep = el.actions.contains(document.activeElement) ? document.activeElement.textContent : null;
@@ -772,7 +782,7 @@ export function mountStudio(root) {
           else boErrorToast(e);
         }
       } } }, icon("refresh"), "Resume"));
-      if (m.wordsDone > 0 || m.status === "done") {
+      if (m.wordsDone > 0 || m.chunkTimes.length > 0 || m.status === "done") {
         a.push(h(`a.btn${m.status === "done" ? ".primary" : ".quiet"}`, { "aria-label": `Read ${job.book_title}`, href: `#/reader?i=${encodeURIComponent(libraryKey(job))}` }, icon("book-open"), "Read"));
         a.push(h("a.btn.quiet", { href: `/api/jobs/${jobId}/download`, download: "" }, icon("download"), "Download index"));
       }
@@ -798,18 +808,21 @@ export function mountStudio(root) {
 
     function paint() {
       clear(el.badge, statusBadge(m.status));
-      const pct = isSideJob(job) && m.art?.[1] ? (m.art[0] / m.art[1]) * 100
-        : m.wordsTotal ? (m.wordsDone / m.wordsTotal) * 100 : m.status === "done" ? 100 : 0;
-      clear(el.pct, pct >= 10 || pct === 0 ? Math.round(pct) : pct.toFixed(1), h("small", "%"));
+      // With no total (the server holds it back past the reader's position) there is no percentage, bar fill or "of N".
+      const known = isSideJob(job) ? m.art?.[1] > 0 : m.wordsTotal > 0;
+      const pct = known ? (isSideJob(job) ? (m.art[0] / m.art[1]) * 100 : (m.wordsDone / m.wordsTotal) * 100) : m.status === "done" ? 100 : 0;
+      if (known || m.status === "done") {
+        clear(el.pct, pct >= 10 || pct === 0 ? Math.round(pct) : pct.toFixed(1), h("small", "%"));
+        el.bar.setAttribute("aria-valuenow", String(Math.round(pct)));
+      } else { clear(el.pct); el.bar.removeAttribute("aria-valuenow"); }
       el.fill.style.width = `${pct}%`;
-      el.bar.setAttribute("aria-valuenow", String(Math.round(pct)));
       el.bar.classList.toggle("live", m.status === "running");
       // Every number on this line is for the whole run: time summed over its attempts, speed over every part done,
       // tokens and cost summed. Ollama's measured speed only guesses the time left before the first part is done.
       const tot = runTotals(m.tally, { now: Date.now() / 1000, live: ["running", "stopping"].includes(m.status) });
       const rate = tot.rate;
       const guess = rate || (appState.ollama?.throughput || {})[job.config.model] || 0;
-      const remaining = guess ? (m.wordsTotal - m.wordsDone) / guess : NaN;
+      const remaining = guess && m.wordsTotal > m.wordsDone ? (m.wordsTotal - m.wordsDone) / guess : NaN;
       const u = tot.usage;
       const cur = m.current;
       const describing = m.status === "running" && m.phase === "portraits" && m.portraits;
@@ -817,11 +830,13 @@ export function mountStudio(root) {
       // Drawing pictures: a count and the money spent on pictures, never what they show (that would reveal the book).
       const drawing = m.status === "running" && (m.phase === "art" || m.phase === "previews") && m.art;
       clear(el.where,
-        isSideJob(job) ? null : h("span", "Part ", h("b.num", m.chunks ? `${Math.min(m.chunkTimes.length + (m.status === "running" ? 1 : 0), m.chunks)} / ${m.chunks}` : "—")),
-        m.art && (drawing || isSideJob(job) || m.status !== "running") ? h("span", drawing ? "Drawing pictures " : "Pictures ", h("b.num", `${m.art[0]} of ${m.art[1]}`),
+        isSideJob(job) ? null : !m.chunks && m.status === "done" ? h("span", "All parts ", h("b.num", "done"))
+          : !m.chunks && ["stopped", "failed", "interrupted"].includes(m.status) ? h("span", "Parts ", h("b.num", "stopped part way")) : h("span", "Part ", h("b.num", m.chunks ? `${Math.min(m.chunkTimes.length + (m.status === "running" ? 1 : 0), m.chunks)} / ${m.chunks}`
+          : m.chunkTimes.length || m.status === "running" ? String(m.chunkTimes.length + (m.status === "running" ? 1 : 0)) : "—")),
+        m.art && (drawing || isSideJob(job) || m.status !== "running") ? h("span", drawing ? "Drawing pictures " : "Pictures ", h("b.num", m.art[1] > 0 ? `${m.art[0]} of ${m.art[1]}` : String(m.art[0])),
           m.art[2] ? [", ", h("b.num", `$${m.art[2].toFixed(m.art[2] < 1 ? 3 : 2)}`), " on pictures"] : null) : null,
-        describing && h("span", "Describing the cast ", h("b.num", `${m.portraits[0]} / ${m.portraits[1]}`), " chapters"),
-        arcing && h("span", "Writing book arcs ", h("b.num", `${m.arcs[0]} / ${m.arcs[1]}`), " chapters"),
+        describing && h("span", "Describing the cast ", h("b.num", m.portraits[1] > 0 ? `${m.portraits[0]} / ${m.portraits[1]}` : String(m.portraits[0])), " chapters"),
+        arcing && h("span", "Writing book arcs ", h("b.num", m.arcs[1] > 0 ? `${m.arcs[0]} / ${m.arcs[1]}` : String(m.arcs[0])), " chapters"),
         cur && m.status === "running" && !describing && !arcing && !drawing && mask(cur.chapter) && h("span", "Reading ", h("b", mask(cur.chapter))),
         tot.elapsed != null ? h("span", "Elapsed ", h("b.num", fmtDuration(tot.elapsed))) : null,
         m.status === "running" && !describing && !arcing && !drawing && !isSideJob(job) && h("span", "Remaining ", h("b.num", isFinite(remaining) ? `≈ ${fmtDuration(remaining)}` : (job.config.provider || "ollama") === "ollama" ? "estimating…" : "a few minutes")),
@@ -892,17 +907,17 @@ export function mountStudio(root) {
         case "queued": m.status = "queued"; m.keyNote = null; m.logs.push({ t: e.t, line: e.resume ? "queued to resume" : "queued" }); break;
         case "running": m.status = "running"; m.error = null; m.keyNote = null;
           m.logs.push({ t: e.t, line: e.resume ? "resuming from last checkpoint" : "running" }); break;
-        case "start": m.chunks = e.chunks; m.wordsTotal = e.words; m.wordsDone = e.words_done;
+        case "start": m.chunks = Number(e.chunks) || 0; m.wordsTotal = Number(e.words) || 0; m.wordsDone = Number(e.words_done) || 0;
           m.chunkTimes = m.chunkTimes.slice(0, e.done); break;
         case "chunk": m.current = e; m.phase = "extract"; break;
         case "phase": m.phase = e.phase; break;
-        case "portraits": m.phase = "portraits"; m.portraits = [e.done, e.total]; break;
-        case "arcs": m.phase = "arcs"; m.arcs = [e.done, e.total]; break;
+        case "portraits": m.phase = "portraits"; m.portraits = [Number(e.done) || 0, Number(e.total) || 0]; break;
+        case "arcs": m.phase = "arcs"; m.arcs = [Number(e.done) || 0, Number(e.total) || 0]; break;
         case "art": m.phase = "art"; m.art = [Number(e.done) || 0, Number(e.total) || 0, Number(e.cost) || 0]; break;
         // A style previews run: its pictures counted the same way (nothing of what they show).
         case "previews": m.phase = "previews"; m.art = [Number(e.done) || 0, Number(e.total) || 0, Number(e.cost) || 0]; break;
         case "chunk_done":
-          m.wordsDone += e.words; m.chunkTimes.push(e.seconds);
+          m.wordsDone += Number(e.words) || 0; m.chunkTimes.push(Number(e.seconds) || 0);
           m.stats = e.stats; m.lastDelta = e.delta || {};
           if (e.added?.length) {
             const items = e.added.slice().reverse().map(feedItem);
@@ -911,10 +926,13 @@ export function mountStudio(root) {
             while (el.feed.children.length > 120) el.feed.lastChild.remove();
             m.feed.push(...e.added);
           }
-          if (live) announce(`Part ${e.index + 1} of ${e.chunks} done: ${e.delta?.entities || 0} entries and ${e.delta?.facets || 0} details added.`);
+          if (live) announce(`Part ${e.index + 1}${e.chunks ? ` of ${e.chunks}` : ""} done: ${e.delta?.entities || 0} entries and ${e.delta?.facets || 0} details added.`);
           break;
         case "recap": m.recap = e.text; if (e.summary) m.summary = { chapter: e.chapter, text: e.summary }; break;
-        case "log": m.logs.push({ t: e.t, line: e.line }); break;
+        case "log":
+          // A line the server withholds (a book the person has not marked read) arrives as null: skipped, with one quiet note.
+          if (e.line == null) { if (!m.hiddenLog) { m.hiddenLog = true; m.logs.push({ t: e.t, line: "Some log lines are hidden until you've read this book." }); } break; }
+          m.logs.push({ t: e.t, line: e.line }); break;
         case "done": m.status = "done"; m.stats = e.report?.stats || m.stats;
           if (live) { toast(`Finished “${job.book_title}”`); announce("Generation finished."); }
           // Names stay out of this note: the run covers the whole book, the reader may not have.
@@ -924,8 +942,8 @@ export function mountStudio(root) {
           if (e.reason === "no-key") { m.keyNote = e.detail || "Add the missing key in Settings to resume this run."; if (live) toast(m.keyNote, "error"); }
           else if (live) toast("Run stopped. Resume any time.");
           refresh(); break;
-        case "failed": m.status = "failed"; m.error = e.error; m.logs.push({ t: e.t, line: `failed: ${e.error}` });
-          if (live) toast(`Run failed: ${e.error}`, "error"); refresh(); break;
+        case "failed": m.status = "failed"; m.error = e.error ?? "The reason is hidden until you've read this book."; m.logs.push({ t: e.t, line: `failed: ${m.error}` });
+          if (live) toast(`Run failed: ${m.error}`, "error"); refresh(); break;
       }
       schedule();
     }
@@ -933,12 +951,12 @@ export function mountStudio(root) {
     // Replay history silently, then go live. EventSource reconnects on its own and the server replays the whole log;
     // `handle` skips every event it has already folded (by `n`), so a reconnect never counts anything twice.
     let live = false;
-    const source = new EventSource(`/api/jobs/${jobId}/events`);
+    const source = new EventSource(api.jobEventsUrl(jobId, { all: readIt }));
     source.onmessage = (msg) => handle(JSON.parse(msg.data));
     // The event log can't express "the server restarted mid-run", so the job record is authoritative.
     const sync = async () => {
       try {
-        const j = await api.job(jobId);
+        const j = await api.job(jobId, { all: readIt });
         if (j.status !== m.status) {
           m.status = j.status;
           // Only a failed run shows an error: an older server's "failed for a missing key" now loads as stopped.
@@ -955,6 +973,7 @@ export function mountStudio(root) {
       if (++ticks % 5 === 0) sync();
     }, 1000);
     ctx.cleanup.push(() => { source.close(); clearInterval(ticker); });
+    restart = () => { source.close(); clearInterval(ticker); monitor(jobId); };
     m.status = job.status;
     paint();
   }
