@@ -399,12 +399,14 @@ def previews_config(raw) -> dict:
 class JobManager:
     def __init__(self, root: Path, books: BookStore, index_dir: Path, ollama_url: str,
                  keys=lambda provider: None, provider_config=lambda provider: {},
-                 prior_for=lambda job: [], distinct_for=lambda job: set()) -> None:
+                 prior_for=lambda job: [], distinct_for=lambda job: set(),
+                 previous_for=lambda job: None) -> None:
         self.root, self.books, self.index_dir, self.ollama_url = root, books, index_dir, ollama_url
         self.prior_for = prior_for   # job → earlier books' index documents, for series context
         self.keys = keys   # provider id → API key or None; a callable, so a key saved in Settings applies to the next run
         self.provider_config = provider_config   # provider id → {base_url, model} (the custom server)
         self.distinct_for = distinct_for   # job → pairs of entity ids a person marked "not the same"
+        self.previous_for = previous_for   # job → the index of this edition a rebuild replaces (its ids are kept), or None
         self.after_run = None   # job → dict, run on a finished index (the app sets editor.reapply)
         self.art_store = None   # web.art.ArtStore, set by the app
         self.art_inputs = None  # job → (index doc, epub.Book, earlier books' docs), set by the app
@@ -1293,6 +1295,12 @@ class JobManager:
             self._emit(job, {"type": "log", "line": f"your edits: {got.get('applied', 0)} applied again{gone}"})
         return got
 
+    def _previous(self, job: Job) -> dict | None:
+        try:
+            return self.previous_for(job)
+        except Exception:  # noqa: BLE001 - ids not kept is the old behaviour, never a failed build
+            return None
+
     def _run(self, job: Job) -> None:
         flag = self.stop_flags[job.id] = threading.Event()
         job.status, job.started = "running", job.started or _now()
@@ -1311,7 +1319,8 @@ class JobManager:
                 verify=bool(c.get("verify", True)), series_id=c.get("series_id") or None,
                 book_key=c.get("book_key") or None, license=c.get("license") or "CC0-1.0",
                 prior=self.prior_for(job) if c.get("series_id") else [],
-                whole_story=bool(c.get("whole_story")), distinct=set(self.distinct_for(job)))
+                whole_story=bool(c.get("whole_story")), distinct=set(self.distinct_for(job)),
+                previous=self._previous(job))
             kind = c.get("book_kind") or "auto"
             opts.book_kind = None if kind == "auto" else kind   # None: the generator infers it
             if opts.prior:
