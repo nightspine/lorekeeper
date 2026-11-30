@@ -63,3 +63,14 @@ export function removedCaption(it) {
   if (!name) return "A picture";
   return it.kind === "portrait" ? `${name}, portrait` : name;
 }
+
+/**
+ * The position the removed list is asked at, from the book page's `reachOf` value and the earlier books this browser marked
+ * finished for the series. null when the position is unknown: the page then asks for nothing and shows no section (it must
+ * not lean on the server's held position). "all" is the whole book; `{p}` carries its fraction and the finished books.
+ */
+export function removedAt(reach, finished = []) {
+  if (reach === "all") return { p: 1, finished: ["all"] };
+  if (reach && Number.isFinite(reach.p)) return { p: reach.p, finished: Array.isArray(finished) ? [...finished] : [] };
+  return null;
+}

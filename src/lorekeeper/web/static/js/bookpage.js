@@ -4,7 +4,9 @@ import { parseHash, setAppbarTitle } from "./app.js";
 import { bookNo, buildDialog, builtWith, cover, modal, NO_EPUB, numWord, startBuild, statusChip } from "./build.js";
 import { picturesForm } from "./art.js";
 import { loadBookStyle, pictureStyleRow } from "./bookpreviews.js";
-import { cleanRemoved, removedAgo, removedCaption } from "./artremoved.js";
+import { cleanRemoved, removedAgo, removedAt, removedCaption } from "./artremoved.js";
+import { rememberedFinished } from "./finished.js";
+import { withPosition } from "./serverat.js";
 import { openShare } from "./community.js";
 import { clear, crumbs, fmtInt, h, icon, loadError, loading, STATUS_LABEL, toast } from "./dom.js";
 import { rowAction } from "./library.js";
@@ -15,12 +17,15 @@ import { titlesToggle } from "./chaptertitles.js";
 const when = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 const KIND_LABEL = { fiction: "Fiction", "non-fiction": "Non-fiction", "self-help": "Self-help" };
 /** "Recently removed pictures": a row under Picture style, only when the server lists something. Restore is the undo route. */
-function removedRow(key, at) {
+function removedRow(key, at, seriesId) {
   const box = h("div.rm-wrap");
   let gone = false;
+  // The position is the Reading list's, turned into the server's query; unknown: nothing is asked and nothing shown.
+  const pos = removedAt(at, rememberedFinished(window.localStorage, seriesId, key) || []);
   async function load() {
+    if (!pos) return;
     let list = [];
-    try { const r = await api.artRemoved(key, at); list = cleanRemoved(r, key); } catch { list = []; }
+    try { const r = await api.artRemoved(key, pos); list = cleanRemoved(r, key); } catch { list = []; }
     if (gone) return;
     paint(list);
   }
@@ -36,7 +41,7 @@ function removedRow(key, at) {
       });
       const caption = removedCaption(it);
       return h("li.rm-item",
-        it.url ? h("img.rm-thumb", { src: it.url, alt: "", width: 48, height: 48, loading: "lazy", decoding: "async", on: { error: (e) => e.target.remove() } }) : h("span.rm-thumb"),
+        it.url ? h("img.rm-thumb", { src: withPosition(it.url, pos, key), alt: "", width: 48, height: 48, loading: "lazy", decoding: "async", on: { error: (e) => e.target.remove() } }) : h("span.rm-thumb"),
         h("div.rm-text", h("span.rm-cap", caption), h("span.subtle.rm-when", removedAgo(it.at)), err),
         btn);
     }))));
@@ -94,7 +99,7 @@ export function mountBook(root) {
     previews?.dispose();
     previews = d ? pictureStyleRow(d.key, row) : null;
     removed?.dispose();
-    removed = d ? removedRow(d.key, at) : null;
+    removed = d ? removedRow(d.key, at, b.seriesInfo?.id) : null;
 
     const seriesForm = b.source === "upload" ? (() => {
       const name = h("input.input", { id: "s-name", value: b.series?.name || "", placeholder: "Series name, e.g. Sherlock Holmes", "aria-label": "Series name" });

@@ -1,6 +1,8 @@
 // Tiny DOM helpers. Index content is untrusted (indexes may come from anyone), so text always
 // goes through textContent — there is no innerHTML anywhere in the app except fixed SVG icons.
 
+import { lingerTimer } from "./lingertimer.js";
+
 const ICONS = {
   "book-open": '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
   wand: '<path d="m15 4 1.5-1.5M20 9l1.5-1.5M18 4l-1 1M14 2v2M22 10h-2M4 20 15 9"/><path d="m17 7-2-2"/>',
@@ -173,13 +175,14 @@ export function toast(message, kind = "ok", { host = null, action = null, linger
   if (kind === "ok") {
     // `linger` (ms) keeps an Undo toast longer; hovering or focusing it holds the timer, leaving restarts it.
     const ms = linger || (action ? 9000 : 3800);
-    let t = setTimeout(() => el.remove(), ms);
     if (linger) {
-      const hold = () => { clearTimeout(t); t = null; };
-      const resume = () => { if (!t && el.isConnected) t = setTimeout(() => el.remove(), ms); };
-      el.addEventListener("mouseenter", hold); el.addEventListener("mouseleave", resume);
-      el.addEventListener("focusin", hold); el.addEventListener("focusout", () => { if (!el.matches(":hover")) resume(); });
-    }
+      // hover or focus inside the toast holds it; it restarts only when neither does
+      const tm = lingerTimer(ms, () => el.remove());
+      el.addEventListener("mouseenter", () => tm.enter());
+      el.addEventListener("mouseleave", () => tm.leave(el.contains(document.activeElement)));
+      el.addEventListener("focusin", () => tm.focusIn());
+      el.addEventListener("focusout", (e) => tm.focusOut(Boolean(e.relatedTarget && el.contains(e.relatedTarget)), el.matches(":hover")));
+    } else setTimeout(() => el.remove(), ms);
   }
   return () => el.remove();
 }
