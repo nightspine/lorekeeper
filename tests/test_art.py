@@ -5470,3 +5470,188 @@ def test_the_drift_check_is_off_by_default_and_ends_in_keeping_when_on():
     assert len(eye.compared) == 1                                    # the look comparison stays on
     il2, rep2, sink2, _, im2 = oren_run(Seeing(same={"same": False, "differs": ["x"]}))   # on, the default end: kept
     assert [p["from"] for p in pics(sink2)] == ["a3", "a10"] and rep2.versions["kept: version drifted"] == 1
+
+# ---- a figure with a reference picture is not described by its looks (`reference_looks`)
+
+def test_reference_looks_finds_body_looks_of_the_labelled_figures_only_and_lets_clothes_sex_and_role_words_stand():
+    looks = art.reference_looks
+    both = {"A", "B"}
+    assert looks("Figure A, a dark-haired young man in a red coat, grips the rail.", both) == {"A": ["hair"]}
+    assert looks("Figure A has green eyes. Figure B has a scarred face and pale skin.", both) == {"A": ["eyes"], "B": ["face", "skin"]}
+    assert looks("Figure A, a small girl in a green cloak, runs. She is thin.", {"A"}) == {"A": ["age", "build"]}
+    assert looks("Figure A, a man of sixteen, kneels; figure B, a tall woman, waits.", both) == {"A": ["age"], "B": ["build"]}
+    assert looks("Figure A, a Gold of the ruling caste, tall and proud, wears a coat.", {"A"}) == {"A": ["build"]}
+    # the words before a label that follows a comma at the head of a sentence are the figure's
+    assert looks("A thin young man with a shaved head, figure A, in a dark coat, nods.", {"A"}) == {"A": ["build"]}
+    assert looks("On the bank stands figure A, in a dark coat, a tall tree behind.", {"A"}) == {}
+    # who they are, clothes, gear, a pose, a verb: no hit (each a sentence that once was cut)
+    for fine in ("Figure A, a young man in a red coat and tall boots, with a short sword and a wide hat, stands.",
+                 "Figure A, an old woman in a grey shawl, turns her face to the door and eyes the crowd, her eyes narrowed.",
+                 "Figure A wears very tall boots and a very short sword at the gate.",
+                 "Figure A stands, tall boots on, at the gate.",
+                 "Figure A takes a short step toward the man.",
+                 "Figure A shouldered his pack and muscled the door at the gate.",
+                 "His hand curls around the hilt held by figure A.",
+                 "Figure A helps build the barricade.",
+                 "Figure A wears an open-necked shirt and gold-framed spectacles in the timber-framed hall.",
+                 "Figure A eyes the gate and then faces the road.",
+                 "Figure A then faces the door.",
+                 "Figure A lifts her chin.",
+                 "Figure A leads a company of twenty soldiers through the gate.",
+                 "Figure A wears aged leather boots.",
+                 "In the roughly built hall, figure A waits.",
+                 "Figure A, in their liveries, stands in his prime.",
+                 "Figure A wears a wrinkled coat of tanned leather with gold braids.",
+                 "Figure A, a soldier in dark armour, faced the gate."):
+        assert looks(fine, {"A"}) == {}, fine
+    # a figure with no reference, and text about no figure
+    assert looks("Figure B has red hair.", {"A"}) == {}
+    assert looks("A tall man with red hair stands in the rain.", {"A"}) == {}
+    # the text about a figure runs to the next label, so another figure's hair is the other's
+    assert looks("Figure A, in a cloak, nods at figure B, whose hair is white.", {"A"}) == {}
+    assert looks("Figure A, in a cloak, nods at figure B, whose white hair is long.", {"B"}) == {"B": ["hair"]}
+    # words that lead into a label after a comma are that label's, wherever it sits in the sentence
+    assert looks("Figure A greets a small old girl, figure B, at the gate.", {"A"}) == {}
+    assert looks("Figure A greets a small old girl, figure B, at the gate.", {"B"}) == {"B": ["age"]}
+    assert looks("Figure A, a woman in a red coat, faces a tall grey-haired man, figure B.", {"A"}) == {}
+    # a number of years only on a person
+    assert looks("Figure A, a man of twenty, waits.", {"A"}) == {"A": ["age"]}
+    assert looks("Figure A, an old soldier, is powerfully built.", {"A"}) == {"A": ["age"]}
+    # a sentence with a pronoun and no label goes on about the figure before it
+    assert looks("Figure A, in a cloak, stands. He has white hair.", {"A"}) == {"A": ["hair"]}
+    assert looks("Figure A, in a cloak, stands. The room has white hair.", {"A"}) == {}
+
+
+def test_strip_looks_cuts_only_a_hyphen_look_adjective_before_a_noun_and_repairs_the_article():
+    strip = art.strip_looks
+    assert strip("Figure A, a dark-haired man in a red coat, grips the rail.", {"A"}) == "Figure A, a man in an red coat, grips the rail." \
+        or strip("Figure A, a dark-haired man in a red coat, grips the rail.", {"A"}) == "Figure A, a man in a red coat, grips the rail."
+    assert strip("A dark-haired, green-eyed man, figure A, nods.", {"A"}) == "A man, figure A, nods."
+    assert strip("Figure A, a dark-haired old man, nods.", {"A"}) == "Figure A, an old man, nods."
+    assert strip("Figure A, a red-haired woman, nods.", {"A"}) == "Figure A, a woman, nods."
+    assert strip("Figure A, an auburn-haired elder, nods.", {"A"}) == "Figure A, an elder, nods."
+    assert strip("Figure A, a dark-haired and green-eyed man, nods.", {"A"}) == "Figure A, a man, nods."
+    # nothing else is cut: bare words, numbers, other figures, predicate position
+    for keep in ("Figure A wears tall boots and is tall.", "Figure A is tall and thin and stands in a red coat.",
+                 "Figure A, a man of twenty, has curly hair.", "Figure A has green eyes.", "Figure A is dark-haired.",
+                 "Figure A wears an open-necked shirt."):
+        assert strip(keep, {"A"}) == keep
+    assert strip("Figure A, a man, nods at figure B, a red-haired miller.", {"A"}) == "Figure A, a man, nods at figure B, a red-haired miller."
+
+
+def test_a_scene_text_describing_a_reference_figures_look_gets_one_rewrite_naming_it():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira", "Oren"], events=[event(8, 10, "Mira and Oren stand at the gate.", ["mira", "oren"])])
+    bad = f"{ROOM} Figure A, a dark-haired young woman in a blue coat, and figure B, a red-haired miller, stand at the gate."
+    good = f"{ROOM} Figure A, a young woman in a blue coat, and figure B, a red-haired miller, stand at the gate."
+    t.scene = lambda p: good if "It was rejected" in p else bad
+    pr = il.make_prompt(il.job("event", "e8", at="a11"))
+    ws = writer_calls(t)
+    assert len(ws) == 2 and 'figure A has a reference picture that gives their hair: do not describe them (not "dark-haired")' in ws[-1]
+    assert "figure B has" not in ws[-1].split("It was rejected")[1]     # figure B has no reference: its hair is the writer's
+    assert pr.body == good and il.report.dropped["rewritten: look words for a figure with a reference"] == 1
+    assert "kept: look words for a figure with a reference" not in il.report.dropped
+
+
+def test_a_clean_text_or_one_with_no_reference_figure_is_written_once():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira", "Oren"], events=[event(8, 10, "Mira and Oren stand at the gate.", ["mira", "oren"])])
+    t.scene = lambda p: f"{ROOM} Figure A, a young woman in a blue coat, and figure B, a red-haired miller in a smock, stand at the gate."
+    il.make_prompt(il.job("event", "e8", at="a11"))
+    assert len(writer_calls(t)) == 1 and not il.report.dropped
+    il2, t2, im2, sink2 = crowd(pictured=[], shows=["Mira"], events=[event(8, 10, "Mira stands at the gate.", ["mira"])])
+    t2.scene = lambda p: f"{ROOM} Figure A, a dark-haired young woman in a blue coat, stands at the gate."
+    il2.make_prompt(il2.job("event", "e8", at="a11"))
+    assert len(writer_calls(t2)) == 1 and not il2.report.dropped
+
+
+def test_a_rewrite_that_still_describes_the_look_has_a_hyphen_adjective_cut_and_anything_else_kept_and_counted():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira"], events=[event(8, 10, "Mira stands at the gate.", ["mira"])])
+    bad = f"{ROOM} Figure A, a dark-haired young woman in a blue coat, stands at the gate."
+    again = f"{ROOM} Figure A, a green-eyed young woman in a blue coat, stands at the gate."
+    t.scene = lambda p: again if "It was rejected" in p else bad
+    pr = il.make_prompt(il.job("event", "e8", at="a11"))
+    assert pr.body == f"{ROOM} Figure A, a young woman in a blue coat, stands at the gate." and len(writer_calls(t)) == 2
+    assert il.report.dropped["fixed: look words cut for a figure with a reference"] == 1
+    assert "kept: look words for a figure with a reference" not in il.report.dropped
+    # a look that is not a hyphen adjective is never cut: the text stands and is counted
+    again = f"{ROOM} Figure A, a young woman in a blue coat with grey eyes, stands at the gate."
+    pr = il.make_prompt(il.job("event", "e8", at="a11"))
+    assert pr.body == again and il.report.dropped["kept: look words for a figure with a reference"] == 1
+    assert "  1 x kept: look words for a figure with a reference" in il.report.lines()
+
+
+def test_a_rewrite_that_describes_more_figures_than_the_first_does_not_replace_it():
+    il, t, im, sink = crowd(pictured=["mira", "oren"], shows=["Mira", "Oren"], events=[event(8, 10, "Mira and Oren stand.", ["mira", "oren"])])
+    one = f"{ROOM} Figure A, a grey-eyed young woman, and figure B, a miller, stand at the gate."
+    two = f"{ROOM} Figure A, a grey-eyed young woman, and figure B, a miller with a thick beard, stand at the gate."
+    t.scene = lambda p: two if "It was rejected" in p else one
+    pr = il.make_prompt(il.job("event", "e8", at="a11"))
+    assert pr.body == f"{ROOM} Figure A, a young woman, and figure B, a miller, stand at the gate.".replace("miller, stand", "miller, stand")
+    assert "gives their eyes" in writer_calls(t)[-1] and il.report.dropped["fixed: look words cut for a figure with a reference"] == 1
+
+
+def test_the_look_rewrite_keeps_every_label():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira", "Oren"], events=[event(8, 10, "Mira and Oren stand at the gate.", ["mira", "oren"])])
+    bad = f"{ROOM} Figure A, a dark-haired young woman, and figure B, a miller, stand at the gate."
+    lost = f"{ROOM} Figure A, a young woman, stands at the gate with a miller."
+    t.scene = lambda p: lost if "It was rejected" in p else bad
+    pr = il.make_prompt(il.job("event", "e8", at="a11"))
+    assert [f["label"] for f in pr.figures] == ["A", "B"]     # the rewrite lost figure B: the first text stands, cut
+    assert pr.body == f"{ROOM} Figure A, a young woman, and figure B, a miller, stand at the gate."
+
+
+def test_the_look_check_is_off_for_a_bench_and_leaves_portraits_alone():
+    il, t, im, sink = crowd(pictured=["mira"], shows=["Mira"], events=[event(8, 10, "Mira stands at the gate.", ["mira"])])
+    il.check_looks = False
+    t.scene = lambda p: f"{ROOM} Figure A, a dark-haired young woman in a blue coat, stands at the gate."
+    il.make_prompt(il.job("event", "e8", at="a11"))
+    assert len(writer_calls(t)) == 1
+
+
+def test_a_portrait_place_thing_comic_and_portrait_soften_are_not_checked_for_looks():
+    looks = "a dark-haired woman with green eyes and a tall, lean frame, a man of twenty"
+    long = " in soft morning light with a grey stone wall behind and a low green hill beyond the wooden gate"
+    # a portrait, a place and a thing: one writer call, the text as written
+    bk = book(("One", CH1), ("Two", CH2))
+    d = base_doc(bk)
+    d["entities"].append(ent("lamp", "the lamp", "thing", facets=[]))
+    t = Text(scene=lambda p: f"A close view of {looks}{long}, with a brass lamp on a shelf.")
+    il, t = fresh(d, bk, t)
+    for kind, target in (("portrait", "mira"), ("place", "mill"), ("thing", "lamp")):
+        n = len(writer_calls(t))
+        pr = il.make_prompt(il.job(kind, target, at="a11"))
+        assert len(writer_calls(t)) == n + 1 and "dark-haired" in pr.body and "green eyes" in pr.body, kind
+    assert not any("look words" in k for k in il.report.dropped)
+    # a portrait's soften
+    pr = il.soften(il.job("portrait", "mira", at="a11"), "A portrait of a woman.", "safety")
+    assert "dark-haired" in pr.body and not any("look words" in k for k in il.report.dropped)
+    # a comic: the panels carry the looks and the page is written once
+    bk, d = comic_doc()
+    panel = lambda p: [f"{PANEL} Figure A, a dark-haired man with green eyes, waits." for _ in re.findall(r'<moment n="(\d+)"', p)]  # noqa: E731
+    il, t = fresh(d, bk, Text(comic=panel))
+    pr = il.make_prompt(il.job("comic", "Two", at="a9"))
+    assert "dark-haired" in pr.body and len(t.prompts) == 1 and not any("look words" in k for k in il.report.dropped)
+
+
+def test_a_hyphen_look_is_cut_only_before_a_person_word_and_a_bare_look_word_only_when_it_describes_the_figure():
+    strip, looks = art.strip_looks, art.reference_looks
+    for keep in ("Figure A, dark-haired, waits.", "Figure A is dark-haired and proud.", "Figure A, green-eyed, grips the rail.",
+                 "Figure A, a dark-haired, waits.", "Figure A holds a dark-haired dog.", "Figure A, a red-haired wig in hand, waits.",
+                 "Figure A, a man, nods; his dark-haired friend waits."):
+        assert strip(keep, {"A"}) == keep, keep
+    assert strip("Figure A, a dark-haired old man, waits.", {"A"}) == "Figure A, an old man, waits."
+    assert strip("Figure A, a dark-haired, green-eyed soldier, waits.", {"A"}) == "Figure A, a soldier, waits."
+    assert strip("Figure A, a dark-haired figure, waits.", {"A"}) == "Figure A, a figure, waits."
+    # bare look adjectives: not on things or actions
+    for fine in ("Figure A wears blond leather and a curly bracket.", "Figure A swings a bearded axe at a balding tree.",
+                 "Figure A takes a muscular swing."):
+        assert looks(fine, {"A"}) == {}, fine
+    assert looks("Figure A, a bearded old man, waits.", {"A"}) == {"A": ["hair"]}
+    assert looks("Figure A is balding.", {"A"}) == {"A": ["hair"]}
+    assert looks("Figure A has a bald head.", {"A"}) == {"A": ["hair"]}
+    assert looks("Figure A, a muscular woman, waits.", {"A"}) == {"A": ["build"]}
+
+
+def test_a_hyphen_look_with_no_article_determiner_or_possessive_before_it_is_kept():
+    strip = art.strip_looks
+    assert strip("Figure A meets dark-haired man at the gate.", {"A"}) == "Figure A meets dark-haired man at the gate."
+    assert strip("Figure A meets his dark-haired man at the gate.", {"A"}) == "Figure A meets his man at the gate."

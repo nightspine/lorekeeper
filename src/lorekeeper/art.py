@@ -813,6 +813,210 @@ def labels_in(text: str) -> list[str]:
     return sorted(set(FIGURE.findall(text or "")))
 
 
+# A figure whose <entry> says portrait="yes" has a reference picture, which gives its face, hair, eyes, skin and build; when the
+# text describes them too, the image model follows the words (a "dark-haired" figure drawn black-haired over a fair
+# reference). `reference_looks` finds those words by code in the text about such a figure. Small closed classes, no book's
+# words. Clothes, sex, role and "young" / "old" (who the figure is) stay the writer's; a number of years, "elderly", "middle-aged",
+# "boyish", or a body-size word before a person word ("a small girl", "a frail man") are the body's and are flagged.
+# Words that are a look wherever they stand in a figure's text (never a verb or a piece of clothing or gear).
+_BARE_LOOK = {w: k for k, ws in {
+    "hair": ("hairline", "hairstyle", "ponytail", "beard", "moustache", "mustache", "sideburns", "whiskers", "stubble",
+             "brunette", "redhead", "tresses"),
+    "skin": ("complexion", "freckles", "pallor"),
+    "build": ("physique", "stature"),
+}.items() for w in ws}
+# adjectives that are a look only when they describe the figure: before a hair, face or person word (one or two plain
+# adjectives between) or after "is"; never "blond leather", "curly bracket", "bearded axe", "balding tree", "muscular swing"
+_ADJ_LOOK = {"haired": "hair", "curly": "hair", "bald": "hair", "balding": "hair", "bearded": "hair", "shaven": "hair",
+             "blond": "hair", "blonde": "hair", "auburn": "hair", "ruddy": "skin", "swarthy": "skin", "sallow": "skin",
+             "pallid": "skin", "freckled": "skin", "muscular": "build"}
+_BODY_NOUN = {"hair", "head", "face", "skin", "chin", "jaw", "brow", "scalp", "arms", "shoulders", "chest", "body", "frame",
+              "neck", "hands", "forearms", "build"}
+# a part of the body that is a look only with a describing word right before it ("a strong jaw", "dark eyes", "grey hair"),
+# never "his hair", "lifts her chin", "eyes the gate" (a verb), "then faces the road"
+_PART_KIND = {"hair": "hair", "hairs": "hair", "skin": "skin", "brow": "eyes", "brows": "eyes", "eyebrow": "eyes", "eyebrows": "eyes",
+              "lashes": "eyes", "eyelashes": "eyes", "eyes": "eyes", "eye": "eyes", "face": "face", "faces": "face",
+              "cheekbones": "face", "cheeks": "face", "jaw": "face", "jawline": "face", "chin": "face", "nose": "face",
+              "lips": "face", "forehead": "face", "features": "face"}
+# of those, the ones that are also a verb or that a pose uses ("faces", "eyes"): the describing word must itself stand after a
+# determiner, possessive or "with" ("with dark eyes", "his lean face")
+_PART_STRICT = {"eyes", "eye", "face", "faces", "chin", "nose", "jaw", "lips", "cheeks", "forehead"}
+_DESCRIBER_BEFORE = {"his", "her", "their", "its", "a", "an", "the", "with", "and", "of", "has", "have", "had"}
+_NOT_DESCRIBING = {"his", "her", "their", "its", "a", "an", "the", "into", "in", "at", "on", "to", "toward", "towards", "of", "from",
+                   "one", "each", "every", "our", "my", "your", "and", "with", "by", "own", "whole", "other", "no", "same",
+                   "straight", "away", "about", "up", "down", "then", "also", "now", "just", "still", "already", "he", "she",
+                   "they", "it", "who", "that", "which", "as", "while", "not", "never", "always", "both", "either", "or", "but",
+                   "turns", "turned", "turning", "lifts", "lifted", "raises", "raised", "covers", "covered", "hides", "hid"}
+# an adjective of build or age counts only on a person ("a small girl", "he is tall", ", tall and proud"), never on gear ("tall boots")
+_BUILD_ADJ = {"slight", "slender", "wiry", "lanky", "gaunt", "frail", "stout", "squat", "lean", "broad", "tall", "willowy", "hulking",
+              "portly", "scrawny", "spindly", "petite", "stocky", "burly", "thin", "fat", "heavy", "big", "large", "short", "lithe",
+              "sinewy", "slim", "towering", "diminutive", "bony", "plump", "chubby"}
+_SIZE_AGE_ADJ = {"small", "little"}                     # on a person only
+_AGE_ADJ = {"elderly", "middle-aged", "youthful", "boyish", "girlish", "older", "teenage", "teenaged", "ageing", "aging"}
+_ADJ_SKIP = {"and", "dark", "pale", "young", "old", "very", "quite", "rather", "slightly"}
+_PLAIN_ADJ = set()      # filled below
+_COPULA = {"is", "are", "was", "were", "looks", "looked", "appears", "seems"}
+_PERSON = {"man", "woman", "boy", "girl", "child", "figure", "person", "youth", "lad", "lass", "fellow", "one", "creature",
+           "men", "women", "children", "adult", "teen", "teenager", "infant", "baby", "maiden", "elder", "stranger", "soldier"}
+_PLAIN_ADJ |= _ADJ_SKIP | _BUILD_ADJ | _SIZE_AGE_ADJ | _AGE_ADJ | {"grey", "gray", "white", "black", "red", "brown", "golden", "silver", "long", "short", "thick", "thin", "curly", "wavy", "dark", "pale", "fair", "tanned", "scarred"}
+_NUM = (r"(?:\d+|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-\w+)?|\w+teen|one|two|three|four|five|six|seven|"
+        r"eight|nine|ten|eleven|twelve)")
+_PERSON_RX = "|".join(sorted(_PERSON - {"one", "figure"}))
+_NUMBER_AGE = re.compile(
+    rf"\b(?:(?:{_PERSON_RX})\s+of\s+(?:about |around |nearly |some )?{_NUM}\b|aged\s+(?:about |around |nearly )?{_NUM}\b|"
+    rf"{_NUM}\s+years\s+old\b|\d+-year-old\b|in\s+(?:his|her|their)\s+(?:twenties|thirties|forties|fifties|sixties|seventies|"
+    rf"eighties|nineties|teens)\b|(?:{_PERSON_RX})\s+(?:\w+ly\s+built)\b|(?:is|are|was|looks|looked)\s+\w+ly\s+built\b)", re.I)
+# the hyphen shapes ("a dark-haired man"); the first group are cut by code, the rest only reported
+_LOOK_SUFFIX = {"haired": "hair", "bearded": "hair", "eyed": "eyes", "browed": "eyes", "skinned": "skin", "complexioned": "skin",
+                "faced": "face", "nosed": "face", "jawed": "face", "lipped": "face", "cheeked": "face", "featured": "face",
+                "shouldered": "build", "boned": "build", "limbed": "build", "chested": "build"}
+_COMPOUND = re.compile(r"\b[A-Za-z]+-(" + "|".join(_LOOK_SUFFIX) + r")\b", re.I)
+_CUT_SUFFIX = ("haired", "eyed", "skinned", "faced", "bearded", "browed", "nosed", "jawed", "lipped", "complexioned", "cheeked",
+               "featured")
+_FACE_WORD = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
+_FIGURE_OPEN = re.compile(r"^\W*(?:he|she|his|her|they|their|him|them|it|its)\b", re.I)
+
+
+LOOK_NAMES = {"hair": "hair", "eyes": "eyes", "skin": "skin", "face": "face", "build": "build", "age": "age or size as the body shows it"}
+
+
+def _look_hits(seg: str) -> list[tuple[str, str]]:
+    """(kind, the words as written) of each body look word in a stretch of text about one figure, one per kind, in the order
+    found. Precision over recall: a clothes word, a piece of gear, a pose and a verb are never hits."""
+    words = _FACE_WORD.findall(seg)
+    toks = [t.lower() for t in words]
+    found: dict[str, str] = {}
+
+    def add(k: str, said: str) -> None:
+        found.setdefault(k, said)
+    for m in _COMPOUND.finditer(seg):
+        add(_LOOK_SUFFIX[m.group(1).lower()], m.group(0))
+    if m := _NUMBER_AGE.search(seg):
+        add("age", m.group(0))
+    for i, t in enumerate(toks):
+        prev = toks[i - 1] if i else ""
+        if t in _PART_KIND:
+            if prev in _NOT_DESCRIBING or prev.endswith("ing") or not i:
+                continue
+            if t in _PART_STRICT and (i < 2 or toks[i - 2] not in _DESCRIBER_BEFORE):
+                continue
+            phrase = f"{words[i - 1]} {words[i]}"
+            if re.search(re.escape(words[i - 1]) + r"\s+" + re.escape(words[i]) + r"\b", seg):    # as it stands in the text
+                add(_PART_KIND[t], phrase)
+        elif t in _BARE_LOOK:
+            add(_BARE_LOOK[t], words[i])
+        elif t in _ADJ_LOOK:
+            j = i + 1
+            while j < len(toks) and j <= i + 2 and (toks[j] in _PLAIN_ADJ):
+                j += 1
+            if prev in _COPULA or (j < len(toks) and (toks[j] in _PERSON or toks[j] in _BODY_NOUN)):
+                add(_ADJ_LOOK[t], words[i])
+        elif t in _AGE_ADJ:
+            add("age", words[i])
+        elif t in _BUILD_ADJ or t in _SIZE_AGE_ADJ:
+            # on a person: a person word next (a describing word or one unknown word between), a copula before, or the end of the
+            # clause after it ("a Gold, tall and proud,")
+            j, gap = i + 1, 0
+            while j < len(toks) and (toks[j] in _BUILD_ADJ or toks[j] in _SIZE_AGE_ADJ or toks[j] in _ADJ_SKIP or _COMPOUND.fullmatch(words[j])):
+                j += 1
+            if j < len(toks) and toks[j] not in _PERSON:
+                gap, j = 1, j + 1
+            on_person = j < len(toks) and toks[j] in _PERSON and gap <= 1
+            after = re.search(re.escape(words[i]) + r"(?:\s+and\s+[\w-]+)?\s*(?:[,.;:!?]|$)", seg)
+            if on_person or prev in _COPULA or (after and re.search(r"[,;]\s*(?:and\s+)?" + re.escape(words[i]), seg)):
+                add("age" if t in _SIZE_AGE_ADJ else "build", words[i])
+    return list(found.items())
+
+
+def _figure_spans(text: str) -> list[tuple[str, int, int]]:
+    """(label, start, end) of each stretch of `text` that is about one labelled figure (see `reference_look_hits`). The words
+    that lead into a label that follows a comma ("a small old girl, figure B") are that label's: at the head of a sentence all
+    of them, after another label from the last article on ("greets a small old girl, figure B" is B's from "a")."""
+    out: list[tuple[str, int, int]] = []
+    owner = ""
+    pos = 0
+    for sent in re.split(r"(?<=[.!?])\s+", text or ""):
+        base = text.index(sent, pos)
+        pos = base + len(sent)
+        marks = list(FIGURE.finditer(sent))
+        if not marks:
+            if owner and _FIGURE_OPEN.match(sent):
+                out.append((owner, base, base + len(sent)))
+            else:
+                owner = ""
+        starts = []                       # where each label's own stretch begins and where it leads in
+        for n, m in enumerate(marks):
+            lead = m.start()
+            if sent[:m.start()].rstrip().endswith(","):
+                lo = marks[n - 1].end() if n else 0
+                arts = [a for a in re.finditer(r"\b(?:a|an|the)\b", sent[lo:m.start()], re.I)]
+                lead = lo + arts[-1].start() if n and arts else (0 if not n else m.start())
+            starts.append(lead)
+        for n, m in enumerate(marks):
+            end = starts[n + 1] if n + 1 < len(marks) else len(sent)
+            if starts[n] < m.start():
+                out.append((m.group(1), base + starts[n], base + m.start()))
+            out.append((m.group(1), base + m.end(), base + max(end, m.end())))
+            owner = m.group(1)
+    return out
+
+
+def reference_look_hits(text: str, labels: set[str]) -> dict[str, list[tuple[str, str]]]:
+    """The body looks a scene's text gives each figure label in `labels` (the labels whose figures have a reference
+    picture), as (kind, words) with the kinds hair, eyes, skin, face, build and age. A figure's text runs from each of its
+    label's mentions to the next label's stretch or the end of the sentence; the words that lead into a label after a comma
+    are that label's; and a following sentence with no label that opens with a pronoun ("He has grey hair.") goes on about
+    the same figure. Only labels with a hit are in the answer. Clothes, gear, sex and role words, "young" and "old", a pose
+    and a verb are never hits."""
+    out: dict[str, list[tuple[str, str]]] = {}
+    for lab, lo, hi in _figure_spans(text):
+        if lab in labels:
+            for k, said in _look_hits(text[lo:hi]):
+                if k not in [x for x, _ in out.get(lab, [])]:
+                    out.setdefault(lab, []).append((k, said))
+    return out
+
+
+_CUT = re.compile(r"(?:\b(?P<art>an?|the)\s+)?(?P<chain>(?:[A-Za-z]+-(?:" + "|".join(_CUT_SUFFIX) + r")(?:,\s*|\s+and\s+|\s+))+)"
+                  r"(?=[A-Za-z])", re.I)
+
+
+def strip_looks(text: str, labels: set[str]) -> str:
+    """`text` with the one kind of look word code may always cut taken out of the stretches about `labels`: a hyphen look
+    adjective (with the hit adjectives coordinated to it) that stands before a person word, with plain adjectives at most
+    between ("a dark-haired old man" -> "an old man"), the article repaired to the word after. A verb, a comma, a predicate
+    or any other noun after it and nothing is cut (a bare word like tall or aged may be clothes or a verb); what is left
+    stays in the text and the caller counts it."""
+    for lab, lo, hi in reversed(_figure_spans(text)):
+        if lab not in labels:
+            continue
+        seg = text[lo:hi]
+
+        def cut(m: re.Match) -> str:
+            rest = [t.lower() for t in _FACE_WORD.findall(seg[m.end():])[:4]]
+            k = 0
+            while k < len(rest) and rest[k] in _PLAIN_ADJ and k < 3:
+                k += 1
+            if k >= len(rest) or rest[k] not in _PERSON or m.group("chain").rstrip().endswith(","):
+                return m.group(0)
+            nxt = (rest[0] if rest else "x")
+            art = m.group("art")
+            if not art and not re.search(r"\b(?:his|her|their|its|this|that|these|those|some|each|every|another)\s+$", seg[:m.start()], re.I):
+                return m.group(0)         # with no article, determiner or possessive before it, nothing is cut
+            if not art:
+                return ""
+            if art.lower() in ("a", "an"):
+                return ("An " if nxt[0] in "aeiou" else "A ") if art[0].isupper() else ("an " if nxt[0] in "aeiou" else "a ")
+            return art + " "
+        text = text[:lo] + _CUT.sub(cut, seg) + text[hi:]
+    return text
+
+
+def reference_looks(text: str, labels: set[str]) -> dict[str, list[str]]:
+    """`reference_look_hits` as the kinds alone, by label."""
+    return {lab: [k for k, _ in hits] for lab, hits in reference_look_hits(text, labels).items()}
+
+
 TASKS = {
     "portrait": "Write the prompt for a portrait of the entry to draw: how they look at this point. The framing and pose are given; do not state them.",
     "creature": "Write the prompt for a picture of the whole creature to draw: how it looks at this point. The framing and pose are given; do not state them.",
@@ -2164,6 +2368,8 @@ class Illustrator:
     """The pipeline over one or more books in series reading order. `run()` draws whole sets; `job`, `make_prompt`
     and `draw` are the pieces the Reader's on-demand drawing calls one at a time."""
 
+    check_looks = True      # a scene's text may not describe the look of a figure with a reference picture (`reference_looks`); a bench turns it off
+
     def __init__(self, books: list[Book], text, image, style: str, *, portraits: str | bool | None = "main", quality: str = "standard",
                  cap: float | None = None, max_pictures: int | None = None, chapters: set[int] | None = None,
                  scene_chapters: set[int] | list[int] | None = None, series: dict | None = None, workers: int = WORKERS, log: Callable = print, progress: Callable | None = None,
@@ -2531,43 +2737,76 @@ class Illustrator:
     def _write_full(self, prompt: str, bi: int, anchor: str, source: str, words: tuple[int, int],
                     schema: dict = SCHEMA, finished: frozenset[str] | None = None,
                     system: str = WRITER, check: Callable[[str], str] | None = None,
-                    model=None, want: Callable[[str, dict], list[str]] | None = None) -> tuple[str | None, str, dict]:
+                    model=None, want: Callable[[str, dict], list[str]] | None = None,
+                    refs: set[str] | None = None) -> tuple[str | None, str, dict]:
         """One writer call (`model`, else the scene writer), one rewrite naming what a check caught, then, when only a name is
         wrong, code replaces it by a role (`_Names.strip`) and checks the text again. (text, "", the reply) or (None, reason,
         the reply). `want` (a scene's, `_label_want`): the figure labels a text and its reply should use and do not; a usable
         text missing one gets the one rewrite naming them ("rewritten: figure not called by its label"), which must pass
         every check and keep every label the first text used, else the first text stands; one still missing a label is kept
-        and counted ("kept: figure not called by its label"). A missing label never drops a text."""
+        and counted ("kept: figure not called by its label"). A missing label never drops a text.
+        `refs` (a scene's: the labels whose figure has a reference picture, `reference_looks`): a usable text that describes
+        such a figure's hair, eyes, skin, face or build (or age by the body) gets the same one rewrite, naming the figure and
+        the look ("rewritten: look words for a figure with a reference"); of the two texts the rewrite is kept when it has
+        fewer such figures' looks. A text still describing a look then has its hyphen look adjectives before a person word cut by
+        code (`strip_looks`, "fixed: look words cut for a figure with a reference" when none is left); anything else stays
+        in the text and is counted ("kept: look words for a figure with a reference"). Look words never drop a text, or the
+        picture."""
         model = model or self.text
         out = self._complete(prompt, schema, system, model)
         got, why = self._vet(out.get("text"), bi, anchor, source, words, finished, check)
         miss = want(str(out.get("text") or ""), out) if want else []
+        lk = reference_look_hits(str(out.get("text") or ""), refs) if refs else {}
 
-        def missing(why_: str, labs: list[str]) -> str:
-            if not labs:
-                return why_
-            return why_ + ("; and " if why_ else "") + "figure not called by its label: " + ", ".join(f"figure {x}" for x in labs)
+        def missing(why_: str, labs: list[str], lk_: dict | None = None) -> str:
+            parts = [why_] if why_ else []
+            if labs:
+                parts.append("figure not called by its label: " + ", ".join(f"figure {x}" for x in labs))
+            for lab, hs in sorted((lk_ or {}).items()):
+                kinds = ", ".join(dict.fromkeys(LOOK_NAMES[k] for k, _ in hs))
+                said = ", ".join('"' + w + '"' for _, w in hs)
+                parts.append(f"figure {lab} has a reference picture that gives their {kinds}: do not describe them (not {said}); "
+                             "their clothes, who they are and what they do are still yours")
+            return "; and ".join(parts)
 
-        def counted(text_: str | None, out_: dict) -> None:
+        def counted(text_: str | None, out_: dict) -> str | None:
             if want and text_ is not None and want(text_, out_):
                 with self.lock:
                     self.report.dropped["kept: figure not called by its label"] += 1
+            if refs and text_ is not None and reference_looks(text_, refs):
+                # the writer left the look in twice: code cuts the one kind that is always safe (a hyphen look adjective before a
+                # noun, `strip_looks`) when the cut text is still usable and keeps its labels; any look left stays and is counted
+                cut = strip_looks(text_, refs)
+                again_, _ = self._vet(cut, bi, anchor, source, words, finished, self._keeping(check, text_)) \
+                    if cut != text_ else (None, "")
+                if again_ is not None:
+                    text_ = again_
+                    if not reference_looks(text_, refs):
+                        with self.lock:
+                            self.report.dropped["fixed: look words cut for a figure with a reference"] += 1
+                        return text_
+                with self.lock:
+                    self.report.dropped["kept: look words for a figure with a reference"] += 1
+            return text_
         if miss and why != "empty":
             with self.lock:
                 self.report.dropped["rewritten: figure not called by its label"] += 1
-        if got is not None and miss:
-            again = self._complete(prompt + REWRITE.format(text=got[:900], why=missing("", miss)), schema, system, model)
+        if lk and why != "empty":
+            with self.lock:
+                self.report.dropped["rewritten: look words for a figure with a reference"] += 1
+        if got is not None and (miss or lk):
+            again = self._complete(prompt + REWRITE.format(text=got[:900], why=missing("", miss, lk)), schema, system, model)
             got2, _ = self._vet(again.get("text"), bi, anchor, source, words, finished, self._keeping(check, got))
+            if got2 is not None and not miss and reference_looks(got2, refs) and len(reference_looks(got2, refs)) > len(lk):
+                got2 = None        # a rewrite that describes more figures than the first text does not replace it
             if got2 is None:
-                counted(got, out)
-                return got, "", out
-            counted(got2, again)
-            return got2, "", again
+                return counted(got, out), "", out
+            return counted(got2, again), "", again
         if got is None and why != "empty":
             tries = [(str(out.get("text") or ""), why, out)]
             # a rewrite naming missing labels besides another fault may not lose a label the first text used either
             again = self._keeping(check, tries[0][0]) if miss else check
-            out = self._complete(prompt + REWRITE.format(text=str(out.get("text", ""))[:900], why=missing(why, miss)), schema,
+            out = self._complete(prompt + REWRITE.format(text=str(out.get("text", ""))[:900], why=missing(why, miss, lk)), schema,
                                  system, model)
             got, why = self._vet(out.get("text"), bi, anchor, source, words, finished, again)
             if got is None:
@@ -2576,9 +2815,8 @@ class Illustrator:
                     if fixed is not None:
                         with self.lock:
                             self.report.dropped["fixed: name replaced by a role"] += 1
-                        counted(fixed, out_)
-                        return fixed, "", out_
-            counted(got, out)
+                        return counted(fixed, out_), "", out_
+            got = counted(got, out)
         return got, why, out
 
     @staticmethod
@@ -4449,7 +4687,8 @@ class Illustrator:
             body, why, out = self._write_comic(writer + extra, bi, anchor, check, len(job.panels), fin, labels, model)
         else:
             body, why, out = self._write_full(writer + extra, bi, anchor, check, words, SCENE_SCHEMA if scene else SCHEMA, fin,
-                                              system, labels, model, want)
+                                              system, labels, model, want, set(label_of[e] for e in pictured if e in label_of)
+                                              if scene and self.check_looks else None)
         if body is None:
             raise Dropped(_reason(why), why, self._say(why, bi, anchor, fin))
         body = self._framed(job.kind, body, frame)
@@ -5392,7 +5631,10 @@ class Illustrator:
                         else:
                             soft, _, soft_out = self._write_full(pr.writer + soften_request(refused, e.reason), bi, pr.anchor,
                                                                  pr.check, words, SCENE_SCHEMA if job.kind in SCENE_KINDS
-                                                                 else SCHEMA, fin_, system, labels, self.writer_for(job.kind))
+                                                                 else SCHEMA, fin_, system, labels, self.writer_for(job.kind),
+                                                                 refs={f["label"] for f in pr.figures or []
+                                                                       if f.get("portrait") is not False} & keep
+                                                                 if self.check_looks and pr.figures is not None else None)
                         if soft and pr.figures is not None:   # the quieter text's own clothes, never the refused one's
                             pr.figures = self._dressed(pr.figures, self._clothes_of(
                                 soft_out, soft, [f["label"] for f in pr.figures], bi, pr.anchor, pr.check, fin_, n_panels))
