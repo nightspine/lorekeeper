@@ -556,7 +556,7 @@ export function createEditor(ctx) {
   const viewChanged = () => openMerge?.refresh();
 
   /** The small button on a Cast row (and in an entry's edit mode). */
-  const mergeButton = (id, { label = "Merge with…", cls = "" } = {}) => h(`button.btn.small.quiet.merge-with${cls}`, { type: "button", "data-merge": id, on: { click: () => mergeWith(id) } }, icon("layers"), label);
+  const mergeButton = (id, { label = "Merge with…", cls = "" } = {}) => h(`button.btn.small.quiet.merge-with${cls}`, { type: "button", "data-merge": id, "aria-label": label, title: label, on: { click: () => mergeWith(id) } }, icon("layers"), h("span.merge-label", label));
 
   // ---- the drawer in edit mode ---------------------------------------------------------------
 
