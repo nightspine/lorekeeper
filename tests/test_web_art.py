@@ -1422,7 +1422,7 @@ def test_the_estimate_counts_and_prices_a_recurring_character_the_old_cast_left_
     env.key()
 
     def est():
-        r = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "level": "none", "portraits": "main"})
+        r = env.c.get("/api/art/estimate", params=BUILD | {"key": KEY, "style": "ink", "level": "none", "portraits": "main"})
         assert r.status_code == 200, r.text
         return r.json()
     before = est()
