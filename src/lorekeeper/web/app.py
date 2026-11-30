@@ -3421,8 +3421,6 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         reach = [c for c in chain if reached(c)]
         if not reach:
             raise ArtRefusal(422, "not-visible", "You haven't reached that yet.")
-        if at is None:
-            reach = reach[:1]       # no position: only the first face, which is written from the first description alone
         todo = [c for c in reach if c["facts"] and not face_drawn(il, c, target, style)]
         if not todo and any(c["facts"] for c in reach):
             raise ArtRefusal(409, "has-face", "This character already has a face here. Draw it again from its picture.")
@@ -3477,7 +3475,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
 
     def face_guard(ctx: dict, rec: dict, body: dict, note: str = "") -> None:
         """Redraw and fix of a face: no words from the caller (`bad-note`), and only for a reader at a position (`bad-position`)
-        who has the face (`shown.face_shown` here: its anchor at or before `p`), else 404 `no-picture`, as a hidden picture."""
+        who has the face (`shown.visible_at`, its own book's anchors: its `from` at or before `p`), else 404 `no-picture`, as a hidden picture."""
         if note:
             raise ArtRefusal(422, "bad-note", "A face is made from what the book says, so it takes no note.")
         if body.get("p", body.get("anchor")) is None:
