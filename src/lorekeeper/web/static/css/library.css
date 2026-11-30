@@ -328,3 +328,12 @@ body:has(#lib-upload:focus-visible) label[for="lib-upload"] { outline: 2px solid
   .series-page .books tr.book > .c-act { display: none; }
   .page .books tr.book { padding: 8px 0; }
 }
+
+/* ---------- Book page: Recently removed pictures ---------- */
+.rm-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rm-item { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.rm-thumb { flex: none; width: 48px; height: 48px; border-radius: 6px; object-fit: cover; background: var(--pane-2); border: 1px solid var(--line); }
+.rm-text { flex: 1; min-width: 0; display: grid; }
+.rm-cap { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-item .btn { flex: none; }
+@media (max-width: 640px) { .rm-item .btn { min-height: 44px; } .rm-cap { white-space: normal; } }
