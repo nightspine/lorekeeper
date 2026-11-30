@@ -54,24 +54,24 @@
 :root[data-theme="light"] {
   --bg: #F6F7F9;
   --pane: #FFFFFF;
-  --pane-2: #F0F2F5;
-  --pane-3: #E7EAEF;
-  --hover: rgba(16, 22, 30, .035);
-  --sel: rgba(9, 114, 107, .08);
-  --line: rgba(16, 22, 30, .09);
-  --line-2: rgba(16, 22, 30, .18);
+  --pane-2: #EAEDF2;
+  --pane-3: #DFE3EA;
+  --hover: rgba(16, 22, 30, .055);
+  --sel: rgba(9, 114, 107, .13);
+  --line: rgba(16, 22, 30, .15);
+  --line-2: rgba(16, 22, 30, .28);
   --field: #FFFFFF;
   --text: #11161D;
   --text-2: #465060;
-  --text-3: #5C6676;
-  --beacon: #09726B;
+  --text-3: #526072;
+  --beacon: #076A63;
   --beacon-ink: #FFFFFF;
   --beacon-glow: rgba(9, 114, 107, .35);
-  --ember: #8A5A0C;
+  --ember: #80530A;
   --ember-glow: rgba(138, 90, 12, .2);
-  --rose: #C81E3C;
+  --rose: #BF1B39;
   --rose-ink: #FFFFFF;
-  --t-person: #B93D0B; --t-creature: #86600B; --t-place: #137A3A; --t-group: #1D4ED8; --t-object: #6D28D9; --t-concept: #0F766E; --t-term: #74652B;
+  --t-person: #AC380A; --t-creature: #7C580A; --t-place: #10702F; --t-group: #1D4ED8; --t-object: #6D28D9; --t-concept: #0C6C65; --t-term: #6B5C26;
   --shadow: 0 16px 40px rgba(16, 22, 30, .14);
   --backdrop: rgba(16, 22, 30, .38);
   --danger-soft: rgba(200, 30, 60, .08);
@@ -94,6 +94,7 @@
   --text-xs: 12px; --text-sm: 13px; --text-s: 14px; --text-ui: 15px; --text-base: 16px; --text-md: 17px; --text-lg: 19px; --text-xl: 22px; --text-2xl: 26px; --text-3xl: 32px;
   --rail-w: 224px;
   --main-px: 28px;    /* main's side padding; anything that bleeds to the page edge (the Library bar) pulls out by this */
+  --wide-max: 1480px; /* the widest the Library grows; wider screens centre it. Book and series pages keep 1100px (.page) and are centred too */
   --topbar-h: 0px;    /* the phone app bar's height; 0 beside the rail (features.css sets it at 640px and below) */
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px;
   --ease: cubic-bezier(.2, .7, .2, 1);
@@ -459,3 +460,9 @@ body.scroll-locked { position: fixed; left: 0; right: 0; width: 100%; overflow: 
 .load-error { display: grid; justify-items: center; gap: var(--space-3); text-align: center; padding: var(--space-7) var(--space-5); }
 .load-error h2 { font-size: var(--text-xl); }
 .load-error p { max-width: 52ch; overflow-wrap: anywhere; }
+
+/* "Show chapter titles" on author tools (build form Sections, Add pictures chapters): one quiet checkbox line. */
+.titles-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--text-sm); cursor: pointer; margin: 6px 0; min-height: 32px; }
+.titles-toggle input { width: 16px; height: 16px; accent-color: var(--beacon); cursor: pointer; margin: 0; }
+.titles-toggle .hint { flex-basis: 100%; margin: 0 0 0 24px; color: var(--text-3); font-size: var(--text-xs); }
+@media (max-width: 640px) { .titles-toggle { min-height: 44px; } .titles-toggle input { width: 20px; height: 20px; } }

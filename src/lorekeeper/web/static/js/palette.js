@@ -142,6 +142,16 @@ function build() {
     h("div.palette-field", icon("search"), input,
       h("button.icon-btn.palette-close", { type: "button", "aria-label": "Close", title: "Close", on: { click: () => closePalette() } }, icon("x"))), list);
   dialog.addEventListener("click", (e) => { if (e.target === dialog) closePalette(); });
+  // Tab and Shift+Tab stay inside: a modal dialog would hand focus to the browser's own controls after its last field.
+  dialog.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
+    const stops = [...dialog.querySelectorAll("input, button")].filter((n) => !n.disabled && n.getClientRects().length);
+    if (!stops.length) return;
+    const at = stops.indexOf(document.activeElement);
+    const next = e.shiftKey ? (at <= 0 ? stops.length - 1 : at - 1) : (at < 0 || at === stops.length - 1 ? 0 : at + 1);
+    e.preventDefault();
+    stops[next].focus();
+  });
   dialog.addEventListener("close", () => { input.setAttribute("aria-expanded", "false"); });
   input.addEventListener("compositionstart", () => { composing = true; });
   input.addEventListener("compositionend", () => { composing = false; });

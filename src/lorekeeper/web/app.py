@@ -12,6 +12,7 @@ import asyncio
 import copy
 import gzip
 import hashlib
+import html
 import json
 import logging
 import os
@@ -27,9 +28,11 @@ from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .. import anchors as anchormod
 from .. import art as artmod
 from .. import ask as askmod
 from .. import chapters as chaptersmod
@@ -39,17 +42,43 @@ from . import art as artstore
 from . import auth as authmod
 from . import bookorbit, position, protocol
 from . import previews as previewsmod
+from . import resize
 from . import read as readmod
 from . import styles as stylesmod
 from .catalog import Catalog, series_num, story_chapters
 from .community import KEEP, Community, CommunityError
 from .editor import EditError, Editor, WordingError
 from .identity import BadMerge, Identity
-from .jobs import (SIDE_KINDS, BookStore, JobManager, art_config, chapter_choice, describe, entity_run, is_story,
+from .jobs import (MAX_UPLOAD_BYTES, SIDE_KINDS, BookStore, JobManager, MissingKey, art_config, chapter_choice, describe, entity_run, is_story,
                    previews_config, run_limits, text_choice_config)
 from .secrets import Keys, SecretStore, mask
 
 STATIC = Path(__file__).parent / "static"
+
+NOT_FOUND_PAGE = """<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1">
+<title>Page not found - Lorekeeper</title>
+<script>try{var t=localStorage.getItem("lk-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}</script>
+<link rel="stylesheet" href="/css/base.css">
+<style>
+main.nf{max-width:560px;margin:0 auto;padding:96px 24px}
+main.nf h1{font-size:18px;margin:0 0 12px}
+main.nf p{color:var(--text-2);margin:0 0 20px;overflow-wrap:anywhere}
+main.nf nav{display:flex;gap:16px}
+</style>
+</head>
+<body>
+<main class="nf">
+<h1>Page not found</h1>
+<p>There is nothing at <code>{path}</code>.</p>
+<nav><a href="/">Library</a><a href="/docs/">Docs</a></nav>
+</main>
+</body>
+</html>
+"""
 # Words per second with the support check on, measured on a 16 GB M4; replaced by observed rates.
 DEFAULT_THROUGHPUT = {"gemma4:12b-it-qat": 9.9, "qwen3.5:9b-q4_K_M": 13, "granite4.2:8b": 11,
                       "claude-haiku-5-5": 300}
@@ -326,30 +355,54 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     covers = data_dir / "bookorbit" / "covers"
 
     # ---- Book Orbit connection (session = rotating refresh token, kept with the other secrets)
-    bo: dict = {"client": None}
+    # One client at a time, so overlapping calls share one refresh lock. `gen` names the stored session: a sign-in
+    # and a disconnect bump it, and a client's saves are dropped once its generation is gone.
+    bo: dict = {"client": None, "gen": 0}
+    bo_lock = threading.RLock()
     bo_live: dict[str, dict] = {}    # book id → last status Book Orbit itself told us; cleared on (dis)connect
 
-    def save_session(sess: bookorbit.Session) -> None:
-        secrets.set("bookorbit", json.dumps(sess.__dict__))
+    def session_saver(gen: int):
+        def save(sess: bookorbit.Session, expect: str | None) -> bool:
+            """Compare-and-set (see `BookOrbit`): never writes over a newer state."""
+            with bo_lock:
+                if bo["gen"] != gen:
+                    return False
+                if expect is not None:
+                    raw = secrets.get("bookorbit")
+                    if not raw or json.loads(raw).get("refresh_token") != expect:
+                        return False
+                secrets.set("bookorbit", json.dumps(sess.__dict__))
+                return True
+        return save
 
     def bo_client() -> bookorbit.BookOrbit:
-        if bo["client"] is None:
-            raw = secrets.get("bookorbit")
-            if not raw:
-                raise HTTPException(409, "Book Orbit isn't connected. Connect it in Settings.")
-            bo["client"] = bookorbit.BookOrbit(bookorbit.Session(**json.loads(raw)), save_session)
-        return bo["client"]
+        with bo_lock:
+            if bo["client"] is None:
+                raw = secrets.get("bookorbit")
+                if not raw:
+                    raise HTTPException(409, "Book Orbit isn't connected. Connect it in Settings.")
+                bo["client"] = bookorbit.BookOrbit(bookorbit.Session(**json.loads(raw)), session_saver(bo["gen"]))
+            client = bo["client"]
+        if client.signed_out():           # expired or refused: no request is made
+            raise bookorbit.BookOrbitSignedOut()
+        return client
 
     def bo_status() -> dict:
+        """The connection as stored. Polled, so it never calls Book Orbit: an expired refresh token or one
+        Book Orbit refused (remembered in the session) reads as signed out."""
         raw = secrets.get("bookorbit")
         cache = catalog.bookorbit_cache()
+        synced = catalog.bookorbit_synced()
         if not raw:
-            return {"connected": False}
+            return {"state": "disconnected", "connected": False, "synced": synced}
         sess = json.loads(raw)
+        out = bookorbit.session_signed_out(sess)
         on = catalog.state().get("bookorbitLibraries")
         libs = [{**lib, "enabled": on is None or lib["id"] in on} for lib in cache.get("libraries", [])]
-        return {"connected": True, "url": sess["url"], "username": sess["username"], "name": sess.get("name"),
-                "sessionExpires": sess.get("refresh_expires_at"), "synced": cache.get("synced"),
+        return {"state": "signed-out" if out else "connected", "connected": not out,
+                **({"message": bookorbit.SIGNED_OUT} if out else {}),
+                "url": sess["url"], "username": sess["username"], "name": sess.get("name"),
+                "sessionExpires": sess.get("refresh_expires_at"), "synced": synced,
                 "libraries": libs, "librariesChosen": on is not None,
                 "books": len(catalog.bookorbit_books()),
                 "skipped": sum(lib.get("skipped", 0) for lib in libs if lib["enabled"])}
@@ -369,6 +422,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         try:
             data = bo_client().download_text_epub(b["epubFileId"])
             meta = books.add(data, f"{b['title']}.epub")
+        except bookorbit.BookOrbitSignedOut:
+            raise                                   # 409 bookorbit-signed-out, by its handler
         except bookorbit.BookOrbitError as ex:
             raise HTTPException(502, str(ex)) from ex
         except ValueError as ex:
@@ -454,7 +509,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     def throttled(key: tuple) -> JSONResponse | None:
         wait = accounts.throttle.wait(key)
         if wait:
-            return JSONResponse({"detail": f"Too many attempts. Try again in {wait} seconds."},
+            return JSONResponse({"detail": f"Too many attempts. Try again in {wait} {'second' if wait == 1 else 'seconds'}."},
                                 status_code=429, headers={"Retry-After": str(wait)})
         return None
 
@@ -546,9 +601,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
 
     @app.get("/api/about")
     def about():
-        """The version of Lorekeeper this server runs (Settings shows it). Never fails: "unknown" when neither the installed
-        package nor pyproject.toml says."""
-        return {"version": lorekeeper_version()}
+        """The version of Lorekeeper this server runs (Settings shows it), and `resizes`: whether pictures are served at
+        smaller sizes (False when Pillow is missing, so every thumbnail is the full picture; Settings, Pictures says so).
+        Never fails: "unknown" when neither the installed package nor pyproject.toml says."""
+        return {"version": lorekeeper_version(), "resizes": resize.problem() is None}
 
     @app.get("/api/ollama")
     def ollama_status():
@@ -728,7 +784,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     async def upload_book(file: UploadFile = File(...)):
         data = await file.read()
         try:
-            return books.add(data, file.filename or "book.epub")
+            # Same bytes, same id: an upload of a book already here answers with that book and says so.
+            known = (books.root / f"{hashlib.sha256(data).hexdigest()[:16]}.epub").exists() \
+                if len(data) <= MAX_UPLOAD_BYTES else False
+            return {**books.add(data, file.filename or "book.epub"), "existing": known}
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
 
@@ -769,12 +828,20 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     async def create_job(request: Request):
         body = await request.json()
         config = body.get("config", {})
-        check_config(config)
+        try:
+            check_config(config)
+        except MissingKey as e:     # a chosen picture model's provider has no key
+            return JSONResponse(e.json("start"), status_code=409)
+        miss = jobs.missing_key(config, "index")    # before submit_for, which may download the book first
+        if miss:
+            return JSONResponse(miss.json("start"), status_code=409)
         try:
             job = (submit_for(config["catalog_key"], config) if config.get("catalog_key")
                    else jobs.submit(body["book_id"], config))
         except KeyError as e:
             raise HTTPException(400, f"unknown book or missing field: {e}") from e
+        except MissingKey as e:
+            return JSONResponse(e.json("start"), status_code=409)
         return job_json(job)
 
     # ---- catalog -------------------------------------------------------------------------------
@@ -838,10 +905,16 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         """Queue several books in the given order (e.g. a series' missing books, earliest first)."""
         body = await request.json()
         config = body.get("config", {})
-        check_config(config)
-        out = []
-        for key in body.get("keys", []):
-            out.append(job_json(submit_for(key, dict(config))))
+        try:
+            check_config(config)
+            miss = jobs.missing_key(config, "index")    # before any book is fetched or queued
+            if miss:
+                raise miss
+            out = []
+            for key in body.get("keys", []):
+                out.append(job_json(submit_for(key, dict(config))))
+        except MissingKey as e:
+            return JSONResponse(e.json("start"), status_code=409)
         return {"jobs": out}
 
     @app.get("/api/catalog/cover/{key}")
@@ -861,6 +934,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if not path.exists():
             try:
                 data, _ = bo_client().thumbnail(key[3:])
+            except bookorbit.BookOrbitSignedOut:
+                raise
             except bookorbit.BookOrbitError as ex:
                 raise HTTPException(404, "no cover") from ex
             covers.mkdir(parents=True, exist_ok=True)
@@ -873,6 +948,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         try:
             client = bo_client()
             catalog.save_bookorbit(client.books(), client.session.url, client.libraries())
+        except bookorbit.BookOrbitSignedOut:
+            raise
         except bookorbit.BookOrbitError as ex:
             raise HTTPException(502, str(ex)) from ex
         return bo_status()
@@ -884,12 +961,30 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     @app.post("/api/sources/bookorbit")
     async def bookorbit_connect(request: Request):
         body = await request.json()
+        made: dict = {}
+
+        def install(sess: bookorbit.Session, expect: str | None) -> bool:
+            """The new session replaces the old one: a new generation, so a refresh of the old one still in
+            flight never writes over it."""
+            with bo_lock:
+                bo["gen"] += 1
+                made["gen"] = bo["gen"]
+                bo["client"] = None
+                secrets.set("bookorbit", json.dumps(sess.__dict__))
+                return True
         try:
             bo_live.clear()
-            bo["client"] = bookorbit.BookOrbit.sign_in(body.get("url", ""), str(body.get("username", "")).strip(),
-                                                       str(body.get("password", "")), save_session)
+            new = await asyncio.to_thread(
+                bookorbit.BookOrbit.sign_in, body.get("url", ""), str(body.get("username", "")).strip(),
+                str(body.get("password", "")), install)
         except bookorbit.BookOrbitError as ex:
             raise HTTPException(400, str(ex)) from ex
+        with bo_lock:
+            new._save = session_saver(made["gen"])
+            # A request in the gap may already have built a client from the new session: keep that one, so there is
+            # never a second client (and a second refresh) for the same token.
+            if bo["gen"] == made["gen"] and bo["client"] is None:
+                bo["client"] = new
         catalog.set_bookorbit_libraries(None)   # a new connection: the user picks libraries again
         return sync()
 
@@ -908,14 +1003,16 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
 
     @app.delete("/api/sources/bookorbit")
     def bookorbit_disconnect():
-        if bo["client"] or secrets.get("bookorbit"):
-            try:
-                bo_client().sign_out()
-            except HTTPException:
-                pass
-        bo["client"] = None
+        with bo_lock:                            # a refresh still in flight can't write the secret back after this
+            bo["gen"] += 1
+            old, raw = bo["client"], secrets.get("bookorbit")
+            bo["client"] = None
+            secrets.delete("bookorbit")
+        if old is None and raw:
+            old = bookorbit.BookOrbit(bookorbit.Session(**json.loads(raw)), lambda *a: False)
+        if old is not None and not old.signed_out():
+            old.sign_out()                       # best effort; nothing to revoke for a dead session
         bo_live.clear()
-        secrets.delete("bookorbit")
         catalog.clear_bookorbit()
         catalog.set_bookorbit_libraries(None)
         return bo_status()
@@ -937,6 +1034,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     def resume_job(job_id: str):
         try:
             return job_json(jobs.resume(_job(job_id).id))
+        except MissingKey as e:     # the run is left as it was: a stopped run stays stopped
+            return JSONResponse(e.json("resume"), status_code=409)
         except ValueError as e:
             raise HTTPException(409, str(e)) from e
 
@@ -1101,7 +1200,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     return ask_error(422, "bad-position", "That reading order does not exist.")
                 try:
                     view = gating.view(indexes, gating.Position(sref["book"] if series else None, anchor),
-                                       series, order, None if finished is None else set(finished))
+                                       series, order, set(finished or ()))     # absent: no earlier book (SPEC §7.1)
                 except ValueError as e:
                     return ask_error(422, "bad-position", str(e))
                 titles = None
@@ -1201,8 +1300,11 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         owner = next((e for e in catalog.entries() if any(v["key"] == key for v in e["versions"])), None)
         if owner is None or owner["source"] != "bookorbit":
             return {"synced": False, "reason": "not-bookorbit"}
-        if not secrets.get("bookorbit"):
+        raw = secrets.get("bookorbit")
+        if not raw:
             return {"synced": False, "reason": "not-connected"}
+        if bookorbit.session_signed_out(json.loads(raw)):
+            return {"synced": False, "reason": "signed-out", "detail": bookorbit.SIGNED_OUT}
         p = next((q for ed in item["doc"].get("editions", []) if ed.get("builtFrom", True)
                   for q in [library.edition_path(ed.get("textHash", ""))] if q), None)
         if p is None:
@@ -1218,6 +1320,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             if live["known"]:                    # null means no status; only a missing field keeps the fallback
                 status, finished_at = live["status"], live["finishedAt"]
                 bo_live[bid] = {"status": status, "finishedAt": finished_at}
+        except bookorbit.BookOrbitSignedOut:     # the refresh was refused just now
+            return {"synced": False, "reason": "signed-out", "detail": bookorbit.SIGNED_OUT}
         except bookorbit.BookOrbitUnreachable as e:
             down, error = True, e                # no second wait for the progress call
         except bookorbit.BookOrbitError:
@@ -1226,6 +1330,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if not down and not done:
             try:
                 items = bo_client().progress(owner["bookorbitId"])
+            except bookorbit.BookOrbitSignedOut:
+                return {"synced": False, "reason": "signed-out", "detail": bookorbit.SIGNED_OUT}
             except bookorbit.BookOrbitError as e:
                 error = e
         newest = max((i["updatedAt"] for i in items if i.get("updatedAt")), default=None)
@@ -1295,7 +1401,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         story = [i for i, f in enumerate(flags) if f]                 # section index of story chapter n = story[n - 1]
         nums = chaptersmod.numbering([{"title": c.title or f"Section {i + 1}", "story": f}
                                       for i, (c, f) in enumerate(zip(book.chapters, flags))])
-        body = {"total": len(story), "chapters": [], "current": None,
+        # No book-wide total: the number of story chapters would tell the reader how much is left (QA-053).
+        body = {"chapters": [], "current": None,
                 "first": None, "busiest": None, "latest": None}
         cur = m.current
         if cur is None or not story or cur < story[0]:                # front matter: nothing to chart yet
@@ -1334,7 +1441,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         (the last finished block, counted: names are gated inclusively there).
         Names are the ones the Reader's view shows at that position, gated by the same helpers as `/v0` and the
         Reader (`protocol.locate_anchor`, `gated_view`) under its reading order `order` and the comma-separated
-        finished books `fin` (absent: the Reader's defaults), and chapters after it are not even titled.
+        finished books `fin` (absent: none, SPEC §7.1), and chapters after it are not even titled.
         Snippets carry `para` (1-based paragraph within the chapter) and `start`/`end` as UTF-16 code-unit
         offsets into `text`, since the consumer is JavaScript."""
         from .. import mentions
@@ -1408,9 +1515,11 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if refusal:
             return refusal
         spans = readmod.chapter_spans(book)
+        by_seq = False
         if chapter is not None:
             c = spans[chapter - 1] if 1 <= chapter <= len(spans) else None
         elif seq is not None:
+            by_seq = True       # the reader's block: the chapter after its chapter starts after it, so it is unread
             if not 0 <= seq < len(book.blocks):
                 return JSONResponse({"detail": "seq is outside the book", "code": "bad-seq"}, status_code=422)
             c = readmod.chapter_of(spans, seq)
@@ -1418,7 +1527,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             return JSONResponse({"detail": "chapter or seq is needed", "code": "bad-request"}, status_code=422)
         if c is None:
             return JSONResponse({"detail": "no such chapter", "code": "no-chapter"}, status_code=404)
-        return readmod.chapter_body(book, spans, c)
+        return readmod.chapter_body(book, spans, c, unread_next=by_seq)
 
     # ---- pictures: art sets in the art store, never in the index (art.py, web/art.py, CLAUDE.md §8f) ----------------
 
@@ -1572,12 +1681,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     m["world"] = a.get("before")
                     arts.save(h, slug_, m)
 
-    def art_finished(ctx: dict, body: dict) -> list[str] | None:
-        """The reader's finished books (`finished`: series book keys, each an earlier book of this one); None = the Reader's
-        default, every earlier book."""
+    def art_finished(ctx: dict, body: dict) -> list[str]:
+        """The reader's finished books (`finished`: series book keys, each an earlier book of this one). Absent or null means
+        none (SPEC §7.1): a reader of book 2 may not have read book 1, so a request that does not say so reveals nothing of
+        an earlier book. Only a run started from the book page (no `entities`, no `until`) keeps every earlier book, and it
+        never comes through here."""
         fin = body.get("finished")
         if fin is None:
-            return None
+            return []
         if not isinstance(fin, list) or not all(isinstance(k, str) for k in fin):
             raise ArtRefusal(422, "bad-position", "finished must be a list of book keys.")
         earlier = [(d.get("series") or {}).get("book") for d in art_prior(ctx)]
@@ -1689,7 +1800,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             at = ctx["doc"]["anchors"][-1]["id"]
         cfg = {**cfg, "finished": fin, "until": {"p": at, "book": sbook} if until else None}
         il = illustrator(ctx, cfg["style"], cfg["quality"], cfg["provider"], cfg["model"], text_needed=False)[0]
-        v = il.view(len(il.books) - 1, at, None if fin is None else frozenset(fin))
+        v = il.view(len(il.books) - 1, at, frozenset(fin))     # never None here: None would be a run's "every book"
         types = {e["id"]: e["type"] for e in v["entities"]}
         for eid in cfg.get("entities") or []:
             if eid not in types:
@@ -1734,6 +1845,30 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             raise ArtRefusal(422, "bad-position", e.detail or e.title) from e
         return True, anchor
 
+    def reach_seq(ctx: dict, p) -> int | None:
+        """The block the reader is in at position `p` (an anchor id of the index, or the Reader's word fraction, finished
+        mode), for naming chapters: a chapter whose first block is at or before it is reached (the one being read and every
+        earlier one), one that starts after it is unread and is never named by its title. A fraction gives the block
+        holding word `floor(p × words)` (`frontier_seq`; the whole book at 1), an anchor id the block it resolves to (an
+        unresolved one the latest resolved one's at or before it, so it only under-reveals; -1, nothing reached, when
+        there is none). None only without `p`."""
+        if p is None:
+            return None
+        book = art_epub(ctx)
+        if isinstance(p, str):
+            anchors_ = ctx["doc"].get("anchors") or []
+            found = anchormod.resolve(anchors_, book.blocks)
+            # an unresolved anchor is placed at the latest resolved one at or before it (never the next one's block, which
+            # would move the reader forward); none before it, or an id not in the index: nothing reached
+            at = -1
+            for a in anchors_:
+                if found.get(a["id"]) is not None:
+                    at = int(found[a["id"]])
+                if a["id"] == p:
+                    return at
+            return -1
+        return frontier_seq(book, p)
+
     def art_job(il, kind: str, target, given: bool, at: str | None, shape=None, finished: list[str] | None = None,
                 looks: str = "make"):
         if kind not in artmod.SHAPE_OF:
@@ -1748,7 +1883,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             # with no position the pipeline would take the whole chapter: a comic is only ever of what the reader reached
             raise ArtRefusal(422, "bad-position", "A comic needs the reader's position.")
         try:
-            fin_ = None if finished is None else set(finished)
+            fin_ = set(finished or ())       # a reader's job: absent is none finished, never a run's None ("every book")
             if looks == "make":
                 return il.job(kind, target, at=at, shape=shape, finished=fin_)
             return il.job(kind, target, at=at, shape=shape, finished=fin_, looks=looks)
@@ -1805,8 +1940,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         return out
 
     def prompt_key(key: str, job, fin) -> tuple:
-        """What a cached Prompt is for: never the style or the shape, which change no word the writer wrote. `finished`
-        None (every earlier book read) and [] (none read) are two keys: ("*",) and (). The reader's frontier (`job.reach`) is
+        """What a cached Prompt is for: never the style or the shape, which change no word the writer wrote. `finished` is
+        the reader's list (`art_finished`: absent is [], none read); a None (every earlier book, a run's) would be ("*",). The reader's frontier (`job.reach`) is
         part of it too, kept as a safe margin: a comic's panels are chosen among the moments reached, so a page written
         further on is never reused for a reader who is further back."""
         return (key, job.kind, job.target, job.anchor, ("*",) if fin is None else tuple(fin), getattr(job, "reach", None))
@@ -2198,7 +2333,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         totals (`pictures`, `plates`, `portraits`, `price`) count what a run would still draw: the chosen chapters'
         pictures not drawn yet, plus the new portraits, which the chapter choice never limits; `planned` has the same
         three counts with what is already drawn included. `entities` ("id,id"), `until` (an anchor id or the fraction of
-        the book read) and `finished` ("key,key"; absent: every earlier book) estimate an entry's portraits through the book
+        the book read) and `finished` ("key,key"; absent: none) estimate an entry's portraits through the book
         as the run route would check them: the portraits of those entries only, at or before the position, in this book and
         the earlier books the reader finished, without what is drawn. `portraitsMax`, `picturesMax` and `priceMax` are the
         top of the range: an entity whose looks no run has checked yet counts one portrait in `portraits` but up to
@@ -2263,7 +2398,17 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                                chaptersmod.numbering([c["title"] for c in got["chapters"]])))
         # the totals and the price are what a run would still draw (it skips what the set holds); `planned` the full plan
         plates = sum(c["pictures"] - c["drawn"] for c in got["chapters"] if c["chosen"])
-        chapters_ = [{"n": c["n"], "title": c["title"], "drawable": c["drawable"], "screened": c["drawable"] is not None,
+        # With `until` the reader's position is known: a chapter that starts after it is unread and keeps its number
+        # only (`title` null, `reached` false), never its title (the rule every place a chapter is named follows).
+        reach = reach_seq(ctx, query_position(ctx, until)) if until is not None else None
+        starts = {c["n"]: c["lo"] for c in il.books[-1].chapters}
+
+        def named(c: dict) -> dict:
+            if reach is None:
+                return {"title": c["title"]}
+            ok = c["n"] in starts and starts[c["n"]] <= reach
+            return {"title": c["title"] if ok else None, "reached": ok}
+        chapters_ = [{"n": c["n"], **named(c), "drawable": c["drawable"], "screened": c["drawable"] is not None,
                       "events": c["events"], "pictures": c["pictures"], "drawn": c["drawn"], "chosen": c["chosen"],
                       "number": numbers.get(c["n"], {}).get("number")}
                      for c in rows]
@@ -2286,6 +2431,16 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             round(plates * (each[0] or 0) + ports * (each[1] or 0), 4)
         high = ports + extra_max
         price_max = None if price is None or (high and each[1] is None) else round(price + extra_max * (each[1] or 0), 4)
+        # a portrait version after the first is compared with the one before (two small calls) and a share are drawn once more
+        versions = got.get("new_versions", 0) + sum(il.counts(bi, level=None).get("new_versions", 0)
+                                                    for bi in range(len(il.books) - 1) if il.books[bi].b.draw
+                                                    and il.books[bi].epub is not None)
+        if versions + extra_max and price is not None:
+            cheap = jobs.text_choice("cheap")
+            calls = artmod.version_calls_price(*(cheap or (None, None))[:2])
+            more = lambda n: n * (calls + (artmod.DRIFT_RATE * (each[1] or 0) if artmod.DRIFT_CHECK else 0))      # noqa: E731
+            price = round(price + more(versions), 4)
+            price_max = None if price_max is None else round(price_max + more(versions + extra_max), 4)
         check_ = None
         if check and (pickerProvider is None) != (pickerModel is None):
             raise ArtRefusal(422, "bad-picker", "Give both pickerProvider and pickerModel, or neither.")
@@ -2323,12 +2478,34 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 "level": level, "chapters": chapters_,
                 "planned": {"pictures": got["plates"] + got["portraits"], "plates": got["plates"], "portraits": got["portraits"]}}
 
+    def served_width(w: int | None, thumb: int | None) -> int | None:
+        """The width a picture route was asked for (`resize.width_of`), a width not served being 422."""
+        try:
+            return resize.width_of(w, thumb)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+
+    def sized_file(p: Path, width: int | None, *, original: str | None = None, keep: bool = True,
+                   headers: dict | None = None) -> FileResponse:
+        """A picture file as a route answers it: an original or a copy made for `?w=` is kept for good (`keep`, for URLs
+        whose bytes never change), while an original standing in for a copy that could not be made is `no-cache`, since
+        it is not what `?w=` names (the browser asks again once the server can resize)."""
+        media = {".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}.get(p.suffix, original or "application/octet-stream")
+        fell_back = bool(width) and not resize.made(p, width, arts.cache)
+        cache = "private, max-age=31536000, immutable" if keep and not fell_back else "no-cache"
+        return FileResponse(p, media_type=media, headers={"Cache-Control": cache, "X-Content-Type-Options": "nosniff", **(headers or {})})
+
     @app.get("/api/art/{text_hash}/refs/{sha}")
-    def art_ref_file(text_hash: str, sha: str):
-        """One of the person's uploaded reference pictures, by content (so cached a day as it never changes)."""
-        p = arts.ref_path(text_hash, sha)
+    def art_ref_file(text_hash: str, sha: str, w: int | None = None, thumb: int | None = None):
+        """One of the person's uploaded reference pictures, by content (so cached a day as it never changes); `?w=` and
+        `?thumb=1` give a WebP copy as for a set's picture, kept for good, or the original with `no-cache` when no copy
+        can be made."""
+        width = served_width(w, thumb)
+        p = arts.ref_variant(text_hash, sha, width) if width else arts.ref_path(text_hash, sha)
         if p is None:
             raise HTTPException(404, "no such picture")
+        if width:
+            return sized_file(p, width, original=artstore.REF_MIME.get(p.suffix[1:]))
         return FileResponse(p, media_type=artstore.REF_MIME[p.suffix[1:]],
                             headers={"Cache-Control": "max-age=86400", "X-Content-Type-Options": "nosniff"})
 
@@ -2337,20 +2514,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         """A picture: the original, or with `?w=` (160, 320, 640 or 1280; `?thumb=1` is 320) a WebP copy no wider than
         that, made once under `art-cache/`. Any other width is 422. The id is the hash of the bytes, so a URL never
         changes what it serves."""
-        width = w if w is not None else (320 if thumb else None)
-        if width is not None and width not in artstore.WIDTHS:
-            raise HTTPException(422, f"w must be one of {', '.join(map(str, artstore.WIDTHS))}")
+        width = served_width(w, thumb)
         try:
             p = arts.variant(text_hash, style, pid, width) if width else arts.path(text_hash, style, pid)
         except KeyError:
             p = None
         if p is None:
             raise HTTPException(404, "no such picture")
-        media = {".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}.get(p.suffix, "application/octet-stream")
-        # A copy that could not be made answers with the original: that is not what `?w=` names, so it is never kept for good.
-        fell_back = bool(width) and not p.is_relative_to(arts.cache)
-        return FileResponse(p, media_type=media, headers={"Cache-Control": "no-cache" if fell_back else "private, max-age=31536000, immutable",
-                                                          "X-Content-Type-Options": "nosniff"})
+        return sized_file(p, width)
 
     @app.post("/api/library/{key}/art/run")
     async def art_run(key: str, request: Request):
@@ -2372,6 +2543,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 job = jobs.submit_art(key, cfg, index_path=str(ctx["item"]["path"]),
                                       book_id=(owner or {}).get("localId") or "", text_hash=ctx["hash"],
                                       title=ctx["doc"].get("work", {}).get("title") or key, also=also)
+            except MissingKey as e:
+                raise ArtRefusal(409, "no-key", e.detail("start"), extra={"provider": e.provider}) from e
             except ValueError as e:
                 raise ArtRefusal(422, "bad-config", str(e)) from e
             except RuntimeError as e:
@@ -2478,7 +2651,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     if not own:
                         at_position(il, job, at)
                 try:
-                    pr = il.soften(job, refused, reason, finished=None if fin is None else set(fin))
+                    pr = il.soften(job, refused, reason, finished=set(fin))
                 except artmod.NotVisible as e:
                     raise ArtRefusal(422, "not-visible", "You haven't reached that yet.") from e
                 except artmod.TextFailed as e:
@@ -2785,7 +2958,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             fin = art_finished(ctx, body)
             with arts.lock(ctx["hash"], slug_):
                 slug_, rec = art_record(ctx, pid)       # read again under the lock
-                if body.get("p", body.get("anchor")) is not None or fin is not None:
+                if body.get("p", body.get("anchor")) is not None or body.get("finished") is not None:
                     il, _, _ = illustrator(ctx, slug_, text_needed=False)
                     art_gate(ctx, il, rec, body, fin)
                 known = known_descriptions(ctx, rec)
@@ -3171,19 +3344,20 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     # The scene comes from the opening, or from anything reached at the reader's position `p` (the Reader sends it); a
     # stored scene past the position asked with is never shown, nor its pictures served.
 
-    def preview_upto(ctx: dict, p, finished) -> str | None:
-        """The anchor of the reader's position (`p`: a word fraction or an anchor id, finished mode, as the art routes), or
-        None without `p` (or before the first anchor). `finished` ("key,key" or a list) is checked as the art routes check it;
-        the previews never use an earlier book, so it changes nothing else."""
+    def preview_upto(ctx: dict, p, finished) -> tuple[str | None, int | None]:
+        """(anchor, reach) of the reader's position (`p`: a word fraction or an anchor id, finished mode, as the art
+        routes): the anchor, None without `p` (or before the first anchor), and the block the reader is in (`reach_seq`,
+        None without `p`), so a chapter that starts after it is unread. `finished` ("key,key" or a list) is checked as the
+        art routes check it; the previews never use an earlier book, so it changes nothing else."""
         if isinstance(finished, str):
             finished = [k for k in finished.split(",") if k.strip()]
         art_finished(ctx, {"finished": finished})
         if p is None:
-            return None
+            return None, None
         if isinstance(p, str):
             p = query_position(ctx, p)
         _, at = art_position(ctx, {"p": p})
-        return at
+        return at, reach_seq(ctx, p)
 
     def preview_il(ctx: dict, need: bool = True):
         """An Illustrator over the index for the previews (no model, writes nothing); None without the EPUB unless `need`."""
@@ -3195,11 +3369,13 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             return None
         return previewsmod.illustrator(ctx["doc"], book, art_prior(ctx), None, preview_seed(ctx["hash"]))
 
-    def preview_moments(ctx: dict, need: bool = True, upto: str | None = None, keep: frozenset[str] = frozenset()):
+    def preview_moments(ctx: dict, need: bool = True, upto: str | None = None, keep: frozenset[str] = frozenset(),
+                        reach: int | None = None):
         """(Illustrator, moments) of an index, no model call: the opening's, plus everything reached at anchor `upto`
-        (`keep`: `previews.keeps`); (None, []) without the EPUB unless `need`."""
+        (`keep`: `previews.keeps`), never a moment of a chapter that starts after block `reach`; (None, []) without the
+        EPUB unless `need`."""
         il = preview_il(ctx, need)
-        return (None, []) if il is None else (il, previewsmod.moments(il, is_story, upto, keep))
+        return (None, []) if il is None else (il, previewsmod.moments(il, is_story, upto, keep, reach))
 
     def preview_seed(h: str) -> dict | None:
         sets = arts.styles(h)
@@ -3210,17 +3386,22 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         order = {a.get("id"): n for n, a in enumerate(doc.get("anchors") or [])}
         return anchor in order and upto in order and order[anchor] <= order[upto]
 
-    def preview_shown(ctx: dict, il, scene, upto: str | None) -> bool:
+    def preview_shown(ctx: dict, il, scene, upto: str | None, reach: int | None = None) -> bool:
         """Whether a stored scene may be shown to a reader at `upto` (None: no position): an opening scene (one drawn from
         the opening, `opening` absent on older records, all of which were) still in the opening as the book reads now, or
-        any scene whose anchor is reached at `upto`. Without the EPUB an opening scene as drawn."""
+        any scene whose anchor is reached at `upto`. With `reach` (the block the reader is in) an opening scene of a
+        chapter that starts after it is not shown: its chapter is unread. Without the EPUB an opening scene as drawn,
+        unless a position was sent (then nothing can be placed, so nothing is shown)."""
         if not isinstance(scene, dict):
             return False
         if upto is not None and doc_reached(ctx["doc"], scene.get("anchor"), upto):
             return True
         if scene.get("opening", True) is False:
             return False
-        return il is None or previewsmod.in_opening(il, scene, is_story)
+        if il is None:
+            return reach is None
+        return previewsmod.in_opening(il, scene, is_story) and \
+            previewsmod.chapter_reached(il, scene.get("kind"), scene.get("target"), scene.get("anchor"), reach)
 
     def preview_scene_json(scene: dict | None) -> dict | None:
         if not isinstance(scene, dict):
@@ -3234,13 +3415,13 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                                "model": r["model"], "quality": r["quality"], "price": r["price"],
                                "pictures": len(r["styles"])} for r in plan["providers"]]}
 
-    def preview_target(ctx: dict, raw, upto: str | None = None) -> tuple[dict, dict | None, bool]:
+    def preview_target(ctx: dict, raw, upto: str | None = None, reach: int | None = None) -> tuple[dict, dict | None, bool]:
         """(the moment a previews job would draw, the stored data, whether the scene is new): 422 `no-moments` when there are
         none, `not-visible` for a moment of the book past the position (asked for, or the stored scene when none is asked
         for), `bad-scene` for a target that is no moment at all."""
         cur = preview_store.get(ctx["hash"])
         stored = (cur or {}).get("scene")
-        il, moments = preview_moments(ctx, upto=upto, keep=previewsmod.keeps(raw, stored))
+        il, moments = preview_moments(ctx, upto=upto, keep=previewsmod.keeps(raw, stored), reach=reach)
         if not moments:
             raise ArtRefusal(422, "no-moments", "The first chapters of this book have no moments to draw.")
         m = previewsmod.choose(moments, raw, stored)
@@ -3250,7 +3431,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             if any(t == raw for _, t in later):
                 raise ArtRefusal(422, "not-visible", "You haven't reached that scene yet.")
             raise ArtRefusal(422, "bad-scene", "Choose one of the scenes offered.")
-        if raw is None and isinstance(stored, dict) and not preview_shown(ctx, il, stored, upto) and \
+        if raw is None and isinstance(stored, dict) and not preview_shown(ctx, il, stored, upto, reach) and \
                 (stored.get("kind"), stored.get("target")) in later:
             # never replace a scene the person chose further on from where it can't be seen: say so instead
             raise ArtRefusal(422, "not-visible", "These previews show a later scene. Choose a scene, or open the book "
@@ -3267,15 +3448,17 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         ctx = art_index(key)
         h = ctx["hash"]
         try:
-            upto = preview_upto(ctx, p, finished)
+            upto, reach = preview_upto(ctx, p, finished)
         except ArtRefusal as e:
             if e.code != "no-edition":
                 raise
-            upto = None             # a fraction needs the book file: without it, the opening only
+            # the book file is gone, so the position can't be placed: a request that sent one reaches nothing (a stored
+            # scene is hidden, its file 404s); with no position, the opening only
+            upto, reach = None, (None if p is None else -1)
         data = preview_store.get(h) or {}
         scene = data.get("scene")
-        il, moments = preview_moments(ctx, need=False, upto=upto, keep=previewsmod.keeps(None, scene))
-        hidden = isinstance(scene, dict) and not preview_shown(ctx, il, scene, upto)
+        il, moments = preview_moments(ctx, need=False, upto=upto, keep=previewsmod.keeps(None, scene), reach=reach)
+        hidden = isinstance(scene, dict) and not preview_shown(ctx, il, scene, upto, reach)
         if hidden:
             scene = None
         words = jobs.preview_styles()
@@ -3300,10 +3483,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 "bookStyle": book_style_json(h)}
 
     @app.get("/api/previews/{text_hash}/{provider}/{slug}")
-    def preview_file(text_hash: str, provider: str, slug: str, p: str | None = None):
+    def preview_file(text_hash: str, provider: str, slug: str, p: str | None = None, v: str | None = None,
+                     w: int | None = None, thumb: int | None = None):
         """A preview's file, only when listed and only when the previews GET would show its scene (`preview_shown`): an
         opening scene still in the opening as the book reads now, or a scene reached at `p`, checked against each index of
-        that edition (any one that shows it will do). 404 otherwise, as for a file not listed."""
+        that edition (any one that shows it will do). 404 otherwise, as for a file not listed. `?w=` and `?thumb=1` give
+        a WebP copy (after the same gate), kept for good only while `v` is the listed preview's `created` (the URL the
+        previews GET hands out); the original stays `no-cache`."""
+        width = served_width(w, thumb)
         f = preview_store.path(text_hash, provider, slug)
         if f is None:
             raise HTTPException(404, "no such preview")
@@ -3315,18 +3502,23 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     continue
                 ctx = {"item": it, "doc": it["doc"], "hash": text_hash}
                 try:
-                    upto = preview_upto(ctx, p, None)
+                    upto, reach = preview_upto(ctx, p, None)
                 except ArtRefusal:
-                    upto = None             # a position this index can't read: as if none was sent
+                    upto, reach = None, (None if p is None else -1)    # a position this index can't place reaches nothing
                 try:
                     il = preview_il(ctx, need=False)
                 except Exception:           # noqa: BLE001 - an index that can't be read never opens the gate
                     continue
-                if preview_shown(ctx, il, scene, upto):
+                if preview_shown(ctx, il, scene, upto, reach):
                     ok = True
                     break
         if not ok:
             raise HTTPException(404, "no such preview")
+        if width:
+            item = (((preview_store.get(text_hash) or {}).get("items") or {}).get(provider) or {}).get(slug) or {}
+            current = v is not None and v == str(int(item.get("created") or 0))
+            out = resize.replace_copy(f, arts.cache / "previews" / text_hash, f"{provider}-{slug}", width)
+            return sized_file(out, width, keep=current)
         return FileResponse(f, media_type=previewsmod.MIME.get(f.suffix[1:], "application/octet-stream"),
                             headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
@@ -3347,8 +3539,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                                    "scene": scene or None, "redraw": redraw})
         except ValueError as e:
             raise ArtRefusal(422, "bad-config", str(e)) from e
-        upto = preview_upto(ctx, p, finished)
-        _, _, fresh = preview_target(ctx, cfg["scene"], upto)
+        upto, reach = preview_upto(ctx, p, finished)
+        _, _, fresh = preview_target(ctx, cfg["scene"], upto, reach)
         return preview_estimate_json(jobs.preview_plan(ctx["hash"], cfg["styles"], cfg["providers"], fresh=fresh,
                                                        redraw=cfg["redraw"]))
 
@@ -3362,13 +3554,13 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         def work():
             ctx = art_index(key)
             try:
-                cfg = previews_config({k: v for k, v in body.items() if k not in ("upto", "p", "finished")})
+                cfg = previews_config({k: v for k, v in body.items() if k not in ("upto", "reach", "p", "finished")})
             except ValueError as e:
                 raise ArtRefusal(422, "bad-config", str(e)) from e
-            upto = preview_upto(ctx, body.get("p"), body.get("finished"))
+            upto, reach = preview_upto(ctx, body.get("p"), body.get("finished"))
             if not any(jobs.keys(p) for p in (cfg["providers"] or llm.IMAGE_PROVIDERS)):
                 raise ArtRefusal(409, "no-image-key", "Add a Gemini or OpenAI key in Settings to draw style previews.")
-            m, _, fresh = preview_target(ctx, cfg["scene"], upto)
+            m, _, fresh = preview_target(ctx, cfg["scene"], upto, reach)
             if fresh and jobs.text_choice("cheap") is None:
                 raise ArtRefusal(409, "no-text-model", "Style previews need a cloud model to write the scene. Add a key in Settings.")
             if jobs.previewing(ctx["hash"]):
@@ -3379,7 +3571,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             owner = next((e for e in catalog.entries() if any(v["key"] == key for v in e["versions"])), None)
             title = ctx["doc"].get("work", {}).get("title") or key
             try:
-                job = jobs.submit_previews(key, {**cfg, "scene": m["target"] if cfg["scene"] else None, "upto": upto},
+                job = jobs.submit_previews(key, {**cfg, "scene": m["target"] if cfg["scene"] else None, "upto": upto,
+                                                 "reach": reach},
                                            index_path=str(ctx["item"]["path"]), book_id=(owner or {}).get("localId") or "",
                                            title=title, text_hash=ctx["hash"], catalog_key=(owner or {}).get("key"))
             except ValueError as e:
@@ -3395,6 +3588,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         ctx = art_index(key)
         if jobs.previewing(ctx["hash"]):
             raise ArtRefusal(409, "busy", "Style previews are being drawn for this book. Stop that run first.")
+        shutil.rmtree(arts.cache / "previews" / ctx["hash"], ignore_errors=True)   # their resized copies, derived data
         return {"removed": preview_store.remove(ctx["hash"])}
 
     def after_build(job) -> str | None:
@@ -3422,11 +3616,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     jobs.after_build = after_build
 
     @app.get("/api/library/{key}/art/{pid}/before")
-    def art_before(key: str, pid: str, p: str | None = None, finished: str | None = None):
+    def art_before(key: str, pid: str, p: str | None = None, finished: str | None = None, w: int | None = None,
+                   thumb: int | None = None):
         """The picture a fix (or a redraw) replaced with `pid`: the file the journal entry that filed `pid` kept for its
         undo, served only while that entry is live (not undone) and with the gate of the picture itself (`p`, the reader's
         position, and `finished`, "key,key" of the earlier books they finished; both optional, as the check route's).
-        404 `no-before` when there is none."""
+        404 `no-before` when there is none. `?w=` gives a WebP copy, as for any picture, but every answer stays
+        `no-cache`, since undo takes the file away."""
+        width = served_width(w, thumb)
         try:
             ctx = art_index(key)
             slug_, rec = art_record(ctx, pid)
@@ -3453,6 +3650,9 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         except ArtRefusal as e:
             return art_error(e.status, e.code, e.detail, e.why)
         mime = old.get("mime") if old.get("mime") in ("image/png", "image/jpeg", "image/webp") else "image/png"
+        if width:   # the replaced picture's id is the hash of its bytes, so its copy is the one that set's route would make
+            out = resize.copy(f, arts.cache / ctx["hash"] / slug_ / f"{old['id']}.w{width}.webp", width)
+            return sized_file(out, width, original=mime, keep=False)
         return FileResponse(f, media_type=mime, headers={"Cache-Control": "no-cache"})
 
     @app.put("/api/library/{key}/art/world")
@@ -3678,6 +3878,12 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
 
     community = Community(data_dir, catalog, library, reader=parsed, model=audit_model, plan=audit_plan)
     app.state.community = community
+    app.state.bookorbit_client = bo_client    # for tests of overlapping Book Orbit calls
+
+    @app.exception_handler(bookorbit.BookOrbitSignedOut)
+    async def bookorbit_signed_out(request: Request, exc: bookorbit.BookOrbitSignedOut):
+        """Every route that needs Book Orbit answers a dead session the same way, with one plain sentence."""
+        return JSONResponse({"code": "bookorbit-signed-out", "detail": bookorbit.SIGNED_OUT}, status_code=409)
 
     @app.exception_handler(CommunityError)
     async def community_error(request: Request, exc: CommunityError):
@@ -3739,4 +3945,17 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     proto = protocol.install(app, library, parsed, api_token_value=api_token)   # /v0 and /.well-known/lorekeeper, see protocol.py
+
+    NOT_FOUND_JSON = ("/api/", "/v0/", "/static/", "/docs/", "/css/", "/fonts/", "/vendor/", "/.well-known/")
+
+    other_errors = app.exception_handlers[StarletteHTTPException]   # the protocol's: problem+json under /v0, JSON elsewhere
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException):
+        path = request.url.path
+        if (exc.status_code == 404 and request.method == "GET" and "text/html" in request.headers.get("accept", "")
+                and not any(path.startswith(p) for p in NOT_FOUND_JSON) and path != "/openapi.json"):
+            page = NOT_FOUND_PAGE.replace("{path}", html.escape(path))
+            return HTMLResponse(page, status_code=404, headers={"Cache-Control": "no-cache"})
+        return await other_errors(request, exc)
     return app

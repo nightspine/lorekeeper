@@ -2,11 +2,14 @@ import { api } from "./api.js";
 import { claimHash, parseHash, pushParams, setParams } from "./app.js";
 import { entryTab, readEntry, TAB_NAMES, tabSwitchEntry, wayBack, wayBackLabel } from "./wayback.js";
 import { readingList, rememberReading } from "./reading.js";
+import { chapterReached, chapterShown, placed } from "./chaptershown.js";
+import { afterFailedSwitch, askAbout, chosenFinished, question, questionHint, rememberedFinished, rememberFinished, seedFromReading, startFinished } from "./finished.js";
 import { loadBookStyle, openBookStyle } from "./bookpreviews.js";
 import { announce, clear, describe, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
+import { signedOutLine } from "./bookorbit.js";
 import { view as gate } from "./gating.js";
 import { artChapterKeys, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
-import { nextName, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, whereText as whereAt } from "./steps.js";
+import { chapterCount, hereStep, mapTieCount, nextName, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
 import { bookNo, confirmDialog, cover, modal } from "./build.js";
 import { mergeWith, openPairs, reviewDuplicates, visiblePairs } from "./dupes.js";
 import { renderConnections } from "./graph.js";
@@ -157,6 +160,8 @@ export function mountReader(root) {
     openEntry: (id, from) => openDrawer(id, { from }),
     canAsk: () => !preview && Boolean(ask.available?.available), ask: (text) => showAsk({ text }),
     jump: () => openJump(),
+    openTab: (k) => { selectTab(k); saveUrl(); },   // the end of the book's links to the recap and the chapters
+    chapterName: (c) => { const m = s.map?.chapters?.[c.n - 1]; return m ? chapterName(m) : `Section ${c.n}`; },
     wayBack: () => wayBackLabel(wayBack(history.state).tab), goBack: () => goWayBack(), entryOpen: () => Boolean(s.drawer),
   });
 
@@ -267,7 +272,11 @@ export function mountReader(root) {
     ask.check();   // another index: nothing asked about the last one stays
     s.askPassage?.close(true);
     reading.reset();   // and nothing of the last one's text
+    // Which earlier books count: the address, else this book's remembered answer, else none until the reader says.
+    const askFin = settleFinished();
+    if (!askFin && s.finAsk && (s.finAsk.key !== key || s.finAsk.book !== s.book)) dropFinAsk();
     render();
+    if (askFin && !(s.finAsk && s.finAsk.key === key && s.finAsk.book === s.book)) askFinished();
     if (!preview) loadPictures(stale);   // pictures are an extra: they arrive after the page and repaint what shows them
     if (!preview) loadToc(key, stale);
     saveUrl();   // also puts the book at the top of the rail's Reading list (never a preview)
@@ -315,6 +324,12 @@ export function mountReader(root) {
     if (disposed || s.key !== key || stale()) return;   // a reply for a load that has been replaced never touches s.sync or pendingMove
     if (!r || !r.synced) {
       if (!poll || !s.sync.on) { s.sync = { on: false, override: false, reason: r?.reason }; paintSource(); }
+      else if (r?.reason === "signed-out" && !s.sync.signedOut) {
+        // Signed out while a live sync is on: it won't come back by itself, so say so now. The position stays, and so does
+        // Book Orbit's last line (a move past it still asks); a later synced reply, after signing in again, replaces this.
+        s.sync.signedOut = true;
+        paintSource();
+      }
       return;
     }
     const p = syncedP(r);
@@ -446,13 +461,17 @@ export function mountReader(root) {
     }
     const back = () => h("button.linkish", { type: "button", on: { click: backToSynced } },
       `Back to Book Orbit's position (${Math.round(y.p * 100)}%)`);
-    if (y.on && y.override) clear(el.source, y.ahead && s.p > y.p + 1e-9 ? "Ahead of where Book Orbit says you are" : "Moved by hand", back());
+    if (y.on && y.signedOut) clear(el.source, h("span", signedOutLine()), y.override ? back() : null);
+    else if (y.on && y.override) clear(el.source, y.ahead && s.p > y.p + 1e-9 ? "Ahead of where Book Orbit says you are" : "Moved by hand", back());
     else if (y.on && y.finished) {
       clear(el.source, h("span.dot-live", { "aria-hidden": "true" }), "Finished in Book Orbit");
     } else if (y.on) {
       const t = y.updatedAt ? Date.parse(y.updatedAt) / 1000 : NaN;
       clear(el.source, h("span.dot-live", { "aria-hidden": "true" }),
         `From Book Orbit${Number.isFinite(t) ? `, ${relTime(t)}` : ""}`);
+    } else if (y.reason === "signed-out") {
+      // A stored session Book Orbit no longer accepts: the Reader goes on by hand, and says how to get the sync back.
+      clear(el.source, h("span", signedOutLine()));   // one span: the source line is a flex row with gaps
     } else if (y.reason === "unreachable") {
       clear(el.source, "Couldn't reach Book Orbit",
         h("button.linkish", { type: "button", on: { click: () => syncPosition(s.key) } }, "Try again"));
@@ -474,9 +493,77 @@ export function mountReader(root) {
     if (!s.series) return null;
     const order = s.series.orders[s.order];
     const before = order.slice(0, order.indexOf(s.book));
-    if (s.finished == null) return before;
-    const chosen = new Set(s.finished.split(",").filter(Boolean));
-    return before.filter((b) => chosen.has(b));
+    return chosenFinished(before, s.finished);   // no choice yet (s.finished null): none, until the reader says so
+  }
+
+  // ---- which earlier books the reader has finished: remembered per book, asked once (finished.js) ----------------
+  // No earlier book counts as read by default (SPEC §7.1). The address's `fin` wins; else the answer remembered for this
+  // book in `lk-finished`; else none, and the Reader asks once, only about earlier books whose index is here.
+  const store = (() => { try { return localStorage; } catch { return null; } })();
+  let seeded = false;
+  /** Settle s.finished for the book just loaded; true when the reader should be asked. */
+  function settleFinished() {
+    if (!s.series || preview) return false;
+    if (!seeded) {
+      // Readers from before the default changed: their ticks live in the Reading list's reopening addresses.
+      seeded = true;
+      seedFromReading(store, readingList(), (k) => s.lib.indexes.find((i) => i.key === k)?.series?.id || null);
+    }
+    const sid = s.series.id;
+    const r = startFinished({ address: s.finished, remembered: rememberedFinished(store, sid, s.book), askable: askableBooks() });
+    s.finished = r.fin;
+    if (r.remember) rememberFinished(store, sid, s.book, r.remember);
+    return r.ask;
+  }
+  /** The earlier books of the order whose index is here (finishing one with no index reveals nothing). */
+  function askableBooks() {
+    const order = s.series.orders[s.order] || [];
+    return askAbout(order.slice(0, Math.max(0, order.indexOf(s.book))), (k) => Boolean(s.seriesDocs.get(k)));
+  }
+  /** A change of the finished books (a box, the question): asks before dropping an edit form, then remembers and repaints. */
+  async function setFinished(keys, message = "Changing which books you have finished closes the form you were editing.") {
+    if (!(await okToMove(message))) return false;
+    if (disposed) return false;
+    s.finished = keys.join(",");
+    if (s.series) rememberFinished(store, s.series.id, s.book, keys);
+    paint(); saveUrl();
+    return true;
+  }
+  /** Ask once which earlier books the reader has read. Until it is answered the view counts none of them; Escape, Close
+   *  or the scrim count as none and are remembered, so it never comes back (the Finished boxes change it later). */
+  function askFinished() {
+    dropFinAsk();
+    const key = s.key, book = s.book;
+    const books = askableBooks().map((k) => ({ key: k, title: s.series.books.find((x) => x.key === k)?.title || k }));
+    if (!books.length) return;
+    const q = question(books, s.series.title || s.series.name);
+    const one = books.length === 1;
+    const boxes = one ? [] : books.map((b) => h("input", { type: "checkbox", value: b.key }));
+    const qa = { key, book, answered: false, cancelled: false, sheet: null };
+    const answer = (keys) => {
+      if (qa.answered) return;
+      qa.answered = true;
+      qa.sheet.close(true);
+      if (s.finAsk === qa) s.finAsk = null;
+      if (disposed || s.key !== key || s.book !== book) return;
+      setFinished(keys);
+    };
+    const yes = h("button.btn.primary", { type: "button", on: { click: () => answer(one ? [books[0].key] : boxes.filter((b) => b.checked).map((b) => b.value)) } }, q.yes);
+    const no = h(one ? "button.btn" : "button.btn.quiet", { type: "button", on: { click: () => answer([]) } }, q.no);
+    const content = h("div.fin-ask",
+      h("p.hint", questionHint(one)),
+      one ? null : h("div.fin-ask-books", { role: "group", "aria-label": "Earlier books" },
+        books.map((b, i) => h("label.fin-ask-book", boxes[i], h("span", b.title)))));
+    qa.sheet = sheet({ title: q.title, label: q.title, content, footer: [no, yes],
+      className: "fin-ask-sheet",
+      onClose: () => { if (!qa.cancelled) answer([]); } });
+    s.finAsk = qa;
+  }
+  /** Close the question without answering it (another book loads, the page goes): it is asked again next time. */
+  function dropFinAsk() {
+    const a = s.finAsk;
+    if (!a) return;
+    s.finAsk = null; a.cancelled = true; a.sheet.close(true);
   }
 
   function compute() {
@@ -565,7 +652,11 @@ export function mountReader(root) {
       const back = { ...q };
       delete back.edit;   // reopening from the rail reads; it does not reopen edit mode
       if (back.tab !== "read") delete back.tab;   // reopening from the rail goes back to the text when it was being read
-      rememberReading({ key: s.key, title: s.doc.work.title, p: s.p, chapter: s.map.chapterAt(s.p) ? tidyTitle(s.map.chapterAt(s.p).title) : null,
+      // The chapter named is the one every label names (hereStep), always at or before the position; `reach` is the
+      // start of the section the position is in, so a later page may name titles up to there and no further.
+      const at = s.map.chapterAt(s.p), named = hereChapter();
+      rememberReading({ key: s.key, title: s.doc.work.title, p: s.p, chapter: named ? tidyTitle(named.title) : null,
+        reach: s.map.exact ? (at ? at.start : -1) : null,
         hash: `#/reader?${new URLSearchParams(back)}` });
     }, 250);
   }
@@ -583,10 +674,20 @@ export function mountReader(root) {
   }
   const chevronDown = () => glyph(["m6 9 6 6 6-6"]);
   const dots = () => glyph(["c5,12", "c12,12", "c19,12"]);
-  /** The chapter the ruler names: a span beside the track on desktop, the Jump button's text on a phone. */
-  function setChap(text) {
+  /** The chapter the ruler names: a span beside the track on desktop, the Jump button's text on a phone. `restChap` is
+   *  the label for the position itself, set only by the paint at the position; it alone feeds the `title` attributes
+   *  (so a title cut short stays readable by hover, long press or the Jump sheet). Hovering the track changes the
+   *  visible text only (`showChap`), never a title, and leaving it puts `restChap` back. */
+  let restChap = "";
+  function showChap(text) {
     el.chap.textContent = text;
     if (el.chapText) el.chapText.textContent = text;
+  }
+  function setChap(text) {
+    restChap = text;
+    showChap(text);
+    el.chap.title = text;
+    if (el.jumpBtn) el.jumpBtn.title = text;
   }
   let top = null;   // the one Reader sheet that is open (Jump, More, series)
   function openSheet(opts) {
@@ -601,13 +702,15 @@ export function mountReader(root) {
     const pct = h("input.input.jump-pct", { type: "number", inputmode: "numeric", min: "0", max: "100", step: "1", value: String(Math.round(s.p * 100)), "aria-label": "Percent of the book" });
     const submit = () => go(Math.min(100, Math.max(0, +pct.value || 0)) / 100);
     pct.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); submit(); } });
-    const here = s.map.exact ? s.map.chapterAt(s.p) : null;
+    const here = hereChapter();
     const rows = s.map.exact ? s.map.chapters.map((c, i) => {
       const next = s.map.chapters[i + 1]?.start;
       const nowHere = here && here.start === c.start;
+      // A chapter after the position is named by its number only (chaptershown.js), never by its title.
+      const name = chapterName(c);
       return h(`li.jump-row${nowHere ? ".now" : ""}`,
-        h("button.jump-go", { type: "button", "aria-current": nowHere ? "true" : null, on: { click: () => go(s.map.blockStart(c.start)) } }, h("span.jump-name", tidyTitle(c.title))),
-        h("button.jump-end", { type: "button", "aria-label": `End of ${tidyTitle(c.title)}`, on: { click: () => go(next != null ? s.map.blockStart(next) : 1) } }, "End"));
+        h("button.jump-go", { type: "button", "aria-current": nowHere ? "true" : null, on: { click: () => go(s.map.blockStart(c.start)) } }, h("span.jump-name", name)),
+        h("button.jump-end", { type: "button", "aria-label": `End of ${name}`, on: { click: () => go(next != null ? s.map.blockStart(next) : 1) } }, "End"));
     }) : [];
     const list = rows.length ? h("ol.jump-list", rows) : h("p.hint", "Chapter marks need the book file in the library.");
     const sh = openSheet({ title: "Jump to", focus: pct,
@@ -677,14 +780,14 @@ export function mountReader(root) {
       const r = el.range.getBoundingClientRect();
       const at = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
       const c = s.map.chapterAt(at);
-      setChap(c ? tidyTitle(c.title) : "Before the first chapter");
+      // Past the position the chapter under the pointer is named by its number only; the visible text changes, never a title.
+      showChap(c ? chapterName(c) : "Before the first chapter");
       el.chap.classList.add("hovering");
     });
     el.range.addEventListener("pointerleave", () => {
       if (!el.chap.classList.contains("hovering")) return;
       el.chap.classList.remove("hovering");
-      const ch = s.map.chapterAt(s.p);
-      setChap(ch ? tidyTitle(ch.title) : el.chap.title);
+      showChap(restChap);   // what paint() last set from hereChapter()
     });
     // Dragging past where Book Orbit says you are stops at that line; letting go there asks first (moveTo).
     el.range.addEventListener("input", () => {
@@ -820,10 +923,13 @@ export function mountReader(root) {
     key: () => s.key, hash: () => s.hash, chapters: () => s.map.chapters, seqAt: () => s.map.seqAt(s.p),
     docs: () => currentIndexes(), view: () => s.view, book: () => s.book,
     // The quiet line under an entry's names: the chapter holding a paragraph, by the book's own number.
+    // A chapter after the position by its number only (chaptershown.js), as everywhere in the Reader.
     chapterAt: (seq) => {
       const c = (s.map.chapters || []).filter((x) => x.start <= seq).pop();
-      return c ? (chapterLabel(c.title, mapNumbers().get(c.start)) || tidyTitle(c.title)) : null;
+      if (!c) return null;
+      return chapterIsReached(c) ? (chapterLabel(c.title, mapNumbers().get(c.start)) || tidyTitle(c.title)) : chapterName(c);
     },
+    chapterName: (c) => chapterName(c),
     distinct: () => (s.dupes ? s.dupes.distinct || [] : null),   // pairs marked "not the same"; null until the reply is in
     loadDistinct: async () => (await api.duplicates(s.key)).distinct || [],
     discardOk: async () => !drawerDirty() || confirmDialog({ title: "Discard what you wrote?", message: "Merging closes the form you were editing.", confirmLabel: "Discard", cancelLabel: "Keep editing" }),
@@ -957,6 +1063,23 @@ export function mountReader(root) {
   }
   const stepState = () => stepStateAt(stepChapters(), s.p);
   const whereText = () => whereAt(stepState(), s.p);
+  /** The chapter the "So far" row is for: the story chapter being read; between chapters and in the back matter past
+   *  the last story chapter none (the finished rows say it all, and a licence never becomes a row); without steps the
+   *  map's chapter at the position. */
+  function nowChapter() {
+    const st = stepState();
+    if (st.list.length && st.cur) return s.map.chapters[st.cur.n - 1] || s.map.chapterAt(s.p);
+    if (st.list.length && st.last) return null;
+    return s.map.chapterAt(s.p);
+  }
+  /** The map chapter every "where you are" label names (steps.js hereStep): at a chapter boundary the one just
+   *  finished, in back matter the last story chapter; before the first story chapter, what the map has there. */
+  function hereChapter() {
+    if (!s.map?.exact) return null;
+    const st = stepState();
+    const c = st.list.length ? hereStep(st, s.p) : null;
+    return (c && s.map.chapters[c.n - 1]) || s.map.chapterAt(s.p);
+  }
   /** The ticks: finished ones lit, the one being read in ember, the rest dark and unnamed. One tab stop; arrows move. */
   function stepTicks(cls = "") {
     const list = stepChapters();
@@ -970,6 +1093,8 @@ export function mountReader(root) {
       bs[i].tabIndex = -1; bs[to].tabIndex = 0; bs[to].focus();
     } } }, list.map((c) => h("li", h("button.step-tick", { type: "button", tabindex: "-1", on: { click: () => moveTo(c.to) } }))));
     markTicks(ol);
+    // A row that was hidden (the steps row sits out on the Overview) has no width until its tab shows it: centre then.
+    if (typeof ResizeObserver === "function") new ResizeObserver(() => centerTick(ol)).observe(ol);
     return ol;
   }
   function markTicks(ol) {
@@ -977,16 +1102,27 @@ export function mountReader(root) {
     const bs = ol.querySelectorAll(".step-tick");
     const focusAt = list.indexOf(next || list[list.length - 1]);
     const keep = ol.contains(document.activeElement);
+    let moved = false;
     bs.forEach((b, i) => {
       const c = list[i];
       if (!c) return;
       if (!keep) b.tabIndex = i === focusAt ? 0 : -1;
       const t = tickInfo(c, st, s.p);
       if (b.dataset.state === t.state) return;
+      moved = true;
       b.dataset.state = t.state;
       b.title = t.title;
       b.setAttribute("aria-label", t.label);
     });
+    // On a phone the row scrolls inside itself when its 44px slots do not fit: keep the chapter being read in view.
+    ol._cur = bs[focusAt];
+    if (moved) requestAnimationFrame(() => centerTick(ol));
+  }
+  function centerTick(ol) {
+    const cur = ol._cur;
+    if (!cur || !ol.clientWidth || ol.scrollWidth <= ol.clientWidth) return;
+    const o = ol.getBoundingClientRect(), c = cur.getBoundingClientRect();
+    ol.scrollLeft += c.left - o.left - (o.width - c.width) / 2;
   }
   /** The steps row under the ruler, painted on every position change without rebuilding the ticks. */
   function paintSteps() {
@@ -1008,9 +1144,10 @@ export function mountReader(root) {
     const ticks = [];
     if (s.map.exact) {
       const isPart = (c) => /^(part|book)\b/i.test(c.title);
-      for (const c of s.map.chapters) {
-        ticks.push(h(`span.tick${isPart(c) ? ".part" : ""}`, { style: { left: `${s.map.blockStart(c.start) * 100}%` }, title: tidyTitle(c.title) }));
-      }
+      // Each tick's tooltip names its chapter as chapterName does (a chapter past the position by its number only); it is
+      // renamed in paintChapters as the position moves.
+      el.chTicks = s.map.chapters.map((c) => h(`span.tick${isPart(c) && chapterIsReached(c) ? ".part" : ""}`, { style: { left: `${s.map.blockStart(c.start) * 100}%` }, title: chapterName(c) }));
+      ticks.push(...el.chTicks);
     }
     if (!s.doc.coverage.complete) {
       const at = s.map.anchorPos(s.doc.coverage.through);
@@ -1022,13 +1159,24 @@ export function mountReader(root) {
     clear(el.ticks, ticks);
   }
 
+  /** The chapter select: chapters after the position by number only, so it is rebuilt when the reached set changes. */
   function paintChapters() {
-    if (!s.map.exact) { el.chapSel.hidden = true; return; }
+    if (!s.map.exact) { el.chapSel.hidden = true; el.chapSel.dataset.sig = ""; return; }
     el.chapSel.hidden = false;
+    const names = s.map.chapters.map((c) => chapterName(c));
+    // A "Part" divider's taller tick comes from its title, so it shows only once that divider is reached.
+    (el.chTicks || []).forEach((t, i) => {
+      if (names[i] != null && t.title !== names[i]) t.title = names[i];
+      const c = s.map.chapters[i];
+      if (c) t.classList.toggle("part", /^(part|book)\b/i.test(c.title) && chapterIsReached(c));
+    });
+    const sig = `${s.key}|${names.join("\u0001")}`;
+    if (el.chapSel.dataset.sig === sig) return;
+    el.chapSel.dataset.sig = sig;
     clear(el.chapSel, h("option", { value: "" }, "Chapter…"),
-      s.map.chapters.map((c) => h("optgroup", { label: c.title },
-        h("option", { value: `start:${c.start}` }, `Start of ${c.title}`),
-        h("option", { value: `end:${c.start}` }, `End of ${c.title}`))));
+      s.map.chapters.map((c, i) => h("optgroup", { label: names[i] },
+        h("option", { value: `start:${c.start}` }, `Start of ${names[i]}`),
+        h("option", { value: `end:${c.start}` }, `End of ${names[i]}`))));
   }
 
   /** The series controls: which book, the reading order, and which earlier books are finished. They sit in a bar on
@@ -1055,11 +1203,9 @@ export function mountReader(root) {
       const b = s.series.books.find((x) => x.key === k);
       const box = h("input", { type: "checkbox", checked: fin.has(k) });
       box.addEventListener("change", async () => {
-        if (!(await okToMove("Changing which books you have finished closes the form you were editing."))) { box.checked = !box.checked; return; }
         const now = new Set(finishedSet());
         box.checked ? now.add(k) : now.delete(k);
-        s.finished = [...now].join(",");
-        paint(); saveUrl();
+        if (!(await setFinished([...now]))) box.checked = !box.checked;
       });
       return h("label.chip", { style: { cursor: "pointer" } }, box, `Finished ${b?.title || k}`);
     });
@@ -1093,7 +1239,9 @@ export function mountReader(root) {
     if (!target || !(await okToMove())) return;
     const was = s.finished;
     s.finished = null;
-    if (await load(target.key, { book: k })) saveUrl(); else s.finished = was;
+    const started = loadSeq + 1;   // load() takes this number synchronously
+    if (await load(target.key, { book: k })) saveUrl();
+    else s.finished = afterFailedSwitch({ was, current: s.finished, started, now: loadSeq });   // never over a newer load's choice
   }
 
   /** "Last setting: a carriage." from the latest visible event with one, only when it lies in the chapter the position is in. */
@@ -1122,17 +1270,17 @@ export function mountReader(root) {
     el.range.value = String(Math.round(s.p * 1000));
     el.range.style.setProperty("--fill", `${s.p * 100}%`);
     el.position.style.setProperty("--f", String(s.p));
-    el.range.setAttribute("aria-valuetext", `${(s.p * 100).toFixed(1)} percent${s.map.chapterAt(s.p) ? ", " + tidyTitle(s.map.chapterAt(s.p).title) : ""}`);
+    el.range.setAttribute("aria-valuetext", `${(s.p * 100).toFixed(1)} percent${hereChapter() ? ", " + tidyTitle(hereChapter().title) : ""}`);
     el.pctNum.textContent = (s.p * 100).toFixed(s.p < 0.1 ? 1 : 0);
     el.pctInput.value = String(Math.round(s.p * 100));
     el.hint.hidden = !(s.p === 0 && !v.entities.length && !v.events.length && !v.chapters.length);
     el.hint.textContent = el.hint.hidden ? "" : "Tap the last chapter you finished, or drag the slider to where you are. Everything below updates to what you've read, and nothing further.";
-    const ch = s.map.chapterAt(s.p);
+    const ch = hereChapter();
     setChap(ch ? tidyTitle(ch.title) : anchor ? `after paragraph ${anchor}` : "before the first reveal");
-    el.chap.title = el.chap.textContent;
     paintSource();
     paintLastSetting();
     paintSteps();
+    paintChapters();
 
     const notices = [];
     if (!s.map.exact) notices.push(h("div.notice.info", icon("info"),
@@ -1197,6 +1345,11 @@ export function mountReader(root) {
     else { if (frame) cancelAnimationFrame(frame); repaint(); }
   }
 
+  /** One tab's count, in place, after a filter on that tab changed what it shows. */
+  function paintTabCount(k, n) {
+    const c = el.tabs?.querySelector(`#tab-${k} .count`);
+    if (c) c.textContent = String(n);
+  }
   function paintTabs() {
     const v = s.view;
     wrap.classList.toggle("wide", s.tab === "links");
@@ -1213,11 +1366,10 @@ export function mountReader(root) {
     paintedTab = s.tab;
     // The short names are for a phone, where all four tabs share one row without scrolling sideways.
     const tab = (k, n = null) => [k, TAB_NAMES[k][0], n, TAB_NAMES[k][1]];
-    const tabs = [tab("overview"), ...(canRead() ? [tab("read")] : []), tab("chapters", chapterGroups().length), tab("cast", castEntities().length),
-      tab("timeline", v.events.length), tab("links", v.relations.length)];
-    // Ask needs a library key (not a community preview) and a model; opened by address it explains instead of hiding.
-    const askInfo = ask.available;
-    if (!preview && (s.tab === "ask" || (askInfo && (askInfo.available || askInfo.reason === "ollama-busy")))) tabs.push(tab("ask"));
+    const tabs = [tab("overview"), ...(canRead() ? [tab("read")] : []), tab("chapters", chapterTabCount()), tab("cast", castEntities().length),
+      tab("timeline", timelineTabCount()), tab("links", linksTabCount())];
+    // Ask needs a library key (not a community preview); with no model the tab stays and says what it needs.
+    if (!preview) tabs.push(tab("ask"));
     const keys = tabs.map((x) => x[0]);
     el.tabs.classList.toggle("five", tabs.length > 4);   // a phone has no room for the counts beside five names
     const select = (k, focus) => {
@@ -1507,12 +1659,11 @@ export function mountReader(root) {
     return i < 0 ? null : `Book ${i + 1}`;
   };
 
-  /** The cover fading into the ground with the book's title over it. As a summary it opens a collapsed book. */
+  /** A compact plain heading for a book on the Chapters and Timeline tabs: "Book 2" (in a series) and the title on
+   *  --pane, no cover (the cover art is the Overview's alone). As a summary it opens a collapsed earlier book. */
   function bookBanner(key, { summary = false } = {}) {
-    const cov = bookCover(key), label = bookNoLabel(key);
-    const img = cov ? h("img.banner-img", { src: cov, alt: "", loading: "lazy" }) : null;
-    if (img) img.addEventListener("error", () => img.remove());
-    return h(`${summary ? "summary" : "div"}.book-banner${cov ? ".has-cover" : ""}`, img,
+    const label = bookNoLabel(key);
+    return h(`${summary ? "summary" : "div"}.book-banner`,
       h("span.banner-text", label ? h("span.banner-no", label) : null, h("span.banner-title", bookTitleOf(key))),
       summary ? icon("chevron") : null);
   }
@@ -1545,6 +1696,24 @@ export function mountReader(root) {
    *  place; no label when the title carries its own number or kind, or the book gives it no number. */
   const SELF_NAMED = /^\s*(chapter|part|book|prologue|epilogue|preface|introduction|foreword|afterword|section|letter)\b/i;
   const chapterLabel = (title, number) => (number == null || SELF_NAMED.test(tidyTitle(title) || "") ? null : `Chapter ${number}`);
+
+  /** The chapter map's chapters by start, each with its place `k`, its book number and `from` (where it is entered), for
+   *  chaptershown.js. Worked out once per map. */
+  function mapPlaced() {
+    if (s.placedMemo?.map !== s.map) {
+      const nums = mapNumbers();
+      const list = placed(s.map?.chapters || []).map((c) => ({ ...c, number: nums.get(c.start) ?? null, from: s.map.blockStart(c.start) }));
+      s.placedMemo = { map: s.map, byStart: new Map(list.map((c) => [c.start, c])) };
+    }
+    return s.placedMemo.byStart;
+  }
+  /** What a map chapter of the book being read may be called at position `p`: its title once reached, else its number
+   *  only ("Chapter 7"), else "Section 3" (chaptershown.js). */
+  function chapterName(c, p = s.p) {
+    const x = c && mapPlaced().get(c.start);
+    return x ? chapterShown(x, { p }, tidyTitle) : tidyTitle(c?.title || "");
+  }
+  const chapterIsReached = (c, p = s.p) => { const x = c && mapPlaced().get(c.start); return Boolean(x && chapterReached(x, { p })); };
 
   /** The chapter map's numbers by chapter start (chapters.js), worked out once per map. */
   function mapNumbers() {
@@ -1587,7 +1756,7 @@ export function mountReader(root) {
       const r = g.ch ? forChapter(g.ch) : create(`g:${g.key}`, g.title, null);
       r.group = r.group ? { ...r.group, parts: [...r.group.parts, ...g.parts], ids: [...r.group.ids, ...g.ids] } : g;
     }
-    const here = s.map.chapterAt(s.p);
+    const here = nowChapter();
     if (here) forChapter(here).now = true;
     for (const ev of s.view.events) {
       if (s.series && ev.book && ev.book !== s.book) continue;
@@ -1664,6 +1833,28 @@ export function mountReader(root) {
     return h("div.seg.order-seg", { role: "group", "aria-label": "Order" }, btn("Newest first", true), btn("Oldest first", false));
   }
 
+  /** What the Chapters tab lists: this book's rows (currentRows) and the earlier books that have chapter recaps in the
+   *  view (finished ones only, so nothing past the position). */
+  function chapterListing(groups = chapterGroups()) {
+    const mine = groups.filter((g) => !s.series || !g.book || g.book === s.book);
+    const earlierBooks = s.series ? (s.series.orders[s.order] || []).filter((b) => b !== s.book && groups.some((g) => g.book === b)) : [];
+    return { rows: currentRows(mine), earlierBooks };
+  }
+  /** The Chapters tab's count: the rows it lists, this book's, plus the earlier books' when "Whole series" shows them. */
+  function chapterTabCount() {
+    const groups = chapterGroups();
+    const { rows, earlierBooks } = chapterListing(groups);
+    return chapterCount(rows.length, s.chSeries ? earlierBooks.map((b) => earlierRows(b, groups.filter((g) => g.book === b)).length) : [], s.chSeries);
+  }
+  /** The Connections tab's count: the ties the map draws (people and creatures; places and things with that switch on). */
+  function linksTabCount() {
+    const cv = castView();
+    const types = new Map(cv.entities.map((e) => [e.id, e.type]));
+    return mapTieCount(cv.relations, (id) => types.get(id), Boolean(s.graph.things));
+  }
+  /** The Timeline tab's count: the events it shows under its chips (small moments hidden unless asked for). */
+  const timelineTabCount = () => timelineShown(s.view.events, { turns: s.tlTurns, minor: s.tlMinor }).length;
+
   function paintChapterRecaps() {
     const v = s.view;
     const groups = chapterGroups();
@@ -1681,9 +1872,7 @@ export function mountReader(root) {
     if (more) requestAnimationFrame(() => { if (!s.recapOpen && recapText.scrollHeight <= recapText.clientHeight + 2) more.hidden = true; });
     const addRecap = s.edit ? editor.addRecapButton() : null;
     // In a series, each book's chapters are their own block on one rail that runs down to the book being read.
-    const mine = groups.filter((g) => !s.series || !g.book || g.book === s.book);
-    const earlierBooks = s.series ? (s.series.orders[s.order] || []).filter((b) => b !== s.book && groups.some((g) => g.book === b)) : [];
-    const rows = currentRows(mine);
+    const { rows, earlierBooks } = chapterListing(groups);
     if (!rows.length && !earlierBooks.length) {
       return clear(el.panel, story, addRecap, h("div.empty", h("div.art", icon("book-open")),
         h("h3", hasAny ? "No chapters finished yet" : "No chapter recaps in this index"),
@@ -1694,7 +1883,7 @@ export function mountReader(root) {
     const toggle = orderToggle(s.chaptersNewest, (v) => { s.chaptersNewest = v; paintChapterRecaps(); });
     const seriesChip = earlierBooks.length ? h("button.filter-chip.ch-series", { type: "button", "aria-pressed": String(s.chSeries),
       title: s.chSeries ? "Show this book's chapters only" : "Show the earlier books' chapters too",
-      on: { click: () => { s.chSeries = !s.chSeries; try { localStorage.setItem("lk-ch-series", s.chSeries ? "1" : "0"); } catch {} paintChapterRecaps(); } } },
+      on: { click: () => { s.chSeries = !s.chSeries; try { localStorage.setItem("lk-ch-series", s.chSeries ? "1" : "0"); } catch {} paintChapterRecaps(); paintTabCount("chapters", chapterTabCount()); } } },
       icon("layers"), "Whole series", h("span.n", String(earlierTotal))) : null;
     const count = `${rows.length} chapter${rows.length === 1 ? "" : "s"} so far`;
     const repaint = () => paintChapterRecaps();
@@ -1911,17 +2100,17 @@ export function mountReader(root) {
     const all = s.view.events;
     const hasKinds = all.some((ev) => ev.kind);   // older indexes weigh nothing: every event shows
     const turns = all.filter((ev) => ev.kind === "turn").length, minor = all.filter((ev) => ev.kind === "minor").length;
-    const shown = all.filter((ev) => (!s.tlTurns || ev.kind === "turn") && (s.tlMinor || !hasKinds || ev.kind !== "minor"));
+    const shown = timelineShown(all, { turns: s.tlTurns, minor: s.tlMinor });
     const evs = s.newestFirst ? [...shown].reverse() : shown;
     const remember = (k, v) => { try { localStorage.setItem(k, v ? "1" : "0"); } catch {} };
     const toggle = orderToggle(s.newestFirst, (v) => { s.newestFirst = v; paintTimeline(); });
     const turnChip = hasKinds ? h("button.filter-chip.tl-turns", { type: "button", "aria-pressed": String(s.tlTurns),
       title: "Only the revelations, twists and decisions that change the course of the story",
-      on: { click: () => { s.tlTurns = !s.tlTurns; remember("lk-tl-turns", s.tlTurns); paintTimeline(); } } },
+      on: { click: () => { s.tlTurns = !s.tlTurns; remember("lk-tl-turns", s.tlTurns); paintTimeline(); paintTabCount("timeline", timelineTabCount()); } } },
       icon("sparkle"), "Turning points", h("span.n", String(turns))) : null;
     const minorChip = hasKinds && minor ? h("button.filter-chip.tl-minor", { type: "button", "aria-pressed": String(s.tlMinor),
       title: s.tlMinor ? "Hide the small moments that don't change the story" : "Show the small moments too",
-      on: { click: () => { s.tlMinor = !s.tlMinor; remember("lk-tl-minor", s.tlMinor); paintTimeline(); } } },
+      on: { click: () => { s.tlMinor = !s.tlMinor; remember("lk-tl-minor", s.tlMinor); paintTimeline(); paintTabCount("timeline", timelineTabCount()); } } },
       "Small moments", h("span.n", String(minor))) : null;
     // The same book -> chapters rows as the Chapters tab. The chips filter the events inside the rows; they never
     // change which chapters are listed or the "Show all" count.
@@ -2044,7 +2233,7 @@ export function mountReader(root) {
     if (s.series && r.book !== s.book) return { where: `in ${bookShort(r.book)}`, isNew: false };
     const at = s.map.anchorPos(r.from);
     const ch = Number.isFinite(at) ? s.map.chapterAt(Math.max(0, at - 1e-9)) : null;
-    const here = s.map.chapterAt(s.p);
+    const here = hereChapter();   // the chapter the Connections legend names "New in …" (steps.js hereStep)
     return { where: ch ? `in ${shortChapter(ch)}` : null, isNew: Boolean(here && ch && ch.start === here.start) };
   }
 
@@ -2070,7 +2259,7 @@ export function mountReader(root) {
   }
 
   function paintLinks() {
-    const here = s.map.chapterAt(s.p);
+    const here = hereChapter();
     renderConnections(el.panel, {
       view: castView(), types: s.types, gs: s.graph,
       chapterMentions: chapterGroups().map((g) => mentions(g.parts.join(" ")).map((e) => e.id)),
@@ -2963,7 +3152,7 @@ export function mountReader(root) {
     // Without the book file there is no section. It sits after the details, before Connections (read-only in edit mode too).
     if (s.map?.cum) {
       const seq = s.p >= 1 - 1e-12 ? s.map.cum.length - 1 : s.map.seqAt(s.p) - 1;
-      const sec = mentionsSection(s.key, id, seq, { immediate: !refresh, order: s.series ? s.order : null, fin: s.series ? s.finished : null, rev: revision() });
+      const sec = mentionsSection(s.key, id, seq, { immediate: !refresh, order: s.series ? s.order : null, fin: s.series ? (finishedSet() || []).join(",") : null, rev: revision() });
       const nextSec = body.querySelector('[data-jump="rels"], [data-jump="events"]')
         || [...body.querySelectorAll(".d-sec")].find((d) => /^(Connections|Appears in)/.test(d.querySelector(":scope > .eyebrow")?.textContent || ""))
         || body.querySelector(".drawer-foot");
@@ -3227,7 +3416,7 @@ export function mountReader(root) {
   import("./palette.js").then((m) => { if (!disposed) unregister = m.registerProvider("reader", paletteItems); }).catch((e) => { console.warn("palette provider", e); });
 
   return () => {
-    disposed = true; s.art.styleSheet?.close(true); s.art.lightbox?.close(); s.art.sheet?.opened.then((sh) => sh?.close(true)); if (s.mergeToast && s.mergeToast.host?.contains(s.mergeToast.node) !== false && s.mergeToast.node?.isConnected) toastedMerges.delete(s.mergeToast.auto.id); s.dropMergeToast?.(); ask.dispose(); s.askPassage?.close(true); reading.dispose(); dropPending(); unregister?.(); clearTimeout(s.autoTimer); clearTimeout(s.dupesTimer); closeDrawer({ focus: false }); clearTimeout(urlTimer); clearInterval(pollTimer); releaseHash(); try { history.scrollRestoration = "auto"; } catch {}
+    disposed = true; dropFinAsk(); s.art.styleSheet?.close(true); s.art.lightbox?.close(); s.art.sheet?.opened.then((sh) => sh?.close(true)); if (s.mergeToast && s.mergeToast.host?.contains(s.mergeToast.node) !== false && s.mergeToast.node?.isConnected) toastedMerges.delete(s.mergeToast.auto.id); s.dropMergeToast?.(); ask.dispose(); s.askPassage?.close(true); reading.dispose(); dropPending(); unregister?.(); clearTimeout(s.autoTimer); clearTimeout(s.dupesTimer); closeDrawer({ focus: false }); clearTimeout(urlTimer); clearInterval(pollTimer); releaseHash(); try { history.scrollRestoration = "auto"; } catch {}
     window.removeEventListener("resize", onResize);
     document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("focus", onVisible);
   };

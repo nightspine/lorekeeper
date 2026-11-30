@@ -163,10 +163,18 @@ def test_a_second_run_resumes_and_draws_nothing_new(env):
 
 
 def test_without_an_image_key_the_run_says_so(env):
-    done = run_set(env)
-    assert done["status"] == "done" and done["report"]["art"] == {"skipped": "no image key"}
-    assert any("pictures: skipped" in json.loads(x).get("line", "")
-               for x in (env.data / "jobs" / f"{done['id']}.events.jsonl").read_text().splitlines())
+    r = env.c.post(f"/api/library/{KEY}/art/run", json={"art": {"style": "ink", "level": "main", "cap": 10}})
+    assert r.status_code == 409 and r.json() == {"code": "no-key", "provider": None,
+                                                 "detail": "Add a Gemini or OpenAI key in Settings to start this run."}
+    assert env.c.get("/api/jobs").json() == []
+
+
+def test_a_chosen_writer_without_its_key_is_no_key(env):
+    env.key()
+    r = env.c.post(f"/api/library/{KEY}/art/run", json={"art": {"style": "ink", "level": "main", "cap": 10,
+                                                                 "writer": {"provider": "claude", "model": "claude-haiku-5-5"}}})
+    assert r.status_code == 409 and r.json()["code"] == "no-key" and r.json()["provider"] == "claude"
+    assert r.json()["detail"] == "Add a Claude key in Settings to start this run."
 
 
 def test_a_failure_keeps_the_pictures_drawn_so_far(env, monkeypatch):
@@ -525,7 +533,7 @@ def test_soften_rewrites_a_refused_prompt_in_the_prompt_routes_shape(env, monkey
     assert set(got) == set(out) and out["body"].startswith("A figure carries a covered shape")
     assert out["style"] == got["style"] and out["kind"] == "event" and out["target"] == "e6" and env.image.calls == []
     assert seen[0]["text"] == " ".join(got["prompt"].split()) and seen[0]["reason"] == "IMAGE_SAFETY"
-    assert seen[0]["finished"] is None and seen[0]["job"].target == "e6"
+    assert seen[0]["finished"] == set() and seen[0]["job"].target == "e6"     # absent: none (a standalone book has none)
     # never cached as the job's prompt: the prompt route's own stays what a draw reuses
     n = len(env.text.prompts)
     d = env.c.post(f"/api/library/{KEY}/art/draw", json={"kind": "event", "target": "e6", "style": "ink",
@@ -1016,7 +1024,7 @@ def test_a_prompt_cached_for_every_book_finished_is_not_drawn_for_a_reader_with_
     c, _ = series_env
     monkeypatch.setenv("GEMINI_API_KEY", "g-test")
     ask = {"kind": "event", "target": "e6", "style": "ink"}
-    assert c.post(f"/api/library/{KEY}/art/prompt", json=ask).status_code == 200       # no `finished`: every book read
+    assert c.post(f"/api/library/{KEY}/art/prompt", json={**ask, "finished": ["one"]}).status_code == 200  # every book read
     n = len(c.text.prompts)
     r = c.post(f"/api/library/{KEY}/art/draw", json={**ask, "finished": [], "prompt": "A gate."})
     assert r.status_code == 200, r.text
@@ -1033,8 +1041,9 @@ def test_a_scene_drawn_in_another_style_never_takes_an_unfinished_books_picture(
     pid = earlier_portrait(c)
     ask = {"kind": "event", "target": "e6"}
     # every earlier book read: book one's portrait is a reference in ink (the setup holds)
-    got = c.post(f"/api/library/{KEY}/art/prompt", json={**ask, "style": "watercolour"}).json()
-    rec = c.post(f"/api/library/{KEY}/art/draw", json={**ask, "style": "ink", "prompt": got["prompt"]}).json()
+    got = c.post(f"/api/library/{KEY}/art/prompt", json={**ask, "style": "watercolour", "finished": ["one"]}).json()
+    rec = c.post(f"/api/library/{KEY}/art/draw",
+                 json={**ask, "style": "ink", "finished": ["one"], "prompt": got["prompt"]}).json()
     assert pid in rec["references"] and "one" in rec["inherits"]
     # book one not finished: the prompt written in watercolour, drawn in ink, never takes it
     got = c.post(f"/api/library/{KEY}/art/prompt", json={**ask, "style": "watercolour", "finished": []}).json()
@@ -1058,10 +1067,41 @@ def test_a_draw_on_a_miss_of_other_text_is_hidden_until_every_earlier_book_is_fi
     assert rec["inherits"] == got["inherits"] == []
 
 
+def test_no_reader_route_reads_an_earlier_book_without_finished(series_env, monkeypatch):
+    """QA-R-005: a request from the second book that does not say the first is finished is answered for a reader who has
+    finished none (SPEC §7.1): the prompt, soften and draw routes write and draw from book two alone, book one's portrait is
+    never a reference, the entry estimate and an entry's run plan this book only. A book-page run keeps every book."""
+    c, seen = series_env
+    monkeypatch.setenv("GEMINI_API_KEY", "g-test")
+    pid = earlier_portrait(c)
+    ask = {"kind": "event", "target": "e6", "style": "ink"}
+    got = c.post(f"/api/library/{KEY}/art/prompt", json=ask).json()
+    assert seen[-1]["finished"] == frozenset() and got["inherits"] == [] and got["partial"] is True
+    assert got["finished"] == [] and not [f for f in got["figures"] if f["ref"]]
+    soft = []
+    fake_soften(monkeypatch, soft)
+    r = c.post(f"/api/library/{KEY}/art/soften", json={**ask, "text": got["prompt"], "reason": "IMAGE_SAFETY"})
+    assert r.status_code == 200, r.text
+    assert soft[-1]["finished"] == set() and r.json()["inherits"] == [] and r.json()["partial"] is True
+    rec = c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": got["prompt"]}).json()
+    assert pid not in rec["references"] and rec["inherits"] == [] and rec["partial"] is True
+    q = {"key": KEY, "style": "ink", "level": "none", "portraits": "none", "entities": "mira", "until": "1"}
+    assert c.get("/api/art/estimate", params=q).json()["finished"] == []
+    assert c.get("/api/art/estimate", params={**q, "finished": "one"}).json()["finished"] == ["one"]
+    run = {"style": "ink", "cap": 10, "level": "none", "portraits": False, "entities": ["mira"], "until": {"p": 1.0}}
+    for fin, also in ((None, False), (["one"], True)):
+        r = c.post(f"/api/library/{KEY}/art/run", json={"art": {**run, **({"finished": fin} if fin else {})}})
+        assert r.status_code == 200, r.text
+        job = c.app.state.jobs.jobs[r.json()["id"]]
+        assert job.config["art"]["finished"] == (fin or [])
+        assert (c.hash_one in job.config.get("text_hashes", [])) is also     # book one drawn into only when finished
+        wait_for(c, job.id)
+
+
 def test_the_prompt_route_reads_only_the_books_the_reader_finished(series_env):
     c, seen = series_env
     ask = {"kind": "event", "target": "e5", "style": "ink", "provider": "openai", "quality": "draft"}
-    for fin, read in (([], False), (["one"], True), (None, True)):
+    for fin, read in (([], False), (["one"], True), (None, False)):     # absent: none finished (SPEC §7.1)
         r = c.post(f"/api/library/{KEY}/art/prompt", json={**ask, **({"finished": fin} if fin is not None else {})})
         assert r.status_code == 200, r.text
         got, s = r.json(), seen[-1]
@@ -1377,6 +1417,33 @@ def test_the_estimate_counts_portraits_of_the_main_cast_by_default(env):
     assert env.c.get("/api/art/estimate", params={"key": KEY, "portraits": "some"}).json()["code"] == "bad-config"
 
 
+def test_the_estimate_counts_and_prices_a_recurring_character_the_old_cast_left_out(env):
+    env.key()
+
+    def est():
+        r = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "level": "none", "portraits": "main"})
+        assert r.status_code == 200, r.text
+        return r.json()
+    before = est()
+    # Ada is named by three non-minor events of a book of eight: no share of the book's events is needed any more, and she has
+    # a description but no profile
+    d = env.doc
+    ada = dict(d["entities"][0], id="ada", names=[dict(d["entities"][0]["names"][0], value="Ada")],
+               facets=[{"id": "bk.ada.f1", "from": "a3", "basis": "stated", "evidence": ["a3"], "text": "A small girl with red hair."}])
+    d["entities"].append(ada)
+    for k in range(3):
+        d["events"].append(dict(d["events"][0], id=f"ea{k}", summary=f"Ada does something that changes the story {k}.",
+                                entities=["ada"], kind="plot"))
+    env.index.write_text(json.dumps(d))
+    after = est()
+    assert after["portraits"] == before["portraits"] + 1 and after["pictures"] == after["portraits"]
+    each = llm.image_price("gemini", GEMINI, after["portraitQuality"], "portrait")
+    assert each and after["price"] == pytest.approx(after["portraits"] * each, abs=1e-3)       # priced, not free
+    assert after["price"] > before["price"]
+    # a version after the first is compared with the one before it, and a share are drawn again: the estimate adds both
+    assert art.version_calls_price("gemini", None) == art.FALLBACK_VERSION_CALLS
+
+
 # ---- which chapters get pictures, and portraits only
 
 
@@ -1503,7 +1570,9 @@ def test_the_estimate_gives_a_range_while_looks_are_unchecked(env):
     assert 0 < extra and got["portraitsMax"] <= got["portraits"] * art.MAX_VERSIONS
     assert got["picturesMax"] == got["pictures"] + extra and got["plates"] + got["portraitsMax"] == got["picturesMax"]
     each = llm.image_price("gemini", GEMINI, "standard", "portrait")
-    assert got["priceMax"] == pytest.approx(got["price"] + extra * each)
+    # every extra portrait is a version: its picture, its two small calls and the share drawn once more
+    more = each + art.version_calls_price("gemini", llm.PROVIDERS["gemini"]["cheap"])     # the drift check is off
+    assert got["priceMax"] == pytest.approx(got["price"] + extra * more, abs=1e-3)
     run_set(env, portraits="all")                                              # the run checks every entity's looks
     after = env.c.get("/api/art/estimate", params=q).json()
     assert (after["picturesMax"], after["portraitsMax"], after["priceMax"]) == \
@@ -1696,7 +1765,7 @@ def test_a_reference_from_an_earlier_book_is_served_from_that_books_edition(seri
     c, _ = series_env
     monkeypatch.setenv("GEMINI_API_KEY", "g-test")
     pid = earlier_portrait(c)
-    ask = {"kind": "event", "target": "e6", "style": "ink"}
+    ask = {"kind": "event", "target": "e6", "style": "ink", "finished": ["one"]}
     got = c.post(f"/api/library/{KEY}/art/prompt", json=ask).json()
     fig = [f for f in got["figures"] if f["entity"] == "mira"]
     assert fig and fig[0]["ref"] == f"/api/art/{c.hash_one}/ink/{pid}" and c.get(fig[0]["ref"]).status_code == 200
@@ -1806,13 +1875,16 @@ def test_a_run_without_choices_writes_portraits_with_the_strong_tier(env, monkey
 def test_a_choice_of_a_provider_not_set_up_or_a_model_it_does_not_list_is_refused(env, monkeypatch):
     models_env(env, monkeypatch, live=["gemini-live-x"])
     base = {"style": "ink", "cap": 1}
-    for bad in ({"writer": {"provider": "claude", "model": "claude-haiku-5-5"}},       # no Claude key
-                {"picker": {"provider": "gemini", "model": "gemini-9-ultra"}},          # neither a preset nor live
+    for bad in ({"picker": {"provider": "gemini", "model": "gemini-9-ultra"}},          # neither a preset nor live
                 {"portraitWriter": {"provider": "ollama", "model": "gemma4:12b-it-qat"}},
-                {"portraitProvider": "openai"},                                         # no OpenAI key
                 {"portraitModel": "gpt-image-2"}):                                      # not a model of Gemini
         r = env.c.post(f"/api/library/{KEY}/art/run", json={"art": {**base, **bad}})
         assert r.status_code == 422 and r.json()["code"] == "bad-config", (bad, r.text)
+    # a provider with no key is a missing key, said with the way to Settings, not a bad config
+    for bad, who in (({"writer": {"provider": "claude", "model": "claude-haiku-5-5"}}, "claude"),
+                     ({"portraitProvider": "openai"}, "openai")):
+        r = env.c.post(f"/api/library/{KEY}/art/run", json={"art": {**base, **bad}})
+        assert r.status_code == 409 and r.json()["code"] == "no-key" and r.json()["provider"] == who, (bad, r.text)
     assert env.c.get("/api/jobs").json() == [] or all(j["kind"] != "art" for j in env.c.get("/api/jobs").json())
 
 
@@ -1832,7 +1904,10 @@ def test_a_build_config_with_a_model_choice_is_checked_too(env, monkeypatch):
     models_env(env, monkeypatch)
     r = env.c.post("/api/jobs", json={"book_id": "nope", "config": {"provider": "gemini", "art": {
         "style": "ink", "cap": 1, "writer": {"provider": "claude", "model": "claude-haiku-5-5"}}}})
-    assert r.status_code == 422 and "Claude" in r.text
+    assert r.status_code == 409 and r.json()["code"] == "no-key" and "Claude" in r.text
+    r = env.c.post("/api/jobs", json={"book_id": "nope", "config": {"provider": "gemini", "art": {
+        "style": "ink", "cap": 1, "picker": {"provider": "gemini", "model": "gemini-9-ultra"}}}})
+    assert r.status_code == 422 and "gemini-9-ultra" in r.text
 
 
 def test_the_portrait_writer_writes_the_portraits_and_the_scene_writer_never_does(env, monkeypatch):

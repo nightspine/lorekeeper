@@ -297,6 +297,8 @@ dialog.lightbox::backdrop { background: var(--backdrop); }
 .pv-card-draw { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; }
 .pv-card-price { font-size: var(--text-xs); }
 .pv-style-lede { margin: 0 0 12px; }
+.pv-failed { margin: 0 0 12px; }
+.pv-failed[hidden] { display: none; }
 .pv-style-head { display: grid; gap: 6px; flex: 1 1 100%; min-width: 0; }
 .pv-style-head .hint { margin: 0; }
 .pv-style-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
@@ -434,3 +436,7 @@ dialog.lightbox::backdrop { background: var(--backdrop); }
   .art-ref-del, .lb-ref-del { width: 44px; height: 44px; }
   .lb-ref { grid-template-columns: 48px minmax(0, 1fr) 44px; }
 }
+
+/* Light theme: the lightbox arrows sit on --bg, where the plain icon button reads faint; give them a ring and the body text colour. */
+:root[data-theme="light"] .lb-nav { color: var(--text); background: var(--pane); border-color: var(--line-2); }
+:root[data-theme="light"] .lb-nav:hover { background: var(--pane-2); }

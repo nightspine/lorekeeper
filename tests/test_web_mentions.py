@@ -32,7 +32,7 @@ def get(client, key, entity, seq):
 def test_chapters_titles_and_counts_stop_at_the_position(client, tmp_path):
     _, key = setup(client, tmp_path)
     r = get(client, key, "alice-marlow", 5).json()
-    assert r["total"] == 2
+    assert "total" not in r
     # "Alice Marlow" (block 1) and the given name "Alice" (block 5), derived from the visible name.
     assert r["chapters"] == [{"n": 1, "title": "Chapter One", "number": 1, "count": 2}]   # chapter two: not even its title
     assert r["current"]["n"] == 1 and r["current"]["count"] == 2
@@ -62,7 +62,7 @@ def test_nothing_before_the_first_mention(client, tmp_path):
     # Before Ezra's own first block nobody can ask about him; the block that introduces him already opens it.
     assert get(client, key, "ezra-pike", 2).status_code == 404
     r = get(client, key, "ezra-pike", 3).json()
-    assert r["total"] == 2 and r["first"]["n"] == 1
+    assert "total" not in r and r["first"]["n"] == 1
 
 
 def test_a_name_revealed_later_is_not_counted_earlier(client, tmp_path):
@@ -125,13 +125,13 @@ def test_front_matter_is_not_a_chapter(client, tmp_path):
     # Front matter takes seq 0-2 (heading and two paragraphs); chapter one's heading is 3, Alice arrives at 4.
     edit(client, key, op="add-entity", name="Alice Marlow", type="person", seq=4, desc="A young woman who arrives at a lighthouse.")
     r = get(client, key, "alice-marlow", 6).json()
-    assert r["total"] == 2 and [(c["n"], c["title"]) for c in r["chapters"]] == [(1, "Chapter One")]
+    assert "total" not in r and [(c["n"], c["title"]) for c in r["chapters"]] == [(1, "Chapter One")]
     assert r["current"]["n"] == 1 and r["first"]["n"] == 1
     assert r["current"]["number"] == 1 and r["first"]["number"] == 1 and r["latest"]["number"] == 1
     # Chapter two is numbered 2, not 3.
     r = get(client, key, "alice-marlow", 10).json()
     assert [(c["n"], c["title"], c["number"]) for c in r["chapters"]] == [(1, "Chapter One", 1), (2, "Chapter Two", 2)]
-    assert r["total"] == 2
+    assert "total" not in r
 
 
 def test_a_position_in_front_matter_has_no_chapters(client, tmp_path):
@@ -141,7 +141,7 @@ def test_a_position_in_front_matter_has_no_chapters(client, tmp_path):
     edit(client, key, op="add-entity", name="Writer", type="person", seq=1)
     r = get(client, key, "writer", 2)
     assert r.status_code == 200
-    assert r.json() == {"total": 2, "chapters": [], "current": None, "first": None, "busiest": None, "latest": None}
+    assert r.json() == {"chapters": [], "current": None, "first": None, "busiest": None, "latest": None}
 
 
 @pytest.mark.skipif(not CORPUS.is_dir(), reason="needs corpus/pg244")
@@ -170,7 +170,7 @@ def test_study_in_scarlet_is_numbered_from_chapter_one(tmp_path):
         r = c.get(f"/api/library/{key}/mentions", params={"entity": "holmes", "seq": seq})
         assert r.status_code == 200, r.text
         body = r.json()
-        assert body["total"] == len(story)
+        assert "total" not in body and len(body["chapters"]) == 1
         assert body["chapters"][0]["n"] == 1 and body["chapters"][0]["title"].startswith("CHAPTER I.")
         assert [ch["n"] for ch in body["chapters"]] == list(range(1, len(body["chapters"]) + 1))
 
@@ -232,10 +232,11 @@ def test_series_names_follow_the_readers_finished_books(tmp_path):
         def expect(fin):
             v = gating.view(docs, gating.Position("sign-of-four", anchor), series, None, fin)
             return sum(mentions.count(book.blocks, book.chapters, mentions.visible_names(v), 600).counts["watson"])
-        assert total(fin="") == expect(set())
-        assert total() == total(fin="study-in-scarlet") == expect({"study-in-scarlet"})
-        assert total(fin="") < total()
-        assert total(order="nope") == total()                              # an unknown order is the default one
+        # absent `fin` is no earlier book finished (SPEC §7.1): Scarlet's names for Watson only once it is ticked
+        assert total() == total(fin="") == expect(set())
+        assert total(fin="study-in-scarlet") == expect({"study-in-scarlet"})
+        assert total() < total(fin="study-in-scarlet")
+        assert total(order="nope", fin="study-in-scarlet") == total(fin="study-in-scarlet")   # unknown order: the default
 
 
 def test_a_part_heading_between_chapters_folds_into_the_chapter_before_it(client, tmp_path):
@@ -244,7 +245,7 @@ def test_a_part_heading_between_chapters_folds_into_the_chapter_before_it(client
     key = book_with(client, tmp_path, front=False, mid=mid)
     edit(client, key, op="add-entity", name="Alice Marlow", type="person", seq=1, desc="A young woman who arrives at a lighthouse.")
     quiet = get(client, key, "alice-marlow", 5).json()
-    assert [c["n"] for c in quiet["chapters"]] == [1] and quiet["total"] == 2
+    assert [c["n"] for c in quiet["chapters"]] == [1] and "total" not in quiet
     inside = get(client, key, "alice-marlow", 7).json()            # inside the part heading's section
     assert inside["current"] is None
     assert [(c["n"], c["title"]) for c in inside["chapters"]] == [(1, "Chapter One")]
@@ -291,12 +292,13 @@ def test_series_view_takes_the_same_source_sibling_and_follows_its_changes(tmp_p
         docs = [json.loads((b / "sign-of-four.json").read_text()), json.loads(scarlet_path.read_text())]
         series = json.loads((b / "series.json").read_text())
         anchor = locators.position(docs[0]["anchors"], locators.resolve_edition(docs[0], book), 600, inclusive=True)
-        v = gating.view(docs, gating.Position("sign-of-four", anchor), series, None, None)
+        v = gating.view(docs, gating.Position("sign-of-four", anchor), series, None, {"study-in-scarlet"})
         return sum(mentions.count(book.blocks, book.chapters, mentions.visible_names(v), 600).counts["watson"])
 
     with TestClient(app, headers={"X-Lorekeeper": "1"}) as c:
         def total():
-            r = c.get("/api/library/b--sign-of-four/mentions", params={"entity": "watson", "seq": 600})
+            r = c.get("/api/library/b--sign-of-four/mentions",
+                      params={"entity": "watson", "seq": 600, "fin": "study-in-scarlet"})
             assert r.status_code == 200, r.text
             return sum(ch["count"] for ch in r.json()["chapters"])
         right = expect(b / "study-in-scarlet.json")
@@ -306,3 +308,14 @@ def test_series_view_takes_the_same_source_sibling_and_follows_its_changes(tmp_p
         add_alias(b / "study-in-scarlet.json", "Morstan")
         os.utime(b / "study-in-scarlet.json", (1e9, os.stat(b / "study-in-scarlet.json").st_mtime + 10))
         assert total() == expect(b / "study-in-scarlet.json") > right
+
+
+def test_a_reply_in_chapter_one_says_nothing_of_later_chapters(client, tmp_path):
+    key = book_with(client, tmp_path, front=True)
+    edit(client, key, op="add-entity", name="Alice Marlow", type="person", seq=4)
+    r = get(client, key, "alice-marlow", 6).json()
+    assert set(r) == {"chapters", "current", "first", "busiest", "latest"}
+    assert [c["n"] for c in r["chapters"]] == [1]
+    for c in (r["first"], r["busiest"], r["latest"], r["current"]):
+        assert c["n"] == 1
+    assert "Chapter Two" not in str(r)

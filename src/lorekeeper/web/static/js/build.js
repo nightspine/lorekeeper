@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { state as appState } from "./app.js";
 import { artDefaults } from "./art.js";
 import { clear, fmtDuration, fmtInt, h, icon, showModalLocked, closeLocked, toast } from "./dom.js";
+import { boErrorToast, isSignedOut, signedOutLine } from "./bookorbit.js";
 
 /** Shown wherever a Book Orbit book without an EPUB cannot be built. */
 export const NO_EPUB = "Book Orbit has no EPUB for this book, so there's no text to index.";
@@ -120,7 +121,7 @@ export async function openConfigure(entry) {
     location.hash = `#/build/${localId}?catalog=${encodeURIComponent(entry.key)}`;
   } catch (e) {
     done();
-    toast(e.message, "error");
+    boErrorToast(e);   // signed out of Book Orbit: the sentence with the way to sign in, not the raw answer
   }
 }
 
@@ -190,8 +191,16 @@ export async function buildDialog(books, { title } = {}) {
       toast(`Queued ${jobs.length} build${jobs.length === 1 ? "" : "s"}`);
       location.hash = `#/studio/job/${jobs[0].id}`;
     } catch (e) {
-      toast(e.message, "error");
       go.disabled = false;
+      if (e.code === "no-key") {
+        // The key went after the dialog was painted: the sentence and the way to Settings, beside the button, not a toast.
+        clear(est, e.message, " ", h("a", { href: "#/settings/cloud" }, "Open Settings"));
+        est.querySelector("a")?.focus();
+      } else if (isSignedOut(e)) {
+        // A Book Orbit book's text couldn't be fetched: the same sentence and link, beside the button.
+        clear(est, signedOutLine());
+        est.querySelector("a")?.focus();
+      } else toast(e.message, "error");
     }
   });
 }

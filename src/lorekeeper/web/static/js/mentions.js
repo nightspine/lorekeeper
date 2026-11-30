@@ -1,6 +1,6 @@
 // "Where it comes up": the entry drawer's chart of mentions per chapter, gated at the reader's position.
 // The server counts (names visible at the position only, chapters up to the current one, the current one
-// through the position); this file only draws what comes back. Text goes through textContent (h()).
+// through the position); this file only draws what comes back, and only up to the current chapter (chartSpan). Text goes through textContent (h()).
 import { api, mentionsSig, generation, loadingMayShow } from "./api.js";
 import { clear, h, icon, tidyTitle } from "./dom.js";
 
@@ -40,8 +40,19 @@ export function axisNumbers(total) {
   return [...out].sort((a, b) => a - b);
 }
 
+/**
+ * How many columns the chart draws: chapters 1 to the one the position is in (or the last story chapter listed, when
+ * the position is in a section that is not story), never further. The reply's `total` (the book's whole length) is
+ * ignored: a chapter not reached gets no column and no axis number (SPEC §7.4).
+ */
+export function chartSpan(data) {
+  const ns = (data?.chapters || []).map((c) => c.n).filter((n) => Number.isInteger(n) && n > 0);
+  if (Number.isInteger(data?.current?.n) && data.current.n > 0) ns.push(data.current.n);
+  return ns.length ? Math.max(...ns) : 0;
+}
+
 function chart(data) {
-  const total = Math.max(data.total || 0, data.chapters.length);
+  const total = chartSpan(data);
   const placed = Boolean(data.current);   // null: the position is in a non-story section; only the listed chapters are drawn
   const here = placed ? data.current.n : Infinity;
   const counts = new Map(data.chapters.map((c) => [c.n, c.count]));
@@ -62,11 +73,12 @@ function chart(data) {
   const axis = h("div.maxis", nums.map((c) => h(`span${c === 1 ? ".first" : c === total ? ".last" : ""}`,
     { style: { left: `${c === 1 ? 0 : c === total ? 100 : at(c)}%` } }, String(c))));
   const x = placed ? at(here) : 0;
-  const you = !placed ? null : h("div.mhere", h(`span${x < 9 ? ".start" : x > 91 ? ".end" : ""}`, { style: { left: `${x}%` } }, "You're here"));
+  // Early in the book the plot is only a few columns wide (.mplot caps a column's width), so the label runs to the right.
+  const you = !placed ? null : h("div.mhere", h(`span${x < 9 || total <= 4 ? ".start" : x > 91 ? ".end" : ""}`, { style: { left: `${x}%` } }, "You're here"));
   const label = placed ? `Mentions per chapter. ${counts.get(here)} so far in ${chapterName(data.current)}.` : "Mentions per chapter.";
-  const mchart = h("div.mchart", cols);
-  mchart.style.setProperty("--cols", String(total));
-  return h("div", { role: "img", "aria-label": label }, mchart, axis, you);
+  const plot = h("div.mplot", { role: "img", "aria-label": label }, h("div.mchart", cols), axis, you);
+  plot.style.setProperty("--cols", String(total));
+  return plot;
 }
 
 function passages(list) {

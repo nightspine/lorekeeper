@@ -11,10 +11,11 @@ main[data-route="studio"] { padding: 0; }
 table.runs { table-layout: fixed; }
 .runs :is(th, td):first-child { padding-left: 28px; }
 /* Book takes the ellipsis (its full title is the link's tooltip); State and Progress never truncate. */
-.runs th:nth-child(2) { width: 150px; }
+.runs th:nth-child(2) { width: 132px; }
 .runs th:nth-child(3) { width: 100px; }
 .runs th:nth-child(4) { width: 112px; }
-.runs th:nth-child(5) { width: 98px; }
+/* Started is a date and a time ("Oct 28, 14:05", "Oct 28, 2:05 PM"); the full date is the tooltip. */
+.runs th:nth-child(5) { width: 140px; }
 .runs td:is(.c-state, .c-part) { overflow: visible; text-overflow: clip; }
 .runs td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .runs td.c-book a { color: var(--text); font-weight: 600; }
@@ -53,7 +54,15 @@ details.advanced .advanced-body { display: grid; gap: var(--space-4); padding-bo
 .mon-sec { display: grid; gap: 10px; padding: 18px 0; border-bottom: 1px solid var(--line); min-width: 0; }
 .mon-sec .section-title { margin: 0; }
 .mon-sec h3 { font-size: var(--text-base); }
-.monitor-top { padding-top: 16px; }
+.monitor-top { padding-top: 16px; padding-bottom: 0; border-bottom: 0; }
+.monitor-progress { padding-top: 10px; }
+/* the phone's jump row (shown at 640px and below) */
+.run-jumps { display: none; }
+/* a run the address names but the server doesn't have */
+.run-missing { max-width: 52ch; padding-top: 24px; border-bottom: 0; }
+.run-missing h2 { font-size: 18px; }
+.run-missing p { margin: 0; }
+.run-missing code { overflow-wrap: anywhere; }
 .monitor-head { display: flex; flex-wrap: wrap; gap: 10px 16px; justify-content: space-between; align-items: flex-start; }
 .monitor-id h2 { font-size: 18px; }
 .monitor-head .actions { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -133,9 +142,11 @@ details.advanced .advanced-body { display: grid; gap: var(--space-4); padding-bo
 
 /* Below about 1320px the table and a readable monitor don't fit side by side: the monitor goes under the table. */
 @media (max-width: 1320px) {
-  .runs-split { grid-template-columns: minmax(0, 1fr); background: none; }
+  .runs-split { grid-template-columns: minmax(0, 1fr); align-content: start; background: none; }
   .studio-side { position: static; max-height: none; border-bottom: 1px solid var(--line); }
   .studio-main { background: none; }
+  /* a missing run: the not-found state comes first, the list under it */
+  .studio.missing .studio-main { order: -1; border-bottom: 1px solid var(--line); }
 }
 @media (max-width: 1100px) {
   .split { grid-template-columns: minmax(0, 1fr); }
@@ -144,22 +155,41 @@ details.advanced .advanced-body { display: grid; gap: var(--space-4); padding-bo
   /* The runs table becomes two-line rows: the book, then its state and progress. */
   table.runs, .runs tbody { display: block; width: 100%; }
   .runs thead { display: none; }
-  .table-wrap { overflow-x: hidden; }
-  .runs tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; min-height: 60px; padding: 10px 16px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .table-wrap:has(> table.runs) { overflow-x: hidden; }
+  .runs tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; min-height: 60px; padding: 10px 16px; border-bottom: 1px solid var(--line); cursor: pointer; }
   .runs tr:active { background: var(--hover); }
   table.data.runs tr > td { display: block; padding: 0 !important; border: 0 !important; height: auto !important; min-width: 0; }
   .runs td.c-book { grid-column: 1 / -1; }
   .runs td.c-book a { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 0; }
   .runs td:is(.c-state, .c-part) { font-size: var(--text-xs); color: var(--text-2); }
-  .runs td.c-part { text-align: right; }
-  table.data.runs tr > td:is(:nth-child(2), :nth-child(5)) { display: none; }
+  .runs td.c-part { text-align: left; }
+  table.data.runs tr > td:nth-child(2) { display: none; }
+  /* the second line: state, progress, then when it started, so two runs of one book differ without a third line */
+  .runs td.c-when { font-size: var(--text-xs); text-align: right; }
+  /* a missing run is the page itself on a phone */
+  .studio.missing .studio-side { display: none; }
+  .studio.missing .studio-main { border-bottom: 0; }
+  /* the run's sections, one tap away, pinned under the app bar */
+  .run-jumps { display: flex; gap: 0 18px; position: sticky; top: var(--topbar-h); z-index: 5; margin: 0 -16px; padding: 0 16px;
+    overflow-x: auto; scrollbar-width: none; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .run-jumps::-webkit-scrollbar { display: none; }
+  .run-jumps .linkish { flex: none; min-height: 44px; font-size: var(--text-sm); font-weight: 600; }
+  .studio-main [data-jump] { scroll-margin-top: calc(var(--topbar-h) + 52px); }
+  .studio-main [data-jump]:focus { outline: none; }
+  .studio-main [data-jump]:focus-visible { outline: 2px solid var(--beacon); outline-offset: 2px; }
   .studio-side .fold-more { margin: 4px 16px; min-height: 44px; }
   /* the run's facts, one per line, instead of a sentence that wraps mid-phrase */
   .run-meta { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; justify-items: start; }
   .run-meta > span:not(.badge) { color: var(--text-2); font-size: var(--text-s); overflow-wrap: anywhere; }
   .studio-main { padding: 0 16px 32px; }
   .studio .page-head { min-height: 0; padding: 10px 16px; }
-  .studio .page-head h1 { display: none; }   /* the app bar already says "Runs" */
+  .studio .page-head h1 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* the app bar says "Runs"; kept for screen readers */
   .chapter-row { grid-template-columns: auto 1fr 80px; }
   .console .input { width: 130px; }
+}
+
+/* Toasts sit at the bottom right everywhere except the Runs page, whose monitor keeps its quality-gate legend and
+   timings there: above 1100px, where the monitor is a right-hand column, the stack on Runs goes to the bottom left, just past the rail. */
+@media (min-width: 1101px) {
+  body:has(main[data-route="studio"]) .toasts { right: auto; left: calc(var(--rail-w) + 20px); }
 }

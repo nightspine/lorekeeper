@@ -45,6 +45,11 @@
   /* These pages zero main's padding in their own files (more specific than `main` above); keep the tab bar's clearance. */
   main[data-route="reader"], main[data-route="preview"], main[data-route="library"], main[data-route="studio"] { padding-bottom: calc(var(--tabbar-h) + 28px); }
   .toasts { bottom: calc(var(--tabbar-h) + 12px); }
+  /* Focus and scrollIntoView stop short of the tab bar instead of landing under it. */
+  html { scroll-padding-bottom: calc(var(--tabbar-h) + 16px); }
+  /* The Reader has no head row on a phone, but the page keeps its heading for screen readers (the actions in it are in the app bar's menu). */
+  .rd-head { display: block; position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .rd-head :is(.reader-switch, .rd-by, .rd-cover) { display: none; }
 
   /* Sheets and dialogs: the same bottom sheet look for the older modal dialogs. */
   dialog.modal { inset: auto 0 0 0; margin: 0; width: 100%; max-width: none; max-height: 90dvh; border-bottom: 0; border-radius: 12px 12px 0 0; padding: 22px 16px calc(16px + env(safe-area-inset-bottom, 0px)); overscroll-behavior: contain; animation: sheet-in 220ms var(--ease); }

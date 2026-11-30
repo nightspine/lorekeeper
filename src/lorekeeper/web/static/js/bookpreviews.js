@@ -10,10 +10,10 @@
 import { api } from "./api.js";
 import { artDefaults, imageProviders, styleLabel } from "./art.js";
 import { money } from "./artestimate.js";
-import { cleanBookStyle, previewsLine, styleSentence } from "./bookstyle.js";
+import { cleanBookStyle, isMissingRoute, previewsLine, styleSentence } from "./bookstyle.js";
 import { confirmDialog } from "./build.js";
 import { clear, h, sheet, toast } from "./dom.js";
-import { bookPreviews, forgetBookPreviews, loadStyles, providerName, sceneChapter, sceneLine, stylePicker } from "./styles.js";
+import { bookPreviewsState, forgetBookPreviews, loadStyles, providerName, sceneChapter, sceneLine, stylePicker } from "./styles.js";
 
 const ACTIVE = ["running", "queued", "stopping"];
 const isPreviewsJob = (j, key) => j && (j.kind === "previews" || j.config?.kind === "previews") && (j.index === key || j.config?.index_key === key);
@@ -31,7 +31,8 @@ export const loadBookStyle = (key) => api.bookStyle(key).then(cleanBookStyle).ca
  *  can have no pictures (404 `no-edition`: its book file is not here; `not-found`); { failed: true } for anything else
  *  (a dropped connection, a server error, an answer that is not one), which a retry may mend. */
 const askBookStyle = (key) => api.bookStyle(key).then((r) => { const style = cleanBookStyle(r); return style ? { style } : { failed: true }; },
-  (e) => (e?.status === 404 && (!e.code || e.code === "no-edition" || e.code === "not-found") ? { missing: true } : { failed: true }));
+  (e) => (isMissingRoute(e) ? { missing: true } : { failed: true }));
+const NO_PREVIEWS = "This book's previews couldn't be loaded.";
 
 /** Queue a previews run; true when it was queued. The toast goes to `host` (the sheet's own stack) when given. */
 async function drawPreviews(key, body, at, host = null) {
@@ -56,7 +57,8 @@ export function pictureStyleRow(key, row) {
 
   async function load(fresh = false) {
     clearTimeout(timer);
-    const [got, data] = await Promise.all([askBookStyle(key), bookPreviews(key, { fresh })]);
+    const [got, ps] = await Promise.all([askBookStyle(key), bookPreviewsState(key, { fresh })]);
+    const data = ps.data, pfailed = ps.failed;
     if (gone) return;
     if (got.missing) { el.remove(); return; }   // an older server: the page says nothing
     // A failed request keeps the row: with the style known from before it stays as it was, else it says so with a retry.
@@ -65,21 +67,23 @@ export function pictureStyleRow(key, row) {
     lastStyle = style;
     const job = data?.drawing ? await previewsJob(key) : null;
     if (gone) return;
-    const next = JSON.stringify([style, data, job?.id, progressOf(job)]);
-    if (next !== sig) { sig = next; paint(style, data, job); }
+    const next = JSON.stringify([style, data, job?.id, progressOf(job), pfailed]);
+    if (next !== sig) { sig = next; paint(style, data, job, pfailed); }
     if (data?.drawing) timer = setTimeout(() => load(true), 5000);
   }
 
-  function paint(style, data, job) {
+  function paint(style, data, job, pfailed = false) {
     const focus = el.contains(document.activeElement) ? document.activeElement.dataset.act : null;
     const line = previewsLine(data, { progress: progressOf(job), names: providerName, chapter: sceneChapter });
     clear(value,
       h("span", styleSentence(style, styleLabel(artDefaults().style))),
-      line ? h("span.subtle.pv-note", line, data?.drawing && job ? [" ", h("a", { href: `#/studio/job/${encodeURIComponent(job.id)}` }, "View progress")] : null) : null);
+      line ? h("span.subtle.pv-note", line, data?.drawing && job ? [" ", h("a", { href: `#/studio/job/${encodeURIComponent(job.id)}` }, "View progress")] : null) : null,
+      pfailed ? h("span.subtle.pv-note", { role: "status" }, NO_PREVIEWS) : null);
     const btn = (act, label, cls, on) => h(`button.${cls}`, { type: "button", dataset: { act }, on: { click: on } }, label);
     const have = Object.keys(data?.providers || {}).length > 0;
     clear(actions,
       btn("change", "Change", "btn", () => openBookStyle(key, { onChange: () => { sig = ""; load(true); } })),
+      pfailed ? btn("retry", "Try again", "btn", () => { sig = ""; load(true); }) : null,
       !data?.drawing && have ? btn("remove", "Remove previews", "linkish.danger", remove) : null);
     if (focus) (actions.querySelector(`[data-act="${focus}"]`) || actions.querySelector("button"))?.focus({ preventScroll: true });
   }
@@ -114,9 +118,10 @@ export function pictureStyleRow(key, row) {
  * Returns the sheet (with `at`, the position it was opened at, so the Reader can close it when that no longer holds).
  */
 export function openBookStyle(key, { at = null, onChange = null } = {}) {
-  let style = null, est = null, job = null, timer = null, closed = false, saving = 0, drawers = [];
+  let failedNow = false, style = null, est = null, job = null, timer = null, closed = false, saving = 0, drawers = [];
   const lede = h("p.hint.pv-style-lede", "New pictures of this book start in the style you choose here. Pictures already drawn stay as they are.");
-  const body = h("div.pv-style-body", lede);
+  const failNote = h("p.hint.pv-failed", { role: "status", hidden: true });
+  const body = h("div.pv-style-body", lede, failNote);
   const sh = sheet({ title: "Picture style", content: body, className: "style-sheet pv-style-sheet",
     onClose: () => { closed = true; clearTimeout(timer); } });
   sh.at = at;
@@ -161,20 +166,31 @@ export function openBookStyle(key, { at = null, onChange = null } = {}) {
   let current = null;
   async function load(fresh = false) {
     clearTimeout(timer);
-    const [data, e, provs] = await Promise.all([bookPreviews(key, { fresh, at }), api.previewsEstimate(key, { at }).catch(() => null),
+    const [ps, e, provs] = await Promise.all([bookPreviewsState(key, { fresh, at }), api.previewsEstimate(key, { at }).catch(() => null),
       imageProviders({ fresh })]);
     if (closed) return;
+    const data = ps.data;
     drawers = provs.map((x) => x.id).filter((x) => typeof x === "string");
     job = data?.drawing ? await previewsJob(key) : null;
     if (closed) return;
     current = data; est = e;
-    if (picker) picker.reload(data, { offered: keyed() });
+    failedNow = ps.failed;
+    paintFailed(ps.failed);
+    if (picker) picker.reload(data, { offered: keyed(), failed: failedNow });
     if (data?.drawing) timer = setTimeout(() => load(true), 5000);
+  }
+
+  /** One quiet line with Try again when the book's previews could not be loaded; the cards keep the shared samples. */
+  function paintFailed(failed) {
+    const focus = failNote.contains(document.activeElement);
+    failNote.hidden = !failed;
+    clear(failNote, failed ? [NO_PREVIEWS, " ", h("button.linkish", { type: "button", dataset: { act: "retry" }, on: { click: () => load(true) } }, "Try again")] : []);
+    if (focus && failed) failNote.querySelector("button")?.focus({ preventScroll: true });
   }
 
   async function draw(req) {
     if (await drawPreviews(key, req, at, host)) { onChange?.(style); await load(true); }
-    else if (!closed && picker) picker.reload(current, { offered: keyed() });   // the Draw buttons come back
+    else if (!closed && picker) picker.reload(current, { offered: keyed(), failed: failedNow });   // the Draw buttons come back
   }
 
   async function pick(s) {
@@ -239,9 +255,9 @@ export function openBookStyle(key, { at = null, onChange = null } = {}) {
     style = s0 || { style: null, name: "", text: "", builtin: false };
     await load();
     if (closed) return;
-    picker = stylePicker({ value: style.style, book: key, at, providers: keyed(), missing: true, cardExtra, headExtra, onPick: pick });
+    picker = stylePicker({ value: style.style, book: key, at, providers: keyed(), missing: true, preloaded: true, cardExtra, headExtra, onPick: pick });
     body.append(picker.el);
-    picker.reload(current, { offered: keyed() });
+    picker.reload(current, { offered: keyed(), failed: failedNow });
     requestAnimationFrame(() => { if (!closed) (sh.el.querySelector(".style-card.on .style-pick") || sh.el.querySelector(".style-pick"))?.focus({ preventScroll: true }); });
   })();
   return sh;

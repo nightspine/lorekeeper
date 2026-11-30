@@ -300,7 +300,8 @@ def test_a_picture_with_no_inherits_in_a_later_book_waits_for_every_earlier_one(
         r = c.post(f"/api/library/{KEY}/art/{pid}/{route}", json={**body, "finished": []})
         assert r.status_code == 422 and r.json()["code"] == "not-visible", route
     assert c.post(f"/api/library/{KEY}/art/{pid}/check", json={"finished": ["one"]}).status_code == 200
-    assert c.post(f"/api/library/{KEY}/art/{pid}/check", json={}).status_code == 200      # no `finished`: every book read
+    r = c.post(f"/api/library/{KEY}/art/{pid}/check", json={})          # no `finished`: none read (SPEC §7.1)
+    assert r.status_code == 422 and r.json()["code"] == "not-visible"
     set_inherits([])                                    # carries nothing from book one: open to every reader
     assert c.post(f"/api/library/{KEY}/art/{pid}/check", json={"finished": []}).status_code == 200
 
@@ -511,7 +512,10 @@ def test_the_picture_before_waits_for_the_earlier_books_its_picture_waits_for(se
     path.write_text(json.dumps(m))
     new = c.post(f"/api/library/{KEY}/art/{pid}/fix", json={"faults": [HEAD], "finished": ["one"]}).json()
     assert c.get(new["beforeUrl"], params={"finished": "one"}).status_code == 200
-    r = c.get(new["beforeUrl"], params={"finished": ""})
+    for params in ({"finished": ""}, {}):              # absent `finished` is none finished (SPEC §7.1)
+        r = c.get(new["beforeUrl"], params=params)
+        assert r.status_code == 422 and r.json()["code"] == "not-visible"
+    r = c.post(f"/api/library/{KEY}/art/{new['id']}/fix", json={"faults": [HEAD]})
     assert r.status_code == 422 and r.json()["code"] == "not-visible"
 
 

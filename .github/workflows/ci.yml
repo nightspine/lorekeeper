@@ -31,8 +31,24 @@ jobs:
           node-version: 22
       - name: Install
         run: uv sync --all-extras --dev
+      # The example checks need the books the examples were built from. The corpus is gitignored,
+      # so CI fetches it once per manifest (tests/corpus.json pins each book's text) and caches it.
+      - name: Cache the corpus
+        uses: actions/cache@v4
+        with:
+          path: corpus
+          key: corpus-${{ hashFiles('tests/corpus.json') }}
+      - name: Fetch and check the corpus
+        run: uv run python tests/fetch_corpus.py
       - name: Tests
+        env:
+          LOREKEEPER_REQUIRE_CORPUS: "1"   # a missing corpus book fails the run instead of skipping
         run: uv run pytest -q
+      - name: Examples against their books
+        run: |
+          uv run lorekeeper validate examples/dracula/dracula.json --epub corpus/pg345/pg345.epub
+          uv run lorekeeper validate examples/sherlock-holmes/study-in-scarlet.json examples/sherlock-holmes/sign-of-four.json \
+            --series examples/sherlock-holmes/series.json --epub corpus/pg244/pg244.epub --epub corpus/pg2097/pg2097.epub
       - name: Conformance (Python)
         run: uv run lorekeeper conformance
       - name: Conformance (JavaScript)
