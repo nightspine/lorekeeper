@@ -6288,6 +6288,20 @@ def test_a_later_age_in_the_first_book_is_not_on_the_first_face_and_the_gap_is_f
     il = face_il(d, bk)
     assert [f["text"] for f in il.face_plan("mira", make=True)[0]["facts"]] == ["Mira is aged sixteen with dark hair."]
 
+    def chain(book2_age):
+        bk1, d1, bk2, d2 = series_docs()
+        next(e for e in d1["entities"] if e["id"] == "mira")["facets"] = [
+            facet("mira", 1, "a1", "Mira is aged sixteen with dark hair."), facet("mira", 2, "a2", "Mira is aged thirty with dark hair.")]
+        next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [
+            facet("mira", 9, "b2.a3", f"Mira is aged {book2_age} with grey hair.", "b2")]
+        il = art.Illustrator([art.Book(d1, bk1, Mem()), art.Book(d2, bk2, Mem())], Text(faces=face_sort()), Image(), "ink",
+                             portraits=None, faces="cast", workers=1, log=lambda *_: None, pause=0)
+        return il.face_plan("mira", make=True)
+    # both ages are in the first chapter: the latest on the face is thirty, so thirty-four (4 on) opens a second face and
+    # thirty-two (2 on, though 16 on from sixteen) does not
+    assert [c["bi"] for c in chain("thirty-four")] == [0, 1]
+    assert [c["bi"] for c in chain("thirty-two")] == [0]
+
 
 def test_a_face_is_never_a_likeness_from_another_style_set():
     bk = book(("One", CH1), ("Two", CH2))
@@ -6315,3 +6329,39 @@ def test_later_batches_of_face_facts_see_the_first_description_as_context(monkey
     assert all("- Mira has dark braided hair." in p.split("\n\n")[0] + p for p in calls[1:])
     head = calls[1].split("1. ")[0]
     assert "how Mira was first described" in head and "not numbered" in head
+
+
+def test_the_series_faces_bench_draws_faces_from_the_index_alone_and_writes_the_report_and_the_contact_sheet(tmp_path, capsys):
+    import argparse
+    import importlib.util
+    import json
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("series_faces", Path(art.__file__).resolve().parents[2] / "bench" / "series_faces.py")
+    bench = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bench)
+    bk1, d1, bk2, d2 = series_docs()
+    next(e for e in d1["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 1, "a1", "Mira has dark braided hair.")]
+    next(e for e in d2["entities"] if e["id"] == "mira")["facets"] = [facet("mira", 9, "b2.a3", "Mira is older and her hair is grey.", "b2")]
+    paths = []
+    for n, d in enumerate((d1, d2)):
+        paths.append(tmp_path / f"b{n}.lore.json")
+        paths[-1].write_text(json.dumps(d))
+    existing = tmp_path / "old"
+    existing.mkdir()
+    (existing / "mira-first.png").write_bytes(png(8, 8, b"x"))
+    t, im = Text(faces=face_sort()), Image(cost=0.04)
+    a = argparse.Namespace(index=[str(p) for p in paths], series=None, entities="mira,oren", out=str(tmp_path / "out"), style="ink",
+                           quality="draft", cap=1.0, existing=str(existing))
+    assert bench.run(a, t, t, t, im) == 0
+    rep = json.loads((tmp_path / "out" / "report.json").read_text())
+    mira = [f for f in rep["faces"] if f["entity"] == "mira"]
+    assert [(f["bookIndex"], f["anchor"]) for f in mira] == [(0, "a0"), (1, "b2.a0")]
+    assert mira[1]["facts"][-1] == "Mira is older and her hair is grey." and mira[0]["prompt"].startswith(art.FACE_FRAME)
+    assert all((tmp_path / "out" / f["file"]).is_file() and f["cost"] == 0.04 for f in mira)
+    oren = [f for f in rep["faces"] if f["entity"] == "oren"]
+    assert len(oren) == 1 and oren[0]["facts"] and rep["imageCost"] == pytest.approx(0.04 * len(rep["faces"]))
+    sheet = (tmp_path / "out" / "contact.html").read_text()
+    assert "existing portrait" in sheet and "existing/mira-first.png" in sheet and "Mira is older and her hair is grey." in sheet
+    assert (tmp_path / "out" / "existing" / "mira-first.png").is_file() and len(im.calls) == len(rep["faces"])
+    a.entities = "nobody"
+    assert bench.run(a, t, t, t, im) == 2
