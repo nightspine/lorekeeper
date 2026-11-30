@@ -88,8 +88,8 @@ def test_the_estimate_with_a_position_names_unread_chapters_by_number_only(env):
         assert two["title"] is None and two["reached"] is False and "number" in two
     r = env.c.get("/api/art/estimate", params={**q, "until": "a7"})
     assert [(x["title"], x["reached"]) for x in r.json()["chapters"]] == [("Chapter One", True), (UNREAD, True)]
-    # without `until` (the Add pictures dialog, an author tool with no position) the rows are as before
-    plain = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink"}).json()
+    # without `until` but with `build=1` (the Add pictures dialog, a tool choosing chapters) the rows are as before
+    plain = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "build": 1}).json()
     assert [x["title"] for x in plain["chapters"]] == ["Chapter One", UNREAD]
     assert all("reached" not in x for x in plain["chapters"])
 

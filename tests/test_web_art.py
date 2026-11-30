@@ -139,7 +139,7 @@ def test_a_pictures_run_on_an_existing_index_draws_the_set_and_never_writes_the_
     rep = done["report"]["art"]
     assert rep["drawn"] == len(env.image.calls) > 0 and rep["style"] == "ink" and rep["textHash"] == env.hash
     assert env.index.read_bytes() == before
-    got = env.c.get(f"/api/library/{KEY}/art?style=ink").json()
+    got = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()
     assert got["slug"] == "ink" and got["styles"][0]["slug"] == "ink"
     kinds = {p["kind"] for p in got["pictures"]}
     assert {"plate", "portrait"} <= kinds and got["screened"]
@@ -191,7 +191,7 @@ def test_a_failure_keeps_the_pictures_drawn_so_far(env, monkeypatch):
     monkeypatch.setattr(art, "WORKERS", 1)
     done = run_set(env, portraits=False)
     assert done["status"] == "failed" and "disk full" in done["report"]["art"]["failed"]
-    assert len(env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]) == 1
+    assert len(env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]) == 1
 
 
 def test_the_cap_stops_the_run_and_keeps_what_was_drawn(env):
@@ -224,7 +224,7 @@ def test_deleting_a_pictures_run_keeps_the_index_and_the_pictures(env):
     env.key()
     done = run_set(env)
     assert env.c.delete(f"/api/jobs/{done['id']}").status_code == 200
-    assert env.index.exists() and env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
+    assert env.index.exists() and env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
 
 
 def test_a_pictures_run_does_not_mark_the_book_as_building_or_block_edits(env):
@@ -261,7 +261,7 @@ def test_the_build_ends_with_the_pictures_stage_after_the_arcs(tmp_path, monkeyp
         done = wait_for(c, job["id"])
         events = (tmp_path / "data" / "jobs" / f"{job['id']}.events.jsonl").read_text()
         key = "generated--" + Path(done["output"]).with_suffix("").name
-        got = c.get(f"/api/library/{key}/art?style=ink").json()
+        got = c.get(f"/api/library/{key}/art?style=ink&p=1").json()
     assert done["status"] == "done", done["error"]
     rep = done["report"]["art"]
     assert "drawn" in rep and rep["textHash"] == meta["textHash"]
@@ -345,7 +345,7 @@ def test_draw_files_the_edited_prompt_with_the_pipelines_anchor_and_references(e
     assert len(env.text.prompts) == n                       # the prompt route's references are reused: no second call
     assert rec["references"] == [x["id"] for x in got["references"]] and env.image.calls[0]["references"]
     assert env.c.get(rec["url"]).status_code == 200
-    assert any(p["id"] == rec["id"] for p in env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"])
+    assert any(p["id"] == rec["id"] for p in env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"])
 
 
 def test_a_refused_drawing_answers_with_the_reason(env):
@@ -364,15 +364,15 @@ def test_draw_without_an_image_key_is_refused(env):
 def test_delete_and_undo(env):
     env.key()
     run_set(env, portraits=False)
-    pics = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
+    pics = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
     pid = pics[0]["id"]
     r = env.c.delete(f"/api/library/{KEY}/art/{pid}")
     assert r.status_code == 200
-    after = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
+    after = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
     assert pid not in {p["id"] for p in after} and env.c.get(pics[0]["url"]).status_code == 404
     u = env.c.post(f"/api/library/{KEY}/undo/{r.json()['undo']}")
     assert u.status_code == 200 and u.json()["kind"] == "art"
-    back = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
+    back = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
     assert sorted(p["id"] for p in back) == sorted(p["id"] for p in pics) and env.c.get(pics[0]["url"]).status_code == 200
     assert env.c.delete(f"/api/library/{KEY}/art/p00000000").status_code == 404
 
@@ -380,19 +380,19 @@ def test_delete_and_undo(env):
 def test_redraw_replaces_the_picture_and_undo_brings_it_back(env):
     env.key()
     run_set(env, portraits=False)
-    old = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"][0]
+    old = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"][0]
     env.image.calls.clear()
     r = env.c.post(f"/api/library/{KEY}/art/{old['id']}/redraw", json={"note": "Make it night"})
     assert r.status_code == 200, r.text
     new = r.json()
     assert new["replaces"] == old["id"] and new["from"] == old["from"] and new["target"] == old["target"]
     assert env.image.calls[0]["prompt"].startswith("Make it night. ") and old["prompt"] in env.image.calls[0]["prompt"]
-    now = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
+    now = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
     assert old["id"] not in {p["id"] for p in now} and next(p for p in now if p["id"] == new["id"])["replaces"] == old["id"]
     assert env.c.get(old["url"]).status_code == 404
     folder = env.data / "art" / env.hash / "ink"
     assert env.c.post(f"/api/library/{KEY}/undo/{new['undo']}").status_code == 200
-    back = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
+    back = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
     assert old["id"] in {p["id"] for p in back} and new["id"] not in {p["id"] for p in back}
     assert env.c.get(old["url"]).status_code == 200 and not (folder / new["file"]).exists()
 
@@ -429,12 +429,12 @@ def test_a_redraw_keeps_the_earlier_books_its_prompt_carries(env):
 
     new = env.c.post(f"/api/library/{KEY}/art/{first['id']}/redraw", json={"note": "Closer"}).json()
     assert new["inherits"] == ["book-one"] and new.get("partial") is True
-    stored = {p["id"]: p for p in env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]}
+    stored = {p["id"]: p for p in env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]}
     assert stored[new["id"]]["inherits"] == ["book-one"] and stored[new["id"]].get("partial") is True
 
     legacy = env.c.post(f"/api/library/{KEY}/art/{second['id']}/redraw", json={}).json()
     assert "inherits" not in legacy
-    stored = {p["id"]: p for p in env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]}
+    stored = {p["id"]: p for p in env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]}
     assert "inherits" not in stored[legacy["id"]]
 
 
@@ -443,7 +443,7 @@ def test_a_draw_from_the_sheet_can_replace_a_picture_and_undo_brings_it_back(env
     redraw does it, in one `redraw` journal entry."""
     env.key()
     run_set(env, portraits=False)
-    pics = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
+    pics = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
     old = pics[0]
     ask = {"kind": old["kind"], "target": old["target"], "style": "ink", "prompt": "A mill wheel at dusk.", "p": 1.0,
            "replaces": old["id"]}
@@ -451,13 +451,13 @@ def test_a_draw_from_the_sheet_can_replace_a_picture_and_undo_brings_it_back(env
     assert r.status_code == 200, r.text
     new = r.json()
     assert new["replaces"] == old["id"] and new["prompt"] == "A mill wheel at dusk." and new["target"] == old["target"]
-    now = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
+    now = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
     assert old["id"] not in {p["id"] for p in now} and next(p for p in now if p["id"] == new["id"])["replaces"] == old["id"]
     assert len(now) == len(pics) and env.c.get(old["url"]).status_code == 404
     entry = json.loads((env.data / "merges" / new["undo"] / "entry.json").read_text())
     assert entry["kind"] == "art" and entry["art"]["op"] == "redraw" and entry["art"]["added"] == [new["id"]]
     assert env.c.post(f"/api/library/{KEY}/undo/{new['undo']}").status_code == 200
-    back = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
+    back = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
     assert old["id"] in {p["id"] for p in back} and new["id"] not in {p["id"] for p in back}
     assert env.c.get(old["url"]).status_code == 200
 
@@ -465,19 +465,19 @@ def test_a_draw_from_the_sheet_can_replace_a_picture_and_undo_brings_it_back(env
 def test_a_draw_without_replaces_adds_a_version_beside_the_old_one(env):
     env.key()
     run_set(env, portraits=False)
-    pics = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
+    pics = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
     old = pics[0]
     r = env.c.post(f"/api/library/{KEY}/art/draw", json={"kind": old["kind"], "target": old["target"], "style": "ink",
                                                           "prompt": "A mill wheel at dusk."})
     assert r.status_code == 200 and "replaces" not in r.json()
-    now = {p["id"] for p in env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]}
+    now = {p["id"] for p in env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]}
     assert old["id"] in now and r.json()["id"] in now
 
 
 def test_replaces_must_name_a_visible_picture_of_the_same_target_in_the_set(env):
     env.key()
     run_set(env, portraits=False)
-    pics = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
+    pics = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
     old = pics[0]
     other = next(p for p in pics if (p["kind"], p["target"]) != (old["kind"], old["target"]))
     ask = {"kind": old["kind"], "target": old["target"], "style": "ink", "prompt": "A mill wheel at dusk.", "p": 1.0}
@@ -489,7 +489,7 @@ def test_replaces_must_name_a_visible_picture_of_the_same_target_in_the_set(env)
     r = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "style": "watercolour", "replaces": old["id"]})
     assert r.status_code == 422 and r.json()["code"] == "bad-replaces"
     assert len(env.image.calls) == calls                          # refused before anything is drawn
-    assert {p["id"] for p in env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]} == {p["id"] for p in pics}
+    assert {p["id"] for p in env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]} == {p["id"] for p in pics}
 
 
 def test_replaces_never_names_a_picture_past_the_position(env):
@@ -602,8 +602,8 @@ def test_routes_and_runs_hand_the_pipeline_the_other_sets_as_likeness(env, books
     books_seen.clear()
     env.c.post(f"/api/library/{KEY}/art/soften", json={**ask, "text": "A gate.", "reason": "IMAGE_SAFETY"})
     assert books_seen and set(books_seen[-1].likeness) == {"ink"}
-    ink = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
-    assert ink == env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]   # never written through
+    ink = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
+    assert ink == env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]   # never written through
 
 
 def test_a_scene_in_another_style_takes_the_figures_likeness_from_a_portrait(env, monkeypatch):
@@ -674,11 +674,11 @@ def test_a_redraw_finds_a_likeness_reference_in_its_own_set(env, monkeypatch):
 def test_a_refused_redraw_leaves_the_set_as_it_was(env):
     env.key()
     run_set(env, portraits=False)
-    before = env.c.get(f"/api/library/{KEY}/art?style=ink").json()
+    before = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()
     env.image.refuse = [lambda prompt, n: True, lambda prompt, n: True]
     r = env.c.post(f"/api/library/{KEY}/art/{before['pictures'][0]['id']}/redraw", json={})
     assert r.status_code == 422 and r.json()["code"] == "refused"
-    after = env.c.get(f"/api/library/{KEY}/art?style=ink").json()
+    after = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()
     assert [p["id"] for p in after["pictures"]] == [p["id"] for p in before["pictures"]]
     assert [json.loads(p.read_text())["art"]["op"] for p in (env.data / "merges").glob("*/entry.json")] == ["add"]   # the run's
 
@@ -686,33 +686,33 @@ def test_a_refused_redraw_leaves_the_set_as_it_was(env):
 def test_the_world_note_can_be_written_by_hand_and_undone(env):
     env.key()
     run_set(env, portraits=False)
-    was = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["world"]
+    was = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["world"]
     r = env.c.put(f"/api/library/{KEY}/art/world", json={"style": "ink", "text": "A grey northern valley of mills, early iron age."})
     assert r.status_code == 200 and r.json()["world"]["edited"] is True
-    assert env.c.get(f"/api/library/{KEY}/art?style=ink").json()["world"]["text"].startswith("A grey northern")
+    assert env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["world"]["text"].startswith("A grey northern")
     assert env.c.put(f"/api/library/{KEY}/art/world", json={"style": "ink", "text": ""}).status_code == 422
     assert env.c.post(f"/api/library/{KEY}/undo/{r.json()['undo']}").status_code == 200
-    assert env.c.get(f"/api/library/{KEY}/art?style=ink").json()["world"] == was
+    assert env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["world"] == was
 
 
 def test_an_edited_world_note_is_kept_by_the_next_run(env):
     env.key()
     env.c.put(f"/api/library/{KEY}/art/world", json={"style": "ink", "text": "A grey northern valley of mills."})
     run_set(env, portraits=False)
-    w = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["world"]
+    w = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["world"]
     assert w["text"] == "A grey northern valley of mills." and w["edited"] is True
     assert all("visual world note" not in p for p in env.text.prompts)
 
 
 def test_the_estimate_counts_without_a_call(env):
     env.key()
-    got = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "level": "main"}).json()
+    got = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "level": "main", "build": 1}).json()
     assert env.text.prompts == [] and [c["title"] for c in got["chapters"]] == ["Chapter One", "Chapter Two"]
     assert [c["number"] for c in got["chapters"]] == [1, 2]          # as the book states them (chapters.numbering)
     assert got["plates"] == 2 and got["portraits"] >= 1 and got["pictures"] == got["plates"] + got["portraits"]
     each = llm.image_price("gemini", GEMINI, "standard", "landscape")
     assert got["price"] == pytest.approx(2 * each + got["portraits"] * llm.image_price("gemini", GEMINI, "standard", "portrait"))
-    every = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "level": "all", "portraits": "false"}).json()
+    every = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "level": "all", "portraits": "false", "build": 1}).json()
     assert every["portraits"] == 0 and every["plates"] >= got["plates"]
     assert env.c.get("/api/art/estimate", params={"key": "nope", "style": "ink"}).status_code == 404
 
@@ -1259,7 +1259,7 @@ def test_the_background_note_is_the_books_in_every_style(env):
     for st in ("ink", "watercolour"):
         assert world_of(env, st)["text"] == "A grey northern valley of mills." and world_of(env, st)["edited"] is True
     # a style with no set yet reads it
-    assert env.c.get(f"/api/library/{KEY}/art?style=anime").json()["world"]["text"].startswith("A grey northern")
+    assert env.c.get(f"/api/library/{KEY}/art?style=anime&p=1").json()["world"]["text"].startswith("A grey northern")
     undo(env, r.json()["undo"])                            # one entry: every set it wrote goes back
     for st in ("ink", "watercolour"):
         assert world_of(env, st) is None or not world_of(env, st).get("edited")
@@ -1339,7 +1339,7 @@ def test_an_older_art_set_still_loads_and_draws(env):
            "appearance": {"mira": [{"v": 1, "from": env.doc["anchors"][0]["id"], "text": "A young woman: dark hair."}]},
            "groups": {"mira": {"key": "x", "picks": []}}}
     (folder / "art.json").write_text(json.dumps(old))
-    got = env.c.get(f"/api/library/{KEY}/art?style=ink").json()
+    got = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()
     assert got["world"]["text"].startswith("A valley") and got["pictures"] == []
     ask = {"kind": "event", "target": "e5", "style": "ink"}
     pr = env.c.post(f"/api/library/{KEY}/art/prompt", json=ask)
@@ -1439,7 +1439,7 @@ def test_the_art_config_takes_level_none_and_a_chapter_choice():
 
 
 def chapter_ns(env) -> dict[str, int]:
-    got = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink"}).json()
+    got = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "build": 1}).json()
     return {c["title"]: c["n"] for c in got["chapters"]}
 
 
@@ -1447,7 +1447,7 @@ def test_level_none_draws_only_portraits_and_never_screens(env):
     env.key()
     done = run_set(env, level="none", portraits="main")
     assert done["status"] == "done", done["error"]
-    got = env.c.get(f"/api/library/{KEY}/art?style=ink").json()
+    got = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()
     assert got["pictures"] and {p["kind"] for p in got["pictures"]} == {"portrait"}
     assert not got["screened"] and not any("Which of them are a visible moment" in p for p in env.text.prompts)
     assert done["config"]["art"]["level"] == "none"
@@ -1458,9 +1458,9 @@ def test_a_chapter_choice_limits_scenes_but_never_portraits(env):
     ns = chapter_ns(env)
     done = run_set(env, chapters=[ns["Chapter Two"]])
     assert done["status"] == "done", done["error"]
-    pics = env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
+    pics = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"]
     assert [p["target"] for p in pics if p["kind"] == "plate"] == ["Chapter Two"]
-    est = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "portraits": "all"}).json()
+    est = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "portraits": "all", "build": 1}).json()
     assert len([p for p in pics if p["kind"] == "portrait"]) == est["planned"]["portraits"] > 0   # not cut at a chapter
     assert est["portraits"] == 0                                               # all drawn: nothing left to price
 
@@ -1479,7 +1479,7 @@ def test_a_run_refuses_an_unknown_chapter_or_nothing_to_draw(env):
 
 def test_the_estimate_follows_the_level_and_the_chapter_choice(env):
     env.key()
-    q = {"key": KEY, "style": "ink", "portraits": "false"}
+    q = {"key": KEY, "style": "ink", "portraits": "false", "build": 1}
     est = lambda **kw: env.c.get("/api/art/estimate", params={**q, **kw})     # noqa: E731
     full = est().json()
     assert full["level"] == "main" and full["plates"] == 2 and env.text.prompts == []
@@ -1530,7 +1530,7 @@ def test_the_estimate_leaves_out_front_matter_with_nothing_to_draw(env, monkeypa
                                    "chosen": False})
         return got
     monkeypatch.setattr(art.Illustrator, "counts", with_contents)
-    rows = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink"}).json()["chapters"]
+    rows = env.c.get("/api/art/estimate", params={"key": KEY, "style": "ink", "build": 1}).json()["chapters"]
     assert [r["title"] for r in rows] == ["Chapter One", "Chapter Two"]
 
 
@@ -1618,7 +1618,7 @@ def test_a_builds_pictures_stage_honours_level_none(tmp_path, monkeypatch):
             "style": "ink", "cap": 10, "level": "none", "chapters": [1]}}}).json()
         done = wait_for(c, job["id"])
         key = "generated--" + Path(done["output"]).with_suffix("").name
-        got = c.get(f"/api/library/{key}/art?style=ink").json()
+        got = c.get(f"/api/library/{key}/art?style=ink&p=1").json()
     assert done["status"] == "done", done["error"]
     assert "drawn" in done["report"]["art"] and seen[-1] == [1]
     assert all(p["kind"] == "portrait" for p in got["pictures"]) and not got["screened"]
@@ -1701,7 +1701,7 @@ def test_the_art_route_serves_each_pictures_figures_with_urls(env):
     ask = scene_asked(env)
     got = env.c.post(f"/api/library/{KEY}/art/prompt", json=ask).json()
     first = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": got["prompt"]}).json()
-    m = env.c.get(f"/api/library/{KEY}/art?style=ink").json()
+    m = env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()
     rec = next(p for p in m["pictures"] if p["id"] == first["id"])
     assert rec["figures"] == first["figures"] and all(f["ref"] is None or env.c.get(f["ref"]).status_code == 200 for f in rec["figures"])
     # nothing but checked ids ever becomes a URL
@@ -1711,7 +1711,7 @@ def test_the_art_route_serves_each_pictures_figures_with_urls(env):
         {"label": "A", "entity": "x", "ref": "../../etc"}, {"label": "B", "entity": "y", "ref": {"set": "../x", "id": "p00000000"}}, "junk",
         {"label": "C", "entity": "z", "ref": "p00000000"}]      # well formed, but no edition holds it: null, not a 404 URL
     path.write_text(json.dumps(man))
-    rec = next(p for p in env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"] if p["id"] == first["id"])
+    rec = next(p for p in env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"] if p["id"] == first["id"])
     assert [f["ref"] for f in rec["figures"]] == [None, None, None]
 
 
@@ -1723,7 +1723,7 @@ def test_an_older_record_without_figures_is_served_and_redrawn_as_before(env):
     man = json.loads(path.read_text())
     next(p for p in man["pictures"] if p["id"] == first["id"]).pop("figures")
     path.write_text(json.dumps(man))
-    rec = next(p for p in env.c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"] if p["id"] == first["id"])
+    rec = next(p for p in env.c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()["pictures"] if p["id"] == first["id"])
     assert "figures" not in rec
     env.image.calls.clear()
     r = env.c.post(f"/api/library/{KEY}/art/{first['id']}/redraw", json={})
@@ -1743,7 +1743,7 @@ def test_a_reference_from_an_earlier_book_is_served_from_that_books_edition(seri
     rec = c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": got["prompt"]}).json()
     ref = next(f["ref"] for f in rec["figures"] if f["entity"] == "mira")
     assert ref == fig[0]["ref"]
-    served = c.get(f"/api/library/{KEY}/art?style=ink").json()["pictures"]
+    served = c.get(f"/api/library/{KEY}/art?style=ink&p=1&finished=one").json()["pictures"]
     assert next(f["ref"] for f in next(p for p in served if p["id"] == rec["id"])["figures"] if f["entity"] == "mira") == ref
     redo = c.post(f"/api/library/{KEY}/art/{rec['id']}/redraw", json={})
     assert redo.status_code == 200 and next(f["ref"] for f in redo.json()["figures"] if f["entity"] == "mira") == ref
