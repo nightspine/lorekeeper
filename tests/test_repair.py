@@ -394,3 +394,14 @@ def test_the_ceiling_is_the_highest_seq_hint_not_where_a_hintless_anchor_resolve
     for a in doc["anchors"]:                                  # with no hint anywhere the resolved block is the ceiling
         a.pop("seq", None)
     assert repair.repair(doc, book, []).ok
+
+
+def test_repair_names_takes_every_prior_when_the_flag_is_repeated(monkeypatch):
+    """`--prior A --prior B` and `--prior A B` both give the repair every earlier book, in order (a repeated
+    flag once kept only the last one, so a third series book was refused as missing its earlier books)."""
+    from lorekeeper import cli
+    seen = []
+    monkeypatch.setattr(cli, "cmd_repair_names", lambda args: seen.append(args.prior) or 0)
+    cli.main(["repair-names", "c.json", "--epub", "c.epub", "--prior", "a.json", "--prior", "b.json"])
+    cli.main(["repair-names", "c.json", "--epub", "c.epub", "--prior", "a.json", "b.json"])
+    assert seen == [["a.json", "b.json"], ["a.json", "b.json"]]

@@ -1093,7 +1093,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("index", nargs="+", help="index files (a series: in reading order)")
     s.add_argument("--epub", nargs="+", required=True, help="the book of each index, in the same order")
     s.add_argument("--series", help="the series manifest, for a series book")
-    s.add_argument("--prior", nargs="*", help="indexes of earlier series books (only read)")
+    s.add_argument("--prior", nargs="+", action="extend", help="indexes of earlier series books, in reading order (only read; repeatable)")
     s.add_argument("--write", action="store_true", help="write the repaired indexes (originals copied to --backup first)")
     s.add_argument("--backup", default="lorekeeper-data/backups", help="where originals are copied first")
     s.set_defaults(fn=cmd_repair_names)
