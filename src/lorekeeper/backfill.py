@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import anchors as anchors_mod
-from . import generate, validate
+from . import generate, text, validate
 from .generate import Candidate, Generator
 
 BATCH = 10                 # events per call
@@ -23,8 +23,8 @@ BATCH_WORDS = 3000         # a batch also stops growing past this many words of 
 OUT_TOKENS = 25            # per event, for the estimate
 TOK_PER_WORD = 1.35
 
-ASK = """Each numbered event below happens in the passage. For each one give "where": the place it happens, as a short
-noun phrase in the book's own words, at most {max} words ("the deck of the Demeter"). Use only a place the passage names
+ASK = """Each event below comes with its own passage. For each one give "where": the place it happens, as a short
+noun phrase in the book's own words, at most {max} words ("the deck of the Demeter"). Use only a place its own passage names
 or clearly implies for that event. When the passage does not say where it happens, or the event covers days or a
 journey, answer "none". Never use a place you know from elsewhere in the book or from memory.
 
@@ -55,8 +55,17 @@ def check_writable(path: Path, data: Path) -> None:
             raise Refused(f"{path.name} is being written by a running job ({j.get('id')})")
 
 
+def check_edition(doc: dict, book, name: str = "the index") -> None:
+    """The EPUB must be the edition the index was built from: anchors are found by fingerprint in it."""
+    th = text.text_hash(b.words for b in book.blocks)
+    if not any(ed.get("builtFrom") and ed.get("textHash") == th for ed in doc.get("editions", [])):
+        raise Refused(f"this EPUB is not the edition {name} was built from (its text hash is {th[:12]}...)")
+
+
 def plan(doc: dict, book) -> list[dict]:
-    """The events with no setting that can be asked: {event, at (block of its anchor), seqs (the paragraphs shown)}."""
+    """The events with no setting that can be asked. Each has its own window: the paragraphs it cites, the one
+    before and nothing after its anchor (`at`), numbered 1..n for that event alone. A backfill must never move
+    an event's reveal point, so nothing past the event is shown to the model or to the checker."""
     pos = anchors_mod.resolve(doc.get("anchors", []), book.blocks)
     out = []
     for ev in doc.get("events", []):
@@ -65,8 +74,8 @@ def plan(doc: dict, book) -> list[dict]:
         at = pos.get(ev["from"])
         if at is None:
             continue
-        cited = [s for a in ev.get("evidence") or [ev["from"]] if (s := pos.get(a)) is not None] or [at]
-        seqs = sorted({q for s in cited for q in (s - 1, s, s + 1) if 0 <= q < len(book.blocks)})
+        cited = [s for a in ev.get("evidence") or [ev["from"]] if (s := pos.get(a)) is not None and s <= at] or [at]
+        seqs = sorted({q for s in cited for q in (s - 1, s) if 0 <= q <= at})
         out.append({"event": ev, "at": at, "cited": max(cited), "seqs": seqs})
     return out
 
@@ -83,28 +92,34 @@ def batches(items: list[dict], book) -> list[list[dict]]:
     return out + ([cur] if cur else [])
 
 
-def _passage(batch: list[dict], book) -> tuple[str, dict[int, int]]:
-    seqs = sorted({s for it in batch for s in it["seqs"]})
-    local = {s: i + 1 for i, s in enumerate(seqs)}
-    return generate.PASSAGE.format(passage="\n\n".join(f"[{local[s]}] {book.blocks[s].raw}" for s in seqs)), local
+def _window(it: dict, book) -> tuple[str, dict[int, int]]:
+    """The event's own passage, numbered from 1, and where each block sits in it."""
+    local = {s: i + 1 for i, s in enumerate(it["seqs"])}
+    return generate.PASSAGE.format(passage="\n\n".join(f"[{local[s]}] {book.blocks[s].raw}" for s in it["seqs"])), local
 
 
-def _prompt(batch: list[dict], local: dict[int, int]) -> str:
-    lines = [f'{i + 1}. (about paragraph {local[it["cited"]]}) {it["event"]["summary"]}' for i, it in enumerate(batch)]
-    return ASK.format(max=generate.MAX_SETTING_WORDS, events="\n".join(lines))
+def _prompt(batch: list[dict], book) -> str:
+    """One block per event, each with its own passage and numbering: a place stated for another event is not in it."""
+    parts = []
+    for i, it in enumerate(batch):
+        passage, local = _window(it, book)
+        parts.append(f'Event {i + 1}: {it["event"]["summary"]}\n(it is about paragraph {local[it["cited"]]} of its passage)\n'
+                     f'Passage for event {i + 1}:\n{passage}')
+    return ASK.format(max=generate.MAX_SETTING_WORDS, events="\n\n".join(parts))
 
 
 def estimate(doc: dict, book, price: tuple | None) -> dict:
     items = plan(doc, book)
     tin = tout = 0
     for b in batches(items, book):
-        passage, local = _passage(b, book)
-        words = len((passage + _prompt(b, local)).split())
-        tin += round(words * TOK_PER_WORD) * 2          # the ask and its fact-check read the same passage
-        tout += OUT_TOKENS * len(b) * 2
+        tin += round(len(_prompt(b, book).split()) * TOK_PER_WORD)
+        tout += OUT_TOKENS * len(b)
+        for it in b:                                    # and one check per event, on its own window
+            tin += round((len(_window(it, book)[0].split()) + 150) * TOK_PER_WORD)
+            tout += OUT_TOKENS
     cost = (tin * price[0] + tout * price[1]) / 1e6 if price else None
     return {"events": len(doc.get("events", [])), "asked": len(items), "batches": len(batches(items, book)),
-            "tokens_in": tin, "tokens_out": tout, "cost": cost}
+            "calls": len(batches(items, book)) + len(items), "tokens_in": tin, "tokens_out": tout, "cost": cost}
 
 
 def _links(doc: dict) -> int:
@@ -125,66 +140,65 @@ def backfill(doc: dict, book, model, *, checker=None, price: tuple | None = None
     checker = checker or model
     g = _generator(book)
     items = plan(doc, book)
-    before = _links(doc)
+    before, snapshot = _links(doc), json.dumps(doc, sort_keys=True)
     spent0 = model.usage.cost_usd if hasattr(model, "usage") else 0.0
     spent = lambda: (model.usage.cost_usd if hasattr(model, "usage") else 0.0) - spent0  # noqa: E731
     out = {"events": len(doc.get("events", [])), "asked": 0, "added": 0, "stopped": False, "dropped": Counter(),
            "calls": 0}
     for b in batches(items, book):
-        passage, local = _passage(b, book)
-        prompt = _prompt(b, local)
+        prompt = _prompt(b, book)
         if cap is not None:
-            guess = (round(len((passage + prompt).split()) * TOK_PER_WORD) * 2 * price[0]
-                     + OUT_TOKENS * len(b) * 2 * price[1]) / 1e6
+            guess = (round(len(prompt.split()) * TOK_PER_WORD) * price[0] + OUT_TOKENS * len(b) * price[1]) / 1e6
+            guess += sum((round((len(_window(it, book)[0].split()) + 150) * TOK_PER_WORD) * price[0] + OUT_TOKENS * price[1]) / 1e6 for it in b)
             if spent() + guess > cap:
                 out["stopped"] = True
                 log(f"cap ${cap:.2f} reached: stopping before the next batch")
                 break
         out["asked"] += len(b)
-        reply = model.complete(generate.SYSTEM, prompt, ASK_SCHEMA, prefix=passage)
+        reply = model.complete(generate.SYSTEM, prompt, ASK_SCHEMA)
         out["calls"] += 1
         wheres = {}
         for r in (reply.get("events") if isinstance(reply, dict) else None) or []:
             if isinstance(r, dict) and isinstance(r.get("n"), int) and 1 <= r["n"] <= len(b):
                 wheres[r["n"] - 1] = r.get("where")
-        cands = []
         for i, it in enumerate(b):
             ev = it["event"]
-            c = g._setting_candidate(Candidate("event", "e" + str(i), ev["summary"], it["at"], [it["cited"]]), wheres.get(i), passage)
+            passage, local = _window(it, book)
+            c = g._setting_candidate(Candidate("event", "e0", ev["summary"], it["at"], [it["cited"]]), wheres.get(i), passage)
             if c is None:
                 continue
-            c.cid, c.data = f"s{i}", {"event": ev["id"], "event_text": ev["summary"], "i": i}
-            if (w := g._invented_word(c.text, it["at"])):
+            if g._invented_word(c.text, it["at"]):
                 g.stats["dropped: setting names a word the book hasn't used"] += 1
                 continue
-            cands.append(c)
-        if not cands:
-            continue
-        claims = "\n".join(f'{c.cid}: (setting, cited at paragraph {local[b[c.data["i"]]["cited"]]}) '
-                           f'The event "{c.data["event_text"]}" happens in: {c.text}' for c in cands)
-        verdict = checker.complete(generate.SYSTEM, generate.VERIFY.format(recap="(none)", claims=claims, bridge_note="",
-                                                                          chapters="(none)"), generate.VERIFY_SCHEMA, prefix=passage)
-        out["calls"] += 1
-        vs = verdict.get("verdicts") if isinstance(verdict, dict) else None
-        if not isinstance(vs, list):
-            g.stats["dropped: not checked"] += len(cands)
-            continue
-        bad = {str(v.get("id", "")).strip() for v in vs if isinstance(v, dict) and v.get("verdict") == "unsupported"}
-        seen = {str(v.get("id", "")).strip() for v in vs if isinstance(v, dict)}
-        for c in cands:
-            if c.cid in bad or c.cid not in seen:      # a claim with no verdict is accepted by extraction; here an unseen one is not
+            claim = (f'(setting, cited at paragraph {local[it["cited"]]}) The event "{ev["summary"]}" '
+                     f"happens in: {c.text}")
+            verdict = checker.complete(generate.SYSTEM, generate.VERIFY.format(recap="(none)", claims=f"s0: {claim}", bridge_note="",
+                                                                              chapters="(none)"), generate.VERIFY_SCHEMA, prefix=passage)
+            out["calls"] += 1
+            vs = verdict.get("verdicts") if isinstance(verdict, dict) else None
+            if not isinstance(vs, list):
+                g.stats["dropped: not checked"] += 1
+                continue
+            mine = [v for v in vs if isinstance(v, dict) and str(v.get("id", "")).strip() == "s0"]
+            if not mine or mine[0].get("verdict") not in ("supported", "unsure"):
                 g.stats["dropped: setting not in the text"] += 1
                 continue
-            b[c.data["i"]]["event"]["setting"] = {"text": c.text}
+            later = [r for r in verdict.get("later") or [] if isinstance(r, dict) and str(r.get("id", "")).strip() == "s0"]
+            if later:       # the place is only fully shown after the paragraph it cites: the event cannot show it yet
+                g.stats["dropped: setting shown only after its event"] += 1
+                continue
+            ev["setting"] = {"text": c.text}
             out["added"] += 1
     out["dropped"] = {k: v for k, v in g.stats.items() if k.startswith("dropped")}
     relinked = generate.relink(doc)
-    out.update({"linked_before": before, "linked_after": _links(doc), "relink": relinked, "cost": spent()})
+    out.update({"changed": json.dumps(doc, sort_keys=True) != snapshot, "linked_before": before, "linked_after": _links(doc), "relink": relinked, "cost": spent()})
     return out
 
 
-def write(path: Path, doc: dict, result: dict, before_errors: set[str]) -> None:
-    """Validate, copy the original to `<path>.bak`, write atomically, record provenance and the report line."""
+def write(path: Path, doc: dict, result: dict, before_errors: set[str]) -> bool:
+    """Nothing changed: nothing written, no .bak, no provenance (returns False). Otherwise validate, copy the original to `<path>.bak`, write atomically, record provenance and the report line."""
+    if not result.get("changed"):
+        return False
     errs = [e for e in validate.check_index(doc) if e.level == "error" and str(e) not in before_errors]
     if errs:
         raise ValueError(f"{path.name} would become invalid: {errs[0]}")
@@ -202,3 +216,4 @@ def write(path: Path, doc: dict, result: dict, before_errors: set[str]) -> None:
         {"at": doc["provenance"]["updated"], "events asked": result["asked"], "settings added": result["added"],
          "linked before": result["linked_before"], "linked after": result["linked_after"], "cost": result["cost"]})
     rp.write_text(json.dumps(report, indent=2) + "\n")
+    return True

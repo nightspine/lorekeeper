@@ -10,22 +10,30 @@ from tests.test_generate import FakeLLM, _run, book_path, make_epub  # noqa: F40
 
 
 class Where:
-    """Answers the ask with a scripted place per event summary, and the fact-check with a scripted verdict."""
+    """Answers the ask with a scripted place per event summary. The fact-check is faithful: a claim is supported
+    only when its place is in the passage it was given (the prefix), unless `lenient`; `later` makes it add a
+    later list; `unsupported` names claims to reject outright."""
     name = "fake"
 
-    def __init__(self, wheres, unsupported=()):
-        self.wheres, self.unsupported, self.calls = wheres, unsupported, []
+    def __init__(self, wheres, unsupported=(), lenient=False, later=False):
+        self.wheres, self.unsupported, self.lenient, self.later = wheres, unsupported, lenient, later
+        self.calls, self.prefixes = [], []
         self.usage = Usage()
 
     def complete(self, system, prompt, schema, prefix=None):
         self.calls.append(prompt)
+        self.prefixes.append(prefix)
         self.usage.calls += 1
         self.usage.cost_usd += 0.01
         if "verdicts" in schema.get("properties", {}):
-            lines = [l for l in prompt.splitlines() if "(setting" in l]
-            return {"verdicts": [{"id": l.split(":")[0], "verdict": "unsupported" if any(u in l for u in self.unsupported) else "supported",
-                                  "because": "x"} for l in lines], "later": [], "moments": []}
-        events = re.findall(r"^(\d+)\. \(about paragraph \d+\) (.*)$", prompt, re.M)
+            lines = [l for l in prompt.splitlines() if l.startswith("s0:")]
+            def ok(l):
+                place = l.split("happens in: ")[1].lower()
+                place = place[4:] if place.startswith("the ") else place
+                return not any(u in l for u in self.unsupported) and (self.lenient or place in (prefix or "").lower())
+            return {"verdicts": [{"id": l.split(":")[0], "verdict": "supported" if ok(l) else "unsupported", "because": "x"} for l in lines],
+                    "later": [{"id": l.split(":")[0], "p": 2} for l in lines] if self.later else [], "moments": []}
+        events = re.findall(r"^Event (\d+): (.*)$", prompt, re.M)
         return {"events": [{"n": int(n), "where": next((w for k, w in self.wheres.items() if k in text), "none")}
                            for n, text in events]}
 
@@ -51,7 +59,7 @@ def _skeleton(doc):
 
 def test_settings_added_checked_linked_and_nothing_else_changes(indexed):
     path, ix, bp, tmp = indexed
-    model = Where({"lighthouse": "inside the lighthouse", "hidden letter": "the Cellar of Atlantis"})
+    model = Where({"lighthouse": "inside the lighthouse", "hidden letter": "the Cellar of Atlantis"}, lenient=True)
     doc = json.loads(path.read_text())
     book = epub.read(bp)
     res = backfill.backfill(doc, book, model)
@@ -64,7 +72,7 @@ def test_settings_added_checked_linked_and_nothing_else_changes(indexed):
 
 def test_a_place_the_checker_does_not_support_is_dropped(indexed):
     path, ix, bp, tmp = indexed
-    model = Where({"lighthouse": "the lighthouse", "hidden letter": "the lighthouse"}, unsupported=["hidden letter"])
+    model = Where({"lighthouse": "the lighthouse", "hidden letter": "the lighthouse"}, unsupported=["hidden letter"], lenient=True)
     doc = json.loads(path.read_text())
     res = backfill.backfill(doc, epub.read(bp), model)
     assert res["added"] == 1 and res["dropped"]["dropped: setting not in the text"] == 1
@@ -130,3 +138,67 @@ def test_the_command_refuses_a_running_job(indexed, capsys):
     (data / "jobs").mkdir(parents=True)
     (data / "jobs" / "j.json").write_text(json.dumps({"id": "j", "status": "queued", "output": f"a/{path.name}"}))
     assert cli.main(["backfill-settings", str(path), "--epub", str(bp), "--dry-run", "--data", str(data)]) == 1
+
+
+def _event(doc, summary):
+    return next(e for e in doc["events"] if e["summary"] == summary)
+
+
+def test_a_place_shown_only_in_the_next_paragraph_is_dropped_and_never_sent(indexed):
+    path, ix, bp, tmp = indexed
+    doc = json.loads(path.read_text())
+    # "the village" is in the paragraph after the first event's own, "the boat" after the third's.
+    model = Where({"lighthouse": "the village", "Pike admits": "the boat"})
+    res = backfill.backfill(doc, epub.read(bp), model)
+    assert "setting" not in _event(doc, "Alice arrives at the lighthouse.") and "setting" not in _event(doc, "Pike admits Tom stayed.")
+    assert res["added"] == 0
+    sent = "\n".join(model.calls) + "\n".join(p or "" for p in model.prefixes)
+    assert "vanished from the village" not in sent and "left by boat" not in sent      # nothing past an event is shown
+
+
+def test_a_later_list_from_the_checker_drops_the_setting(indexed):
+    path, ix, bp, tmp = indexed
+    doc = json.loads(path.read_text())
+    res = backfill.backfill(doc, epub.read(bp), Where({"lighthouse": "the lighthouse"}, lenient=True, later=True))
+    assert res["added"] == 0 and res["dropped"]["dropped: setting shown only after its event"] >= 1
+
+
+def test_a_place_that_is_in_another_events_text_gives_the_earlier_event_nothing(indexed):
+    path, ix, bp, tmp = indexed
+    doc = json.loads(path.read_text())
+    # All three events sit in one batch; the model names the floorboards for the first one too (it is in the second's text).
+    model = Where({"lighthouse": "the floorboards", "hidden letter": "the floorboards"})
+    res = backfill.backfill(doc, epub.read(bp), model)
+    assert "setting" not in _event(doc, "Alice arrives at the lighthouse.")
+    assert _event(doc, "Alice finds a hidden letter.")["setting"]["text"] == "the floorboards"
+    assert res["added"] == 1 and len(model.calls) == 3                      # one ask and a check for each place proposed
+
+
+def test_a_capital_is_judged_on_the_events_own_window(indexed):
+    path, ix, bp, tmp = indexed
+    doc = json.loads(path.read_text())
+    # The third event's window has no lowercase "lighthouse"... the second event's has none either, but the batch has.
+    model = Where({"hidden letter": "Lighthouse"}, lenient=True)
+    backfill.backfill(doc, epub.read(bp), model)
+    assert _event(doc, "Alice finds a hidden letter.")["setting"]["text"] == "Lighthouse"
+
+
+def test_a_wrong_edition_is_refused_and_an_unchanged_index_is_not_written(indexed, tmp_path):
+    path, ix, bp, tmp = indexed
+    other = make_epub(tmp_path / "other.epub", ch1=["A completely different first paragraph of some other book entirely."])
+    with pytest.raises(backfill.Refused):
+        backfill.check_edition(json.loads(path.read_text()), epub.read(other), path.name)
+    backfill.check_edition(json.loads(path.read_text()), epub.read(bp), path.name)
+    before = path.read_text()
+    doc = json.loads(before)
+    res = backfill.backfill(doc, epub.read(bp), Where({}))                 # the model says "none" for every event
+    assert res["changed"] is False and backfill.write(path, doc, res, set()) is False
+    assert path.read_text() == before and not path.with_name(path.name + ".bak").exists()
+    assert not path.with_name(path.name + ".report").exists()
+
+
+def test_the_command_refuses_another_edition(indexed, tmp_path, capsys):
+    path, ix, bp, tmp = indexed
+    other = make_epub(tmp_path / "other.epub", ch1=["A completely different first paragraph of some other book entirely."])
+    assert cli.main(["backfill-settings", str(path), "--epub", str(other), "--dry-run", "--data", str(tmp / "d")]) == 1
+    assert "not the edition" in capsys.readouterr().err

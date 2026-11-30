@@ -562,6 +562,7 @@ def cmd_backfill_settings(args) -> int:
     for p, e in zip(paths, epubs):
         try:
             backfill.check_writable(p, data)
+            backfill.check_edition(json.loads(p.read_text()), epub.read(e), p.name)
         except backfill.Refused as ex:
             print(f"error: {ex}", file=sys.stderr)
             return 1
@@ -584,7 +585,7 @@ def cmd_backfill_settings(args) -> int:
         left = None if args.cap is None else args.cap - total
         try:
             res = backfill.backfill(doc, book, model, price=price, cap=left, log=lambda m: print(m, file=sys.stderr))
-            backfill.write(p, doc, res, before)
+            wrote = backfill.write(p, doc, res, before)
         except ValueError as ex:
             print(f"error: {ex}", file=sys.stderr)
             return 1
@@ -592,7 +593,7 @@ def cmd_backfill_settings(args) -> int:
         cost = f"${res['cost']:.4f}" if price else "price unknown"
         print(f"{p.name}: {res['events']} events, {res['asked']} asked, {res['added']} settings added, places linked "
               f"{res['linked_before']} -> {res['linked_after']}, cost {cost}" + (" (stopped at the cap)" if res["stopped"] else "")
-              + f"; original in {p.name}.bak")
+              + (f"; original in {p.name}.bak" if wrote else "; nothing changed, so the file was not written"))
     return 0
 
 
