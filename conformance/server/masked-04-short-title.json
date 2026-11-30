@@ -1,0 +1,41 @@
+{
+  "description": "Free text keeps an unread title under 3 characters (\"Up\") as written, since it cannot be told apart from ordinary words; longer unread titles are still replaced. In a structured field the short title is always replaced (chapters-10-short-title).",
+  "rule": "masked-text",
+  "chapters": [
+    {
+      "title": "Chapter I. Arrival",
+      "start": 0,
+      "words": 300,
+      "story": true,
+      "number": 1
+    },
+    {
+      "title": "Up",
+      "start": 8,
+      "words": 300,
+      "story": true,
+      "number": 2
+    },
+    {
+      "title": "Down the Well",
+      "start": 16,
+      "words": 400,
+      "story": true,
+      "number": 3
+    }
+  ],
+  "totalWords": 1000,
+  "at": {
+    "p": 0.1
+  },
+  "texts": [
+    "Reading Up (part 1 of 2)",
+    "Up next: Down the Well",
+    "Then Down the Well and up again"
+  ],
+  "expect": [
+    "Reading Up (part 1 of 2)",
+    "Up next: Chapter 3",
+    "Then Chapter 3 and up again"
+  ]
+}

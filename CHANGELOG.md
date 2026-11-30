@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.36.0](https://github.com/nightspine/lorekeeper/compare/v0.35.0...v0.36.0) (2026-11-30)
+
+
+### Features
+
+* link each event to its place by name, alias or containment, send the place's picture with its scenes for the look only, and backfill old indexes' settings ([#226](https://github.com/nightspine/lorekeeper/issues/226)) ([b979027](https://github.com/nightspine/lorekeeper/commit/b979027719932ed6aa1dea74292edeb0432d16d3))
+* portraits from a character's first appearance, a portrait for every recurring character, and no unchanged versions ([#221](https://github.com/nightspine/lorekeeper/issues/221)) ([60ecd82](https://github.com/nightspine/lorekeeper/commit/60ecd8250baeb57d4a9c56ff55ddae18f01628dd))
+
+
+### Bug Fixes
+
+* a name is never shown before the book first uses it, and repair-names moves early names in existing indexes ([#227](https://github.com/nightspine/lorekeeper/issues/227)) ([e473a60](https://github.com/nightspine/lorekeeper/commit/e473a602b6d8288d11f2901437778416158ec6de))
+* a picture prompt is never filed with "the figure" spliced in, and a rewrite that only runs long is trimmed or asked shorter ([#229](https://github.com/nightspine/lorekeeper/issues/229)) ([eb71180](https://github.com/nightspine/lorekeeper/commit/eb7118049fa488580f76530dc2ddcc7bee15a1d3))
+* a scene prompt no longer describes the face, hair or build of a figure that has a reference picture ([#228](https://github.com/nightspine/lorekeeper/issues/228)) ([3e9a530](https://github.com/nightspine/lorekeeper/commit/3e9a53067336f81f2ac129761cae24eb137b711f))
+* an expired or refused Book Orbit session reads as signed out everywhere, and actions say to sign in again ([#225](https://github.com/nightspine/lorekeeper/issues/225)) ([c8ba485](https://github.com/nightspine/lorekeeper/commit/c8ba485f05ed90d53f7d26d5df4265e01beace16))
+* picture viewer scrim, round arrows and a quiet Delete (QA-036, 038, 068) ([#220](https://github.com/nightspine/lorekeeper/issues/220)) ([d414f08](https://github.com/nightspine/lorekeeper/commit/d414f0852bf87f463a00a2e37a353a45e47dfb18))
+* scenes no longer send the place picture by default ([#230](https://github.com/nightspine/lorekeeper/issues/230)) ([9c6fe20](https://github.com/nightspine/lorekeeper/commit/9c6fe201382dce9fab87c7755cacf974b9f2b78a))
+
 ## [0.35.0](https://github.com/nightspine/lorekeeper/compare/v0.34.0...v0.35.0) (2026-11-30)
 
 

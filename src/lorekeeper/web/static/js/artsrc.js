@@ -3,17 +3,19 @@
 // no `w` is the original, which only the lightbox's full view asks for.
 
 export const WIDTHS = [160, 320, 640, 1280];
-const BASE_RE = /^\/api\/art\/[^/?#]+\/(?!refs\/)[^/?#]+\/[A-Za-z0-9_-]{1,64}$/;
+// A picture file's URL may carry the position of the manifest it came from (serverat.js: p, finished, i), and no size yet.
+const BASE_RE = /^\/api\/art\/[^/?#]+\/(?!refs\/)[^/?#]+\/[A-Za-z0-9_-]{1,64}(\?(?:p|finished|i)=[^&#]*(?:&(?:p|finished|i)=[^&#]*)*)?$/;
+const withW = (url, w) => `${url}${url.includes("?") ? "&" : "?"}w=${w}`;
 
 /** Is this the plain URL of a picture file (no query)? Only those get variants. */
 export const isArtBase = (url) => typeof url === "string" && BASE_RE.test(url);
 /** The URL of one variant; null when `url` is not a picture file's URL or `w` is not a served width. */
 export function variantUrl(url, w) {
-  return isArtBase(url) && WIDTHS.includes(w) ? `${url}?w=${w}` : null;
+  return isArtBase(url) && WIDTHS.includes(w) ? withW(url, w) : null;
 }
 /** `srcset` text for a picture file's URL ("…?w=160 160w, …"); null when it has no variants. */
 export function srcsetFor(url) {
-  return isArtBase(url) ? WIDTHS.map((w) => `${url}?w=${w} ${w}w`).join(", ") : null;
+  return isArtBase(url) ? WIDTHS.map((w) => `${withW(url, w)} ${w}w`).join(", ") : null;
 }
 /** The width to use as a plain `src` fallback for an element displayed `px` CSS pixels wide at 2x: the smallest served width
  *  covering it, the largest otherwise. */
@@ -36,7 +38,7 @@ export const isCardUrl = (url) => typeof url === "string" && CARD_RE.some((re) =
  *  preview, a blob: of a picture not uploaded yet), which the caller shows as given. */
 export function sizedUrl(url, w) {
   if (!WIDTHS.includes(w)) return null;
-  if (isArtBase(url)) return `${url}?w=${w}`;
+  if (isArtBase(url)) return withW(url, w);
   return isCardUrl(url) ? `${url}${url.includes("?") ? "&" : "?"}w=${w}` : null;
 }
 /** `srcset` text for any URL `sizedUrl` takes; null otherwise. */

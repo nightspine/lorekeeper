@@ -2,7 +2,7 @@
 import { api } from "./api.js";
 import { parseHash, setAppbarTitle } from "./app.js";
 import { bookNo, buildDialog, builtWith, cover, modal, NO_EPUB, numWord, startBuild, statusChip } from "./build.js";
-import { loadArt, picturesForm } from "./art.js";
+import { picturesForm } from "./art.js";
 import { loadBookStyle, pictureStyleRow } from "./bookpreviews.js";
 import { openShare } from "./community.js";
 import { clear, crumbs, fmtInt, h, icon, loadError, loading, STATUS_LABEL, toast } from "./dom.js";
@@ -160,7 +160,8 @@ export function mountBook(root) {
    *  an "Add pictures" run on the index as it is, then opens that run. */
   function picturesButton(d, b) {
     const btn = h("button.btn.quiet", { type: "button", on: { click: () => openPictures(d, b) } }, icon("sparkle"), h("span.lbl", "Add pictures"));
-    loadArt(d.key).then((a) => { if (a?.styles?.length && btn.isConnected) btn.querySelector(".lbl").textContent = "More pictures"; });
+    // Whether the book has pictures comes from the stored-files inventory (SPEC §7.5), not from a manifest: no picture or prompt is fetched.
+    api.artSets().then((sets) => { if (Array.isArray(sets) && sets.some((e) => e.key === d.key && e.styles?.length) && btn.isConnected) btn.querySelector(".lbl").textContent = "More pictures"; }).catch(() => {});
     return btn;
   }
   function openPictures(d, b) {
@@ -174,7 +175,7 @@ export function mountBook(root) {
     let start = null, sending = false;
     const err = h("p.hint.field-error", { role: "alert" });
     const form = picturesForm({ always: true, idPrefix: "bk-art", chapters: true, chapterName,
-      titlesControl: titlesToggle(b.localId, () => form.renameChapters()), book: d.key, bookStyle: loadBookStyle(d.key).then((x) => x?.style || null), estimate: (q) => api.artEstimate({ key: d.key, ...q }),
+      titlesControl: titlesToggle(b.localId, () => form.renameChapters()), book: d.key, bookStyle: loadBookStyle(d.key).then((x) => x?.style || null), estimate: (q) => api.artEstimate({ key: d.key, build: 1, ...q }),
       onChange: () => { if (start && !sending) { start.disabled = off(); err.textContent = ""; } } });
     // Off until the image providers are known and there is one, and while the choices draw nothing.
     const off = () => Boolean(form.reason() || !form.ready());

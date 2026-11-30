@@ -1,3 +1,5 @@
+import { positionPairs } from "./serverat.js";
+
 /**
  * The query string of a mentions request. `fin` is "key,key" of the finished earlier books, "" for none (sent as
  * `fin=`, never left out); null only outside a series, where it is not sent.
@@ -78,8 +80,20 @@ let catalogCache = null;
 let aboutCache = null;
 /** The Reader's position as query pairs (`p`, and `finished` as "key,key", sent as `finished=` when none is finished so
  *  the request never leans on a server default); none without a position. */
-const atPairs = (at) => (at && at.p != null ? [["p", String(at.p)], ...(Array.isArray(at.finished) ? [["finished", at.finished.join(",")]] : [])] : []);
+const atPairs = (at, key = null) => positionPairs(at, key);
 const atQuery = (at) => { const q = new URLSearchParams(atPairs(at)).toString(); return q ? `?${q}` : ""; };
+/** Book ids and index keys whose "I've read this book" flag is set here (`lk-reveal-<id>` = 1): the Runs page sends them as
+ *  `read=` so the server shows those books' runs whole and every other run with unread chapters by number. */
+function readBooks() {
+  const out = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith("lk-reveal-") && localStorage.getItem(k) === "1") out.push(k.slice(10));
+    }
+  } catch {}
+  return out;
+}
 const atBody = (at) => (at && at.p != null ? { p: at.p, finished: at.finished || [] } : {});
 
 export const api = {
@@ -110,10 +124,16 @@ export const api = {
   setProvider: (id, body) => request("PUT", `/api/providers/${encodeURIComponent(id)}`, body),
   deleteProvider: (id) => request("DELETE", `/api/providers/${encodeURIComponent(id)}`),
   claude: (fresh = false) => request("GET", `/api/claude${fresh ? "?fresh=true" : ""}`),   // legacy alias, kept for the older build dialog
-  books: () => request("GET", "/api/books"),
+  /** The uploaded books. `build` is the build form only (it chooses what to index, so section titles come whole); everything else asks without. */
+  books: ({ build = false } = {}) => request("GET", `/api/books${build ? "?build=1" : ""}`),
   deleteBook: (id) => request("DELETE", `/api/books/${id}`),
-  jobs: () => request("GET", "/api/jobs"),
-  job: (id) => request("GET", `/api/jobs/${id}`),
+  jobs: () => { const read = readBooks().filter((x) => /^[\w.:-]{1,200}$/.test(x)); return request("GET", `/api/jobs${read.length ? `?read=${encodeURIComponent(read.join(","))}` : ""}`); },
+  /** One run; `all` says the person has read the whole book ("I've read this book"), so its chapter names and totals come whole. */
+  job: (id, { all = false } = {}) => request("GET", `/api/jobs/${id}${all ? "?finished=all" : ""}`),
+  /** The run's event stream address (same rule as `job`). */
+  jobEventsUrl: (id, { all = false } = {}) => `/api/jobs/${id}/events${all ? "?finished=all" : ""}`,
+  /** Tell the server where the reader is, as a hint for what it holds back (it never moves the Reader). `at` = { p, finished: [keys] }. */
+  putReading: (key, at) => request("PUT", `/api/library/${encodeURIComponent(key)}/reading`, { p: at.p, finished: at.finished || [] }),
   createJob: (book_id, config) => request("POST", "/api/jobs", { book_id, config }),
   stopJob: (id) => request("POST", `/api/jobs/${id}/stop`),
   resumeJob: (id) => request("POST", `/api/jobs/${id}/resume`),
@@ -155,8 +175,10 @@ export const api = {
   /** Undo the latest change, edit or merge. */
   undo: (key, id) => request("POST", `/api/library/${encodeURIComponent(key)}/undo/${encodeURIComponent(id)}`),
   /** Paragraphs around `seq` in an edition on disk, for choosing a reveal point. */
-  blocks: (hash, seq, before = 2, after = 2, indexKey = null) =>
-    request("GET", `/api/editions/${encodeURIComponent(hash)}/blocks?seq=${seq}&before=${before}&after=${after}${indexKey ? `&i=${encodeURIComponent(indexKey)}` : ""}`),
+  // Only the edit form's paragraph picker and reveal line ask for these (`edit=1`: the paragraph the person is choosing a reveal
+  // point at, which may lie past the position); the position (`at`) names the chapter for them. Nothing else sends `edit`.
+  blocks: (hash, seq, before = 2, after = 2, indexKey = null, at = null) =>
+    request("GET", `/api/editions/${encodeURIComponent(hash)}/blocks?${new URLSearchParams([["seq", String(seq)], ["before", String(before)], ["after", String(after)], ["edit", "1"], ...atPairs(at, indexKey)])}`),
   /** Mentions of one entry per chapter, up to block `seq` (finished). Null when the server has nothing to count (no EPUB, older server, entry not visible). */
   mentions: async (key, entity, seq, { order = null, fin = null } = {}) => {
     // order and fin are the Reader's own URL values, so the server gates with the view the drawer shows.
@@ -164,9 +186,14 @@ export const api = {
     if (!res.ok) return null;
     return res.json();
   },
+  /** The book's table of contents for the reading steps; chapters past `at` come named by number only. Null when the server has none. */
+  readToc: async (key, at = null) => {
+    const res = await fetch(`/api/library/${encodeURIComponent(key)}/read/toc${atQuery(at)}`, { headers: { "X-Lorekeeper": "1" } });
+    return res.ok ? res.json() : null;
+  },
   /** One chapter of the book's own text for the reading view, by `chapter` (n of the chapter map) or by the `seq` of a block in it. */
-  readChapter: (key, { chapter = null, seq = null } = {}) =>
-    request("GET", `/api/library/${encodeURIComponent(key)}/read?${chapter != null ? `chapter=${chapter}` : `seq=${seq}`}`),
+  readChapter: (key, { chapter = null, seq = null, at = null } = {}) =>
+    request("GET", `/api/library/${encodeURIComponent(key)}/read?${new URLSearchParams([chapter != null ? ["chapter", String(chapter)] : ["seq", String(seq)], ...atPairs(at)])}`),
   /** Start an empty index for a library book, to write by hand. */
   handmade: (catalogKey, license = null) => request("POST", `/api/catalog/books/${encodeURIComponent(catalogKey)}/handmade`, license ? { license } : {}),
   /** Book Orbit's reading position for this index. A 404 means an older server: treated as "not synced", no message. */
@@ -193,8 +220,9 @@ export const api = {
   // ---- pictures (art sets beside an index; the Reader gates them by `from`, see art.js) ----
   /** The art set of an index in one style (the server's default without one): the manifest, the styles present, `screened`.
    *  Null when the index has no art set or the server has no picture routes (an older server). */
-  art: async (key, style = null) => {
-    const res = await fetch(`/api/library/${encodeURIComponent(key)}/art${style ? `?style=${encodeURIComponent(style)}` : ""}`);
+  art: async (key, style = null, at = null) => {
+    const q = new URLSearchParams([...(style ? [["style", style]] : []), ...atPairs(at)]).toString();
+    const res = await fetch(`/api/library/${encodeURIComponent(key)}/art${q ? `?${q}` : ""}`);
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(res.statusText);
     return res.json();
@@ -268,8 +296,11 @@ export const api = {
   artSets: () => request("GET", "/api/art"),
   /** Remove a book's pictures (one style with `style`); 409 while a run draws them; undoable. */
   artRemove: (textHash, style = null) => request("DELETE", `/api/art/${encodeURIComponent(textHash)}${style ? `?style=${encodeURIComponent(style)}` : ""}`),
-  edition: async (hash) => {
-    const res = await fetch(`/api/editions/${hash}`);
+  /** The edition's chapter map. `at` is the reader's position ({ p, finished }) and `indexKey` the index it is read for: chapters past it
+   *  come named by number only. */
+  edition: async (hash, { at = null, indexKey = null } = {}) => {
+    const q = new URLSearchParams(atPairs(at, indexKey)).toString();
+    const res = await fetch(`/api/editions/${hash}${q ? `?${q}` : ""}`);
     return res.ok ? res.json() : null;
   },
   /** Upload with progress (fetch has no upload progress events). */
