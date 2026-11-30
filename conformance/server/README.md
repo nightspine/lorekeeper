@@ -32,7 +32,8 @@ for one with `story: false`).
 
 **`masked-text`**: the same inputs plus `texts`, text the server did not write (a run's log line). `expect` is each text
 with every unread chapter's title replaced by its unread name: case-insensitive, whole words (no letter or digit on
-either side), longest title first; titles under 3 characters are left alone.
+either side), longest title first. A title under 3 characters is left as written in free text, since it cannot be
+matched safely (SPEC §7.5); in a structured field (`chapter-names`) it is always replaced.
 
 **`art`**: one book's art set. `book` (series book key, null for a standalone book), `earlier` (the books before it in
 the reading order used), `anchors` (that book's anchor ids in order), `position`, `finished` (earlier books finished),
@@ -52,5 +53,6 @@ named), `seq` (the reader's block; mentions are counted through it). `expect` is
 `{n, title, number, count}` per story chapter (`n` its column, 1..) up to the one the position is in, a section that is
 not story counted in the column of the story chapter before it (after the last story chapter, only that chapter's own
 section counts); `current` `{n, number, count}` for the story chapter being read, else null. Nothing else: no row past
-the position and no total of the book's chapters. In JS the case checks that the chart draws no column past the last
+the position and no total of the book's chapters (SPEC §7.5, chapter counts): an implementation whose chart carries a
+`total` fails the case. In JS the case checks that the chart draws no column past the last
 row even when a reply carries a `total`.
