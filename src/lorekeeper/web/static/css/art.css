@@ -436,3 +436,7 @@ dialog.lightbox::backdrop { background: var(--backdrop); }
   .art-ref-del, .lb-ref-del { width: 44px; height: 44px; }
   .lb-ref { grid-template-columns: 48px minmax(0, 1fr) 44px; }
 }
+
+/* Light theme: the lightbox arrows sit on --bg, where the plain icon button reads faint; give them a ring and the body text colour. */
+:root[data-theme="light"] .lb-nav { color: var(--text); background: var(--pane); border-color: var(--line-2); }
+:root[data-theme="light"] .lb-nav:hover { background: var(--pane-2); }

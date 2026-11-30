@@ -7,6 +7,9 @@ import { loadBookStyle, pictureStyleRow } from "./bookpreviews.js";
 import { openShare } from "./community.js";
 import { clear, crumbs, fmtInt, h, icon, loadError, loading, STATUS_LABEL, toast } from "./dom.js";
 import { rowAction } from "./library.js";
+import { chapterShown, placed } from "./chaptershown.js";
+import { reachOf, titlesRevealed } from "./reading.js";
+import { titlesToggle } from "./chaptertitles.js";
 
 const when = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 const KIND_LABEL = { fiction: "Fiction", "non-fiction": "Non-fiction", "self-help": "Self-help" };
@@ -49,7 +52,11 @@ export function mountBook(root) {
     const missing = b.preflight?.missingEarlier || [];
     const absent = b.preflight?.notInLibrary || [];
     const through = d && d.throughSeq != null ? d.throughSeq : -1;
-    const chapters = b.chapters || [];
+    // A chapter after where the person is (their Reading list position for this book, or Finished) is named by its
+    // number only; with no known position every chapter is (chaptershown.js).
+    const at = reachOf(b);
+    const chapters = placed(b.chapters || [], b.words || null);
+    const named = (c) => chapterShown(c, at);
     const story = chapters.filter((c) => c.story !== false);
     const kind = d?.bookKind;
     previews?.dispose();
@@ -90,7 +97,7 @@ export function mountBook(root) {
           h("div.btns",
             d ? h("a.btn.primary", { href: `#/reader?i=${encodeURIComponent(d.key)}` }, "Read") : null,
             main,
-            d && b.canBuild && b.status !== "building" ? picturesButton(d) : null,
+            d && b.canBuild && b.status !== "building" ? picturesButton(d, b) : null,
             d ? h("a.btn.quiet", { href: `/api/library/${encodeURIComponent(d.key)}`, download: "" }, icon("download"), "Download index") : null))),
       missing.length ? h("div.notice.warn", h("div",
         `${missing.length === 1 ? `Book ${numWord(missing[0].index)}, ${missing[0].title},` : `${missing.length} earlier books`} ${missing.length === 1 ? "has" : "have"} no index yet. `,
@@ -105,11 +112,11 @@ export function mountBook(root) {
         story.length ? row("Coverage", h("div.coverage-wrap",
           h("div.coverage-strip", { role: "img", "aria-label": d ? (d.complete ? "The whole story is covered" : `Covered up to ${chapters.filter((c) => c.story !== false && c.start <= through).length} of ${story.length} chapters`) : "Nothing covered yet" },
             chapters.filter((c) => c.words > 0).map((c) => {
-              if (c.story === false) return h("span.cov.extra", { title: `${c.title}: not part of the story` });
+              if (c.story === false) return h("span.cov.extra", { title: `${named(c)}: not part of the story` });
               const covered = d && (d.complete || c.start <= through);
-              return h(`span.cov${covered ? ".on" : ""}`, { title: `${c.title}${covered ? ": covered" : ": not yet"}` });
+              return h(`span.cov${covered ? ".on" : ""}`, { title: `${named(c)}${covered ? ": covered" : ": not yet"}` });
             })),
-          h("div.coverage-ends", h("span", story[0].title), h("span", story[story.length - 1].title)))) : null,
+          h("div.coverage-ends", h("span", named(story[0])), h("span", named(story[story.length - 1]))))) : null,
         row("Book", [b.words ? `${fmtInt(b.words)} words` : null, story.length ? `${fmtInt(story.length)} chapters` : null].filter(Boolean).join(", ") || "Unknown length"),
         kind ? row("Kind", KIND_LABEL[kind] || kind) : null,
         row("From", b.source === "bookorbit" ? "Book Orbit" : "Uploaded here"),
@@ -151,17 +158,23 @@ export function mountBook(root) {
 
   /** "Add pictures" (or "More pictures" once the index has an art set): the Pictures choices in a small dialog that starts
    *  an "Add pictures" run on the index as it is, then opens that run. */
-  function picturesButton(d) {
-    const btn = h("button.btn.quiet", { type: "button", on: { click: () => openPictures(d) } }, icon("sparkle"), h("span.lbl", "Add pictures"));
+  function picturesButton(d, b) {
+    const btn = h("button.btn.quiet", { type: "button", on: { click: () => openPictures(d, b) } }, icon("sparkle"), h("span.lbl", "Add pictures"));
     loadArt(d.key).then((a) => { if (a?.styles?.length && btn.isConnected) btn.querySelector(".lbl").textContent = "More pictures"; });
     return btn;
   }
-  function openPictures(d) {
+  function openPictures(d, b) {
     const m = modal("Add pictures", { width: 640 });
+    // The chapter rows: a chapter past where the person is by its number only, until "Show chapter titles" (the same
+    // per-book flag as the Runs monitor's "I've read this book") says otherwise. Rows are matched by plan number `n`.
+    const at = reachOf(b);
+    const byN = new Map(placed(b.chapters || [], b.words || null).map((c) => [c.n, c]));
+    const chapterName = (c) => (titlesRevealed(b.localId) ? c.title : chapterShown(byN.get(c.n) || { n: c.n, title: c.title }, at));
     // Start is off while nothing would be drawn; the form's estimate line says why ("Choose at least one chapter, or portraits.").
     let start = null, sending = false;
     const err = h("p.hint.field-error", { role: "alert" });
-    const form = picturesForm({ always: true, idPrefix: "bk-art", chapters: true, book: d.key, bookStyle: loadBookStyle(d.key).then((x) => x?.style || null), estimate: (q) => api.artEstimate({ key: d.key, ...q }),
+    const form = picturesForm({ always: true, idPrefix: "bk-art", chapters: true, chapterName,
+      titlesControl: titlesToggle(b.localId, () => form.renameChapters()), book: d.key, bookStyle: loadBookStyle(d.key).then((x) => x?.style || null), estimate: (q) => api.artEstimate({ key: d.key, ...q }),
       onChange: () => { if (start && !sending) { start.disabled = off(); err.textContent = ""; } } });
     // Off until the image providers are known and there is one, and while the choices draw nothing.
     const off = () => Boolean(form.reason() || !form.ready());
