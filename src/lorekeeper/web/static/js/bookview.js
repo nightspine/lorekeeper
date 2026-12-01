@@ -13,7 +13,7 @@
 import { api } from "./api.js";
 import { blocksFromDocument } from "./lorekeeper-client.js";
 import { DOCUMENT_TYPES, activeType, cleanCss, cleanDocument } from "./booksafe.js";
-import { marginTurns, reflowSeq } from "./booktype.js";
+import { afterRelayout, marginTurns } from "./booktype.js";
 import { readerMoved, savedCfi, seqAtFraction, seqOnBlankPage, seqOnScreen, spineStarts, tagSeqs, tapTurn, targetFor } from "./bookmap.js";
 
 const FOLIATE = new URL("../vendor/foliate/view.js", import.meta.url).href;
@@ -129,7 +129,7 @@ export async function createBookView(o) {
   const starts = spineStarts(items);
   const view = document.createElement("foliate-view");
   view.className = "book-foliate";
-  const st = { ours: 0, flow: o.flow === "scrolled" ? "scrolled" : "paginated", mapped: new Map(), told: new Set(), seq: null, shown: null, destroyed: false, css: "", selected: false, relayoutUntil: 0 };
+  const st = { ours: 0, flow: o.flow === "scrolled" ? "scrolled" : "paginated", mapped: new Map(), told: new Set(), seq: null, shown: null, destroyed: false, css: "", selected: false, relayoutUntil: 0, anchor: null, settleTimer: 0 };
 
   // ---- tagging, before each section is laid out -------------------------------------------------------------------
   function tag(doc, index) {
@@ -178,16 +178,29 @@ export async function createBookView(o) {
     if (st.destroyed) return;
     // The block being read now, and whether it changed since the last relocation (this view's own navigations count
     // here, so a re-layout after one, keeping the page, is not taken for a move).
-    let seq = seqNow(detail);
-    // Just after a re-layout around the same place the first block on the page can only be at or before the block being
-    // read: that block is the position now (never a later one).
-    if (detail.reason === "anchor" && performance.now() < st.relayoutUntil && st.seq != null) seq = reflowSeq(st.seq, seq);
+    const seq = seqNow(detail);
+    // A re-layout moves the pages around the same place: never a move by the reader. Once the reflows stop (fonts load,
+    // the pane settles) `settle` puts the pages back on the layout anchor and reports the page's first block.
+    if (detail.reason === "anchor" && st.anchor != null && performance.now() < st.relayoutUntil) { scheduleSettle(); return; }
     const changed = seq !== st.shown;
     st.shown = seq;
     if (!readerMoved(detail.reason, st.ours > 0, changed)) return;
     // Reported even when the block is the same (another page of one long paragraph): the Reader keeps that page.
     st.seq = seq;
+    st.anchor = seq;   // a real move: the layout anchor follows it
     o.onMove?.(seq);
+  }
+  function scheduleSettle() {
+    clearTimeout(st.settleTimer);
+    st.settleTimer = setTimeout(() => { st.settleTimer = 0; settle(); }, 150);
+  }
+  /** Back on the page holding the layout anchor; that page's first block (never a later one) is the position. */
+  async function settle() {
+    if (st.destroyed || st.anchor == null) return;
+    await goTo(st.anchor, { keep: true });
+    if (st.destroyed) return;
+    const r = afterRelayout(st.anchor, current());
+    if (r.seq != null && r.seq !== st.seq) { st.seq = r.seq; o.onMove?.(r.seq); }
   }
 
   // ---- page turns -------------------------------------------------------------------------------------------------
@@ -218,9 +231,9 @@ export async function createBookView(o) {
     try { return await fn(); } finally { st.ours--; }
   }
   /** Show the page that starts with block `seq` or holds it (past the last block: the end of the book). */
-  async function goTo(seq) {
+  async function goTo(seq, { keep = false } = {}) {
     const t = targetFor(seq, items, total);
-    st.seq = seq;
+    if (!keep) { st.seq = seq; st.anchor = seq; }
     if (!t || !view.renderer) return;
     const anchor = (doc) => (t.seq != null && st.mapped.get(t.index) && doc.querySelector(`[data-lk-seq="${t.seq}"]`)) || t.fraction;
     await own(() => view.renderer.goTo({ index: t.index, anchor }));
@@ -277,13 +290,13 @@ export async function createBookView(o) {
       st.flow = flow === "scrolled" ? "scrolled" : "paginated";
       if (r.getAttribute("flow") !== st.flow) {
         // Pages to scrolling or back re-lays everything out and loses the place: the block being read is opened again.
-        const seq = st.seq;
-        st.ours++;   // nothing the re-layout reports is the reader moving, until the block is open again
+        st.ours++;   // nothing the re-layout reports is the reader moving
+        st.relayoutUntil = performance.now() + 2500;
         r.setAttribute("flow", st.flow);
         (async () => {
           try {
             await new Promise((res) => setTimeout(res, 80));
-            if (seq != null && !st.destroyed) await goTo(seq);
+            await settle();
           } finally { st.ours--; }
         })();
       }
@@ -299,11 +312,15 @@ export async function createBookView(o) {
       set("max-inline-size", `${maxInline}px`);
       set("max-column-count", columns);
       if (css !== st.css) { st.css = css; r.setStyles(css); }
+      scheduleSettle();
     },
+    /** The pages were resized from outside (the companion pane): back on the layout anchor's page. */
+    relayout() { st.relayoutUntil = performance.now() + 2500; scheduleSettle(); },
     /** Whether section `index` was tagged (a section not loaded yet is undefined). */
     mapped: (index) => st.mapped.get(index),
     destroy() {
       st.destroyed = true;
+      clearTimeout(st.settleTimer);
       try { view.close(); } catch {}
       view.remove();
     },

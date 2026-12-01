@@ -90,4 +90,18 @@ test("arrowTurns: Shift+arrow extends a selection", () => {
   assert.equal(T.arrowTurns("ArrowLeft", true), false);
   assert.equal(T.arrowTurns("PageDown", false), false);
 });
+test("afterRelayout: the layout anchor is never replaced, so repeated re-layouts do not drift", () => {
+  // A page model: the page holding the anchor starts 7 blocks earlier at these settings.
+  const pageFirst = (anchor) => anchor - 7;
+  let anchor = 509, seq = 509;
+  const seen = [];
+  for (let i = 0; i < 6; i++) { const r = T.afterRelayout(anchor, pageFirst(anchor)); anchor = r.anchor; seq = r.seq; seen.push(seq); }
+  assert.deepEqual(seen, [502, 502, 502, 502, 502, 502]);
+  assert.equal(anchor, 509);
+  // The old rule fed the committed block back in as the next anchor and stepped back every time.
+  let old = 509; const drift = [];
+  for (let i = 0; i < 4; i++) { old = T.afterRelayout(old, pageFirst(old)).seq; drift.push(old); }
+  assert.deepEqual(drift, [502, 495, 488, 481]);
+  assert.equal(T.afterRelayout(509, 515).seq, 509);   // never forward
+});
 process.exit(failed ? 1 : 0);

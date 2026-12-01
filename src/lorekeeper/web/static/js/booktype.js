@@ -106,3 +106,13 @@ export const marginTurns = (flow, selected) => flow === "paginated" && !selected
 
 /** Whether an arrow key turns the page (Shift+arrow extends a selection instead). */
 export const arrowTurns = (key, shift) => (key === "ArrowLeft" || key === "ArrowRight") && !shift;
+
+/**
+ * What a pure re-layout (typography, theme, flow, the pane opening, the window resizing, fonts loading) does to the
+ * reading place. `anchor` is the block the reader was last on by a real move (a turn, a jump, the ruler, a sync); the
+ * pages go to the page holding it and the page's first block is the position. The anchor is never replaced, so any number
+ * of re-layouts at the same settings return to the same page and the same block.
+ */
+export function afterRelayout(anchor, pageFirst) {
+  return { anchor, seq: reflowSeq(anchor, pageFirst) };
+}
