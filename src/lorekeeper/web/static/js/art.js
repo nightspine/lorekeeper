@@ -30,6 +30,7 @@ export const SHAPES = [["landscape", "Landscape"], ["portrait", "Portrait"], ["s
 /** The picture kind an entry type is drawn as; concepts and terms are not drawn. */
 // The entry type → wire kind table and the default shapes (per kind, and per the entry's type) live in artkind.js.
 export { KIND_OF_TYPE, shapeFor } from "./artkind.js";
+const SCENE_KINDS = new Set(["plate", "event", "comic"]);
 export const ENTITY_KINDS = new Set(["portrait", "place", "thing"]);
 /** The image providers' names, for "on Gemini" (the record holds the id). */
 const PROVIDER_LABEL = { gemini: "Gemini", openai: "OpenAI" };
@@ -51,7 +52,7 @@ const LOOSE = "*words";
 const slugOf = (text) => String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "custom";
 export { estimateText, money } from "./artestimate.js";
 import { estimateText, money, checkConfig, checkQuery } from "./artestimate.js";
-import { cleanPortraitsFirst, drewLine, portraitsLine, portraitsPriceOf, totalPrice } from "./artportraits.js";
+import { cleanPortraitsFirst, drewLine, portraitsLine, portraitsPriceOf, priceStands, totalPrice } from "./artportraits.js";
 import { clothesAsked, clothesButton, clothesFault, clothesIn, clothesOf, dressedFigures, figureText, panelsOf } from "./artclothes.js";
 import { autoFixed, beforeSrc, cleanFaults, doubtful, fixBody, fixLines, MAX_FAULTS, NOTE_CHARS, panelBody, panelTextsOf, panelWish, PANEL_TEXT_CHARS, kindOf, severityOf, verdictLine, WHAT_CHARS } from "./artfix.js";
 
@@ -1225,7 +1226,9 @@ export async function openPictureSheet(opts) {
   // a known style is its own slug, a custom one only what the server answered (never a folder made from raw text here).
   // A scene's portraits drawn first use the Settings portrait image model when it is set and can draw (else the scene's own);
   // `portraitsFirst: false` is sent only once the person declined them. Entity pictures owe none, so they send neither.
-  const scenePortraits = ENTITY_KINDS.has(st.kind) ? null : portraitImageChoice(provs, d.portraitProvider, d.portraitModel);
+  const scenePortraits = !SCENE_KINDS.has(st.kind) ? null : portraitImageChoice(provs, d.portraitProvider, d.portraitModel);
+  /** Which image model draws the portraits: the Settings portrait model, else the scene's own (the Model control). */
+  const portraitModelKey = () => (scenePortraits ? `${scenePortraits.provider}/${scenePortraits.model}` : `${st.provider.id}/${st.model || ""}`);
   const portraitAsk = () => ({
     ...(scenePortraits ? { portraitProvider: scenePortraits.provider, portraitModel: scenePortraits.model } : {}),
     ...(st.declined ? { portraitsFirst: false } : {}) });
@@ -1234,6 +1237,7 @@ export async function openPictureSheet(opts) {
     const list = cleanPortraitsFirst(r.portraitsFirst);
     if (st.declined && !list.length) return;
     st.owed = list; st.owedPrice = portraitsPriceOf(r.portraitsPrice);
+    st.owedFor = { quality: st.quality, model: portraitModelKey() };   // what that price was asked for
   };
   const styleText = () => (st.style === LOOSE ? st.custom.trim() : st.style);
   const folder = () => (st.style === LOOSE ? st.slug : st.style);
@@ -1261,7 +1265,7 @@ export async function openPictureSheet(opts) {
   const through = Boolean(opts.through) && opts.kind === "portrait" && !(typeof opts.replaces === "string" && opts.replaces);
   const startBtn = h("button.btn.primary", { type: "button", disabled: true, hidden: true }, icon("sparkle"), "Start");
   const footNote = h("span.art-price.num", { role: "status" });
-  const portraitsNote = h("p.art-portraits.hint", { role: "status", hidden: true });
+  const portraitsNote = h("p.art-owes.hint", { role: "status", hidden: true });
   const replaces = typeof opts.replaces === "string" && ID_RE.test(opts.replaces) ? opts.replaces : null;
   const sh = sheet({ title: isFace ? `Draw ${opts.title || "their"}${opts.title ? "'s" : ""} face` : `${replaces ? "Redraw" : opts.kind === "comic" ? "Make a comic" : "Draw a picture"}${opts.title ? `: ${opts.title}` : ""}`, className: "art-sheet", content: body,
     footer: h("div.art-foot", h("div.art-foot-text", footNote, portraitsNote), drawBtn, startBtn),
@@ -1302,7 +1306,7 @@ export async function openPictureSheet(opts) {
       describer: d ? d.model.label || d.model.id : null, describerProvider: d ? d.provider.label : null, price: d ? describeCost(d.model, n) : null }));
   }
   sh.current = () => ({ kind: st.kind, target: st.target });
-  sh.refreshFigures = () => { paintFigures(); paintPanels(); };
+  sh.refreshFigures = () => { paintFigures(); paintPanels(); if (!st.closed) paintFoot(); };   // the portraits line names people from the view now
   sh.listed = () => [sh.current(), ...(opts.moments || []).map((m) => ({ kind: m.kind, target: m.target }))];
   /** The anchors the text on screen was written up to: the prompt's (the picture's own, any world-note hold included) and
    *  the world note's own anchor. The Reader checks them against the position as it checks the moments. */
@@ -1320,7 +1324,7 @@ export async function openPictureSheet(opts) {
     opts.world = world || null;
     opts.canEditWorld = canEditWorld;   // decided again for the position now: a note hidden here is never written over
     st.prompt = st.written = "";
-    st.anchor = null; st.faceRec = null; st.promptFor = null; st.asked = null; st.price = null; st.parts = null; st.sentence = null; st.missing = false; st.figures = []; st.panels = [];
+    st.anchor = null; st.faceRec = null; st.promptFor = null; st.asked = null; st.price = null; st.parts = null; st.sentence = null; st.missing = false; st.figures = []; st.panels = []; st.owed = []; st.owedPrice = null; st.owedFor = null;
     if (st.mode === "through") { paintFoot(); return; }   // counted again up to the position now; the prompt waits for "now"
     write();
   };
@@ -1343,7 +1347,7 @@ export async function openPictureSheet(opts) {
    *  once; a second miss says so and waits for the person. */
   function moved(retried) {
     st.prompt = st.written = "";
-    st.anchor = null; st.promptFor = null; st.asked = null; st.price = null; st.parts = null; st.sentence = null; st.missing = false; st.figures = []; st.panels = [];
+    st.anchor = null; st.promptFor = null; st.asked = null; st.price = null; st.parts = null; st.sentence = null; st.missing = false; st.figures = []; st.panels = []; st.owed = []; st.owedPrice = null; st.owedFor = null;
     textarea.value = "";
     if (!retried) { write({ retried: true }); return; }
     clear(body, modePick(), h("div.art-error", { role: "alert" }, h("p", "Your position moved while the prompt was being written.")),
@@ -1745,9 +1749,8 @@ export async function openPictureSheet(opts) {
   /** The line under the price for the portraits a scene draws first, with its choice to skip them. Returns whether they are
    *  drawn (`on`) and the total for them (`total(scene)`, null when unknown). */
   function paintPortraits(list) {
-    const a = st.asked;
-    const matches = a && a.quality === st.quality && a.provider === st.provider.id && a.model === st.model && a.shape === st.shape;
-    const price = matches ? st.owedPrice : null;
+    // The portraits' price depends on their quality and image model, not on the scene's shape.
+    const price = priceStands(st.owedFor, { quality: st.quality, model: portraitModelKey() }) ? st.owedPrice : null;
     const on = list.length > 0 && !st.declined;
     clear(portraitsNote);
     portraitsNote.hidden = !list.length;
@@ -1756,7 +1759,7 @@ export async function openPictureSheet(opts) {
       const toggle = () => { st.declined = !st.declined; const edited = st.prompt !== st.written;
         // the prompt was written for the choice before: an unedited one is written again, an edited one is left as typed
         if (!edited && st.parts) write(); else paintFoot(); };
-      portraitsNote.append(text, " ", h("button.btn.quiet.art-portraits-btn", { type: "button", on: { click: toggle } }, st.declined ? "Draw them first" : "Don't draw them"));
+      portraitsNote.append(text, " ", h("button.btn.quiet.art-owes-btn", { type: "button", on: { click: toggle } }, st.declined ? "Draw them first" : "Don't draw them"));
     }
     return { on, total: (scene) => (on ? totalPrice(scene, price, list.length) : scene) };
   }

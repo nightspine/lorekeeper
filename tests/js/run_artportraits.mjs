@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { cleanPortraitsFirst, portraitsPriceOf, nameList, totalPrice, portraitsLine, drewLine } =
+const { cleanPortraitsFirst, portraitsPriceOf, nameList, totalPrice, portraitsLine, drewLine, priceStands } =
   await import(join(here, "../../src/lorekeeper/web/static/js/artportraits.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
@@ -49,5 +49,12 @@ test("the done line", () => {
   assert.equal(drewLine([{}]), "Drew 1 portrait first.");
   assert.equal(drewLine([]), "");
   assert.equal(drewLine(undefined), "");
+});
+test("the portraits price holds across shape, not across quality or model", () => {
+  const asked = { quality: "standard", model: "g/m1" };
+  assert.equal(priceStands(asked, { quality: "standard", model: "g/m1" }), true);
+  assert.equal(priceStands(asked, { quality: "draft", model: "g/m1" }), false);
+  assert.equal(priceStands(asked, { quality: "standard", model: "g/m2" }), false);
+  assert.equal(priceStands(null, { quality: "standard", model: "g/m1" }), false);
 });
 process.exit(failed ? 1 : 0);

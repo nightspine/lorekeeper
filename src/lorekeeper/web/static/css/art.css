@@ -199,9 +199,10 @@ dialog.lightbox::backdrop { background: rgba(3, 5, 8, .86); backdrop-filter: blu
 .art-foot { flex: 1; display: flex; align-items: center; gap: 12px; justify-content: flex-end; }
 .art-foot-text { margin-right: auto; display: grid; gap: 2px; min-width: 0; }
 .art-price { font-size: var(--text-sm); color: var(--text-2); }
-.art-portraits { margin: 0; font-size: var(--text-sm); color: var(--text-2); }
-.art-portraits[hidden] { display: none; }
-.art-portraits-btn { display: inline; min-height: 0; padding: 0 4px; font-size: inherit; }
+.art-owes { margin: 0; font-size: var(--text-sm); color: var(--text-2); }
+.art-owes[hidden] { display: none; }
+.art-owes .art-owes-btn { display: inline; min-height: 0; padding: 0 4px; font-size: inherit; }
+@media (max-width: 640px) { .art-owes .art-owes-btn { display: inline-flex; align-items: center; min-height: 44px; } }
 .art-drew-portraits { color: var(--text-2); }
 .art-done { display: grid; gap: 12px; }
 .art-done p { margin: 0; }

@@ -49,3 +49,9 @@ export function drewLine(drawn) {
   const n = Array.isArray(drawn) ? drawn.length : 0;
   return n ? `Drew ${n} portrait${n === 1 ? "" : "s"} first.` : "";
 }
+
+/** Does a portraits price asked for `asked` ({quality, model}) still hold for `now`? It depends on the quality and the image
+ *  model that draws the portraits, never on the scene's shape. Nothing asked is never a match. */
+export function priceStands(asked, now) {
+  return Boolean(asked) && asked.quality === now.quality && asked.model === now.model;
+}
