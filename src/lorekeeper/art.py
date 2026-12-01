@@ -33,9 +33,11 @@ from typing import Callable, Collection, Protocol, Sequence
 from . import anchors as A
 from . import carry, epub, gating, images, joins, llm
 from . import portraits as P
+from . import text as text_
 from .chapters import recap_chapter
 from .common_words import SENTENCE_FIRST
 from .generate import ABOUT_THE_TEXT as _ABOUT_THE_TEXT
+from .generate import MAX_COPY
 from .generate import is_scene_break
 
 VERSION = "0.1"
@@ -345,6 +347,20 @@ PORTRAIT_WORDS = (25, 110)      # what the checks accept; the writer is asked fo
 # look": the picked look sentences of the earliest look stretch, never past a lasting change of look or a new name), sent in
 # <later_look>; at most this many characters of it.
 FORWARD_CHARS = 700
+# The first description in the book's own text: the first FIRST_DESC_PARAS paragraphs (earliest first, not a sample) that name the
+# figure inside the window from its first appearance to its first lasting change of look, each sentence numbered for the strong
+# text model, which only returns numbers. Code keeps a picked sentence only when it is plainly about the figure (`_book_about`).
+FIRST_DESC_PARAS = 30
+FIRST_DESC = """Below are numbered sentences from a novel, taken from paragraphs that name {name} ({kind}). {who} Answer with the numbers of the sentences that state a lasting physical look of {name} themself: the face, the hair (colour, length, style), the eyes, the skin, the build, the age as it shows, or a lasting mark. Never count: how anyone else looks (even beside {name}); clothing or gear worn for the moment; a passing state (tired, flushed, wounded, dirty, wet); manner, voice, expression, or what {name} does, says or feels; anything about who {name} really is, what they are to others, or what is only revealed later. Return "sentences": the numbers, in order, or an empty list when none fits.
+
+{sentences}"""
+FIRST_DESC_WHO = '"I", "me" and "my" are {name} (the narrator) in narration, not inside a quotation.'
+FIRST_DESC_NOT_WHO = '"I", "me" and "my" are never {name}; "he", "she" and "they" are {name} only where the sentence is plainly about {name}.'
+_NARRATOR_IS = re.compile(r"\b(?:is|as|serves as|becomes|remains)\s+(?:the|a|an)\s+(?:[\w-]+\s+){0,2}narrator\b(?!['\u2019]s)", re.IGNORECASE)
+_FIRST_PERSON = re.compile(r"\b(?:I|me|my|mine|myself)\b")
+_PRONOUN_OPEN = re.compile(r"^(?:He|She|His|Her|They|Their|It|Its)\b")
+_QUOTED = re.compile(r"\"[^\"]*\"|\u201c[^\u201d]*\u201d")
+_PARTICLES = frozenset({"The", "Of", "De", "Von", "Van", "Der", "La", "Le", "Du", "Al", "Mac"})
 FORWARD_LINE = ("- A <later_look>, when there is one, says how the figure looks when the book first describes them, though the "
                 "reader may have met them earlier: use it for their face, hair, eyes, skin, build and age. Write nothing else "
                 "from it: no names, roles, ties or events. Where it disagrees with the <entry_to_draw>, the entry's lasting "
@@ -1997,7 +2013,7 @@ def written_back(manifest: dict) -> dict:
 
 def blank(text_hash: str, style: str) -> dict:
     return {"lorekeeperArt": VERSION, "textHash": text_hash, "style": style, "world": None, "pictures": [],
-            "screened": {}, "looks": {}, "lookSentences": {}, "skipped": [], "cost": 0.0}
+            "screened": {}, "looks": {}, "lookSentences": {}, "bookLooks": {}, "skipped": [], "cost": 0.0}
 
 
 def mime_of(data: bytes) -> str | None:
@@ -2791,6 +2807,7 @@ class Illustrator:
         self._views: dict[tuple, dict] = {}
         self._view_locks: dict[tuple, threading.Lock] = {}
         self._class_lock = threading.Lock()
+        self._strong_picks = 0.0      # what the book-text picks cost on the portrait writer's model (counted as choosing calls)
         self._name_answers: dict[tuple[str, str], bool] = {}   # (word caught, the excerpt of one use) -> used as a name (`_names_among`)
         self._earlier = [frozenset().union(*(b.first for b in self.books[:i])) for i in range(len(self.books))]
         self._dirty: set[int] = set()     # books whose sink received a picture
@@ -2900,7 +2917,15 @@ class Illustrator:
 
     def text_costs(self) -> dict[str, float]:
         """What each text model has cost since the run began, by the responsibilities it serves."""
-        return {role: _cost_of(m) - self._usage0.get(id(m), 0.0) for role, m in self._text_models()}
+        costs = {role: _cost_of(m) - self._usage0.get(id(m), 0.0) for role, m in self._text_models()}
+        if self._strong_picks:        # the book-text picks run on the portrait writer's model but are choosing calls
+            mine = next((r for r, m in self._text_models() if m is self.portrait_text), None)
+            moved = min(self._strong_picks, costs.get(mine, 0.0)) if mine else 0.0
+            if moved:
+                costs[mine] -= moved
+                key = next((r for r in costs if "choosing calls" in r), "choosing calls")
+                costs[key] = costs.get(key, 0.0) + moved
+        return costs
 
     def writer_for(self, kind: str):
         """The text model that writes the prompt of a picture of `kind`: the portrait writer for a portrait, place or thing,
@@ -4002,6 +4027,7 @@ class Illustrator:
         if classify:
             self.classify(bi, [e["id"] for e in cast])
             self.pick_looks(bi, [e["id"] for e in cast])
+            self.pick_first_descriptions(bi, [e["id"] for e in cast])
         jobs = []
         for e in cast:
             jobs += self._versions(bi, e)
@@ -4139,32 +4165,190 @@ class Illustrator:
         No `Job` is planned for it: `_versions` has the portrait at `start` carry it, `_make_prompt` sends it as <later_look>."""
         b, eid = self.books[bi], e["id"]
         o0 = b.ord_of[start]
-        picks = self.look_sentences(bi, eid)
-        if not picks:
-            return []
         end = min((o for o, _, _ in changes if o > o0), default=1 << 30)
+        known = self._known(bi, start, self._run_finished(bi) if finished is None else finished)
+        picks = self.look_sentences(bi, eid) or {}
         cands = [it for o, it in own if o0 < o < end and not it["id"].startswith("event:") and picks.get(it["id"])
                  and not idx.get(it["id"], {}).get("change")]
-        if not cands:
+        stretch = []
+        if cands:
+            first = cands[0]["from"]
+            stretch = [it for it in cands if b.seq_of[it["from"]] - b.seq_of[first] <= MIN_GAP]
+        texts = self._book_forward(bi, e)        # the book's own first description (cached picks; no call here)
+        ords = [b.ord_of[it["from"]] for it in stretch] + [b.ord_of[b.anchor_at(x)] for x, _ in texts]
+        if not ords or self._gained_name(bi, e, o0, max(ords)):
             return []
-        first = cands[0]["from"]
-        stretch = [it for it in cands if b.seq_of[it["from"]] - b.seq_of[first] <= MIN_GAP]
-        if self._gained_name(bi, e, o0, max(b.ord_of[it["from"]] for it in stretch)):
-            return []
-        known = self._known(bi, start, self._run_finished(bi) if finished is None else finished)
         out: list[tuple[str, str]] = []
+        for x, sent in texts:                    # the book's own sentences first: they are what the book first says
+            if (t := self._forward_clean(sent, known)) and t not in [y for _, y in out]:
+                out.append((f"text:{x}", t))
         for it in stretch:
             sents = self._sentences(it["text"])
             for n in picks[it["id"]]:
                 if n < len(sents) and (t := self._forward_clean(sents[n], known)) and t not in [x for _, x in out]:
                     out.append((it["id"], t))
         text, keep = "", []
-        for i, sent in out:                  # within FORWARD_CHARS, in reading order
+        for i, sent in out:                  # within FORWARD_CHARS
             if len(text) + len(sent) + 1 > FORWARD_CHARS:
                 break
             text += (" " if text else "") + sent
             keep.append((i, sent))
         return keep
+
+    # ---- the first description in the book's own text (the strong model picks sentence numbers; code checks them)
+
+    def _change_seq(self, bi: int, e: dict) -> int | None:
+        """The block of the first item of the entity's own, after its first appearance, that the look index flags as a lasting
+        change of look (a turning point included); None when there is none."""
+        b = self.books[bi]
+        idx = self.look_index(bi, e["id"])
+        o0 = b.ord_of.get(e.get("from"), 0)
+        seqs = [b.seq_of[it["from"]] for it in self.items(bi, e["id"]) if idx.get(it["id"], {}).get("change") and b.ord_of[it["from"]] > o0]
+        return min(seqs) if seqs else None
+
+    def _is_narrator(self, bi: int, eid: str) -> bool:
+        """Whether the index says the entity narrates the book (one of its notes: "is the narrator"): its first-person
+        paragraphs are then its own."""
+        return any(_NARRATOR_IS.search(f["text"]) for f in self.books[bi].ents.get(eid, {}).get("facets", []))
+
+    def _window_paragraphs(self, bi: int, e: dict) -> list[int]:
+        """The first FIRST_DESC_PARAS blocks, earliest first, that name the entity (a name visible at the block) between its first
+        appearance and its first lasting change of look (exclusive), and, for a narrator, its first-person narration (outside
+        quotation marks). Only with the book's text."""
+        b, eid = self.books[bi], e["id"]
+        if not b.text or e.get("from") not in b.seq_of:
+            return []
+        lo = b.seq_of[e["from"]]
+        hi = self._change_seq(bi, e)
+        hi = (1 << 30) if hi is None else hi
+        if (lim := self._limit(bi)) is not None:      # a run drawing up to a position reads no further than it
+            hi = min(hi, b.aseqs[lim] + 1)
+        found = {x for x, at in b.hits(eid) if at <= x and lo <= x < hi}
+        if self._is_narrator(bi, eid):
+            found |= {x for x, t in b.text.items() if lo <= x < hi and _FIRST_PERSON.search(_QUOTED.sub(" ", t))}
+        return sorted(found)[:FIRST_DESC_PARAS]
+
+    def _book_sentences(self, bi: int, e: dict) -> list[tuple[int, int, str]]:
+        """(block, number in the block, sentence) for the paragraphs of `_window_paragraphs`, in reading order."""
+        b = self.books[bi]
+        return [(x, i, t[:LOOK_SENTENCE_CHARS]) for x in self._window_paragraphs(bi, e)
+                for i, t in enumerate(self._sentences(b.text[x]))]
+
+    def _own_words(self, bi: int, e: dict, at: int) -> set[str]:
+        """The capitalised words of the entity's names that are visible at block `at` (a name's own `from` reached)."""
+        b = self.books[bi]
+        out: set[str] = set()
+        for n in e.get("names", []):
+            if b.seq_of.get(n.get("from"), b.lo) <= at or n.get("from") not in b.seq_of:
+                out |= {w for w in re.findall(r"[A-Z][\w\u2019'-]*", re.sub(r"\(.*?\)", " ", n["value"])) if len(w) > 2 and w not in _PARTICLES}
+        return out
+
+    def _other_words(self, bi: int, eid: str, mine: set[str]) -> set[str]:
+        """Capitalised words of every other person's and creature's names in the book, minus words the entity shares."""
+        out: set[str] = set()
+        for x in self.books[bi].doc["entities"]:
+            if x["id"] != eid and x["type"] in PORTRAIT_TYPES:
+                for n in x["names"]:
+                    out |= {w for w in re.findall(r"[A-Z][\w\u2019'-]*", re.sub(r"\(.*?\)", " ", n["value"])) if len(w) > 2 and w not in _PARTICLES}
+        return out - mine
+
+    @staticmethod
+    def _has_word(words: set[str], text: str) -> bool:
+        return bool(words) and any(re.search(r"(?<![\w])" + re.escape(w) + r"(?![\w])", text) for w in words)
+
+    def _book_about(self, bi: int, e: dict, narr: bool, sents: list[tuple[int, int, str]], n: int) -> str:
+        """Why sentence `n` of `sents` is not plainly about the entity, or "" when it is: it names the entity (a name visible at
+        its block) and, if it names another person too, still names this one; or, for the narrator, it is first-person narration
+        (no quotation) naming no other person; or it opens with a pronoun right after a sentence (same or the previous block) that
+        is about the entity and names no other person. Anything else is another person's or nobody's."""
+        x, _, t = sents[n]
+        own = self._own_words(bi, e, x)
+        other = self._other_words(bi, e["id"], set(own) | self._own_words(bi, e, 1 << 30))
+        if self._has_word(own, t):
+            return ""
+        if self._has_word(other, t):
+            return "names someone else"
+        if narr and _FIRST_PERSON.search(t) and not _QUOTED.search(t):
+            return ""
+        if _PRONOUN_OPEN.match(t) and n and sents[n - 1][0] in (x, x - 1):
+            if self._has_word(other, sents[n - 1][2]):
+                return "names someone else"
+            return self._book_about(bi, e, narr, sents, n - 1)
+        return "not about the figure"
+
+    def _book_picks(self, bi: int, e: dict, make: bool = False, dropped: dict | None = None) -> list[tuple[int, str]] | None:
+        """[(block, sentence)] of the book's own first description of the entity: the sentences of `_book_sentences` that the
+        strong text model (the portrait writer's) numbers as stating its lasting physical look, kept only when `_book_about`
+        says they are about it. The model returns numbers only. Cached per (entity, window) in the set's `bookLooks`, keyed by
+        the sentences and the narrator flag, so a resume makes no call; without `make` only the cache is read. None: not made
+        (no text, no cache, or the call failed); `dropped` collects each rejected sentence with its reason (the bench)."""
+        eid = e["id"]
+        sents = self._book_sentences(bi, e)
+        if not sents:
+            return []
+        narr = self._is_narrator(bi, eid)
+        key = hashlib.sha256(json.dumps([eid, narr, [(x, i, t) for x, i, t in sents]], ensure_ascii=False).encode()).hexdigest()[:16]
+        cache = self.man[bi].setdefault("bookLooks", {})
+        got = cache.get(eid)
+        if not (isinstance(got, dict) and got.get("key") == key):
+            if not make:
+                return None
+            name = e["names"][0]["value"]
+            who = (FIRST_DESC_WHO if narr else FIRST_DESC_NOT_WHO).format(name=name)
+            picked: list[int] = []
+            model = self.portrait_text
+            before = _cost_of(model)
+            try:
+                for at in range(0, len(sents), LOOK_SENTENCE_BATCH):
+                    batch = sents[at:at + LOOK_SENTENCE_BATCH]
+                    lines = "\n".join(f"{n}. {t}" for n, (_, _, t) in enumerate(batch, 1))
+                    out = self._complete(FIRST_DESC.format(name=name, kind=P.KINDS.get(e["type"], e["type"]), who=who, sentences=lines),
+                                         LOOK_SENTENCES_SCHEMA, model=model)
+                    picked += [at + n - 1 for n in (out.get("sentences") if isinstance(out.get("sentences"), list) else [])
+                               if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= len(batch)]
+            except TextFailed as err:       # all or nothing, as the look sentences
+                self.log(f"  first description of {eid}: text model failed ({err.detail})")
+                return None
+            finally:
+                with self.lock:
+                    self._strong_picks += max(0.0, _cost_of(model) - before)
+            with self.lock:
+                cache[eid] = {"key": key, "picks": sorted(set(picked))}
+                self._dirty.add(bi)
+                self._save(bi)
+            got = cache[eid]
+        out_: list[tuple[int, str]] = []
+        for n in got.get("picks") or []:
+            if not isinstance(n, int) or not 0 <= n < len(sents):
+                continue
+            why = self._book_about(bi, e, self._is_narrator(bi, eid), sents, n)
+            if why:
+                if dropped is not None:
+                    dropped[sents[n][2]] = why
+                continue
+            out_.append((sents[n][0], sents[n][2]))
+        return out_
+
+    def _book_forward(self, bi: int, e: dict) -> list[tuple[int, str]]:
+        """The cached book-text picks of `_book_picks` ([] when none are made)."""
+        return self._book_picks(bi, e) or []
+
+    def pick_first_descriptions(self, bi: int, eids) -> None:
+        """Make the book-text picks of these entities ahead of their prompts (a run, while it plans; the prompt path on a miss):
+        one strong-model call per LOOK_SENTENCE_BATCH sentences, only for an entity whose first portrait could carry it (no
+        earlier portrait, no name gained over the window: `_gained_name`), and only with the book's text."""
+        for eid in dict.fromkeys(eids):
+            e = self.books[bi].ents.get(eid)
+            if e is None or e.get("type") not in PORTRAIT_TYPES or not self.books[bi].text:
+                continue
+            vs = self._versions(bi, e)
+            if not vs or vs[0].change:
+                continue
+            b = self.books[bi]
+            paras = self._window_paragraphs(bi, e)
+            if paras and self._gained_name(bi, e, b.ord_of[vs[0].anchor], b.ord_of[b.anchor_at(paras[-1])]):
+                continue
+            self._book_picks(bi, e, make=True)
 
     def _gained_name(self, bi: int, e: dict, start_ord: int, at_ord: int) -> bool:
         """Whether the entity took a name after `start_ord` and up to `at_ord` (names by their own `from`) that is not a form of
@@ -4355,6 +4539,8 @@ class Illustrator:
         leaves none and the look is planned as its own version."""
         if self.pick_on_demand and eid in self.books[bi].ents and len(self._look_items(bi, eid)) > 1:
             self.look_sentences(bi, eid, make=True)
+        if self.pick_on_demand:
+            self.pick_first_descriptions(bi, [eid])
 
     def pick_looks(self, bi: int, eids) -> None:
         """Make the look sentences of these entities of book bi ahead of their prompts (a run, while it plans); an entity with
@@ -5166,6 +5352,7 @@ class Illustrator:
         material: list[str] = []
         others: list[str] = []
         forward_ids: list[str] = []
+        copy_check: Callable[[str], str] | None = None
         scene = job.kind not in ENTITY_KINDS
         setting_id = None
         if not scene:
@@ -5198,6 +5385,12 @@ class Illustrator:
                     material.append(f"<later_look>{_esc(later)}</later_look>")
                     plain.append(later)
                     forward_ids = list(dict.fromkeys(i for i, _ in forward))
+                    # the book's own sentences are quotes: the writer rephrases, and nine words in a row are a copy (SPEC §6.3)
+                    quoted = text_.shingles(text_.words(" ".join(t for i, t in forward if i.startswith("text:"))), MAX_COPY)
+                    if quoted:
+                        def copy_check(t: str, quoted=quoted) -> str:
+                            runs = text_.copied_runs(t, quoted, MAX_COPY)
+                            return f"copies the book: {runs[0]}" if runs else ""
             # the passages, within one budget: first what the latest shown profile and details cite (the latest first, up to
             # about half the budget: how it looks at this point, an undead Lucy included), then how it was first described (the
             # first paragraphs that name it, and those its earliest profile and details cite), then the rest of what the shown
@@ -5398,7 +5591,7 @@ class Illustrator:
         if any(a in b.ord_of and b.ord_of[a] > b.ord_of[anchor] for a in sources):
             raise Dropped("dropped: written from content after its anchor")   # by construction never; the rule's last guard
         system, words = self._form(job.kind, frame)
-        labels = self._label_check(set(label_of.values()), keep) if scene else None
+        labels = self._label_check(set(label_of.values()), keep) if scene else copy_check
         want = self._label_want(label_of, keep, vis) if scene else None
         model = self.writer_for(job.kind)
         if job.kind == "comic":

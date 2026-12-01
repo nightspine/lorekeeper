@@ -3003,7 +3003,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         reached_titles = {c["title"] for c in placed if shown.reached(c, at)}
         out["screened"] = {t: v for t, v in (out.get("screened") or {}).items()
                            if re.sub(r" \(\d+\)$", "", t) in reached_titles}
-        for k, empty in (("looks", {}), ("lookSentences", {}), ("skipped", []), ("faceFacts", {}), ("faceNone", {})):   # planning caches: nothing the Reader reads
+        for k, empty in (("looks", {}), ("lookSentences", {}), ("bookLooks", {}), ("skipped", []), ("faceFacts", {}), ("faceNone", {})):   # planning caches: nothing the Reader reads
             if k in out:
                 out[k] = empty
         styles, held = [], False

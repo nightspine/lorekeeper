@@ -72,6 +72,36 @@ def contact(out: Path, label: str, rows: list[dict]) -> None:
                                       f"<h1>{html.escape(label)}</h1><table border=1 cellpadding=6>{''.join(cells)}</table>\n")
 
 
+def measure(il, ents: dict, ids: list[str], out: Path, label: str) -> int:
+    """For each entity: the paragraphs and sentences of its first-description window, the numbers the strong model picked,
+    the sentences code kept (and where each stands), the ones it dropped and why, and the forward look the prompt would carry."""
+    rows, lines = [], []
+    for eid in ids:
+        e = ents[eid]
+        bi = 0
+        b = il.books[bi]
+        if not hasattr(il, "_book_picks"):
+            raise SystemExit("this branch has no book-text picks (run --measure in the feature branch)")
+        il.classify(bi, [eid])         # the window ends at the first lasting change the look index flags
+        sents = il._book_sentences(bi, e)
+        dropped: dict = {}
+        kept = il._book_picks(bi, e, make=True, dropped=dropped)
+        vs = il._versions(bi, e)
+        fwd = [list(x) for x in il._forward_of(bi, e, vs[0].anchor)] if vs and not vs[0].change else []
+        rows.append({"entity": eid, "paragraphs": len(il._window_paragraphs(bi, e)), "sentences": len(sents), "kept": [[x, t] for x, t in kept or []],
+                     "dropped": [{"sentence": t, "why": w} for t, w in dropped.items()], "forwardLook": fwd,
+                     "window": [il._window_paragraphs(bi, e)[0] if il._window_paragraphs(bi, e) else None, il._change_seq(bi, e)]})
+        lines += [f"== {eid}: {rows[-1]['paragraphs']} paragraphs, {len(sents)} sentences, window to block {rows[-1]['window'][1]}",
+                  *[f"  KEEP  [{x}] {t}" for x, t in kept or []], *[f"  DROP  ({w}) {t}" for t, w in dropped.items()],
+                  *[f"  FWD   {t}" for _, t in fwd], ""]
+    (out / "measure.json").write_text(json.dumps({"branch": label, "entities": rows, "cost": {"text": round(il.text_spent(), 4)}},
+                                                 indent=1, ensure_ascii=False))
+    (out / "measure.txt").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines))
+    print(json.dumps({"text": round(il.text_costs().get("choosing calls", 0.0), 4), "all": round(il.text_spent(), 4)}))
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("index")
@@ -84,6 +114,9 @@ def main() -> int:
     ap.add_argument("--image-model", default=IMAGE_MODEL)
     ap.add_argument("--cap", type=float, default=1.0)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--measure", action="store_true",
+                    help="no pictures: per entity, every sentence of the book the strong model picked as its first description, and "
+                         "every one code dropped with the reason (measure.json, measure.txt)")
     a = ap.parse_args()
 
     out = Path(a.out)
@@ -94,6 +127,10 @@ def main() -> int:
     if a.dry_run:
         writer = cheap = FakeWriter()
         image, sink = None, Mem()
+    elif a.measure:
+        writer = llm.make("claude", llm.PROVIDERS["claude"]["strong"], api_key=llm.env_key("claude"))
+        cheap = llm.make("claude", llm.PROVIDERS["claude"]["cheap"], api_key=llm.env_key("claude"))
+        image, sink = None, art.FileSink(out / "sets" / art.style_slug(a.style))
     else:
         writer = llm.make("claude", llm.PROVIDERS["claude"]["strong"], api_key=llm.env_key("claude"))
         cheap = llm.make("claude", llm.PROVIDERS["claude"]["cheap"], api_key=llm.env_key("claude"))
@@ -102,6 +139,8 @@ def main() -> int:
     il = art.Illustrator([art.Book(doc, book, sink, None)], cheap, image, a.style, portraits=None, quality=a.quality, workers=1,
                          log=log, pause=0, cap=a.cap, portrait_text=writer)
     ents = {e["id"]: e for e in doc["entities"]}
+    if a.measure:
+        return measure(il, ents, [x.strip() for x in a.entities.split(",")], out, a.branch_label)
     rows = []
     for eid in a.entities.split(","):
         e = ents[eid.strip()]
