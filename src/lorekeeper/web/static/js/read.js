@@ -18,6 +18,7 @@ import { ALWAYS, WITH_TOGGLE, litForms, litSpans, matcher } from "./readnames.js
 import { artImg, SIZES as ART_SIZES } from "./art.js";
 import { END, figureAspect, figureMode, figureSpot, inlineMoments, noteReveals, plateAfter, positionAt } from "./keymoments.js";
 import { escapeGoesBack } from "./wayback.js";
+import { mergePrefs, BOOK_FONTS, BOOK_THEMES, MARGINS, bookPrefs, columnCount, flowOf, fontStack, marginPx, resolveTheme, themeChoices } from "./booktype.js";
 
 const PREFS_KEY = "lk-read-prefs";
 const AT_KEY = "lk-read-at";
@@ -30,10 +31,13 @@ const FIGURES = { all: ["Pictures and moments to draw"], pictures: ["Pictures on
 // The Book view (bookview.js, a preview): the EPUB itself in pages through foliate-js. Scroll stays the default.
 const READERS = { scroll: ["Scroll"], book: ["Book (preview)"] };
 const FLOWS = { paginated: ["Pages"], scrolled: ["Scrolled"] };
+const BOOK_KEYS = new Set(["bfont", "btheme", "margin", "justify", "hyphens"]);
+const asChoices = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, [v]]));
 function readPrefs() {
   try { const v = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
-function savePrefs(p) { try { localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch {} }
+// Merged into what is stored, so keys other parts of the Reader keep there (the companion pane's) survive.
+function savePrefs(p) { try { localStorage.setItem(PREFS_KEY, JSON.stringify(mergePrefs(readPrefs(), p))); } catch {} }
 function readAt() {
   try { const v = JSON.parse(localStorage.getItem(AT_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
@@ -67,6 +71,7 @@ export function createReading(ctx) {
   const times = window.__lkTest ? (window.__lkTest.readTimes = []) : null;
   const timed = (name, fn) => (times ? (...a) => { const t = performance.now(); try { return fn(...a); } finally { times.push([name, performance.now() - t, t]); } } : fn);
   const prefs = { size: null, line: "normal", font: "serif", width: "medium", places: false, figures: "all", reader: "scroll", flow: "paginated", ...readPrefs() };
+  Object.assign(prefs, bookPrefs(prefs));
   const root = h("div.read-view", { dataset: { font: prefs.font } });
   const flow = h("div.read-flow", { role: "document", "aria-label": "Book text" });
   const status = h("div.read-status");
@@ -124,10 +129,10 @@ export function createReading(ctx) {
       const was = isBook();
       prefs[k] = v; savePrefs(prefs);
       if (k === "reader" && st.active && was !== isBook()) { leave({ keepMenu: true }); activate(); }
-      else if (k === "flow" && st.book) { st.book.setFlow(bookFlow()); layoutBook(); }
+      else if (k === "flow" && st.book) layoutBook();
       return;
     }
-    if (isBook() && st.active) { prefs[k] = v; savePrefs(prefs); applyPrefs(); return; }
+    if (BOOK_KEYS.has(k) || (isBook() && st.active)) { prefs[k] = v; savePrefs(prefs); applyPrefs(); return; }
     keepPlace(() => { prefs[k] = v; savePrefs(prefs); applyPrefs(); });
     if (k === "places") { st.lightKey = null; relight(); }
     if (k === "figures") { for (const c of st.chapters) paintPlates(c); paintFigures(); }
@@ -791,8 +796,8 @@ export function createReading(ctx) {
   // past Book Orbit's line asks first and a refused one brings the pages back), `lk-read-at` keeps {seq, p, cfi} so a
   // reload opens on the same page, and any other move (ruler, steps, Jump, a sync) sends the pages there.
   const isBook = () => prefs.reader === "book";
-  /** Pages on a phone always; scrolled when chosen on a larger screen. */
-  const bookFlow = () => (prefs.flow === "scrolled" && !phone() ? "scrolled" : "paginated");
+  /** Pages, or scrolled when chosen (on a phone too). */
+  const bookFlow = () => flowOf(prefs.flow);
   /** The map chapter holding `seq`, shaped as the read route's chapters ({n, title, firstSeq, lastSeq}). */
   function mapChapterOf(seq) {
     const chs = map()?.chapters || [];
@@ -801,13 +806,14 @@ export function createReading(ctx) {
     if (i < 0) return null;
     return { n: i + 1, title: chs[i].title, firstSeq: chs[i].start, lastSeq: (chs[i + 1]?.start ?? totalBlocks()) - 1 };
   }
-  /** The theme's colours, read from the app's tokens so the pages follow dark and light. */
+  /** The page colours of the chosen theme, from the tokens in book.css (Day and Night follow the app by default). */
   function bookColors() {
-    const cs = getComputedStyle(document.documentElement);
+    const theme = resolveTheme(prefs.btheme, document.documentElement.dataset.theme);
+    if (bookHost.dataset.bkTheme !== theme) bookHost.dataset.bkTheme = theme;
+    const cs = getComputedStyle(bookHost);
     const v = (k, d) => cs.getPropertyValue(k).trim() || d;
-    const light = document.documentElement.dataset.theme === "light";
-    return { scheme: light ? "light" : "dark", bg: v("--bg", light ? "#F6F7F9" : "#0C0E12"), text: v("--text", light ? "#11161D" : "#E7EAEF"),
-      link: v("--beacon", light ? "#076A63" : "#5CE1D6"), line: v("--line-2", "rgba(127,127,127,.3)") };
+    return { scheme: v("--bk-scheme", theme === "day" || theme === "sepia" ? "light" : "dark"), bg: v("--bk-bg", "#14171C"), text: v("--bk-text", "#D6DAE0"),
+      link: v("--bk-link", "#5CE1D6"), line: v("--bk-line", "rgba(127,127,127,.3)") };
   }
   /** The book's box fills the screen between the pinned bars and the progress line; foliate takes the Aa values. */
   function sizeBook() {
@@ -820,10 +826,11 @@ export function createReading(ctx) {
     if (!st.book) return;
     sizeBook();
     const size = SIZES.includes(prefs.size) ? prefs.size : phone() ? 17 : 18;
-    const em = parseFloat((WIDTHS[prefs.width] || WIDTHS.medium)[1]);
-    const font = prefs.font === "sans" ? "Manrope, system-ui, sans-serif" : getComputedStyle(root).getPropertyValue("--font-book").trim() || "Georgia, serif";
-    st.book.setLayout({ margin: phone() ? 20 : 36, gap: 6, maxInline: Math.round(em * size), columns: phone() ? 1 : 2,
-      css: st.bookCss({ size, lh: (LINES[prefs.line] || LINES.normal)[1], font, colors: bookColors() }) });
+    const font = fontStack(prefs.bfont, getComputedStyle(root).getPropertyValue("--font-book").trim());
+    const f = bookFlow();
+    st.book.setFlow(f);
+    st.book.setLayout({ margin: marginPx(prefs.margin, phone()), gap: 6, maxInline: Math.round(size * 40), columns: columnCount(bookHost.getBoundingClientRect().width, f),
+      css: st.bookCss({ size, lh: (LINES[prefs.line] || LINES.normal)[1], font, colors: bookColors(), justify: prefs.justify, hyphens: prefs.hyphens, origin: location.origin }) });
   }
   /** Bring the book's box to the top line, under the pinned bars (the page around it does not move after). */
   function placeBook() {
@@ -890,13 +897,21 @@ export function createReading(ctx) {
     st.book?.open(seq, readAt()[ctx.key()]).then(() => { if (st.book && st.topSeq === seq) rememberAt(seq, st.book.cfi()); });
   }
   const onBookResize = () => { if (st.mode === "book") { layoutBook(); } };
+  // The reading area changes width without the window doing so (the entry pane opens): columns follow it.
+  let bookFrame = 0;
+  const bookRo = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
+    if (st.mode !== "book" || bookFrame) return;
+    bookFrame = requestAnimationFrame(() => { bookFrame = 0; if (st.mode === "book") layoutBook(); });
+  }) : null;
   const themeWatch = typeof MutationObserver === "function" ? new MutationObserver(() => { if (st.mode === "book") layoutBook(); }) : null;
   function activateBook(seq) {
     st.mode = "book";
     root.classList.add("is-book");
+    bookColors();   // the page theme on the ground before the pages are there
     flow.hidden = true;
     bookHost.hidden = false;
     window.addEventListener("resize", onBookResize);
+    bookRo?.observe(bookHost);
     themeWatch?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     sizeBook();
     placeBook();
@@ -911,6 +926,7 @@ export function createReading(ctx) {
     flow.hidden = false;
     root.classList.remove("is-book");
     window.removeEventListener("resize", onBookResize);
+    bookRo?.disconnect();
     themeWatch?.disconnect();
   }
 
@@ -938,17 +954,35 @@ export function createReading(ctx) {
             placePrefs();
             [...next.querySelectorAll(".read-seg-btn")].find((x) => x.textContent === text)?.focus({ preventScroll: true });
           } } }, text)))),
-      book && !phone() ? seg("Book layout", FLOWS, "flow") : null,
+      book ? seg("Book layout", FLOWS, "flow") : null,
       h("div.read-pref", h("span.read-pref-label", "Text size"), h("div.read-size",
         h("button.btn.quiet.read-size-btn", { type: "button", "aria-label": "Smaller text", on: { click: () => step(-1) } }, "A−"), sizeOut,
         h("button.btn.quiet.read-size-btn", { type: "button", "aria-label": "Larger text", on: { click: () => step(1) } }, "A+"))),
-      seg("Typeface", { serif: ["Book serif"], sans: ["Manrope"] }, "font"),
+      book ? seg("Typeface", asChoices(BOOK_FONTS), "bfont") : seg("Typeface", { serif: ["Book serif"], sans: ["Manrope"] }, "font"),
       seg("Line spacing", LINES, "line"),
-      seg("Width", WIDTHS, "width"),
+      book ? seg("Margins", asChoices(MARGINS), "margin") : seg("Width", WIDTHS, "width"),
+      book ? switchPref("Justify text", "justify") : null,
+      book ? switchPref("Hyphenation", "hyphens") : null,
+      book ? themePref() : null,
       book ? null : h("label.read-pref.read-check", { for: "read-places" }, places, h("span", "Light places and groups")),
       book ? null : figuresPref(),
       book ? h("p.read-pref-note", "The book's own pages, a preview. Names and pictures stay in Scroll for now.") : null);
     return panel;
+  }
+  /** A labelled on/off row for a Book setting. */
+  function switchPref(label, k) {
+    const box = h("input", { type: "checkbox", role: "switch", checked: Boolean(prefs[k]), "aria-label": label, on: { change: (ev) => setPref(k, ev.target.checked) } });
+    return h("label.read-pref.read-pref-switch", h("span.read-pref-label", label), box);
+  }
+  /** The page theme: swatches in the theme's own colours (the pages and the ground behind them, nothing else). */
+  function themePref() {
+    const label = "Page theme";
+    return h("div.read-pref.read-pref-stack", h("span.read-pref-label", label),
+      h("div.read-pref-themes", { role: "group", "aria-label": label }, themeChoices().map((v) =>
+        h("button.read-theme", { type: "button", dataset: { bkTheme: v === "match" ? "" : v }, "aria-pressed": String(prefs.btheme === v), on: { click: (ev) => {
+          setPref("btheme", v);
+          ev.currentTarget.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === ev.currentTarget)));
+        } } }, BOOK_THEMES[v]))));
   }
   /** "Pictures in the text": the label over its three choices (they are long, so they wrap rather than widen the menu). */
   function figuresPref() {
@@ -1014,7 +1048,8 @@ export function createReading(ctx) {
       if (ev.key === " " && t.closest?.("button, a, [role='button'], summary")) return;
       // The arrows keep their meaning elsewhere in the Reader (the tabs, the steps): they turn pages only from the pages
       // themselves or with nothing focused.
-      const onPage = t === document.body || t === document.documentElement || t.ownerDocument !== document || bookHost.contains(t);
+      // A tap in the book's margins leaves focus on the tab panel around it: that is still "the pages".
+      const onPage = t === document.body || t === document.documentElement || t.ownerDocument !== document || bookHost.contains(t) || t.matches?.(".rd-panel, main");
       const go = { PageDown: "next", PageUp: "prev", " ": ev.shiftKey ? "prev" : "next", ...(onPage ? { ArrowRight: "right", ArrowLeft: "left" } : {}) }[ev.key];
       if (!go || !st.book) return;
       ev.preventDefault();
