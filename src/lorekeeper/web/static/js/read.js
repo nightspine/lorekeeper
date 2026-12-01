@@ -1047,7 +1047,8 @@ export function createReading(ctx) {
       if (ev.key === " " && t.closest?.("button, a, [role='button'], summary")) return;
       // The arrows keep their meaning elsewhere in the Reader (the tabs, the steps): they turn pages only from the pages
       // themselves or with nothing focused.
-      const onPage = t === document.body || t === document.documentElement || t.ownerDocument !== document || bookHost.contains(t);
+      // A tap in the book's margins leaves focus on the tab panel around it: that is still "the pages".
+      const onPage = t === document.body || t === document.documentElement || t.ownerDocument !== document || bookHost.contains(t) || t.matches?.(".rd-panel, main");
       const go = { PageDown: "next", PageUp: "prev", " ": ev.shiftKey ? "prev" : "next", ...(onPage ? { ArrowRight: "right", ArrowLeft: "left" } : {}) }[ev.key];
       if (!go || !st.book) return;
       ev.preventDefault();

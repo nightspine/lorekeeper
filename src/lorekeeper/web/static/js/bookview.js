@@ -201,6 +201,14 @@ export async function createBookView(o) {
     if (d < 0) view.goLeft(); else if (d > 0) view.goRight();
   }
 
+  // The empty margins beside a centred column are the view's own, not the page's: a tap there turns the page too.
+  view.addEventListener("click", (ev) => {
+    if (st.flow !== "paginated" || ev.defaultPrevented || ev.button !== 0 || ev.target !== view) return;
+    const box = view.getBoundingClientRect();
+    const d = tapTurn(ev.clientX - box.left, box.width);
+    if (d < 0) view.goLeft(); else if (d > 0) view.goRight();
+  });
+
   // ---- position in ------------------------------------------------------------------------------------------------
   async function own(fn) {
     st.ours++;
@@ -213,6 +221,7 @@ export async function createBookView(o) {
     if (!t || !view.renderer) return;
     const anchor = (doc) => (t.seq != null && st.mapped.get(t.index) && doc.querySelector(`[data-lk-seq="${t.seq}"]`)) || t.fraction;
     await own(() => view.renderer.goTo({ index: t.index, anchor }));
+    st.shown = current();   // the page now shown is the baseline: a focus or selection that keeps it is no move
   }
   /** The seq of the page on screen now, by the same rule as a page turn (null before anything is shown). */
   function current() {
