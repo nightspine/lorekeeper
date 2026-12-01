@@ -1,0 +1,9 @@
+Lorekeeper
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes third-party software, vendored under src/lorekeeper/web/static/vendor/:
+- foliate-js (https://github.com/johnfactotum/foliate-js), MIT License, Copyright (c) 2022 John Factotum
+  (vendor/foliate/LICENSE).
+- zip.js (https://github.com/gildas-lormeau/zip.js), BSD 3-Clause License, Copyright (c) 2023 Gildas Lormeau
+  (vendor/foliate/vendor/zip.LICENSE).
+- d3 (ISC), graphology and graphology-library (MIT), marked (MIT); see vendor/README.md.

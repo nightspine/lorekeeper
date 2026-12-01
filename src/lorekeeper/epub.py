@@ -81,6 +81,8 @@ class Book:
     isbns: list[str] = field(default_factory=list)   # ISBN-13s from the package identifiers
     docs: list[Doc] = field(default_factory=list)    # linear spine documents, in reading order
     path: str = ""                                   # the file this was read from (to reopen documents)
+    # Every <itemref> in spine order, linear="no" included: (zip path, linear). The CFI spine steps count these.
+    spine_refs: list[tuple[str, bool]] = field(default_factory=list)
 
 
 class _BlockParser(HTMLParser):
@@ -235,8 +237,11 @@ def read(path: str | Path) -> Book:
         anchors: dict[str, tuple[int, dict[str, int]]] = {}
         docs: list[Doc] = []
         spine_idx = 0
+        spine_refs: list[tuple[str, bool]] = []
         for child_idx, ref in enumerate(opf.findall(".//opf:spine/opf:itemref", _NS)):
-            if ref.attrib.get("linear", "yes") == "no":
+            linear = ref.attrib.get("linear", "yes") != "no"
+            spine_refs.append((manifest.get(ref.attrib.get("idref", ""), ""), linear))
+            if not linear:
                 continue
             full = manifest[ref.attrib["idref"]]
             source = z.read(full).decode("utf-8", errors="replace")
@@ -277,7 +282,24 @@ def read(path: str | Path) -> Book:
         series, series_index = _series(md)
         return Book(blocks=blocks, chapters=chapters, title=titles[0] if titles else "",
                     authors=dc("creator"), language=langs[0] if langs else "",
-                    series=series, series_index=series_index, subjects=[x for x in dc("subject") if x], isbns=isbns_from(dc("identifier")), docs=docs, path=str(path))
+                    series=series, series_index=series_index, subjects=[x for x in dc("subject") if x], isbns=isbns_from(dc("identifier")), docs=docs, path=str(path), spine_refs=spine_refs)
+
+
+def spine_items(book: Book) -> list[dict]:
+    """Every spine item of `book` in spine order with the blocks this parse gave it: `spineChild` (its index among
+    all <itemref>s, as in an EPUB CFI), `href` (its path in the zip), `linear`, `first` (the seq of its first block,
+    None when it has none) and `count`, so `first..first+count-1` are exactly that document's seqs. A non-linear item
+    is never read into blocks, so its count is 0. Book structure only: no titles, no text."""
+    counts: dict[int, int] = {}
+    for b in book.blocks:
+        counts[b.spine] = counts.get(b.spine, 0) + 1
+    by_child = {d.spine_child_index: d for d in book.docs}
+    out = []
+    for i, (href, linear) in enumerate(book.spine_refs):
+        d = by_child.get(i) if linear else None
+        n = counts.get(d.spine, 0) if d else 0
+        out.append({"spineChild": i, "href": href, "linear": linear, "first": d.first if d and n else None, "count": n})
+    return out
 
 
 def _series(md: ET.Element | None) -> tuple[str | None, str | None]:

@@ -32,6 +32,12 @@ const TYPES = ["person", "creature", "place", "group", "object", "concept", "ter
  * SPEC.md §3.6–3.7: an anchor counts as passed once its whole block has been read, and an anchor
  * without a usable location takes the next located anchor's position (never earlier).
  */
+/** The Reader's percentage of the book, as the ruler shows it and the Read tab's progress line repeats it: one decimal
+ *  below 10%, else a whole number. */
+export function percentText(p) {
+  return (p * 100).toFixed(p < 0.1 ? 1 : 0);
+}
+
 class PositionMap {
   constructor(doc, edition) {
     this.anchors = doc.anchors;
@@ -172,6 +178,7 @@ export function mountReader(root) {
     openEntry: (id, from) => openDrawer(id, { from }),
     canAsk: () => !preview && Boolean(ask.available?.available), ask: (text) => showAsk({ text }),
     jump: () => openJump(),
+    percent: (p) => percentText(p),   // the ruler's own figure, so the progress line never disagrees with it
     openTab: (k) => { selectTab(k); saveUrl(); },   // the end of the book's links to the recap and the chapters
     chapterName: (c) => { const m = s.map?.chapters?.[c.n - 1]; return m ? chapterName(m) : `Section ${c.n}`; },
     wayBack: () => wayBackLabel(wayBack(history.state).tab), goBack: () => goWayBack(), entryOpen: () => Boolean(s.drawer),
@@ -266,6 +273,8 @@ export function mountReader(root) {
     const meta = s.lib.indexes.find((i) => i.key === key);
     // Book Orbit's answer is slow and needs nothing from the index: ask now so it overlaps everything below.
     const posReq = preview ? null : api.position(key).catch(() => ({ synced: false, reason: "unreachable" }));
+    // Reading in the Book view: its EPUB and engine load while the index does (read.js; nothing when Scroll is chosen).
+    if (!preview && s.tab === "read") reading.prefetch(key);
     let doc;
     try { doc = preview ? await api.communityPreview(preview.hex) : await api.index(key); } catch (e) {
       if (stale()) return false;
@@ -1419,7 +1428,7 @@ export function mountReader(root) {
     el.range.style.setProperty("--fill", `${s.p * 100}%`);
     el.position.style.setProperty("--f", String(s.p));
     el.range.setAttribute("aria-valuetext", `${(s.p * 100).toFixed(1)} percent${hereChapter() ? ", " + tidyTitle(hereChapter().title) : ""}`);
-    el.pctNum.textContent = (s.p * 100).toFixed(s.p < 0.1 ? 1 : 0);
+    el.pctNum.textContent = percentText(s.p);
     el.pctInput.value = String(Math.round(s.p * 100));
     el.hint.hidden = !(s.p === 0 && !v.entities.length && !v.events.length && !v.chapters.length);
     el.hint.textContent = el.hint.hidden ? "" : "Tap the last chapter you finished, or drag the slider to where you are. Everything below updates to what you've read, and nothing further.";

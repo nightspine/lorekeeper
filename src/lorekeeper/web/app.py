@@ -1782,6 +1782,44 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     out[part] = {**out[part], "title": names[out[part]["n"] - 1]["title"]}
         return out
 
+    file_hashes: dict[tuple[str, float, int], str] = {}
+
+    def file_hash(p: Path) -> str:
+        """sha256 of the file's bytes (an edition's `fileHash`), cached by path, mtime and size."""
+        st = p.stat()
+        k = (str(p), st.st_mtime, st.st_size)
+        if k not in file_hashes:
+            if len(file_hashes) >= 16:
+                file_hashes.pop(next(iter(file_hashes)))
+            h = hashlib.sha256()
+            with p.open("rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            file_hashes[k] = h.hexdigest()
+        return file_hashes[k]
+
+    @app.get("/api/library/{key}/book.epub")
+    def book_epub(key: str, request: Request):
+        """The stored EPUB this index was built from, whole and as stored, for the Book view. The book text is not
+        gated (the Read tab serves every chapter too) and nothing of the index is added to it."""
+        path_, _book, refusal = read_book(key)
+        if refusal:
+            return refusal
+        tag = f'"{file_hash(path_)}"'
+        headers = {"ETag": tag, "Cache-Control": "private, max-age=3600"}
+        if tag in [t.strip() for t in request.headers.get("if-none-match", "").split(",")]:
+            return Response(status_code=304, headers=headers)
+        return FileResponse(path_, media_type="application/epub+zip", headers=headers)
+
+    @app.get("/api/library/{key}/book/spine")
+    def book_spine(key: str):
+        """Every spine item of the index's own EPUB with the seqs the Read tab's parse gave it (`epub.spine_items`):
+        book structure only, no titles."""
+        _path, book, refusal = read_book(key)
+        if refusal:
+            return refusal
+        return {"items": epub.spine_items(book), "blocks": len(book.blocks)}
+
     # ---- pictures: art sets in the art store, never in the index (art.py, web/art.py, CLAUDE.md §8f) ----------------
 
     def art_error(status: int, code: str, detail: str, why: str = "", extra: dict | None = None) -> JSONResponse:
