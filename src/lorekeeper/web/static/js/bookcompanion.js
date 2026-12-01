@@ -55,8 +55,8 @@ export function writeCompanion(on, storage = globalThis.localStorage) {
  */
 export function createCompanion(d, o) {
   const { h, icon, sheet } = d;
-  const tocBtn = h("button.btn.quiet.bk-btn.bk-contents", { type: "button", "aria-haspopup": "dialog", title: "Contents", on: { click: () => o.openContents() } }, icon("scroll"), h("span.bk-btn-label", "Contents"));
-  const compBtn = h("button.btn.quiet.bk-btn.bk-companion", { type: "button", "aria-haspopup": "dialog", "aria-expanded": "false", title: "Companion", on: { click: () => toggle() } }, icon("layers"), h("span.bk-btn-label", "Companion"));
+  const tocBtn = h("button.btn.quiet.bk-btn.bk-contents", { type: "button", "aria-haspopup": "dialog", title: "Contents", on: { click: (ev) => { ev.currentTarget.focus({ preventScroll: true }); o.openContents(); } } }, icon("scroll"), h("span.bk-btn-label", "Contents"));
+  const compBtn = h("button.btn.quiet.bk-btn.bk-companion", { type: "button", "aria-haspopup": "dialog", "aria-expanded": "false", title: "Companion", on: { click: (ev) => { ev.currentTarget.focus({ preventScroll: true }); toggle(); } } }, icon("layers"), h("span.bk-btn-label", "Companion"));
   const phone = () => matchMedia("(max-width: 640px)").matches;
   const wide = () => paneFits(window.innerWidth);
   const host = h("div.bk-comp-host");
