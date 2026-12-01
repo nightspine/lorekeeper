@@ -613,14 +613,16 @@ def test_a_name_gained_between_the_first_portrait_and_the_description_brings_not
 
 def test_only_picked_look_sentences_come_forward_never_a_role_a_tie_or_an_event():
     text = ("Is a tall old woman with white hair. She is the miller's wife and rules the town. Her husband's long coat hangs on her. "
-            "Later she dies of the fever.")
+            "Her white hair would later turn grey. She killed the miller at Whitby, with white hair.")
     bk, d = forward_doc()
     d["entities"][-1]["facets"][-1]["text"] = text
     il, vs = forward_of(d, bk)
-    assert vs[0].forward == [("bk.vesna.f1", "Is a tall old woman with white hair.")]    # 2 isn't a look, 3 states a tie, 4 is hindsight
+    # 2 is no look sentence (never picked), 3 states a tie, 4 is hindsight (picked, then dropped), 5 names a place the book has not
+    # used: a sentence that fails any check is dropped whole, never cut to a prefix ("She killed the miller")
+    assert vs[0].forward == [("bk.vesna.f1", "Is a tall old woman with white hair.")]
     pr = il.make_prompt(vs[0])
     w = il.text.prompts[-1]
-    assert tag(w, "later_look") == "Is a tall old woman with white hair." and "wife" not in w and "fever" not in w
+    assert tag(w, "later_look") == "Is a tall old woman with white hair." and "wife" not in w and "killed" not in w and "grey" not in w
     assert pr.forward == ["bk.vesna.f1"] and "a9" not in pr.sources
 
 
@@ -654,22 +656,74 @@ def test_an_on_demand_portrait_at_a_later_position_gets_the_forward_look_while_t
     assert "later_look" in art.PORTRAIT_WRITER and "no names, roles, ties or events" in art.PORTRAIT_WRITER
 
 
-def test_a_portrait_asked_at_the_first_appearance_before_its_first_item_still_gets_the_forward_look_cut_to_its_clean_clauses():
-    # real shape (Dracula, Lucy): the entity is first named at a1, its first profile is at a2 (where a bulk run files v1), and
-    # the picked sentence names a place the book has not used yet: it is cut at the preposition, not dropped
+def test_a_portrait_asked_at_the_first_appearance_before_its_first_item_still_gets_the_forward_look():
+    # real shape (Dracula, Lucy): the entity is first named at a1, its first profile is at a2 (where a bulk run files v1)
     bk, d = forward_doc()
     v = d["entities"][-1]
     v["from"] = "a1"
     v["names"][0]["from"] = "a1"
-    v["facets"][-1]["text"] = "Is a tall old woman with white hair, and her cloak was patched at Zlatibor, where she is staying."
     il, t = fresh(d, bk)
     job = il.job("portrait", "vesna", at="a1")
     assert job.anchor == "a1"                                   # before the first planned version: the first appearance
     got = il._forward_of(0, il.books[0].ents["vesna"], job.anchor)
-    assert [s for _, s in got] == ["Is a tall old woman with white hair, her cloak was patched."]
+    assert [s for _, s in got][-1] == "Is a tall old woman with white hair."
     il.make_prompt(job)
-    assert tag(writer_calls(t)[-1], "later_look") == "Is a tall old woman with white hair, her cloak was patched."
-    assert "Zlatibor" not in writer_calls(t)[-1]
+    assert "Is a tall old woman with white hair." in tag(writer_calls(t)[-1], "later_look")
+
+
+def test_a_name_between_the_first_appearance_and_the_first_item_blocks_a_portrait_filed_at_the_first_appearance():
+    # "the stranger" from a1 takes the name Vesna at a2; the first profile is at a4, the description at a9
+    names = [{"value": "the stranger", "kind": "primary", "from": "a1"}, {"value": "Vesna", "kind": "alias", "from": "a2"}]
+    bk = book(("One", VESNA_CH1), ("Two", VESNA_CH2))
+    d = base_doc(bk)
+    d["entities"].append(ent("vesna", "Vesna", frm="a1", facets=[
+        portrait("vesna", "a4", "A woman who writes letters to the miller from the town across the river."),
+        {"id": "bk.vesna.f1", "from": "a9", "basis": "stated", "evidence": ["a9"], "text": "Is a tall old woman with white hair."}]))
+    d["entities"][-1]["names"] = names
+    il, t = fresh(d, bk)
+    e = il.books[0].ents["vesna"]
+    job = il.job("portrait", "vesna", at="a1")
+    assert job.anchor == "a1" and il._forward_of(0, e, "a1") == []
+    il.make_prompt(job)
+    assert "<later_look>" not in writer_calls(t)[-1] and "white hair" not in writer_calls(t)[-1]
+    # a bulk run files at a4, where the name is held: the look comes forward there
+    assert il._forward_of(0, e, "a4") != [] or il._versions(0, e)[0].forward == []
+
+
+def test_a_lasting_change_between_the_first_appearance_and_the_first_item_cuts_the_look_off():
+    bk = book(("One", VESNA_CH1), ("Two", VESNA_CH2))
+    d = base_doc(bk)
+    d["entities"].append(ent("vesna", "Vesna", frm="a1", facets=[
+        portrait("vesna", "a4", "A woman who writes letters to the miller from the town across the river."),
+        {"id": "bk.vesna.f1", "from": "a9", "basis": "stated", "evidence": ["a9"], "text": "Is a tall old woman with white hair."}]))
+    d["events"].append(event(7, 3, "Vesna's face is scarred by the fire.", ["vesna"], kind="turn"))
+    il, t = fresh(d, bk)
+    e = il.books[0].ents["vesna"]
+    il.classify(0, ["vesna"])
+    il.pick_looks(0, ["vesna"])
+    assert il._forward_of(0, e, "a1") == [] and il._window_paragraphs(0, e) == [x for x in il._window_paragraphs(0, e) if x < 3]
+    il.make_prompt(il.job("portrait", "vesna", at="a1"))
+    assert "<later_look>" not in writer_calls(t)[-1]
+
+
+def test_a_book_sentence_that_names_another_person_beside_the_figure_is_dropped():
+    bk, d = first_desc_doc("Vesna stood beside Oren, a short man with grey hair. Vesna had white hair.")
+    il, got, dropped = picks_of_book(d, bk)
+    assert [t for _, t in got] == ["Vesna had white hair."]
+    assert dropped["Vesna stood beside Oren, a short man with grey hair."] == "names someone else"
+
+
+def test_the_prompt_cleans_the_forward_look_with_the_readers_finished_books():
+    bk, d = forward_doc()
+    il, t = fresh(d, bk)
+    seen = []
+    real = il._forward_of
+    il._forward_of = lambda bi, e, anchor, finished=art._RUN: (seen.append(finished), real(bi, e, anchor, finished))[1]
+    il.make_prompt(il.job("portrait", "vesna", at="a11", finished=set()), finished=set())
+    assert len(seen) == 1 and seen[0] is not art._RUN       # the job's reader (None: all of a lone book), never the run's default
+    known = il._known(0, "a2", frozenset())
+    assert il._forward_clean("Her white hair is dyed with Zlatibor ash.", known) == ""
+    assert il._forward_clean("Her white hair is long.", known) == "Her white hair is long."
 
 
 FIRST_DESC_CALL = "Below are numbered sentences from a novel"

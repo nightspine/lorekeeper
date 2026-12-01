@@ -347,6 +347,7 @@ PORTRAIT_WORDS = (25, 110)      # what the checks accept; the writer is asked fo
 # look": the picked look sentences of the earliest look stretch, never past a lasting change of look or a new name), sent in
 # <later_look>; at most this many characters of it.
 FORWARD_CHARS = 700
+_RUN = object()      # `finished` not given: the run's own reader (`_run_finished`)
 # The first description in the book's own text: the first FIRST_DESC_PARAS paragraphs (earliest first, not a sample) that name the
 # figure inside the window from its first appearance to its first lasting change of look, each sentence numbered for the strong
 # text model, which only returns numbers. Code keeps a picked sentence only when it is plainly about the figure (`_book_about`).
@@ -4104,51 +4105,35 @@ class Illustrator:
             jobs[0].forward = forward
         return jobs
 
-    def _forward_of(self, bi: int, e: dict, anchor: str, finished: frozenset[str] | None = None) -> list[tuple[str, str]]:
-        """The forward look (`_forward_look`) of the portrait of `e` filed at `anchor`: the one of its first planned portrait
-        when `anchor` is that portrait's own or lies before it (an on-demand portrait asked before the first planned version is
+    def _forward_of(self, bi: int, e: dict, anchor: str, finished=_RUN) -> list[tuple[str, str]]:
+        """The forward look (`_forward_look`) of the portrait of `e` filed at `anchor`: that of its first planned portrait when
+        `anchor` is that portrait's own or lies before it (an on-demand portrait asked before the first planned version is
         filed at the entity's first appearance, which can precede its first item); [] for a later version, a place or a thing,
-        and when nothing comes forward. The sentences are checked again against the words the book has used by `anchor`."""
+        and when nothing comes forward. It is worked out again at `anchor`, the anchor the picture is really filed at: the
+        change cutoff and the gained-name guard count from there, so a name or a lasting change between the first appearance
+        and the first item blocks it, and the sentences are checked against the words the book has used by `anchor` and the
+        reader's `finished` books (`_RUN`: the run's own)."""
         b = self.books[bi]
         vs = self._versions(bi, e)
         if not vs or vs[0].change or not vs[0].forward or b.ord_of[anchor] > b.ord_of[vs[0].anchor]:
             return []
-        known = self._known(bi, anchor, self._run_finished(bi) if finished is None else finished)
-        out = [(i, t) for i, sent in vs[0].forward if (t := self._forward_clean(sent, known))]
-        return out
-
-    # prepositions a clause can be cut at when what follows is a name the book has not used yet ("rosy at Whitby")
-    _CUT_AT = frozenset("at in on of from near by to under over beside outside inside into".split())
+        lim = self._limit(bi)
+        idx = self.look_index(bi, e["id"])
+        own = sorted(((b.ord_of[it["from"]], it) for it in self.items(bi, e["id"])
+                      if it["from"] in b.ord_of and b.ord_of[it["from"]] >= b.ord_of.get(e["from"], 0)
+                      and (lim is None or b.ord_of[it["from"]] <= lim)), key=lambda t: t[0])
+        changes = [(o, it["from"], it["text"]) for o, it in own if idx.get(it["id"], {}).get("change")]
+        return self._forward_look(bi, e, anchor, own, idx, changes, finished)
 
     def _forward_clean(self, sentence: str, known: "Known") -> str:
-        """A picked look sentence as it may come forward: whole when it passes the checks (`P._checked` with no source, so a tie
-        word, hindsight wording or a name the book has not used fails; then `_opening_unknown`); else cut to the clauses that
-        do: clauses (at commas and semicolons) are kept up to the first one that fails, and a clause that fails over an
-        unused name is cut just before the preposition that leads to it ("her colour has grown rosy at Whitby" becomes "her
-        colour has grown rosy"), a clause that fails otherwise is dropped; nothing after it is kept. "" when nothing is left."""
-        def ok(t: str) -> bool:
-            got, _ = P._checked(t, known, "")
-            return got is not None and not _opening_unknown(t, known, "")
-        if ok(sentence):
-            return sentence
-        kept: list[str] = []
-        for piece in re.split(r"\s*[,;]\s*", sentence.rstrip(" .")):
-            piece = re.sub(r"^(?:and|but|while|where|who|which)\s+", "", piece.strip(), flags=re.IGNORECASE)
-            if not piece:
-                continue
-            if not ok(piece):
-                words = piece.split()
-                cut = next((i for i in range(len(words) - 1, 0, -1) if words[i - 1].lower() in self._CUT_AT and not ok(" ".join(words[i - 1:]))
-                            and ok(" ".join(words[:i - 1])) and len(words[:i - 1]) >= 2), None)
-                if cut is None:
-                    break
-                kept.append(" ".join(words[:cut - 1]))
-                break
-            kept.append(piece)
-        return (kept[0][:1].upper() + ", ".join(kept)[1:] + ".") if kept else ""
+        """A picked look sentence as it may come forward: whole, when it passes the checks (`P._checked` with no source, so a
+        tie word, hindsight wording or a name the book has not used fails; then `_opening_unknown`), else "" (dropped whole:
+        cutting a failing sentence to a clean prefix could keep a clause that states an event or a role)."""
+        got, _ = P._checked(sentence, known, "")
+        return sentence if got is not None and not _opening_unknown(sentence, known, "") else ""
 
     def _forward_look(self, bi: int, e: dict, start: str, own: list[tuple[int, dict]], idx: dict,
-                      changes: list[tuple[int, str, str]], finished: frozenset[str] | None = None) -> list[tuple[str, str]]:
+                      changes: list[tuple[int, str, str]], finished=_RUN) -> list[tuple[str, str]]:
         """A first portrait's forward look: [(item id, one picked look sentence)] of the earliest look stretch of the entity in
         book bi after `start` (its first portrait's anchor), or [] when nothing may come forward. Only this book's own facets
         and profiles count (`own`, never an event), and only
@@ -4161,12 +4146,12 @@ class Illustrator:
         - when the entity gained no name in between that is not a form of one it had at `start` (a hidden or partly hidden
           identity is drawn as seen: `_gained_name`);
         - of the picked sentences only those that pass `_forward_clean` (a tie word, hindsight wording or a word the book has
-          not used by `start` cuts the sentence to its clean clauses), at most FORWARD_CHARS.
+          not used by `start` drops the sentence whole), at most FORWARD_CHARS.
         No `Job` is planned for it: `_versions` has the portrait at `start` carry it, `_make_prompt` sends it as <later_look>."""
         b, eid = self.books[bi], e["id"]
         o0 = b.ord_of[start]
         end = min((o for o, _, _ in changes if o > o0), default=1 << 30)
-        known = self._known(bi, start, self._run_finished(bi) if finished is None else finished)
+        known = self._known(bi, start, self._run_finished(bi) if finished is _RUN else finished)
         picks = self.look_sentences(bi, eid) or {}
         cands = [it for o, it in own if o0 < o < end and not it["id"].startswith("event:") and picks.get(it["id"])
                  and not idx.get(it["id"], {}).get("change")]
@@ -4264,10 +4249,10 @@ class Illustrator:
         x, _, t = sents[n]
         own = self._own_words(bi, e, x)
         other = self._other_words(bi, e["id"], set(own) | self._own_words(bi, e, 1 << 30))
+        if self._has_word(other, t):
+            return "names someone else"          # even beside the figure: another person's look must not land on it
         if self._has_word(own, t):
             return ""
-        if self._has_word(other, t):
-            return "names someone else"
         if narr and _FIRST_PERSON.search(t) and not _QUOTED.search(t):
             return ""
         if _PRONOUN_OPEN.match(t) and n and sents[n - 1][0] in (x, x - 1):
@@ -4346,7 +4331,8 @@ class Illustrator:
                 continue
             b = self.books[bi]
             paras = self._window_paragraphs(bi, e)
-            if paras and self._gained_name(bi, e, b.ord_of[vs[0].anchor], b.ord_of[b.anchor_at(paras[-1])]):
+            # counted from the first appearance, where an on-demand portrait can be filed: no call for what could not be used
+            if paras and self._gained_name(bi, e, b.ord_of.get(e["from"], 0), b.ord_of[b.anchor_at(paras[-1])]):
                 continue
             self._book_picks(bi, e, make=True)
 
@@ -4354,14 +4340,14 @@ class Illustrator:
         """Whether the entity took a name after `start_ord` and up to `at_ord` (names by their own `from`) that is not a form of
         a name it had at `start_ord` (`joins.name_groups`: titles, shorter and fuller forms, initials). Such an entity is first
         known under one name and described under another: a hidden or partly hidden identity, drawn as seen. A name with no
-        anchor counts as its entity's first."""
+        anchor counts as its entity's first. `start_ord` is the anchor the picture is filed at; with no name held there, any name
+        gained after it counts."""
         b = self.books[bi]
         old, new = [], []
         for n in e.get("names", []):
             o = b.ord_of.get(n.get("from"), b.ord_of.get(e.get("from"), 0))
             (old if o <= start_ord else new if o <= at_ord else []).append(n["value"])
-        if not old:
-            old = [e["names"][0]["value"]] if e.get("names") else []
+        # no name held at `start_ord`: nothing is already held, so any name gained after it blocks
         for n in new:
             group = next((g for g in joins.name_groups(old + [n]) if n in g), [n])
             if not any(o in group for o in old):
@@ -5379,7 +5365,7 @@ class Illustrator:
             # a first portrait: how the book first describes the figure, told later (sentences only, up to the first lasting
             # change of look; `_forward_look`). Its anchors are not sources: they lie after the picture's own
             if job.kind == "portrait" and v["type"] in PORTRAIT_TYPES and job.target in b.ents:
-                forward = self._forward_of(bi, b.ents[job.target], anchor)
+                forward = self._forward_of(bi, b.ents[job.target], anchor, fin)
                 if forward:
                     later = " ".join(sent for _, sent in forward)
                     material.append(f"<later_look>{_esc(later)}</later_look>")
