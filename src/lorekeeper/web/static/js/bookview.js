@@ -128,7 +128,7 @@ export async function createBookView(o) {
   const starts = spineStarts(items);
   const view = document.createElement("foliate-view");
   view.className = "book-foliate";
-  const st = { ours: 0, flow: o.flow === "scrolled" ? "scrolled" : "paginated", mapped: new Map(), told: new Set(), seq: null, shown: null, destroyed: false, css: "", selected: false };
+  const st = { ours: 0, flow: o.flow === "scrolled" ? "scrolled" : "paginated", mapped: new Map(), told: new Set(), seq: null, shown: null, destroyed: false, css: "", selected: false, relayoutUntil: 0 };
 
   // ---- tagging, before each section is laid out -------------------------------------------------------------------
   function tag(doc, index) {
@@ -180,6 +180,9 @@ export async function createBookView(o) {
     const seq = seqNow(detail);
     const changed = seq !== st.shown;
     st.shown = seq;
+    // A change of size, spacing, typeface or margins re-lays the pages out around the same place: the page may then start a
+    // few paragraphs earlier, which is not the reader going back. The block they were on stays the position.
+    if (detail.reason === "anchor" && performance.now() < st.relayoutUntil) { st.relayoutUntil = 0; return; }
     if (!readerMoved(detail.reason, st.ours > 0, changed)) return;
     // Reported even when the block is the same (another page of one long paragraph): the Reader keeps that page.
     st.seq = seq;
@@ -260,16 +263,29 @@ export async function createBookView(o) {
     /** Paginated or scrolled; the page keeps its place (foliate re-lays out around its anchor). */
     setFlow(flow) {
       st.flow = flow === "scrolled" ? "scrolled" : "paginated";
-      if (r.getAttribute("flow") !== st.flow) r.setAttribute("flow", st.flow);
+      if (r.getAttribute("flow") !== st.flow) {
+        // Pages to scrolling or back re-lays everything out and loses the place: the block being read is opened again.
+        const seq = st.seq;
+        st.ours++;   // nothing the re-layout reports is the reader moving, until the block is open again
+        r.setAttribute("flow", st.flow);
+        (async () => {
+          try {
+            await new Promise((res) => setTimeout(res, 80));
+            if (seq != null && !st.destroyed) await goTo(seq);
+          } finally { st.ours--; st.shown = seq; }
+        })();
+      }
     },
     /** The layout: margins and the column's width, in px (`gap` a percentage), and the CSS that wins over the book's. */
     setLayout({ margin, gap, maxInline, columns, css }) {
-      const set = (k, v) => { if (r.getAttribute(k) !== String(v)) r.setAttribute(k, String(v)); };
+      let changed = false;
+      const set = (k, v) => { if (r.getAttribute(k) !== String(v)) { r.setAttribute(k, String(v)); changed = true; } };
       set("margin", `${margin}px`);
       set("gap", `${gap}%`);
       set("max-inline-size", `${maxInline}px`);
       set("max-column-count", columns);
-      if (css !== st.css) { st.css = css; r.setStyles(css); }
+      if (css !== st.css) { st.css = css; r.setStyles(css); changed = true; }
+      if (changed && st.shown != null) st.relayoutUntil = performance.now() + 1500;
     },
     /** Whether section `index` was tagged (a section not loaded yet is undefined). */
     mapped: (index) => st.mapped.get(index),
