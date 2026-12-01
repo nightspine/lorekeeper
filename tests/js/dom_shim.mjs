@@ -22,6 +22,14 @@ class Node {
     this.nodeType = nodeType; this.nodeName = nodeName; this.parentNode = null; this.childNodes = [];
   }
   appendChild(c) { c.parentNode = this; this.childNodes.push(c); return c; }
+  removeChild(c) { const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); c.parentNode = null; return c; }
+  insertBefore(c, ref) {
+    if (c.parentNode) c.parentNode.removeChild(c);
+    const i = ref ? this.childNodes.indexOf(ref) : -1;
+    c.parentNode = this;
+    if (i < 0) this.childNodes.push(c); else this.childNodes.splice(i, 0, c);
+    return c;
+  }
   get children() { return this.childNodes.filter((c) => c.nodeType === 1); }
   get textContent() {
     return this.childNodes.filter((c) => c.nodeType === 1 || c.nodeType === 3 || c.nodeType === 4)
@@ -39,7 +47,14 @@ class Element extends Node {
     super(1, name); this.attrs = attrs; this.localName = name.includes(":") ? name.split(":")[1] : name;
   }
   getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; }
+  setAttribute(n, v) { this.attrs[n] = String(v); }
+  removeAttribute(n) { delete this.attrs[n]; }
+  get attributes() { return Object.entries(this.attrs).map(([name, value]) => ({ name, value })); }
   get id() { return this.attrs.id ?? ""; }
+}
+
+class Instruction extends Node {
+  constructor(target, data) { super(7, target); this.target = target; this.data = data; }
 }
 
 class Document extends Node {
@@ -58,7 +73,8 @@ class Document extends Node {
   }
 }
 
-export function parseXhtml(src) {
+/** `instructions`: keep processing instructions (`<?target data?>`) as nodes, for tests that look at them. */
+export function parseXhtml(src, { instructions = false } = {}) {
   const doc = new Document();
   let cur = doc, i = 0;
   const text = (s) => { if (s && cur !== doc) cur.appendChild(new Text(decode(s))); };
@@ -72,7 +88,13 @@ export function parseXhtml(src) {
       if (cur !== doc) cur.appendChild(new Text(src.slice(lt + 9, end), 4));
       i = end + 3; continue;
     }
-    if (src.startsWith("<?", lt)) { i = src.indexOf("?>", lt) + 2; continue; }
+    if (src.startsWith("<?", lt)) {
+      const end = src.indexOf("?>", lt);
+      const body = src.slice(lt + 2, end);
+      const target = body.split(/\s/)[0];
+      if (instructions && target !== "xml") cur.appendChild(new Instruction(target, body.slice(target.length).trim()));
+      i = end + 2; continue;
+    }
     if (src.startsWith("<!", lt)) { i = src.indexOf(">", lt) + 1; continue; }
     const gt = (() => {                      // end of tag, honouring quoted attribute values
       let q = null;

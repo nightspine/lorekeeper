@@ -12,7 +12,8 @@
 
 import { api } from "./api.js";
 import { blocksFromDocument } from "./lorekeeper-client.js";
-import { readerMoved, savedCfi, seqAtFraction, seqOnScreen, spineStarts, tagSeqs, tapTurn, targetFor } from "./bookmap.js";
+import { DOCUMENT_TYPES, activeType, cleanCss, cleanDocument } from "./booksafe.js";
+import { readerMoved, savedCfi, seqAtFraction, seqOnBlankPage, seqOnScreen, spineStarts, tagSeqs, tapTurn, targetFor } from "./bookmap.js";
 
 const FOLIATE = new URL("../vendor/foliate/view.js", import.meta.url).href;
 let files = { key: null, file: null, spine: null };   // the last book fetched, so switching back and forth is instant
@@ -35,6 +36,55 @@ function firstPoint(el) {
   return [el, 0];
 }
 
+// A second wall behind cleanDocument: each section says itself that it runs no script (a blob: document obeys its own
+// Content-Security-Policy), so a way past the cleaning, such as markup the parser rebuilds differently, still runs nothing.
+// It also loads nothing from outside the book (foliate turns the book's own files into blob: URLs): no remote picture,
+// font or style sheet can tell anyone the book is being read. 'self' is for the app's own Manrope.
+const POLICY = "default-src 'none'; script-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; "
+  + "img-src blob: data:; media-src blob: data:; font-src blob: data: 'self'; style-src blob: data: 'self' 'unsafe-inline'";
+
+/** An EPUB document foliate is about to make a URL for, cleaned (booksafe.js) and given the policy, as text. */
+export function safeDocument(text, type) {
+  const parser = new DOMParser();
+  let doc = parser.parseFromString(text, type);
+  if (type !== "text/html" && (doc.querySelector("parsererror") || !doc.documentElement?.namespaceURI)) {
+    // Not well-formed: as HTML, as foliate itself falls back, rather than a browser's error page of half a document.
+    type = "text/html";
+    doc = parser.parseFromString(text, type);
+  }
+  cleanDocument(doc);
+  const root = doc.documentElement;
+  if (root && type !== "image/svg+xml") {
+    const ns = root.namespaceURI || "http://www.w3.org/1999/xhtml";
+    let head = [...root.children].find((c) => c.localName === "head");
+    if (!head) { head = doc.createElementNS(ns, "head"); root.insertBefore(head, root.firstChild); }
+    const meta = doc.createElementNS(ns, "meta");
+    meta.setAttribute("http-equiv", "Content-Security-Policy");
+    meta.setAttribute("content", POLICY);
+    head.insertBefore(meta, head.firstChild);
+  }
+  const out = type === "text/html" ? `<!DOCTYPE html>\n${root?.outerHTML ?? ""}` : new XMLSerializer().serializeToString(doc);
+  return { text: out, type };
+}
+
+/** Hook the cleaning into everything foliate loads from the book, before it loads anything. */
+function guard(book) {
+  const t = book.transformTarget;
+  if (!t) throw new Error("The book view could not check this book's files.");
+  // A script file in the manifest is never loaded at all.
+  t.addEventListener("load", ({ detail }) => { if (detail.isScript || /javascript|ecmascript/i.test(String(detail.type || ""))) detail.allow = false; });
+  t.addEventListener("data", ({ detail }) => {
+    const base = String(detail.type || "").toLowerCase().split(";")[0].trim();
+    const text = (d) => (typeof d === "string" ? d : d && typeof d.text === "function" ? d.text() : "");
+    if (DOCUMENT_TYPES.has(base)) {
+      const doc = Promise.resolve(detail.data).then(text).then((x) => safeDocument(x, base));
+      detail.data = doc.then((r) => r.text);
+      detail.type = doc.then((r) => r.type);
+    } else if (base === "text/css") detail.data = Promise.resolve(detail.data).then(text).then(cleanCss);
+    else if (activeType(base)) detail.type = "text/plain";   // anything else a browser could run as a page: inert text
+  });
+}
+
 /**
  * @param {object} o
  *   key            the index key (its book file and spine are fetched)
@@ -47,13 +97,13 @@ function firstPoint(el) {
  */
 export async function createBookView(o) {
   const { file, spine } = await fetchBook(o.key);
-  await import(FOLIATE);
+  const { makeBook } = await import(FOLIATE);
   const items = Array.isArray(spine?.items) ? spine.items : [];
   const total = Number.isInteger(spine?.blocks) ? spine.blocks : 0;
   const starts = spineStarts(items);
   const view = document.createElement("foliate-view");
   view.className = "book-foliate";
-  const st = { ours: 0, flow: o.flow === "scrolled" ? "scrolled" : "paginated", mapped: new Map(), told: new Set(), seq: null, destroyed: false, css: "" };
+  const st = { ours: 0, flow: o.flow === "scrolled" ? "scrolled" : "paginated", mapped: new Map(), told: new Set(), seq: null, shown: null, destroyed: false, css: "" };
 
   // ---- tagging, before each section is laid out -------------------------------------------------------------------
   function tag(doc, index) {
@@ -82,6 +132,8 @@ export async function createBookView(o) {
     const count = item?.count > 0 ? item.count : 0;
     if (!count) return first;
     const doc = range?.startContainer?.ownerDocument;
+    // Nothing visible (foliate's blank edge page): the range is empty at the body.
+    if (range && range.collapsed && (!doc || range.startContainer === doc.body || range.startContainer === doc.documentElement)) return seqOnBlankPage(fraction, first, count);
     if (!st.mapped.get(index) || !doc) return seqAtFraction(fraction, first, count);
     // The visible range ends at an element (a picture) with offset 0: that element is wholly on screen.
     const eff = range.cloneRange();
@@ -95,9 +147,14 @@ export async function createBookView(o) {
     return seqOnScreen(blocks, st.flow, first + count);
   }
   function onRelocate({ detail }) {
-    if (st.destroyed || !readerMoved(detail.reason, st.ours > 0)) return;
+    if (st.destroyed) return;
+    // The block being read now, and whether it changed since the last relocation (this view's own navigations count
+    // here, so a re-layout after one, keeping the page, is not taken for a move).
     const seq = seqNow(detail);
-    if (seq === st.seq) return;
+    const changed = seq !== st.shown;
+    st.shown = seq;
+    if (!readerMoved(detail.reason, st.ours > 0, changed)) return;
+    // Reported even when the block is the same (another page of one long paragraph): the Reader keeps that page.
     st.seq = seq;
     o.onMove?.(seq);
   }
@@ -138,7 +195,17 @@ export async function createBookView(o) {
   // ---- open -------------------------------------------------------------------------------------------------------
   // In the page before foliate lays anything out: a detached view measures nothing.
   o.host.replaceChildren(view);
-  try { await view.open(new File([file], "book.epub", { type: "application/epub+zip" })); } catch (e) { view.remove(); throw e; }
+  try {
+    const book = await makeBook(new File([file], "book.epub", { type: "application/epub+zip" }));
+    guard(book);
+    await view.open(book);
+  } catch (e) { view.remove(); throw e; }
+  // A link out of the book opens only as a web or mail address, in a new tab with no way back to this page.
+  view.addEventListener("external-link", (ev) => {
+    ev.preventDefault();
+    const href = String(ev.detail?.href_ ?? ev.detail?.a?.getAttribute?.("href") ?? "");
+    if (/^(https?:|mailto:)/i.test(href.trim())) window.open(href.trim(), "_blank", "noopener,noreferrer");
+  });
   const r = view.renderer;
   r.setAttribute("flow", st.flow);
   r.removeAttribute("animated");
