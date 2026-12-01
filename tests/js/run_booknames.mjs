@@ -8,7 +8,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 globalThis.fetch = async () => ({ ok: true, text: async () => ".lk-name { text-decoration: underline; }" });
 const { apply, clear, names } = await import(join(here, "../../src/lorekeeper/web/static/js/booknames.js"));
 let failed = 0;
-const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.stack}`); } };
+const pending = [];
+const test = (name, fn) => { pending.push((async () => { try { await fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.stack}`); } })()); };
 
 class N {
   constructor(type, name) { this.nodeType = type; this.nodeName = name; this.localName = name; this.parentNode = null; this.childNodes = []; this.attrs = {}; this.on = {}; }
@@ -127,4 +128,5 @@ test("a nested tagged block keeps its own text; the style is injected once", asy
 
 test("names is the decorator shape", () => { assert.equal(names.apply, apply); assert.equal(names.clear, clear); });
 
+await Promise.all(pending);
 process.exit(failed ? 1 : 0);
