@@ -55,6 +55,7 @@ from .editor import EditError, Editor, WordingError
 from .identity import BadMerge, HiddenIdentity, Identity
 from .jobs import (MAX_UPLOAD_BYTES, SIDE_KINDS, BookStore, JobManager, MissingKey, art_config, chapter_choice, describe, entity_run, is_story,
                    previews_config, run_limits, text_choice_config)
+from .bookmarks import BadBookmark, Bookmarks, clean_new as clean_bookmark, clean_note
 from .reading import Readings
 from .secrets import Keys, SecretStore, mask
 
@@ -310,6 +311,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         accounts.ensure_admin(initial_password, log)
     secrets = SecretStore(data_dir / "secrets.json")
     readings = Readings(data_dir / "reading.json")
+    bookmarks = Bookmarks(data_dir / "bookmarks.json")
     keys = Keys(secrets)
     books = BookStore(data_dir / "books")
     jobs = JobManager(data_dir / "jobs", books, data_dir / "indexes", ollama_url,
@@ -1514,6 +1516,55 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             raise HTTPException(422, "finished must be a list of book keys.")
         readings.put(who(request), key, p, fin)
         return {"ok": True}
+
+    # ---- bookmarks: the person's own, never in an index, /v0, a bundle or a registry (web/bookmarks.py) ------------
+
+    def bookmark_index(key: str):
+        item = library.get(key)
+        if item is None or item["doc"].get("kind") != "index":
+            raise HTTPException(404, "no such index")
+        return item
+
+    def bad_bookmark(ex: BadBookmark) -> JSONResponse:
+        return JSONResponse({"detail": str(ex), "code": "bad-bookmark"}, status_code=422)
+
+    @app.get("/api/library/{key}/bookmarks")
+    def list_bookmarks(key: str, request: Request):
+        bookmark_index(key)
+        return {"bookmarks": bookmarks.list(who(request), key)}
+
+    @app.post("/api/library/{key}/bookmarks", status_code=201)
+    async def add_bookmark(key: str, request: Request):
+        item = bookmark_index(key)
+        body = await json_body(request)
+        path_ = index_book_file(item["doc"])
+        if path_ is None:
+            return JSONResponse({"detail": "The book file for this index is not here.", "code": "no-book-file"},
+                                status_code=404)
+        try:
+            return bookmarks.add(who(request), key, clean_bookmark(body, len(parsed(path_).blocks)))
+        except BadBookmark as ex:
+            return bad_bookmark(ex)
+
+    @app.put("/api/library/{key}/bookmarks/{bid}")
+    async def edit_bookmark(key: str, bid: str, request: Request):
+        bookmark_index(key)
+        body = await json_body(request)
+        try:
+            note = clean_note(body.get("note"))
+        except BadBookmark as ex:
+            return bad_bookmark(ex)
+        row = bookmarks.set_note(who(request), key, bid, note)
+        if row is None:
+            return JSONResponse({"detail": "No such bookmark.", "code": "no-bookmark"}, status_code=404)
+        return row
+
+    @app.delete("/api/library/{key}/bookmarks/{bid}")
+    def delete_bookmark(key: str, bid: str, request: Request):
+        bookmark_index(key)
+        if not bookmarks.delete(who(request), key, bid):
+            return JSONResponse({"detail": "No such bookmark.", "code": "no-bookmark"}, status_code=404)
+        return Response(status_code=204)
 
     @app.get("/api/library/{key}/position")
     def library_position(key: str):
@@ -4867,6 +4918,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     def community_uninstall(key: str):
         got = community.uninstall(key)
         readings.forget(key)        # the held position goes with the index
+        bookmarks.forget(key)
         return got
 
     @app.post("/api/community/audit")
