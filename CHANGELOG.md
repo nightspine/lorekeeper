@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.46.0](https://github.com/nightspine/lorekeeper/compare/v0.45.0...v0.46.0) (2026-12-01)
+
+
+### Features
+
+* search up to where you are and bookmarks in the Book view (EPUB reader phase 3) ([#290](https://github.com/nightspine/lorekeeper/issues/290)) ([68a81f3](https://github.com/nightspine/lorekeeper/commit/68a81f399e42232aaa65e2cb459b4ab1706ad003))
+
 ## [0.45.0](https://github.com/nightspine/lorekeeper/compare/v0.44.0...v0.45.0) (2026-12-01)
 
 
