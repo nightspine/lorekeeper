@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.43.0](https://github.com/nightspine/lorekeeper/compare/v0.42.1...v0.43.0) (2026-12-01)
+
+
+### Features
+
+* a scene drawn on demand first draws the portraits its recurring figures lack, the version in force at the scene ([#279](https://github.com/nightspine/lorekeeper/issues/279)) ([e4782db](https://github.com/nightspine/lorekeeper/commit/e4782db24394cf9ac92650ba40848452f9ccf179))
+
+
+### Bug Fixes
+
+* a portrait follows the timeline: filed where its look begins, scenes use the look in force, no invented hair colour; the face kind is folded back into portraits ([#281](https://github.com/nightspine/lorekeeper/issues/281)) ([5614488](https://github.com/nightspine/lorekeeper/commit/561448852d14a1fdc84b33221d357fbf72cbcf57))
+
 ## [0.42.1](https://github.com/nightspine/lorekeeper/compare/v0.42.0...v0.42.1) (2026-11-30)
 
 
