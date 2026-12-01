@@ -53,6 +53,7 @@ export function writeCompanion(on, storage = globalThis.localStorage) {
  *   close()        the Reader goes back to the Read tab's own panel
  *   relaid()       the page's width changed because the pane opened or closed (the Reader puts the page back on its block)
  *   openContents() the contents sheet (booktoc.js through reader.js)
+ *   extraButtons() more buttons for the progress line, before Contents (search and bookmarks, bookmarks.js)
  */
 export function createCompanion(d, o) {
   const { h, icon, sheet } = d;
@@ -145,7 +146,7 @@ export function createCompanion(d, o) {
       if (!row) return;
       const book = o.root.classList.contains("is-book");
       const jump = row.querySelector(".read-jump");
-      for (const b of [tocBtn, compBtn]) {
+      for (const b of [...(o.extraButtons?.() || []), tocBtn, compBtn]) {
         if (!book) { b.remove(); continue; }
         if (b.parentNode !== row) row.insertBefore(b, jump);
       }
