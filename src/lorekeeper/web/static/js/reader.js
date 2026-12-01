@@ -189,7 +189,7 @@ export function mountReader(root) {
   });
   // ---- the Book view's shell: Contents and the companion (booktoc.js, bookcompanion.js) ----
   // `mainPanel` is the Read tab's panel; while the companion is open `el.panel` is its host (see paintTabs).
-  let mainPanel = null, compTab = null, compLeaving = false, contents = null, spineMemo = null;
+  let mainPanel = null, compTab = null, compLeaving = false, contents = null, spineMemo = null, bookTools = null;
   const mainTab = () => (compTab != null ? "read" : s.tab);
   /** The block being read now (past the last block at 100%). */
   const bookSeqNow = () => (!s.map?.exact ? null : sendP() >= 1 - 1e-12 ? Number.MAX_SAFE_INTEGER : s.map.seqAt(sendP()));
@@ -260,11 +260,12 @@ export function mountReader(root) {
       } });
   }
   // Search up to the position and bookmarks (bookmarks.js): the Reader only says where the person is and how to move them.
-  const bookTools = createBookTools({ h, icon, sheet, toast, confirmDialog }, {
+  bookTools = createBookTools({ h, icon, sheet, toast, confirmDialog }, {
     root: reading.root,
     key: () => s.key,
     canUse: () => Boolean(s.map?.exact) && reading.root.classList.contains("is-book"),
     atSeq: () => { const q = bookSeqNow(); return q == null ? null : q; },
+    chapters: () => (s.map?.chapters || []).map((c, i) => ({ n: i + 1, start: c.start, story: c.story })),
     lastSeq: () => (s.map?.cum?.length || 1) - 1,
     at: () => serverAt(),
     pAt: (seq) => Math.min(1, Math.max(0, s.map.blockStart(seq))),
@@ -1595,6 +1596,7 @@ export function mountReader(root) {
       if (lightboxHides(s.art.lightbox.ids(), shown)) { s.art.lightbox.close(); s.art.lightbox = null; }
     }
     contents?.refresh();   // the Book view's contents name chapters by the position now
+    bookTools?.refresh();   // the search and bookmarks sheet: nothing past the position stays on it
     editor.viewChanged();   // an open Merge with… sheet follows the view, or closes when an entry left it
     if (s.art.sheet && !sheetVisible(s.art.sheet)) { const o = s.art.sheet.opened; s.art.sheet = null; o.then((sh) => sh?.close(true)); }
     else if (s.art.sheet?.sh && !sheetTextVisible(s.art.sheet.sh)) {

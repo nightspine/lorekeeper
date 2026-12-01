@@ -73,4 +73,19 @@ test("notes", () => {
   assert.equal(S.bookmarkAt([{ seq: 4 }], 4).seq, 4);
   assert.equal(S.bookmarkAt([], 4), null);
 });
+test("a move back cuts the cache and flips rows to ahead", () => {
+  const e = { blocks: [{ seq: 1, text: "a" }, { seq: 9, text: "b" }], upto: 9, whole: true };
+  const c = S.cutCache(e, 4);
+  assert.deepEqual(c.blocks.map((b) => b.seq), [1]); assert.equal(c.upto, 4); assert.equal(c.whole, false);
+  assert.equal(S.cutCache(e, 20), e);
+  assert.deepEqual(S.cutCache(e, null).blocks, []);
+  assert.equal(S.isAhead(9, 4), true); assert.equal(S.isAhead(4, 4), false); assert.equal(S.isAhead(4, null), true);
+  const rows = S.bookmarkRows([{ id: "b1", seq: 9, note: "secret" }], { atSeq: 4, textOf: () => "text" });
+  assert.equal(rows[0].ahead, true); assert.equal(rows[0].note, ""); assert.equal(rows[0].text, "");
+});
+test("search reads story chapters that have started only", () => {
+  const ch = [{ n: 1, start: 0, story: false }, { n: 2, start: 5, story: true }, { n: 3, start: 50 }, { n: 4, start: 90, story: false }];
+  assert.deepEqual(S.searchable(ch, 60).map((c) => c.n), [2, 3]);
+  assert.deepEqual(S.searchable(ch, null), []);
+});
 if (failed) process.exit(1);

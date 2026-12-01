@@ -116,11 +116,27 @@ export function cleanNote(t) { return [...String(t ?? "").replace(/\s+/g, " ").t
 export function bookmarkRows(list, { atSeq, textOf = () => null, chapterOf = () => ({ name: "" }) } = {}) {
   return (Array.isArray(list) ? list : []).filter((b) => b && Number.isInteger(b.seq) && typeof b.id === "string")
     .map((b) => {
-      const ahead = !(Number.isInteger(atSeq) && b.seq <= atSeq);
+      const ahead = isAhead(b.seq, atSeq);
       const ch = chapterOf(b.seq) || { name: "" };
-      return { id: b.id, seq: b.seq, p: b.p, note: typeof b.note === "string" ? b.note : "", ahead, chapter: ch.name || "", text: ahead ? "" : firstWords(textOf(b.seq) || ""), created: b.created };
+      return { id: b.id, seq: b.seq, p: b.p, note: !ahead && typeof b.note === "string" ? b.note : "", ahead, chapter: ch.name || "", text: ahead ? "" : firstWords(textOf(b.seq) || ""), created: b.created };
     })
     .sort((a, b) => a.seq - b.seq || String(a.created).localeCompare(String(b.created)));
+}
+
+/** Whether block `seq` lies past the block being read (unknown position: ahead). Asked again at the moment of a tap. */
+export const isAhead = (seq, atSeq) => !(Number.isInteger(atSeq) && Number.isInteger(seq) && seq <= atSeq);
+
+/** A cached chapter ({ blocks, upto, whole }) cut to the position: nothing past `atSeq` stays kept. */
+export function cutCache(entry, atSeq) {
+  if (!entry) return entry;
+  if (!Number.isInteger(atSeq)) return { blocks: [], upto: -1, whole: false };
+  if (atSeq >= entry.upto) return entry;
+  return { ...entry, blocks: entry.blocks.filter((b) => b.seq <= atSeq), upto: atSeq, whole: false };
+}
+
+/** The chapters ([{ n, start, story }]) a search reads at `atSeq`: story chapters that have started, never front or back matter. */
+export function searchable(chapters, atSeq) {
+  return (chapters || []).filter((c) => c && c.story !== false && Number.isInteger(c.start) && Number.isInteger(atSeq) && c.start <= atSeq);
 }
 
 /** The question asked before jumping to a bookmark ahead: only its chapter's number-only name. */

@@ -6,7 +6,7 @@
 // of the position shows no text. Everything is built with textContent (the h() helper).
 
 import { api } from "./api.js";
-import { bookmarkAt, bookmarkQuestion, bookmarkRows, cleanNote, cleanQuery, countLine, groupByChapter, MAX_NOTE, searchChapters } from "./booksearch.js";
+import { bookmarkAt, bookmarkQuestion, bookmarkRows, cleanNote, cleanQuery, countLine, cutCache, groupByChapter, isAhead, MAX_NOTE, searchable, searchChapters } from "./booksearch.js";
 
 const HIT_STYLE = "@keyframes lk-hit{0%,35%{background:rgba(224,160,70,.42)}100%{background:rgba(224,160,70,0)}}.lk-hit{animation:lk-hit 2.6s ease-out 1;border-radius:3px}";
 
@@ -36,7 +36,7 @@ export function createBookTools(d, o) {
     if (st.key !== key) { st.key = key; st.list = null; st.loading = null; st.cache.clear(); }
     if (st.list && !force) return st.list;
     if (!st.loading || force) {
-      const mine = (st.loading = api.bookmarks(key).then((r) => { if (st.key === key) st.list = Array.isArray(r?.bookmarks) ? r.bookmarks : []; return st.list; }).catch(() => { if (st.key === key) st.list = st.list || []; return st.list; }));
+      (st.loading = api.bookmarks(key).then((r) => { if (st.key === key) st.list = Array.isArray(r?.bookmarks) ? r.bookmarks : []; return st.list; }).catch(() => { if (st.key === key) st.list = st.list || []; return st.list; }));
     }
     return st.loading;
   }
@@ -93,17 +93,16 @@ export function createBookTools(d, o) {
     return blocks;
   }
   async function loadAll(upto, gen) {
-    const here = o.chapterOf(upto);
+    const list = searchable(o.chapters?.(), upto);
     const out = [];
-    if (!here) return out;
-    for (let n = 1; n <= here.n; n += 4) {
-      const batch = [];
-      for (let k = n; k < n + 4 && k <= here.n; k++) batch.push(chapterText(k, upto).then((blocks) => ({ n: k, blocks })).catch(() => ({ n: k, blocks: [] })));
-      out.push(...(await Promise.all(batch)));
+    for (let i = 0; i < list.length; i += 4) {
+      out.push(...(await Promise.all(list.slice(i, i + 4).map((c) => chapterText(c.n, upto).then((blocks) => ({ n: c.n, blocks })).catch(() => ({ n: c.n, blocks: [] }))))));
       if (gen !== st.gen) return null;
     }
     return out;
   }
+  /** Nothing past the position stays kept: a move back cuts every cached chapter at once. */
+  function trim(at) { for (const [n, e] of st.cache) st.cache.set(n, cutCache(e, at)); }
 
   // ---- the sheet ----
   let ui = null;
@@ -167,12 +166,11 @@ export function createBookTools(d, o) {
     ui.results.replaceChildren(...frag);
   }
   async function go(seq, hit = false) {
-    const sh = st.sh;
-    sh?.close(true);
-    const before = o.atSeq();
+    // Asked again now: the position may have moved back since the row was drawn.
+    if (isAhead(seq, o.atSeq()) && !(await confirmDialog({ ...bookmarkQuestion({ chapter: o.chapterOf(seq)?.name || "" }), danger: false }))) return;
+    st.sh?.close(true);
     await o.goTo(seq);
     if (hit) flash(seq);
-    return before;
   }
   /** The block briefly lit in the page: a class on it, no layout change. */
   function flash(seq, tries = 12) {
@@ -195,7 +193,7 @@ export function createBookTools(d, o) {
     const box = ui.marksPane.querySelector(".bks-marks");
     const at = o.atSeq();
     const here = Number.isInteger(at) ? clamp(at) : null;
-    const textOf = (seq) => { for (const c of st.cache.values()) { const b = c.blocks.find((x) => x.seq === seq); if (b) return b.text; } return null; };
+    const textOf = (seq) => { if (isAhead(seq, at)) return null; for (const c of st.cache.values()) { const b = c.blocks.find((x) => x.seq === seq); if (b) return b.text; } return null; };
     const rows = bookmarkRows(st.list, { atSeq: Number.isInteger(at) ? at : null, textOf, chapterOf: (seq) => o.chapterOf(seq) });
     // A bookmark's first words are text before the position: fetch the chapters it needs (never one past the position).
     for (const r of rows) if (!r.ahead && !r.text && !textOf(r.seq)) {
@@ -214,9 +212,9 @@ export function createBookTools(d, o) {
       h("span.bks-mark-chap", r.chapter || "Bookmark"),
       r.ahead ? h("span.bks-mark-text.quiet", "Ahead of where you are") : (r.text ? h("span.bks-mark-text", r.text) : null),
       r.note ? h("span.bks-mark-note", r.note) : null);
-    const noteBtn = h("button.icon-btn.bks-edit", { type: "button", "aria-label": r.note ? "Edit the note" : "Add a note", title: r.note ? "Edit the note" : "Add a note", on: { click: () => editNote(li, r) } }, icon("pen"));
+    const noteBtn = r.ahead ? null : h("button.icon-btn.bks-edit", { type: "button", "aria-label": r.note ? "Edit the note" : "Add a note", title: r.note ? "Edit the note" : "Add a note", on: { click: () => editNote(li, r) } }, icon("pen"));
     const del = h("button.icon-btn.bks-del", { type: "button", "aria-label": "Delete the bookmark", title: "Delete the bookmark", on: { click: () => removeRow(r.id) } }, icon("trash"));
-    li.append(goBtn, noteBtn, del);
+    li.append(...[goBtn, noteBtn, del].filter(Boolean));
     return li;
   }
   function editNote(li, r) {
@@ -234,16 +232,21 @@ export function createBookTools(d, o) {
     li.append(input);
     input.focus();
   }
-  async function jump(r) {
-    if (r.ahead && !(await confirmDialog({ ...bookmarkQuestion(r), danger: false }))) return;
-    await go(r.seq, false);
-  }
+  const jump = (r) => go(r.seq, false);
 
   return {
     searchBtn, markBtn,
     /** The buttons for the progress line; the bookmark list is fetched once the Book view is on. */
     buttons() { if (o.canUse()) { load().then(paintMark); paintMark(); } return [searchBtn, markBtn]; },
-    refresh() { paintMark(); },
+    /** The position moved (called from the Reader's paint, synchronously): cut what is kept and redraw the open sheet now. */
+    refresh() {
+      const at = o.atSeq();
+      if (Number.isInteger(at)) trim(at); else st.cache.clear();
+      paintMark();
+      if (!ui) return;
+      if (!Number.isInteger(at) || !o.canUse()) { st.sh?.close(true); return; }
+      ui.run(); paintMarks();
+    },
     close() { st.sh?.close(true); },
   };
 }
