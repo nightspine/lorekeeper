@@ -345,6 +345,12 @@ PORTRAIT_WORDS = (25, 110)      # what the checks accept; the writer is asked fo
 # model's default (or a writer's memory of the book) gets in: it is told to keep that feature plain, never to pick a value.
 UNSTATED_LOOK = ("- When the material does not state their hair colour, eye colour or skin tone, keep that feature plain and "
                  "unremarkable (or leave it out). Never invent a colour for it, and never pick a striking one.\n")
+# A portrait is a likeness that every later scene copies, so a passing state (a wound still bleeding, mud from a fight) must not
+# become the face; and a colour the material gives to hair or eyes is not a colour for the skin.
+PASSING_STATE = ("- Leave out a passing state: blood, mud, dirt, sweat, tears, a fresh or bleeding wound. Draw only what lasts, unless "
+                 "the material says the state lasts (a scar, a lost eye, a permanent mark).\n")
+HUMAN_SKIN = ("- A colour the material states for their hair or eyes never goes onto the skin. Their skin is a plain human tone "
+              "unless the material states its colour or the figure is not human.\n")
 _SCENE_FORM = ("60 to 150 words, plain sentences in the present tense: the subject first, then the setting as far as the material "
                "gives it, then light and mood.")
 assert _SCENE_FORM in WRITER
@@ -355,7 +361,7 @@ PORTRAIT_WRITER = WRITER.replace(_SCENE_FORM, (
 - Describe only what shows from mid-chest up, as the figure looks at this moment: face, age, skin, hair, eyes, the marks, scars, wounds and tattoos on the face, neck and shoulders, their build as it shows in the neck and shoulders, and what they wear on the head, neck, shoulders and upper chest (a hood, a collar, a cloak at the shoulders, a badge on the breast).
 - Never the hands or the arms below the shoulder, anything held or carried, a belt or anything at the waist or hip, the legs or the feet, even where the material describes them: they are out of frame, and naming them makes the image model draw the whole figure small. No action or gesture, nothing in the mouth, no events, no smoke or breath, no other figures.
 - Expression: one short phrase at most, and only as the material shows their usual or current bearing.
-""" + UNSTATED_LOOK + """- Their people, caste or role stays ("a tidewarden", "of the Ashen caste"), with what that looks like as the material gives it.
+""" + UNSTATED_LOOK + HUMAN_SKIN + PASSING_STATE + """- Their people, caste or role stays ("a tidewarden", "of the Ashen caste"), with what that looks like as the material gives it.
 - Background: one short clause at most: from <surroundings> when it is given, else plain ("a plain dark background"); never a room or place the passages tell a scene in, nor its objects. Light: one short clause.
 Return "text": the prompt.""")
 assert PORTRAIT_WRITER.count("This prompt is for a portrait") == 1
@@ -433,7 +439,7 @@ CREATURE_WRITER = _entity_writer(
 - Describe the whole body as the material gives it: its build and size (beside something familiar when the material gives one), its head, limbs, wings or tail, its skin, fur, scales or feathers and their colouring, its marks and scars, and what it wears or carries as part of its look.
 - No action or gesture, no events, no prey and no other figures.
 - Bearing: one short phrase at most, and only as the material shows it.
-""" + UNSTATED_LOOK.replace("their hair colour, eye colour or skin tone", "its colouring (skin, fur, scales, feathers or eyes)") + """- Background: one short clause at most: from <surroundings> when it is given, else plain ("a plain dark background"); never a room or place the passages tell a scene in, nor its objects. Light: one short clause.""")
+""" + UNSTATED_LOOK.replace("their hair colour, eye colour or skin tone", "its colouring (skin, fur, scales, feathers or eyes)") + PASSING_STATE + """- Background: one short clause at most: from <surroundings> when it is given, else plain ("a plain dark background"); never a room or place the passages tell a scene in, nor its objects. Light: one short clause.""")
 assert CREATURE_WRITER.count("This prompt is for a picture of a creature") == 1
 
 GROUP_WRITER = _entity_writer(

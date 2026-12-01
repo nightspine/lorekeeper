@@ -2176,6 +2176,11 @@ def test_a_portrait_is_a_likeness_with_the_framing_put_first_by_code():
                  "A portrait shows the figure as a living presence", "Never give a specific look the material does not state"):
         assert rule in art.PORTRAIT_WRITER, rule
     assert "60 to 150 words" not in art.PORTRAIT_WRITER and "framing and the pose" not in art.WRITER
+    # a passing state is left out, and a hair or eye colour never goes onto the skin (portraits and creatures, not scenes)
+    assert art.PASSING_STATE in art.PORTRAIT_WRITER and art.PASSING_STATE in art.CREATURE_WRITER
+    assert "blood, mud, dirt, sweat, tears" in art.PORTRAIT_WRITER and "unless the material says the state lasts" in art.PORTRAIT_WRITER
+    assert art.HUMAN_SKIN in art.PORTRAIT_WRITER and "never goes onto the skin" in art.PORTRAIT_WRITER
+    assert art.HUMAN_SKIN not in art.CREATURE_WRITER and art.PASSING_STATE not in art.WRITER and art.HUMAN_SKIN not in art.WRITER
     # nothing a mid-chest crop leaves out is asked for any more
     assert "a sword at the hip" not in art.PORTRAIT_WRITER and "what they wear and carry" not in art.PORTRAIT_WRITER
     assert "half length" not in art.PORTRAIT_FRAME and "mid-chest" in art.PORTRAIT_FRAME and "hands" in art.PORTRAIT_FRAME
@@ -5058,12 +5063,12 @@ def test_a_persons_portrait_is_byte_for_byte_what_it_was():
     h = lambda s: hashlib.sha256(s.encode()).hexdigest()[:16]     # noqa: E731
     # pinned from main before the frame followed the type: the writer's system text, its task line, the frame and crop, the
     # reference note, the writer's whole material and the assembled prompt of one portrait
-    assert h(art.PORTRAIT_WRITER) == "7aaddc54932d9027" and h(art.TASKS["portrait"]) == "459ca36cbfd2fbb3"
+    assert h(art.PORTRAIT_WRITER) == "5ae0fd9477443a6e" and h(art.TASKS["portrait"]) == "459ca36cbfd2fbb3"
     assert h(art.PORTRAIT_FRAME_MID + art.PORTRAIT_CROP) == "a1b1fd9583edcd6a" and h(art.SAME_FIGURE) == "e7e8daf03b31147e"
     il, t = fresh(style="anime")
     job = il.job("portrait", "mira", at="a11", looks="off")
     pr = il.make_prompt(job)
-    assert h(t.systems[-1]) == "7aaddc54932d9027" and h(writer_calls(t)[-1]) == "b6561d3bc34cff01"
+    assert h(t.systems[-1]) == "5ae0fd9477443a6e" and h(writer_calls(t)[-1]) == "b6561d3bc34cff01"
     assert h(pr.text) == "85ac2b21a85a89ee" and pr.shape == job.shape == "portrait" and il.frame_of(job) == "bust"
     assert "frame" not in il.draw(job, pr)                    # a bust's record has no frame key, as every older one
 
