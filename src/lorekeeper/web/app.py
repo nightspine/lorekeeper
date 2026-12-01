@@ -4151,8 +4151,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     raise ArtRefusal(409, "stale", "This picture no longer fits the index, so it can't be drawn again.")
                 panels = [x for x in rec.get("panels") or [] if isinstance(x, str)] if rec["kind"] == "comic" else []
                 job = artmod.Job(rec["kind"], rec["target"], len(il.books) - 1, rec["from"], shape=rec.get("shape") or "",
-                                 panels=panels,
-                                 facts=[dict(f) for f in rec.get("faceFacts") or [] if isinstance(f, dict)] if rec["kind"] == "face" else [])
+                                 panels=panels)
                 if body.get("p", body.get("anchor")) is not None:
                     art_position(ctx, body)         # checked as before (422 `bad-position`); the rule below needs no position
                 # every kind sends again only references drawn at or before its moment, with or without `p`
