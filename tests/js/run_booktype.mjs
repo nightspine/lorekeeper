@@ -69,4 +69,8 @@ test("themes: text and links pass 4.5:1 on the ground (css/book.css)", () => {
     assert.ok(T.contrast(v("link"), v("bg")) >= 4.5, `${name} link ${T.contrast(v("link"), v("bg")).toFixed(2)}`);
   }
 });
+test("mergePrefs keeps keys it does not own", () => {
+  assert.deepEqual(T.mergePrefs({ companion: true, size: 17 }, { size: 19, btheme: "sepia" }), { companion: true, size: 19, btheme: "sepia" });
+  assert.deepEqual(T.mergePrefs(null, { size: 19 }), { size: 19 });
+});
 process.exit(failed ? 1 : 0);

@@ -91,3 +91,6 @@ export function contrast(a, b) {
   const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 }
+
+/** The stored prefs with `mine` laid over them: keys this view does not own (another part's) are kept. */
+export const mergePrefs = (stored, mine) => ({ ...(stored && typeof stored === "object" ? stored : {}), ...mine });

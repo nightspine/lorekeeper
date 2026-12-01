@@ -18,7 +18,7 @@ import { ALWAYS, WITH_TOGGLE, litForms, litSpans, matcher } from "./readnames.js
 import { artImg, SIZES as ART_SIZES } from "./art.js";
 import { END, figureAspect, figureMode, figureSpot, inlineMoments, noteReveals, plateAfter, positionAt } from "./keymoments.js";
 import { escapeGoesBack } from "./wayback.js";
-import { BOOK_FONTS, BOOK_THEMES, MARGINS, bookPrefs, columnCount, flowOf, fontStack, marginPx, resolveTheme, themeChoices } from "./booktype.js";
+import { mergePrefs, BOOK_FONTS, BOOK_THEMES, MARGINS, bookPrefs, columnCount, flowOf, fontStack, marginPx, resolveTheme, themeChoices } from "./booktype.js";
 
 const PREFS_KEY = "lk-read-prefs";
 const AT_KEY = "lk-read-at";
@@ -36,7 +36,8 @@ const asChoices = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k
 function readPrefs() {
   try { const v = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
-function savePrefs(p) { try { localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch {} }
+// Merged into what is stored, so keys other parts of the Reader keep there (the companion pane's) survive.
+function savePrefs(p) { try { localStorage.setItem(PREFS_KEY, JSON.stringify(mergePrefs(readPrefs(), p))); } catch {} }
 function readAt() {
   try { const v = JSON.parse(localStorage.getItem(AT_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
