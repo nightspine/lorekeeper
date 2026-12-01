@@ -17,6 +17,7 @@ import { clear, describe, h, icon, scrollPageBy, sheet, tidyTitle, typeTag } fro
 import { ALWAYS, WITH_TOGGLE, litForms, litSpans, matcher } from "./readnames.js";
 import { artImg, SIZES as ART_SIZES } from "./art.js";
 import { END, figureAspect, figureMode, figureSpot, inlineMoments, noteReveals, plateAfter, positionAt } from "./keymoments.js";
+import { variantUrl } from "./artsrc.js";
 import { escapeGoesBack } from "./wayback.js";
 import { arrowTurns, mergePrefs, BOOK_FONTS, BOOK_THEMES, MARGINS, bookPrefs, columnCount, flowOf, fontStack, marginPx, resolveTheme, themeChoices } from "./booktype.js";
 
@@ -132,7 +133,7 @@ export function createReading(ctx) {
       else if (k === "flow" && st.book) layoutBook();
       return;
     }
-    if (BOOK_KEYS.has(k) || (isBook() && st.active)) { prefs[k] = v; savePrefs(prefs); applyPrefs(); return; }
+    if (BOOK_KEYS.has(k) || (isBook() && st.active)) { prefs[k] = v; savePrefs(prefs); applyPrefs(); if (k === "figures" || k === "places") refreshBook(); return; }
     keepPlace(() => { prefs[k] = v; savePrefs(prefs); applyPrefs(); });
     if (k === "places") { st.lightKey = null; relight(); }
     if (k === "figures") { for (const c of st.chapters) paintPlates(c); paintFigures(); }
@@ -704,15 +705,20 @@ export function createReading(ctx) {
   /** The name a card was opened from, found again when a relight has rebuilt its paragraph (by block and place in it). */
   function cardFrom(c) {
     if (c.from?.isConnected) return c.from;
+    if (st.mode === "book") return bookHost;   // the page's name was rebuilt (a relight): the card stays where it was
     const block = flow.querySelector(`[data-seq="${c.seq}"]`);
     const same = block ? [...block.querySelectorAll(".rd-name")].filter((n) => n.dataset.ids === c.ids.join(" ")) : [];
     c.from = same[Math.min(c.nth, same.length - 1)] || block || null;
     return c.from;
   }
   function openCard(nameEl) {
-    const seq = +nameEl.closest("[data-seq]")?.dataset.seq;
-    const nth = [...(nameEl.closest("[data-seq]")?.querySelectorAll(".rd-name") || [])].filter((n) => n.dataset.ids === nameEl.dataset.ids).indexOf(nameEl);
-    const ids = (nameEl.dataset.ids || "").split(" ").filter(Boolean);
+    // A name in the Scroll text (.rd-name, data-seq) or in a page of the Book view (.lk-name, data-lk-seq, in the frame).
+    const inPage = nameEl.classList.contains("lk-name");
+    const blockEl = nameEl.closest("[data-seq], [data-lk-seq]");
+    const seq = +(blockEl?.dataset.seq ?? blockEl?.dataset.lkSeq);
+    const same = (n) => (n.dataset?.ids ?? n.getAttribute("data-ids")) === (nameEl.dataset?.ids ?? nameEl.getAttribute("data-ids"));
+    const nth = [...(blockEl?.querySelectorAll(inPage ? ".lk-name" : ".rd-name") || [])].filter(same).indexOf(nameEl);
+    const ids = (nameEl.getAttribute("data-ids") || "").split(" ").filter(Boolean);
     const body = cardBody(ids);
     if (!body) return;
     closeCard(false);
@@ -729,12 +735,20 @@ export function createReading(ctx) {
     placeCard();
     pop.querySelector(".rd-card-name")?.focus({ preventScroll: true });
   }
+  /** An element's box in the app's viewport; one inside the Book view's frame is moved by the frame's own offset. */
+  function rectOf(el) {
+    const r = el.getBoundingClientRect();
+    const fe = el.ownerDocument?.defaultView?.frameElement;
+    if (!fe || el.ownerDocument === document) return r;
+    const f = fe.getBoundingClientRect();
+    return { left: r.left + f.left, right: r.right + f.left, top: r.top + f.top, bottom: r.bottom + f.top, width: r.width, height: r.height };
+  }
   /** Beside the name: under its line, else above it, never past the reading column's edges. */
   function placeCard() {
     const c = st.card;
     if (!c?.pop) return;
     const box = root.getBoundingClientRect();
-    const r = (cardFrom(c) || flow).getBoundingClientRect();
+    const r = rectOf(cardFrom(c) || flow);
     const w = Math.min(340, box.width - 16);
     c.pop.style.width = `${w}px`;
     const left = Math.max(8, Math.min(r.left - box.left, box.width - w - 8));
@@ -806,6 +820,79 @@ export function createReading(ctx) {
     if (i < 0) return null;
     return { n: i + 1, title: chs[i].title, firstSeq: chs[i].start, lastSeq: (chs[i + 1]?.start ?? totalBlocks()) - 1 };
   }
+  // Index content in the pages: lit names (booknames.js) and figures (bookfigures.js), the same rules as the Scroll text.
+  // The plan is worked out once per refresh from the gated view alone; bookfigures.js decides only where in a page it goes.
+  const mapSeqEnd = (c) => c.lastSeq;
+  function figSrc(p, w) { const u = ctx.pictureSrc(p); return variantUrl(u, w) || u; }
+  function picOf(p) { return { id: p.rec.id, src: figSrc(p, 1280), aspect: figureAspect(p.rec) }; }
+  function bookItems() {
+    const m = map();
+    if (!ctx.moments || !m?.exact || figureMode(prefs.figures) === "none") { st.figList = []; return []; }
+    const mode = figureMode(prefs.figures);
+    const out = [];
+    const evs = ctx.moments(null);
+    const byId = new Map(evs.map((ev) => [ev.id, ev]));
+    const pics = new Map();
+    for (const ev of evs) { const p = ctx.eventPictures(ev.id); if (p.length) pics.set(ev.id, p); }
+    const want = inlineMoments(evs, { pictured: new Set(pics.keys()), plated: platedChapters(), placeholders: mode === "all" && ctx.canDrawMoments(),
+      picturesOn: ctx.picturesOn ? ctx.picturesOn() : true }).map((w) => ({ ...w, summary: byId.get(w.id)?.summary || "", pics: pics.get(w.id) || [] }));
+    st.figList = want;
+    for (const w of want) {
+      const c = mapChapterOf(w.seq);
+      if (!c) continue;
+      // After the paragraph that follows its anchor, else the chapter's last block (Scroll's rule for a figure at load).
+      const next = w.seq + 1 <= mapSeqEnd(c) ? w.seq + 1 : w.seq;
+      out.push({ id: `ev:${w.id}`, seq: next, variant: "moment", pics: w.pics.length ? [picOf(w.pics.at(-1))] : [], summary: w.summary, alt: w.summary, caption: w.summary,
+        open: () => openFigure(w.id), draw: () => ctx.drawMoment(w.id) });
+    }
+    // Chapter-end plates, plates anchored past their chapter and the chapter's comic.
+    const spots = ctx.plates().map((p) => [p, ctx.plateSpot ? ctx.plateSpot(p) : null]);
+    const chs = m.chapters || [];
+    const open = (list) => (i) => ctx.openPictures(list, i);
+    for (let i = 0; i < chs.length; i++) {
+      const c = { n: i + 1, title: chs[i].title, firstSeq: chs[i].start, lastSeq: (chs[i + 1]?.start ?? m.cum.length) - 1 };
+      const lo = m.blockStart(c.firstSeq), hi = m.blockEnd(c.lastSeq);
+      const inChapter = (id) => { const at = m.anchorPos(id); return Number.isFinite(at) && at > lo + 1e-12 && at <= hi + 1e-12; };
+      const title = tidyTitle(c.title) || `Section ${c.n}`;
+      const end = spots.filter(([p, sp]) => (sp ? sp.at === "end" && sp.chapter.start === c.firstSeq : inChapter(p.rec.from))).map(([p]) => p);
+      if (end.length) {
+        const own = end.every((p) => [p.rec.from, ...(Array.isArray(p.rec.sources) ? p.rec.sources : [])].every(inChapter));
+        out.push({ id: `plate:${c.n}`, seq: c.lastSeq, variant: "plate", pics: end.map(picOf), caption: title, alt: title,
+          note: own ? "Drawn from this chapter, up to where you are." : "", open: open(end) });
+      }
+      const after = new Map();
+      for (const [p, sp] of spots) {
+        if (!sp || sp.at !== "after" || sp.seq < c.firstSeq || sp.seq > c.lastSeq) continue;
+        if (!after.has(sp.seq)) after.set(sp.seq, { sp, pics: [] });
+        after.get(sp.seq).pics.push(p);
+      }
+      for (const [q, g] of after) {
+        const name = g.sp.title || g.sp.name || title;
+        out.push({ id: `plate-at:${q}`, seq: q + 1 <= c.lastSeq ? q + 1 : c.lastSeq, variant: "plate", pics: g.pics.map(picOf), caption: name, alt: name,
+          note: g.sp.name ? `From ${g.sp.name}.` : "", open: open(g.pics) });
+      }
+      const comics = ctx.comics ? ctx.comics(c.n) : [];
+      if (comics.length) out.push({ id: `comic:${c.n}`, seq: c.lastSeq, variant: "comic", label: "Comic", pics: [picOf(comics.at(-1))], caption: title, alt: `Comic: ${title}`,
+        open: () => ctx.openPictures(comics, comics.length - 1) });
+    }
+    return out;
+  }
+  /** What the decorators in the pages are given: the gated view, the position and the Reader's own openers. */
+  function bookContext() {
+    const m = map();
+    return {
+      view: ctx.view(), frontierSeq: st.topSeq, blockEnd: (seq) => m.blockEnd(seq), prefs: { places: prefs.places },
+      nameAt, openEntry: (id) => ctx.openEntry(id, null), openCard: (ids, el) => { if (el) openCard(el); },
+      figures: () => (st.plan ||= bookItems()), canDraw: () => ctx.canDrawMoments?.() ?? false, picturesOn: () => (ctx.picturesOn ? ctx.picturesOn() : true),
+      drawMoment: (id) => ctx.drawMoment(id),
+    };
+  }
+  /** The view, the position, the pictures or the Aa choices changed: the pages' content is worked out again. */
+  function refreshBook() {
+    if (st.mode !== "book" || !st.book) return;
+    st.plan = null;
+    st.book.refresh();
+  }
   /** The page colours of the chosen theme, from the tokens in book.css (Day and Night follow the app by default). */
   function bookColors() {
     const theme = resolveTheme(prefs.btheme, document.documentElement.dataset.theme);
@@ -840,11 +927,14 @@ export function createReading(ctx) {
   async function openBook(seq) {
     const gen = ++st.bookGen;
     clear(status, h("p.read-loading", "Opening the book…"));
-    let mod, view;
+    let mod, view, figures, names;
     try {
       mod = await import("./bookview.js");
+      figures = (await import("./bookfigures.js")).figures;
+      names = (await import("./booknames.js").catch(() => null))?.names ?? null;
       view = await mod.createBookView({
         key: ctx.key(), host: bookHost, flow: bookFlow(),
+        decorate: [figures, names].filter(Boolean), context: () => bookContext(),
         onMove: (s) => onBookMove(s),
         current: () => st.topSeq,
         onKey: (ev) => onKey(ev),
@@ -862,6 +952,7 @@ export function createReading(ctx) {
     const at = st.topSeq ?? seq;
     await view.open(at, readAt()[ctx.key()]);
     if (st.book !== view) return;
+    refreshBook();
     if (st.topSeq !== at) { followBook(); return; }   // moved again while the page was found
     rememberAt(at, view.cfi());
   }
@@ -873,7 +964,7 @@ export function createReading(ctx) {
     // Kept as the place to reopen only once the Reader takes the move: a refused one (Book Orbit's line, typed text
     // kept) goes back to the last page it took, not to the start of the paragraph.
     st.bookAt = { seq, cfi: st.book?.cfi() ?? null };
-    commit(readP(seq)).then(keepBookAt);
+    commit(readP(seq)).then(() => { keepBookAt(); refreshBook(); });
     paintBar();
   }
   /** The page the pages show was taken by the Reader: remembered for a reload and a refused move. */
@@ -894,7 +985,7 @@ export function createReading(ctx) {
     paintBar();
     st.bookAt = null;
     // The last page taken when it still holds this block (a refused page turn comes back to it), else the block's page.
-    st.book?.open(seq, readAt()[ctx.key()]).then(() => { if (st.book && st.topSeq === seq) rememberAt(seq, st.book.cfi()); });
+    st.book?.open(seq, readAt()[ctx.key()]).then(() => { if (st.book && st.topSeq === seq) { rememberAt(seq, st.book.cfi()); refreshBook(); } });
   }
   const onBookResize = () => { if (st.mode === "book") { layoutBook(); } };
   // The reading area changes width without the window doing so (the entry pane opens): columns follow it.
@@ -964,9 +1055,9 @@ export function createReading(ctx) {
       book ? switchPref("Justify text", "justify") : null,
       book ? switchPref("Hyphenation", "hyphens") : null,
       book ? themePref() : null,
-      book ? null : h("label.read-pref.read-check", { for: "read-places" }, places, h("span", "Light places and groups")),
-      book ? null : figuresPref(),
-      book ? h("p.read-pref-note", "The book's own pages, a preview. Names and pictures stay in Scroll for now.") : null);
+      h("label.read-pref.read-check", { for: "read-places" }, places, h("span", "Light places and groups")),
+      figuresPref(),
+      book ? h("p.read-pref-note", "The book's own pages, a preview. Names and pictures come in as you read.") : null);
     return panel;
   }
   /** A labelled on/off row for a Book setting. */
@@ -1151,6 +1242,7 @@ export function createReading(ctx) {
       if (st.mode === "book") {
         if (st.myP != null && Math.abs(ctx.p() - st.myP) > 1e-9 && !st.moving) followBook();
         else keepBookAt();
+        refreshBook();
         paintBar();
         paintBack();
         return;
