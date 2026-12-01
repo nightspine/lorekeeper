@@ -1596,3 +1596,109 @@ def test_a_person_named_in_the_dedication_and_in_the_story_is_cast_from_the_stor
     g.process(generate.Chunk(1, story, story))
     assert g.seq_of[g.entities["orla-finch"]["from"]] == story
     assert "dropped: book credits, not cast" not in g.stats
+
+
+# --- a story chapter is never publication matter, whatever the toc calls the first "Chapter" or "Part" ---
+
+def make_toc_epub(path, sections):
+    """An EPUB whose table of contents is exactly `sections`: (title, [paragraphs]) in order."""
+    items = "".join(f'<item id="s{i}" href="s{i}.xhtml" media-type="application/xhtml+xml"/>' for i in range(len(sections)))
+    refs = "".join(f'<itemref idref="s{i}"/>' for i in range(len(sections)))
+    nav = ('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>'
+           + "".join(f'<li><a href="s{i}.xhtml#h{i}">{t}</a></li>' for i, (t, _) in enumerate(sections)) + '</ol></nav></body></html>')
+    opf = ('<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+           '<dc:title>The Fen</dc:title><dc:creator>A. Writer</dc:creator><dc:language>en</dc:language></metadata><manifest>'
+           '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' + items +
+           f'</manifest><spine>{refs}</spine></package>')
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr("META-INF/container.xml", '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+                   '<rootfile full-path="OEBPS/content.opf"/></rootfiles></container>')
+        z.writestr("OEBPS/content.opf", opf)
+        z.writestr("OEBPS/nav.xhtml", nav)
+        for i, (t, paras) in enumerate(sections):
+            body = "".join(f"<p>{p}</p>" for p in paras)
+            z.writestr(f"OEBPS/s{i}.xhtml", f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{t}</title></head>'
+                       f'<body><h2 id="h{i}">{t}</h2>{body}</body></html>')
+    return path
+
+
+class CastAndEvent:
+    """One extraction: the given new people, one event about the first of them."""
+    name = "script"
+
+    def __init__(self, names):
+        self.names = names
+
+    def complete(self, system, prompt, schema, prefix=None):
+        if "new" in schema.get("properties", {}):
+            return {"new": [{"name": n, "type": "person", "p": 1, "desc": "", "desc_p": 1} for n in self.names],
+                    "updates": [], "profiles": [], "names": [], "relations": [], "summary": [], "recap": "",
+                    "events": [{"p": 1, "text": f"{self.names[0]} sets out across the fen before the dawn comes up.",
+                                "who": [self.names[0]], "weight": "plot"}]}
+        raise AssertionError("unexpected call")
+
+
+def _story(n, name):
+    return [f"{name} walked out across the grey fen in the cold light of the morning and the reeds bent low.",
+            "The wind came over the water and the long road ahead was empty of any living soul for many miles."] * n
+
+
+STORY_FILLER = _story(3, "The traveller")
+
+
+def _first_chapter_cast(tmp_path, sections, who, chapter):
+    path = make_toc_epub(tmp_path / "fen.epub", sections)
+    book = epub.read(path)
+    g = generate.Generator(book, CastAndEvent([who]), generate.Options(verify=False), path, lambda m: None)
+    start = next(c.start for c in book.chapters if c.title == chapter)
+    end = next((c.start for c in book.chapters if c.start > start), len(book.blocks)) - 1
+    g.process(generate.Chunk(0, start, end))
+    return g, book
+
+
+def test_a_named_chapter_before_a_part_divider_is_story_not_credits(tmp_path):
+    # the toc shape of a book whose chapters are titled, with no "Part One" entry before them
+    sections = [("Title Page", ["The Fen by A. Writer, published in London by the Harbour Press."]),
+                ("Copyright Notice", ["Copyright held by the author and the publisher, all rights are reserved."]),
+                ("The Lone Wolf", [f"Mara Quill walked out across the grey fen in the cold light of the morning.", *STORY_FILLER]),
+                ("A Few Bad Apples", ["Mara Quill came back to the farm at dusk with the sacks.", *STORY_FILLER]),
+                ("Part Two", ["The second part opens here."]),
+                ("The Road", ["Tomas Reed took the road north in the rain.", *STORY_FILLER])]
+    g, _ = _first_chapter_cast(tmp_path, sections, "Mara Quill", "The Lone Wolf")
+    assert "mara-quill" in g.entities
+    assert "dropped: book credits, not cast" not in g.stats
+    assert g.events and not g.stats.get("dropped: unknown entity")
+
+
+def test_a_prologue_before_chapter_one_is_story_not_credits(tmp_path):
+    sections = [("Title Page", ["The Fen by A. Writer, published in London by the Harbour Press."]),
+                ("Prologue", ["Mara Quill walked out across the grey fen in the cold light of the morning.", *STORY_FILLER]),
+                ("Chapter One", ["Tomas Reed took the road north in the rain.", *STORY_FILLER])]
+    g, _ = _first_chapter_cast(tmp_path, sections, "Mara Quill", "Prologue")
+    assert "mara-quill" in g.entities
+    assert "dropped: book credits, not cast" not in g.stats
+    assert g.events
+
+
+def test_real_front_matter_is_still_credits(tmp_path):
+    sections = [("Title Page", ["The Fen by Henry Lamb, published in London by the Harbour Press."]),
+                ("Dedication", ["To my dear friend Orla Finch, who read every page of it."]),
+                ("Dramatis Personae", ["Sela Brant, a ferrywoman. Dov Kemp, a drover. Ilse Marr, a widow."]),
+                ("Chapter One", [*STORY_FILLER]),
+                ("Chapter Two", [*STORY_FILLER]),
+                ("About the Author", ["Henry Lamb lives in Kent with his dog and writes every morning."])]
+    path = make_toc_epub(tmp_path / "fen.epub", sections)
+    book = epub.read(path)
+    front = __import__("lorekeeper.identity_repair", fromlist=["x"]).front_blocks(book.blocks, book.chapters)
+    text_of = {b.seq: b.raw for b in book.blocks}
+    for needle in ("Henry Lamb, published", "Orla Finch", "Sela Brant", "Henry Lamb lives"):
+        assert any(needle in text_of[q] for q in front), needle
+    assert not any("grey fen" in text_of[q] for q in front)
+    for who in ("Henry Lamb", "Orla Finch", "Sela Brant"):
+        g = generate.Generator(book, CastAndEvent([who]), generate.Options(verify=False), path, lambda m: None)
+        seq = next(b.seq for b in book.blocks if who in b.raw)
+        g.process(generate.Chunk(-1, seq, seq))
+        assert not g.entities, who
+        if who != "Sela Brant":   # a cast list is never a use of a name, so it is dropped before the credits rule
+            assert g.stats["dropped: book credits, not cast"] == 1, (who, dict(g.stats))
