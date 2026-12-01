@@ -6,10 +6,10 @@
 // parse of the document foliate loaded finds exactly `count` blocks; then block i carries seq `first + i`. Otherwise the
 // section is unmapped and positions inside it come from foliate's fraction through the section, never from a guess.
 //
-// Out (what is on screen → a seq, finished mode: the blocks before it are read, it is not):
-// - paginated: the first block whose start is on the current page; when no block starts on it, the block the page
-//   begins inside; when the page holds no block at all, the next block after it (everything before it is read);
-// - scrolled: the block under the top line (the one the visible text begins inside), else the first one below it.
+// Out (what is on screen → a seq, finished mode: the blocks before it are read, it is not), the same rule as the
+// Scroll reader's top block, in pages and scrolled alike: the block the visible text begins inside (a paragraph carried
+// over from the previous page is still being read), else the first block that starts on screen, else the next one
+// (everything before it is read).
 // In (a seq → where foliate goes): the spine item that holds the seq and the element tagged with it, or the fraction of
 // the item for an unmapped one, so the page shown starts with that block or contains it.
 
@@ -51,17 +51,23 @@ export function tagSeqs(found, item, href = null) {
  * @param {{seq:number, at:-1|0|1, holds:boolean}[]} blocks  in document order; `at` is where the block's first character
  *   lies against the visible range (-1 before it, 0 on screen, 1 after it); `holds` is true for the block the visible
  *   text begins inside
- * @param {"paginated"|"scrolled"} flow
+ * @param {"paginated"|"scrolled"} flow  (the rule is the same for both)
  * @param {number} after  the seq after this section's last block (what is read once the whole section is)
  * @returns {number}
  */
 export function seqOnScreen(blocks, flow, after) {
   const list = Array.isArray(blocks) ? blocks : [];
-  const starts = list.find((b) => b.at === 0);
-  const holder = list.find((b) => b.holds);
-  const below = list.find((b) => b.at === 1);
-  const pick = flow === "scrolled" ? holder || starts || below : starts || holder || below;
+  const pick = list.find((b) => b.holds) || list.find((b) => b.at === 0) || list.find((b) => b.at === 1);
   return pick ? pick.seq : after;
+}
+
+/**
+ * A page with no text on it at all (foliate's blank page at either edge of a section, passed through on the way to the
+ * next one): at the section's start before its first block, at its end after its last.
+ * @param {number} fraction  foliate's fraction through the section
+ */
+export function seqOnBlankPage(fraction, first, count) {
+  return Number.isFinite(fraction) && fraction >= 0.5 ? first + Math.max(0, count) : first;
 }
 
 /**
@@ -114,11 +120,19 @@ export function positionFor(seq, total, start, end, line = null) {
   return { p, asks: Number.isFinite(line) && p > line + 1e-9 };
 }
 
-/** Whether a relocation foliate reports is the reader moving (to be committed), or the view's own doing (a navigation
- *  this view asked for, a re-layout keeping its anchor), which must never come back as a second move. */
-export function readerMoved(reason, ours) {
+/**
+ * Whether a relocation foliate reports is a move to commit. A navigation this view asked for never is (it must not come
+ * back as a second move). Any other relocation is, whatever its reason, as soon as it changes the block being read:
+ * a re-layout keeping the same block (`anchor`) is ignored, but a selection or a focus that carries the page on to the
+ * next one (also reported as `anchor` or `selection`) moves the position, and so asks before passing Book Orbit's line.
+ * @param {string|null} reason  foliate's reason
+ * @param {boolean} ours  a navigation of this view is under way
+ * @param {boolean} changed  the block being read differs from the one at the last relocation
+ */
+export function readerMoved(reason, ours, changed = true) {
   if (ours) return false;
-  return reason !== "anchor" && reason !== "selection";
+  if (reason === "anchor" || reason === "selection") return changed;
+  return true;
 }
 
 /** Which way a tap at `x` across a page of width `w` turns it: -1 the left third, 1 the right third, 0 the middle. */

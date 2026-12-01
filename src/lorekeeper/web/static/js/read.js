@@ -860,9 +860,18 @@ export function createReading(ctx) {
     if (!st.active || st.mode !== "book") return;
     if (seq === st.topSeq) { rememberAt(seq, st.book?.cfi()); return; }
     st.topSeq = seq;
-    rememberAt(seq, st.book?.cfi());
-    commit(readP(seq));
+    // Kept as the place to reopen only once the Reader takes the move: a refused one (Book Orbit's line, typed text
+    // kept) goes back to the last page it took, not to the start of the paragraph.
+    st.bookAt = { seq, cfi: st.book?.cfi() ?? null };
+    commit(readP(seq)).then(keepBookAt);
     paintBar();
+  }
+  /** The page the pages show was taken by the Reader: remembered for a reload and a refused move. */
+  function keepBookAt() {
+    const at = st.bookAt;
+    if (!at || st.mode !== "book" || at.seq !== st.topSeq || st.myP == null || Math.abs(ctx.p() - st.myP) > 1e-9) return;
+    st.bookAt = null;
+    rememberAt(at.seq, at.cfi);
   }
   /** The Reader moved by another way, or refused a page turn: the pages go to the block at its position. */
   function followBook() {
@@ -873,7 +882,9 @@ export function createReading(ctx) {
     if (seq == null) return;
     st.topSeq = seq;
     paintBar();
-    st.book?.goTo(seq).then(() => { if (st.book && st.topSeq === seq) rememberAt(seq, st.book.cfi()); });
+    st.bookAt = null;
+    // The last page taken when it still holds this block (a refused page turn comes back to it), else the block's page.
+    st.book?.open(seq, readAt()[ctx.key()]).then(() => { if (st.book && st.topSeq === seq) rememberAt(seq, st.book.cfi()); });
   }
   const onBookResize = () => { if (st.mode === "book") { layoutBook(); } };
   const themeWatch = typeof MutationObserver === "function" ? new MutationObserver(() => { if (st.mode === "book") layoutBook(); }) : null;
@@ -1101,6 +1112,7 @@ export function createReading(ctx) {
       if (!st.active) { activate(); return; }
       if (st.mode === "book") {
         if (st.myP != null && Math.abs(ctx.p() - st.myP) > 1e-9 && !st.moving) followBook();
+        else keepBookAt();
         paintBar();
         paintBack();
         return;

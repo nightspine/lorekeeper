@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { itemOf, positionFor, readerMoved, savedCfi, seqAtFraction, seqOnScreen, spineStarts, tagSeqs, tapTurn, targetFor } =
+const { itemOf, positionFor, readerMoved, savedCfi, seqAtFraction, seqOnBlankPage, seqOnScreen, spineStarts, tagSeqs, tapTurn, targetFor } =
   await import(join(here, "../../src/lorekeeper/web/static/js/bookmap.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
@@ -41,11 +41,14 @@ test("tagging: equal counts tag first + i; any difference leaves the section unm
 // at: -1 the block's first character lies before the visible range, 0 on screen, 1 after it.
 const b = (seq, at, holds = false) => ({ seq, at, holds });
 
-test("paginated: the first block whose start is on the page, not the one carried over from the page before", () => {
-  // Block 3 began on the previous page and ends on this one; 4 and 5 start here.
-  assert.equal(seqOnScreen([b(2, -1), b(3, -1, true), b(4, 0), b(5, 0), b(6, 1)], "paginated", 10), 4);
+test("paginated: a paragraph carried over from the page before is still being read, never finished", () => {
+  // Block 3 began on the previous page and ends on this one; 4 and 5 start here. Its end is on screen, unread: the
+  // position stays inside 3, so nothing anchored at 3 shows yet (finished mode, as the Scroll reader's top block).
+  assert.equal(seqOnScreen([b(2, -1), b(3, -1, true), b(4, 0), b(5, 0), b(6, 1)], "paginated", 10), 3);
   // The page begins exactly with block 4.
   assert.equal(seqOnScreen([b(3, -1), b(4, 0, true), b(5, 0), b(6, 1)], "paginated", 10), 4);
+  // The page begins between blocks (after a picture): the first block that starts on it.
+  assert.equal(seqOnScreen([b(3, -1), b(4, 0), b(5, 0)], "paginated", 10), 4);
 });
 
 test("paginated: a page inside one long block is that block; a page with no block is the next one", () => {
@@ -69,6 +72,14 @@ test("unmapped: the block at the fraction through the section, rounded down, wit
   assert.equal(seqAtFraction(1, 10, 5), 14);
   assert.equal(seqAtFraction(NaN, 10, 5), 10);
   assert.equal(seqAtFraction(0.5, 15, 0), 15);   // no blocks: the next seq
+});
+
+test("a blank edge page passed on the way to the next section is the section's end, never its start", () => {
+  // Turning past a section's last page, foliate shows its blank trailing page (fraction 1) before loading the next
+  // section: that must not read as the section's first block (a move back), only as everything in it read.
+  assert.equal(seqOnBlankPage(1, 10, 29), 39);
+  assert.equal(seqOnBlankPage(0, 10, 29), 10);   // the blank page before the first, going back
+  assert.equal(seqOnBlankPage(NaN, 10, 29), 10);
 });
 
 test("in: the spine item holding the seq, with the seq to find and the fraction to fall back on", () => {
@@ -115,9 +126,17 @@ test("Book Orbit's line: a page turn up to the line stays at it; one past it ask
 
 test("only the reader's own moves are committed", () => {
   for (const r of ["page", "snap", "scroll", null, undefined, "navigation"]) assert.equal(readerMoved(r, false), true, String(r));
-  assert.equal(readerMoved("anchor", false), false);    // a re-layout keeping its anchor
-  assert.equal(readerMoved("selection", false), false);
+  assert.equal(readerMoved("anchor", false, false), false);    // a re-layout keeping the block being read
+  assert.equal(readerMoved("selection", false, false), false);
   assert.equal(readerMoved("page", true), false);       // anything while a navigation this view asked for is under way
+  assert.equal(readerMoved("anchor", true, true), false);
+});
+
+test("a selection or focus that carries the page on is a move, whatever foliate calls it", () => {
+  // Shift+Right Arrow extends a selection onto the next page: foliate scrolls with reason "anchor" and the block on
+  // screen changes, so it is committed (and asks before passing Book Orbit's line).
+  assert.equal(readerMoved("anchor", false, true), true);
+  assert.equal(readerMoved("selection", false, true), true);
 });
 
 test("tap zones: the left and right thirds turn the page, the middle does not", () => {
