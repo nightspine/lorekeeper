@@ -22,7 +22,9 @@ export function flattenToc(toc, depth = 0, out = []) {
 /**
  * The rows the contents sheet shows.
  *   entries   flattenToc's list
- *   seqOf(href)   the block the entry starts at (a number), or null when it cannot be placed
+ *   seqOf(href)   the block the entry starts at (a number), or null when it cannot be placed; or { seq, safe } where `safe`
+ *                 is the last block that must be read before the entry counts as reached when `seq` is only the start of
+ *                 the section it lies in (its fragment could not be placed exactly): never reached early, only late
  *   chapterOf(seq)  the Reader's map chapter holding that block: { number, start } (number may be null), or null
  *   atSeq     the block being read now (the position's block, as read.js keeps it)
  *   tidy(t)   the Reader's title tidier
@@ -35,9 +37,11 @@ export function tocRows(entries, { seqOf, chapterOf = () => null, atSeq, tidy = 
   const rows = [];
   let lastUnread = null;
   (entries || []).forEach((e, i) => {
-    const seq = Number.isInteger(seqOf?.(e.href)) ? seqOf(e.href) : null;
+    const found = seqOf?.(e.href);
+    const seq = Number.isInteger(found) ? found : Number.isInteger(found?.seq) ? found.seq : null;
+    const gate = Number.isInteger(found?.safe) ? Math.max(seq, found.safe) : seq;
     const ch = seq != null ? chapterOf(seq) : null;
-    const reached = seq != null && chapterReached({ start: seq }, at);
+    const reached = seq != null && chapterReached({ start: gate }, at);
     let label;
     if (reached) label = (tidy(e.label || "") || "").trim() || unreadName({ number: ch?.number ?? null, k: i + 1 });
     else {
@@ -72,10 +76,12 @@ export function openContents(o) {
   const list = h("ol.bk-toc");
   const paint = () => {
     const rows = o.rows();
-    list.replaceChildren(...(rows.length ? rows.map((r) => h("li", { class: `bk-toc-item${r.reached ? "" : " ahead"}`, style: `--depth:${r.depth}` },
+    const had = list.contains(document.activeElement) ? document.activeElement.closest(".bk-toc-item")?.dataset.key : null;
+    list.replaceChildren(...(rows.length ? rows.map((r) => h("li", { class: `bk-toc-item${r.reached ? "" : " ahead"}`, style: `--depth:${r.depth}`, dataset: { key: r.key } },
       h("button.bk-toc-go", { type: "button", disabled: r.disabled, "aria-current": r.current ? "true" : null, on: { click: () => o.go(r) } },
         h("span.bk-toc-name", r.label), r.current ? h("span.bk-toc-here", "You're here") : null)))
       : [h("li.bk-toc-empty", "This book has no table of contents.")]));
+    if (had != null) list.querySelector(`[data-key="${had}"] button`)?.focus({ preventScroll: true });
   };
   paint();
   const sh = sheet({ title: "Contents", content: list, focus: ".bk-toc-go[aria-current]", onClose: () => o.onClose?.() });

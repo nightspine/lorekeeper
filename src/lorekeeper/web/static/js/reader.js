@@ -22,6 +22,7 @@ import { createAsk, passageBlocks, passageLabel, passageOpenable } from "./ask.j
 import { createReading } from "./read.js";
 import { flattenToc, jumpQuestion, openContents, tocRows } from "./booktoc.js";
 import { companionTabs, createCompanion } from "./bookcompanion.js";
+import { blocksFromDocument } from "./lorekeeper-client.js";
 import { variantUrl } from "./artsrc.js";
 import { currentAt, WHOLE } from "./serverat.js";
 import { artImg, artOn, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageModels, imageProviders, modelProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt } from "./art.js";
@@ -192,18 +193,51 @@ export function mountReader(root) {
   /** The block being read now (past the last block at 100%). */
   const bookSeqNow = () => (!s.map?.exact ? null : sendP() >= 1 - 1e-12 ? Number.MAX_SAFE_INTEGER : s.map.seqAt(sendP()));
   function foliateBook() { return reading.root.querySelector("foliate-view")?.book || null; }
-  /** The toc as the Reader may name it now: rows from foliate's own toc, placed by the server's spine, named by the map. */
+  /** Where each toc entry really starts: the block holding its fragment (the section's blocks are parsed as the server
+   *  parses them), else the start of its section with `safe`, the section's last block, so an entry whose place is not
+   *  exactly known counts as reached only once its whole section is read, never early. Without a fragment the entry
+   *  starts where its section does. */
+  async function placeToc(book, items) {
+    const starts = [], counts = [];
+    let at = 0;
+    for (const it of items) { const n = it?.count > 0 ? it.count : 0; const first = n && Number.isInteger(it.first) ? it.first : at; starts.push(n ? first : null); counts.push(n); at = first + n; }
+    const places = new Map(), blocks = new Map();
+    const blocksOf = async (index) => {
+      if (!blocks.has(index)) {
+        let got = null;
+        try { const doc = await book.sections[index].createDocument(); const b = blocksFromDocument(doc); if (b.length === counts[index]) got = { doc, b }; } catch {}
+        blocks.set(index, got);
+      }
+      return blocks.get(index);
+    };
+    for (const e of flattenToc(book.toc)) {
+      if (!e.href || places.has(e.href)) continue;
+      let r = null;
+      try { r = book.resolveHref(e.href); } catch {}
+      if (!r || starts[r.index] == null) { places.set(e.href, null); continue; }
+      const start = starts[r.index], end = start + counts[r.index] - 1, hash = e.href.includes("#") ? e.href.slice(e.href.indexOf("#") + 1) : "";
+      let place = hash ? { seq: start, safe: end } : { seq: start };
+      if (hash) {
+        const got = await blocksOf(r.index);
+        let id = hash; try { id = decodeURIComponent(hash); } catch {}
+        const el = got && (got.doc.getElementById(id) || got.doc.querySelector(`[name="${CSS.escape(id)}"]`));
+        if (el) {
+          const k = got.b.findIndex((x) => x.element === el || x.element.contains(el) || (el.compareDocumentPosition(x.element) & 4));
+          if (k >= 0) place = { seq: start + k };
+        }
+      }
+      places.set(e.href, place);
+    }
+    return places;
+  }
+  /** The toc as the Reader may name it now: rows from foliate's own toc, placed by placeToc, named by the map. */
   function bookTocRows() {
     const book = foliateBook();
-    if (!book || !spineMemo || spineMemo.key !== s.key || !s.map?.exact) return [];
-    const starts = [];
-    let at = 0;
-    for (const it of spineMemo.items) { const n = it?.count > 0 ? it.count : 0; const first = n && Number.isInteger(it.first) ? it.first : at; starts.push(n ? first : null); at = first + n; }
-    const seqOf = (href) => { try { const r = href ? book.resolveHref(href) : null; return r && starts[r.index] != null ? starts[r.index] : null; } catch { return null; } };
+    if (!book || !spineMemo || spineMemo.key !== s.key || !spineMemo.places || !s.map?.exact) return [];
     const byStart = mapPlaced();
     const chs = s.map.chapters || [];
     const chapterOf = (seq) => { let c = null; for (const x of chs) if (x.start <= seq) c = x; else break; const x = c && byStart.get(c.start); return x ? { number: x.number ?? null, start: x.start } : null; };
-    return tocRows(flattenToc(book.toc), { seqOf, chapterOf, atSeq: bookSeqNow(), tidy: tidyTitle });
+    return tocRows(flattenToc(book.toc), { seqOf: (href) => spineMemo.places.get(href) ?? null, chapterOf, atSeq: bookSeqNow(), tidy: tidyTitle });
   }
   async function openBookContents() {
     if (!s.map?.exact) return;
@@ -211,6 +245,9 @@ export function mountReader(root) {
       const key = s.key;
       try { spineMemo = { key, items: (await api.bookSpine(key))?.items || [] }; } catch { toast("Couldn't read the book's contents.", "error"); return; }
     }
+    const book = foliateBook();
+    if (!book) return;
+    if (!spineMemo.places) { try { spineMemo.places = await placeToc(book, spineMemo.items); } catch { toast("Couldn't read the book's contents.", "error"); return; } }
     if (disposed) return;
     contents?.close();
     contents = openContents({ sheet, h, rows: bookTocRows, onClose: () => { contents = null; },
@@ -233,6 +270,8 @@ export function mountReader(root) {
       if (!compLeaving && !disposed) paintTabs();
     },
     openContents: () => openBookContents(),
+    // The pane changes the page's width: once the layout has settled the pages go back to the block being read.
+    relaid: () => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { if (!disposed) reading.refit(); }, 300))); },
   });
   // The buttons follow the Book view (Aa can switch it on and off without a repaint), and the remembered pane opens with it.
   const shellWatch = typeof MutationObserver === "function" ? new MutationObserver(() => {
@@ -785,7 +824,8 @@ export function mountReader(root) {
   });
   /** The way back from Read: Back when Read was opened from another tab here, else a switch to Overview. */
   function goWayBack() {
-    if (s.tab !== "read") return;
+    if (mainTab() !== "read") return;
+    if (compTab != null) { compLeaving = true; try { companion.close(); } finally { compLeaving = false; } }
     const w = wayBack(history.state);
     if (w.back) { history.back(); return; }
     s.tab = w.tab; paintTabs(); saveUrl();
@@ -1532,6 +1572,7 @@ export function mountReader(root) {
       // each picture by its id now or the one it opened with (a fix files a new id before the art set is fetched again)
       if (lightboxHides(s.art.lightbox.ids(), shown)) { s.art.lightbox.close(); s.art.lightbox = null; }
     }
+    contents?.refresh();   // the Book view's contents name chapters by the position now
     editor.viewChanged();   // an open Merge with… sheet follows the view, or closes when an entry left it
     if (s.art.sheet && !sheetVisible(s.art.sheet)) { const o = s.art.sheet.opened; s.art.sheet = null; o.then((sh) => sh?.close(true)); }
     else if (s.art.sheet?.sh && !sheetTextVisible(s.art.sheet.sh)) {

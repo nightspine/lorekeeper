@@ -46,7 +46,8 @@
   .read-view.is-book .read-back-short { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .read-view.is-book .read-bar-row { gap: 2px; }
   .read-view.is-book .read-progress { gap: 0 8px; line-height: 1.25; }
-  .read-view.is-book .read-progress > span { overflow: visible; text-overflow: clip; white-space: normal; }
+  .read-view.is-book .read-progress { flex-direction: column; flex-wrap: nowrap; justify-content: center; }
+  .read-view.is-book .read-progress > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .read-view.is-book .read-bar .btn.read-jump { padding: 0 8px; }
   .read-bar .bk-btn { min-width: 44px; min-height: 44px; padding: 0 10px; }
   .read-bar .bk-btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
