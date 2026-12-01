@@ -65,8 +65,10 @@ function firstPoint(el) {
 // Content-Security-Policy), so a way past the cleaning, such as markup the parser rebuilds differently, still runs nothing.
 // It also loads nothing from outside the book (foliate turns the book's own files into blob: URLs): no remote picture,
 // font or style sheet can tell anyone the book is being read. 'self' is for the app's own Manrope.
-const POLICY = "default-src 'none'; script-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; "
-  + "img-src blob: data:; media-src blob: data:; font-src blob: data: 'self'; style-src blob: data: 'self' 'unsafe-inline'";
+// The app's own picture files (/api/art/...) are the one thing a page may load from outside the book: the Reader's figures.
+const ART = () => (globalThis.location?.origin && globalThis.location.origin !== "null" ? ` ${globalThis.location.origin}/api/art/` : "");
+const policy = () => "default-src 'none'; script-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; "
+  + `img-src blob: data:${ART()}; media-src blob: data:; font-src blob: data: 'self'; style-src blob: data: 'self' 'unsafe-inline'`;
 
 /** An EPUB document foliate is about to make a URL for, cleaned (booksafe.js) and given the policy, as text. */
 export function safeDocument(text, type) {
@@ -85,7 +87,7 @@ export function safeDocument(text, type) {
     if (!head) { head = doc.createElementNS(ns, "head"); root.insertBefore(head, root.firstChild); }
     const meta = doc.createElementNS(ns, "meta");
     meta.setAttribute("http-equiv", "Content-Security-Policy");
-    meta.setAttribute("content", POLICY);
+    meta.setAttribute("content", policy());
     head.insertBefore(meta, head.firstChild);
   }
   const out = type === "text/html" ? `<!DOCTYPE html>\n${root?.outerHTML ?? ""}` : new XMLSerializer().serializeToString(doc);
@@ -119,6 +121,9 @@ function guard(book) {
  *   current()      the block the Reader is at now (a page with no text never moves past it)
  *   onKey(ev)      a key pressed while focus is inside the book's pages (the Reader's own keys)
  *   onUnmapped(i, reason)  a section whose blocks do not agree with the server (said once per section)
+ *   decorate       [{ apply(doc, section, ctx), clear(doc) }]: what goes into each loaded section's page after tagging (lit
+ *                  names, figures); `section` is { index, first, count }, `ctx` is `o.context()` plus `laterSeqs(doc)`
+ *   context()      what the decorators need from the Reader now (the gated view, positions, openers)
  * @returns {Promise<object>} the view, opened at `seq` (or at the saved page `cfi` when it holds that block)
  */
 export async function createBookView(o) {
@@ -129,7 +134,7 @@ export async function createBookView(o) {
   const starts = spineStarts(items);
   const view = document.createElement("foliate-view");
   view.className = "book-foliate";
-  const st = { ours: 0, flow: o.flow === "scrolled" ? "scrolled" : "paginated", mapped: new Map(), told: new Set(), seq: null, shown: null, destroyed: false, css: "", selected: false, relayoutUntil: 0, anchor: null, settleTimer: 0 };
+  const st = { ours: 0, flow: o.flow === "scrolled" ? "scrolled" : "paginated", mapped: new Map(), told: new Set(), seq: null, shown: null, destroyed: false, css: "", selected: false, relayoutUntil: 0, anchor: null, settleTimer: 0, docs: new Map() };
 
   // ---- tagging, before each section is laid out -------------------------------------------------------------------
   function tag(doc, index) {
@@ -144,8 +149,45 @@ export async function createBookView(o) {
       o.onUnmapped?.(index, t.reason);
     }
   }
+  // ---- decorators: index content in the pages (names, figures) ----------------------------------------------------------
+  /** The blocks of `doc` that start on a later page than the one on screen (null when `doc` is not the page on screen). */
+  function laterSeqs(doc) {
+    const loc = view.lastLocation;
+    const c = view.renderer?.getContents?.()[0];
+    const range = loc?.range;
+    if (!range || !c || c.doc !== doc || range.startContainer?.ownerDocument !== doc) return null;
+    const out = [];
+    for (const el of doc.querySelectorAll("[data-lk-seq]")) {
+      const [n, off] = firstPoint(el);
+      let at;
+      try { at = range.comparePoint(n, off); } catch { at = 0; }
+      if (at > 0) out.push(+el.dataset.lkSeq);
+    }
+    return out;
+  }
+  function decorate(doc, index) {
+    const item = items[index];
+    if (!o.decorate?.length || !item || !st.mapped.get(index)) return false;
+    const section = { index, first: starts[index] ?? 0, count: item.count > 0 ? item.count : 0 };
+    const ctx = { ...(o.context?.() ?? {}), laterSeqs, session: o.key };
+    let changed = false;
+    for (const d of o.decorate) { try { if (d.apply(doc, section, ctx)) changed = true; } catch (e) { console.warn("Book view: a decorator failed", e); } }
+    return changed;
+  }
+  /** Every loaded section again, after the view, the position or the Aa choices changed. */
+  function refresh() {
+    if (st.destroyed) return;
+    for (const [index, doc] of [...st.docs]) {
+      if (!doc.defaultView) { st.docs.delete(index); continue; }
+      decorate(doc, index);
+    }
+    // Content only ever goes after the page on screen (or into a section that is not): foliate re-flows around the same
+    // place on its own, and a relocation that keeps the block being read is ignored (readerMoved), so nothing moves.
+  }
   view.addEventListener("load", ({ detail: { doc, index } }) => {
     tag(doc, index);
+    st.docs.set(index, doc);
+    decorate(doc, index);
     doc.addEventListener("keydown", (ev) => o.onKey?.(ev));
     // A tap that only clears a selection (one was there when the finger went down) never turns the page.
     doc.addEventListener("pointerdown", () => { st.selected = Boolean(String(doc.getSelection?.() || "").trim()); }, true);
@@ -316,11 +358,14 @@ export async function createBookView(o) {
     },
     /** The pages were resized from outside (the companion pane): back on the layout anchor's page. */
     relayout() { st.relayoutUntil = performance.now() + 2500; scheduleSettle(); },
+    /** Put the decorators' content in every loaded section again (the view or the position changed). */
+    refresh,
     /** Whether section `index` was tagged (a section not loaded yet is undefined). */
     mapped: (index) => st.mapped.get(index),
     destroy() {
       st.destroyed = true;
       clearTimeout(st.settleTimer);
+      for (const doc of st.docs.values()) for (const d of o.decorate || []) { try { d.clear(doc); } catch {} }
       try { view.close(); } catch {}
       view.remove();
     },
