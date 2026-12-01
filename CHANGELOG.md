@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.47.1](https://github.com/nightspine/lorekeeper/compare/v0.47.0...v0.47.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* a story chapter is never publication matter, so named chapters and prologues keep their cast ([#297](https://github.com/nightspine/lorekeeper/issues/297)) ([a0b38a4](https://github.com/nightspine/lorekeeper/commit/a0b38a459278f005775fbc7690204f489af87aea))
+
 ## [0.47.0](https://github.com/nightspine/lorekeeper/compare/v0.46.0...v0.47.0) (2026-12-01)
 
 
