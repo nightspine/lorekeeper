@@ -172,7 +172,7 @@ export function mountReader(root) {
     moments: (chapters) => readMoments(chapters),
     eventPictures: (id) => readEventPictures(id),
     pictureSrc: (p) => picSrc(p),
-    openPictures: (pics, i) => showPictures(pics, i, (p) => clampSummary(eventSummary(p.rec.target, s.series ? s.book : null) || "")),
+    openPictures: (pics, i, caption = null) => showPictures(pics, i, caption ? () => caption : (p) => clampSummary(eventSummary(p.rec.target, s.series ? s.book : null) || "")),
     comics: (n) => readComics(n),
     comicNode: (pics, title) => comicNode(pics, title),
     picturesOn: () => Boolean(s.art.on),   // the head row's Pictures switch: off, the text has no figure or placeholder

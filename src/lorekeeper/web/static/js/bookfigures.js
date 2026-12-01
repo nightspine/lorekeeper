@@ -74,7 +74,12 @@ function pictureBox(doc, item, i, open) {
     img.setAttribute("decoding", "async");
     img.setAttribute("draggable", "false");
     // A file that fails to load leaves nothing.
-    img.addEventListener("error", () => { const f = btn.closest(".lk-fig"); if (f) f.hidden = true; });
+    // Only this picture goes; the figure goes when none of its pictures is left.
+    img.addEventListener("error", () => {
+      btn.hidden = true;
+      const f = btn.closest(".lk-fig");
+      if (f && ![...f.querySelectorAll(".lk-fig-pic")].some((b) => !b.hidden)) f.hidden = true;
+    });
     btn.appendChild(img);
   }
   btn.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); open(i); });
@@ -93,6 +98,12 @@ export function buildFigure(doc, item) {
       const row = el(doc, "div", "lk-fig-row");
       for (let i = 0; i < Math.min(3, item.pics.length); i++) row.appendChild(pictureBox(doc, item, i, open));
       fig.appendChild(row);
+      if (item.pics.length > 3) {
+        const more = el(doc, "button", "lk-fig-more", `${item.pics.length - 3} more`);
+        more.type = "button";
+        more.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); open(3); });
+        fig.appendChild(more);
+      }
     }
     if (item.caption) fig.appendChild(el(doc, "figcaption", "lk-fig-cap", item.caption));
     if (item.note) fig.appendChild(el(doc, "p", "lk-fig-note", item.note));
@@ -128,6 +139,7 @@ const CSS = `
 .lk-fig-empty { display: flex; align-items: center; gap: .7em; padding: .8em 1em; border: 1px dashed currentColor; border-color: rgba(127,127,127,.5); border-radius: 6px; }
 .lk-fig-icon { opacity: .7; }
 .lk-fig-sum { flex: 1 1 auto; margin: 0; font-size: .85em; line-height: 1.4; text-indent: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.lk-fig-more { min-height: 44px; padding: 0 4px; font: inherit; font-size: .85em; color: inherit; background: none; border: 0; text-decoration: underline; cursor: pointer; }
 .lk-fig-draw { flex: none; min-height: 44px; padding: 0 14px; font: inherit; font-size: .85em; color: inherit; background: transparent; border: 1px solid rgba(127,127,127,.6); border-radius: 12px; cursor: pointer; }
 `;
 function sheetFor(doc) {
