@@ -2637,7 +2637,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         return {"clothes": c, **({"panels": list(ps)} if ok else {})}
 
     def picture_json(ctx: dict, slug_: str, rec: dict, hashes: list[str] | None = None) -> dict:
-        rec = art_read(ctx, rec)
+        rec = {k: v for k, v in art_read(ctx, rec).items() if k != "forwardLook"}   # metadata of the writer's material: never served
         out = {**rec, "url": f"/api/art/{ctx['hash']}/{slug_}/{rec['id']}"}
         if isinstance(rec.get("userRefs"), list):   # the person's own pictures, each served from the edition's `refs/`
             out["userRefs"] = [{**r, "url": f"/api/art/{ctx['hash']}/refs/{r['sha']}"} for r in rec["userRefs"]
@@ -2981,7 +2981,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         def gate_set(m: dict) -> list[dict]:
             keep = []
             for r in (shown.visible_art(m, ords, pos, whole) if known else m.get("pictures", [])):
-                r = {k: v for k, v in r.items() if k not in ("faceFacts", artmod.LEGACY_FACE)}
+                r = {k: v for k, v in r.items() if k not in ("faceFacts", "forwardLook", artmod.LEGACY_FACE)}
                 if known and shown.unfinished_sources(r.get("inherits"), book=book_key, finished=fin, earlier=earlier,
                                             fallback=bool(earlier)):
                     for k in DRAWING_TEXT:

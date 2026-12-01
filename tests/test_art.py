@@ -533,36 +533,115 @@ def vesna_doc():
 VESNA = ("an old woman", ["tall", "white hair", "a black shawl", "a hooked nose"])
 
 
-def test_a_portrait_shows_from_the_first_appearance_and_the_look_first_described_is_a_second_version():
+def test_a_first_portrait_is_filed_at_the_first_appearance_and_drawn_from_the_look_the_book_first_describes():
     # Dracula: the Count's first profile (chapter I, a letter writer) shows no look; chapter II describes him at length
     bk, d = vesna_doc()
     il, rep, sink, t, im = run(d, bk)
     mine = [p for p in pics(sink, "portrait") if p["target"] == "vesna"]
-    assert [p["from"] for p in mine] == ["a2", "a9"]                       # the first appearance, then the look told later
+    assert [p["from"] for p in mine] == ["a2"]                             # one portrait, at the first appearance
     asked = [p for p in t.scenes() if drawing(p) == "Vesna"]
-    assert len(asked) == 2 and not any(w in asked[0] for w in ("white hair", "hooked nose", "black shawl"))
-    assert "a tall old woman with white hair" in asked[-1] and "a9" in mine[1]["sources"]
-    assert not t.compared                  # the version at the first look always draws: it is never compared
+    [w] = [x for x in writer_calls(t) if "<entry_to_draw name=\"Vesna\"" in x]
+    assert tag(w, "later_look") == "Is a tall old woman with white hair." and "white hair" not in tag(w, "entry_to_draw")
+    assert mine[0]["forwardLook"] == ["bk.vesna.f1"] and "a9" not in mine[0]["sources"]     # metadata; never a source
+    assert len(asked) == 1 and not rep.versions and not t.compared
     # a paragraph that names her beside look words is not enough: it may describe someone else
     bk, d = vesna_doc()
     d["entities"][-1]["facets"].pop()
     il, rep, sink, t, im = run(d, bk)
     assert [p["from"] for p in pics(sink, "portrait") if p["target"] == "vesna"] == ["a2"]   # at her first profile
+    assert "forwardLook" not in pics(sink, "portrait")[0]
 
 
-def test_a_look_told_within_the_minimum_gap_is_one_portrait_with_the_look(monkeypatch):
-    monkeypatch.setattr(art, "MIN_GAP", 30)
+def forward_doc(extra=(), names=None):
+    """Vesna: met at a2 (a letter writer), described at a9 (a tall old woman with white hair); `extra` facets and `names` as given."""
     bk, d = vesna_doc()
-    il, rep, sink, t, im = run(d, bk, portraits={"vesna"}, level="none")
-    assert [p["from"] for p in pics(sink)] == ["a9"]
+    v = d["entities"][-1]
+    v["facets"] += list(extra)
+    if names:
+        v["names"] = names
+    return bk, d
 
 
-def test_a_first_portrait_is_planned_at_the_first_appearance_even_when_a_description_comes_later():
-    bk, d = vesna_doc()
-    il = art.Illustrator([art.Book(d, bk, Mem())], Text(), Image(), "ink", portraits={"vesna"}, log=lambda *_: None)
+def forward_of(d, bk, **kw):
+    il = art.Illustrator([art.Book(d, bk, Mem())], Text(), Image(), "ink", portraits={"vesna"}, log=lambda *_: None, **kw)
     il.classify(0, ["vesna"])
-    assert [(j.anchor, j.change) for j in il._versions(0, il.books[0].ents["vesna"])] == [("a2", ""), ("a9", "Is a tall old woman with white hair.")]
-    assert [j.first_look for j in il._versions(0, il.books[0].ents["vesna"])] == [False, True]
+    il.pick_looks(0, ["vesna"])
+    return il, il._versions(0, il.books[0].ents["vesna"])
+
+
+def test_a_look_told_after_a_change_of_look_does_not_come_forward():
+    # a lasting change (a scar) at a5, before the description at a9: the first portrait is the face she met with
+    scar = {"id": "bk.vesna.f2", "from": "a5", "basis": "stated", "evidence": ["a5"], "text": "Her cheek was scarred by the fire."}
+    bk, d = forward_doc([scar])
+    il, vs = forward_of(d, bk)
+    assert vs[0].forward == [] and vs[0].anchor == "a2"
+    pr = il.make_prompt(vs[0])
+    assert "<later_look>" not in il.text.prompts[-1] and not pr.forward and "white hair" not in il.text.prompts[-1]
+
+
+def test_a_description_after_a_change_is_not_used_in_the_first_portrait_and_keeps_its_own_version():
+    scar = {"id": "bk.vesna.f2", "from": "a5", "basis": "stated", "evidence": ["a5"], "text": "Her cheek was scarred by the fire."}
+    bk, d = forward_doc([scar])
+    il, vs = forward_of(d, bk)
+    assert [j.anchor for j in vs] == ["a2", "a5"] and all(not j.forward for j in vs)    # the change is its own version, as before
+    il.make_prompt(vs[1])
+    assert "<later_look>" not in il.text.prompts[-1]                                      # later versions never carry it
+
+
+def test_a_name_gained_between_the_first_portrait_and_the_description_brings_nothing_forward():
+    # met as "the stranger" at a2 and named at a5: a hidden identity is drawn as seen, and the look gets its own version
+    names = [{"value": "the stranger", "kind": "primary", "from": "a2"}, {"value": "Vesna", "kind": "alias", "from": "a5"}]
+    bk, d = forward_doc(names=names)
+    il, vs = forward_of(d, bk)
+    assert [j.anchor for j in vs] == ["a2", "a9"] and not vs[0].forward and vs[1].first_look
+    # a fuller form of the name it already had is no new person
+    names = [{"value": "Vesna", "kind": "primary", "from": "a2"}, {"value": "Old Vesna", "kind": "alias", "from": "a5"}]
+    bk, d = forward_doc(names=names)
+    il, vs = forward_of(d, bk)
+    assert [j.anchor for j in vs] == ["a2"] and vs[0].forward == [("bk.vesna.f1", "Is a tall old woman with white hair.")]
+
+
+def test_only_picked_look_sentences_come_forward_never_a_role_a_tie_or_an_event():
+    text = ("Is a tall old woman with white hair. She is the miller's wife and rules the town. Her husband's long coat hangs on her. "
+            "Later she dies of the fever.")
+    bk, d = forward_doc()
+    d["entities"][-1]["facets"][-1]["text"] = text
+    il, vs = forward_of(d, bk)
+    assert vs[0].forward == [("bk.vesna.f1", "Is a tall old woman with white hair.")]    # 2 isn't a look, 3 states a tie, 4 is hindsight
+    pr = il.make_prompt(vs[0])
+    w = il.text.prompts[-1]
+    assert tag(w, "later_look") == "Is a tall old woman with white hair." and "wife" not in w and "fever" not in w
+    assert pr.forward == ["bk.vesna.f1"] and "a9" not in pr.sources
+
+
+def test_no_first_look_version_is_planned_when_the_look_comes_forward_and_the_estimate_follows():
+    bk, d = forward_doc()
+    il, vs = forward_of(d, bk)
+    assert len(vs) == 1 and not any(j.first_look for j in vs)
+    il.man[0]["lookSentences"] = {}                               # no picks cached: nothing to bring forward, a version of its own
+    assert [j.anchor for j in il._versions(0, il.books[0].ents["vesna"])] == ["a2", "a9"]
+    # the estimate plans from the cache only: with the picks made it is one portrait, and the plan agrees with the run
+    il5, vs5 = forward_of(d, bk)
+    assert il5._portrait_jobs(0, classify=False)[0].forward and len(il5._portrait_jobs(0, classify=False)) == 1
+    bk, d = forward_doc()
+    il4 = art.Illustrator([art.Book(d, bk, Mem())], Text(picks=False), Image(), "ink", portraits={"vesna"}, log=lambda *_: None)
+    il4.classify(0, ["vesna"])
+    il4.pick_looks(0, ["vesna"])
+    assert [(j.anchor, j.first_look) for j in il4._versions(0, il4.books[0].ents["vesna"])] == [("a2", False), ("a9", True)]
+
+
+def test_an_on_demand_portrait_at_a_later_position_gets_the_forward_look_while_the_first_version_is_in_force():
+    bk, d = forward_doc()
+    il, t = fresh(d, bk)
+    job = il.job("portrait", "vesna", at="a11")            # she is described at a9: that is the same first version
+    assert job.anchor == "a2"
+    il.make_prompt(job)
+    assert tag(writer_calls(t)[-1], "later_look") == "Is a tall old woman with white hair."
+    rec = il.draw(job, il.make_prompt(job))
+    assert rec["from"] == "a2" and rec["forwardLook"] == ["bk.vesna.f1"]
+    early = il.job("portrait", "vesna", at="a5")           # a reader at a5 has the same first portrait: the look comes forward
+    assert early.anchor == "a2"
+    assert "later_look" in art.PORTRAIT_WRITER and "no names, roles, ties or events" in art.PORTRAIT_WRITER
 
 
 # ---- portraits round 2 (review-portraits.md): no look reaches a picture unless the text states it
@@ -2311,10 +2390,11 @@ def test_an_earlier_profile_reaches_a_portraits_material_with_its_paragraph_only
     assert "A look the material stated earlier" in art.WRITER and "<earlier_look>" in art.PORTRAIT_WRITER
     il.make_prompt(il.job("portrait", "mira", at="a5"))               # her hair profile is the current one, not an earlier look
     w = writer_calls(t)[-1]
-    assert "braided" not in (tag(w, "earlier_look") or "") and "braided" in tag(w, "entry_to_draw") and "silver coin" not in w
+    # her first portrait (a0) is drawn from how the book first describes her, told at a2: a <later_look>
+    assert "braided" not in (tag(w, "earlier_look") or "") and "braided" in tag(w, "later_look") and "silver coin" not in w
     il.make_prompt(il.job("portrait", "mira", at="a1"))               # nothing past the reader's position
     w = writer_calls(t)[-1]
-    assert "braided" not in w and "single heavy braid" not in w and "silver coin" not in w
+    assert "single heavy braid" not in w and "silver coin" not in w     # the look comes forward as a sentence, not its paragraph
 
 
 def test_an_earlier_books_look_reaches_the_material_only_when_the_reader_finished_that_book():
@@ -2818,7 +2898,7 @@ def test_until_before_the_first_look_draws_the_first_profile_instead():
     asked = [p for p in t.scenes() if drawing(p) == "Vesna"]
     assert asked and not any(w in p for p in asked for w in ("white hair", "hooked nose", "black shawl"))   # the a9 look
     _, _, sink2, _, _ = run(d, bk, portraits={"vesna"}, level="none")
-    assert [p["from"] for p in pics(sink2)] == ["a2", "a9"]  # a bulk run's plan when nothing limits it
+    assert [p["from"] for p in pics(sink2)] == ["a2"]         # a bulk run's plan when nothing limits it: the look comes forward
 
 
 def test_a_reader_who_has_not_finished_the_earlier_book_gets_partial_pictures_of_this_one_only():
@@ -3485,7 +3565,8 @@ def test_the_look_index_on_a_miss_is_one_picker_call_and_a_failure_keeps_the_old
     cheap = Text()
     il, t = fresh(d, bk, cheap_text=cheap)
     assert il.job("portrait", "mira", at="a11").anchor == "a4"
-    assert [LOOK_CALL in p for p in cheap.prompts] == [True] and not t.prompts       # on the picker, never the writer
+    # on the picker, never the writer: the look index, then the look sentences (a first portrait's forward look needs them)
+    assert [LOOK_CALL in p for p in cheap.prompts] == [True, False] and not t.prompts
     il, t = fresh(d, bk, cheap_text=LookDown())
     assert il.job("portrait", "mira", at="a11").anchor == "a7"         # later than needed, never unsafe
     assert il.man[0]["looks"] == {}                                    # nothing cached: the next request tries again
@@ -3502,7 +3583,7 @@ def test_the_look_index_of_another_style_set_of_the_edition_is_read_with_no_call
     il, _ = fresh(d, bk, style="oil", books=[art.Book(d, bk, oil)])
     il.job("portrait", "mira", at="a11")                                # classified into the oil set
     il, t = fresh(d, bk, books=[art.Book(d, bk, Mem(), likeness={"oil": oil})])
-    assert il.job("portrait", "mira", at="a11", looks="cached").anchor == "a4" and not t.prompts
+    assert il.job("portrait", "mira", at="a11", looks="cached").anchor == "a4" and not any(LOOK_CALL in p for p in t.prompts)
 
 
 def test_an_entity_after_the_position_is_still_not_visible_and_runs_keep_their_versions():
@@ -5063,12 +5144,12 @@ def test_a_persons_portrait_is_byte_for_byte_what_it_was():
     h = lambda s: hashlib.sha256(s.encode()).hexdigest()[:16]     # noqa: E731
     # pinned from main before the frame followed the type: the writer's system text, its task line, the frame and crop, the
     # reference note, the writer's whole material and the assembled prompt of one portrait
-    assert h(art.PORTRAIT_WRITER) == "5ae0fd9477443a6e" and h(art.TASKS["portrait"]) == "459ca36cbfd2fbb3"
+    assert h(art.PORTRAIT_WRITER) == "e42476382db66a88" and h(art.TASKS["portrait"]) == "459ca36cbfd2fbb3"
     assert h(art.PORTRAIT_FRAME_MID + art.PORTRAIT_CROP) == "a1b1fd9583edcd6a" and h(art.SAME_FIGURE) == "e7e8daf03b31147e"
     il, t = fresh(style="anime")
     job = il.job("portrait", "mira", at="a11", looks="off")
     pr = il.make_prompt(job)
-    assert h(t.systems[-1]) == "5ae0fd9477443a6e" and h(writer_calls(t)[-1]) == "b6561d3bc34cff01"
+    assert h(t.systems[-1]) == "e42476382db66a88" and h(writer_calls(t)[-1]) == "b6561d3bc34cff01"
     assert h(pr.text) == "85ac2b21a85a89ee" and pr.shape == job.shape == "portrait" and il.frame_of(job) == "bust"
     assert "frame" not in il.draw(job, pr)                    # a bust's record has no frame key, as every older one
 
@@ -5492,7 +5573,7 @@ def test_the_version_at_the_first_look_is_never_compared_and_drift_is_told_the_l
     def judge(prompt):
         seen.append(prompt)
         return {"same": True, "differs": []} if "white hair" in prompt else {"same": False, "differs": ["hair"]}
-    eye = Seeing(compare=False, same_prompt=judge)
+    eye = Seeing(compare=False, same_prompt=judge, picks=False)     # no look sentences: the look cannot come forward
     il, rep, sink, t, im = run(d, bk, text_=eye, portraits={"vesna"}, level="none", drift_check=True)
     assert [p["from"] for p in pics(sink)] == ["a2", "a9"] and not eye.compared and len(im.calls) == 2
     assert len(seen) == 1 and "Is a tall old woman with white hair." in seen[0]

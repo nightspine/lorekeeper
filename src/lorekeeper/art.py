@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Callable, Collection, Protocol, Sequence
 
 from . import anchors as A
-from . import carry, epub, gating, images, llm
+from . import carry, epub, gating, images, joins, llm
 from . import portraits as P
 from .chapters import recap_chapter
 from .common_words import SENTENCE_FIRST
@@ -341,6 +341,14 @@ PORTRAIT_FRAME_OLD = ("Portrait, head and shoulders to half length, the figure t
                       "looking toward the viewer.")
 OLDER_FRAMES = (PORTRAIT_FRAME_MID, PORTRAIT_FRAME_OLD)
 PORTRAIT_WORDS = (25, 110)      # what the checks accept; the writer is asked for 40 to 90
+# A first portrait is filed at the entity's first appearance but drawn from how the book first describes it (the "forward
+# look": the picked look sentences of the earliest look stretch, never past a lasting change of look or a new name), sent in
+# <later_look>; at most this many characters of it.
+FORWARD_CHARS = 700
+FORWARD_LINE = ("- A <later_look>, when there is one, says how the figure looks when the book first describes them, though the "
+                "reader may have met them earlier: use it for their face, hair, eyes, skin, build and age. Write nothing else "
+                "from it: no names, roles, ties or events. Where it disagrees with the <entry_to_draw>, the entry's lasting "
+                "change wins.\n")
 # A portrait is the one picture that must name how the figure looks, so a feature the material leaves out is where an image
 # model's default (or a writer's memory of the book) gets in: it is told to keep that feature plain, never to pick a value.
 UNSTATED_LOOK = ("- When the material does not state their hair colour, eye colour or skin tone, keep that feature plain and "
@@ -361,7 +369,7 @@ PORTRAIT_WRITER = WRITER.replace(_SCENE_FORM, (
 - Describe only what shows from mid-chest up, as the figure looks at this moment: face, age, skin, hair, eyes, the marks, scars, wounds and tattoos on the face, neck and shoulders, their build as it shows in the neck and shoulders, and what they wear on the head, neck, shoulders and upper chest (a hood, a collar, a cloak at the shoulders, a badge on the breast).
 - Never the hands or the arms below the shoulder, anything held or carried, a belt or anything at the waist or hip, the legs or the feet, even where the material describes them: they are out of frame, and naming them makes the image model draw the whole figure small. No action or gesture, nothing in the mouth, no events, no smoke or breath, no other figures.
 - Expression: one short phrase at most, and only as the material shows their usual or current bearing.
-""" + UNSTATED_LOOK + HUMAN_SKIN + PASSING_STATE + """- Their people, caste or role stays ("a tidewarden", "of the Ashen caste"), with what that looks like as the material gives it.
+""" + FORWARD_LINE + UNSTATED_LOOK + HUMAN_SKIN + PASSING_STATE + """- Their people, caste or role stays ("a tidewarden", "of the Ashen caste"), with what that looks like as the material gives it.
 - Background: one short clause at most: from <surroundings> when it is given, else plain ("a plain dark background"); never a room or place the passages tell a scene in, nor its objects. Light: one short clause.
 Return "text": the prompt.""")
 assert PORTRAIT_WRITER.count("This prompt is for a portrait") == 1
@@ -2155,6 +2163,7 @@ class Job:
     chapter: dict | None = None
     change: str = ""          # a portrait's reason for a new version (what changed), "" for the first
     first_look: bool = False  # a portrait version planned where the entity's look is first described (never compared: it draws)
+    forward: list[tuple[str, str]] = field(default_factory=list)   # a first portrait's forward look: (item id, look sentence)
     shape: str = ""
     finished: frozenset[str] | None = None   # earlier book keys the reader finished (None: all, as a run)
     # the reader's frontier (book index, anchor ordinal) when the job was asked for at a position (`Illustrator.job` with `at`);
@@ -2196,6 +2205,8 @@ class Prompt:
     # scene, [{"entity", "anchor"}] in label order: the writer was told they have one (portrait="yes"), and `draw` draws each
     # first (that version), as the scene's reference for its label. Empty: none (a run, a redraw, a portrait, or the person declined)
     pending: list[dict] = field(default_factory=list)
+    # a first portrait's <later_look>: the ids of the items its sentences come from (metadata for the record, never served)
+    forward: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -4024,6 +4035,7 @@ class Illustrator:
         # classifier's phrase
         changes = [(o, it["from"], it["text"]) for o, it in own if idx.get(it["id"], {}).get("change")]
         look_at = None                  # where the look is first told, when a version is planned there
+        forward: list[tuple[str, str]] = []   # the first portrait's forward look (item id, sentence): shown from the first appearance
         if before:
             start = None
         elif profiled and (facets or looks or mine):     # an item in reach starts it even when every profile is past `until`
@@ -4032,8 +4044,10 @@ class Illustrator:
                 at = looks[0]["from"]
                 if b.ord_of[at] > b.ord_of[start]:
                     if b.seq_of[at] - b.seq_of[start] >= MIN_GAP:
-                        look_at = at
-                        changes = sorted(changes + [(b.ord_of[at], at, looks[0]["text"])], key=lambda t: t[0])  # the look told later
+                        forward = self._forward_look(bi, e, start, looks, own, idx, changes)
+                        if not forward:     # the look cannot come forward: a version where it is told, as before
+                            look_at = at
+                            changes = sorted(changes + [(b.ord_of[at], at, looks[0]["text"])], key=lambda t: t[0])
                     else:
                         start = at       # told within MIN_GAP of the first appearance: one portrait, with the look
         else:
@@ -4057,7 +4071,82 @@ class Illustrator:
             rest = sorted(range(1, len(versions)), key=lambda i: (-length[i], i))[:MAX_VERSIONS - 1]
             versions = [versions[i] for i in [0] + sorted(rest)]
         shape = shape_for("portrait", e.get("type"))
-        return [Job("portrait", eid, bi, a, change=why, shape=shape, first_look=a == look_at and bool(why)) for a, why, _ in versions]
+        jobs = [Job("portrait", eid, bi, a, change=why, shape=shape, first_look=a == look_at and bool(why)) for a, why, _ in versions]
+        if jobs and forward and not jobs[0].change and start is not None and jobs[0].anchor == start:
+            jobs[0].forward = forward
+        return jobs
+
+    def _forward_of(self, bi: int, e: dict, anchor: str) -> list[tuple[str, str]]:
+        """The forward look (`_forward_look`) of the portrait of `e` filed at `anchor`: the one of its first planned portrait
+        when `anchor` is that portrait's own; [] for a later version, a place or a thing, and when nothing comes forward."""
+        vs = self._versions(bi, e)
+        return vs[0].forward if vs and not vs[0].change and vs[0].anchor == anchor else []
+
+    def _forward_look(self, bi: int, e: dict, start: str, looks: list[dict], own: list[tuple[int, dict]], idx: dict,
+                      changes: list[tuple[int, str, str]], finished: frozenset[str] | None = None) -> list[tuple[str, str]]:
+        """A first portrait's forward look: [(item id, one picked look sentence)] of the earliest look stretch of the entity in
+        book bi after `start` (its first portrait's anchor), or [] when nothing may come forward. Only this book's own facets
+        and profiles count (`looks`: flagged as a look by the look index, never an event), and only
+        - before the first lasting change of look after `start` (`changes`, any item flagged as a change, a turning point
+          included): a description after a change is that version's, never the first portrait's, and an item that is also a
+          change is none;
+        - the earliest stretch: the first look item and those within MIN_GAP blocks after it;
+        - when the entity gained no name in between that is not a form of one it had at `start` (a hidden or partly hidden
+          identity is drawn as seen: `_gained_name`);
+        - only the sentences the look-sentence picks (cached; no call here) name as telling how it looks, and of those none
+          with a tie word, hindsight wording or a capitalised word the book has not used by `start`: names, roles, ties and
+          events never come forward.
+        No `Job` is planned for it: `_versions` has the portrait at `start` carry it, `_make_prompt` sends it as <later_look>."""
+        b, eid = self.books[bi], e["id"]
+        first = looks[0]
+        o0, o1 = b.ord_of[start], b.ord_of[first["from"]]
+        if o1 <= o0 or idx.get(first["id"], {}).get("change"):
+            return []
+        end = min((o for o, _, _ in changes if o > o0), default=None)
+        if end is not None and end <= o1:
+            return []
+        stretch = [it for it in looks if b.ord_of[it["from"]] < (end if end is not None else 1 << 30)
+                   and b.seq_of[it["from"]] - b.seq_of[first["from"]] <= MIN_GAP and not idx.get(it["id"], {}).get("change")]
+        if not stretch or self._gained_name(bi, e, o0, max(b.ord_of[it["from"]] for it in stretch)):
+            return []
+        picks = self.look_sentences(bi, eid)
+        if not picks:
+            return []
+        known = self._known(bi, start, self._run_finished(bi) if finished is None else finished)
+        out: list[tuple[str, str]] = []
+        for it in stretch:
+            sents = self._sentences(it["text"])
+            for n in picks.get(it["id"], []):
+                if n >= len(sents):
+                    continue
+                ok, _ = P._checked(sents[n], known, "")      # source "": a tie word fails; hindsight and unknown names too
+                if ok is not None and not _opening_unknown(sents[n], known, "") and (sents[n] not in [s for _, s in out]):
+                    out.append((it["id"], sents[n]))
+        text, keep = "", []
+        for i, sent in out:                  # within FORWARD_CHARS, in reading order
+            if len(text) + len(sent) + 1 > FORWARD_CHARS:
+                break
+            text += (" " if text else "") + sent
+            keep.append((i, sent))
+        return keep
+
+    def _gained_name(self, bi: int, e: dict, start_ord: int, at_ord: int) -> bool:
+        """Whether the entity took a name after `start_ord` and up to `at_ord` (names by their own `from`) that is not a form of
+        a name it had at `start_ord` (`joins.name_groups`: titles, shorter and fuller forms, initials). Such an entity is first
+        known under one name and described under another: a hidden or partly hidden identity, drawn as seen. A name with no
+        anchor counts as its entity's first."""
+        b = self.books[bi]
+        old, new = [], []
+        for n in e.get("names", []):
+            o = b.ord_of.get(n.get("from"), b.ord_of.get(e.get("from"), 0))
+            (old if o <= start_ord else new if o <= at_ord else []).append(n["value"])
+        if not old:
+            old = [e["names"][0]["value"]] if e.get("names") else []
+        for n in new:
+            group = next((g for g in joins.name_groups(old + [n]) if n in g), [n])
+            if not any(o in group for o in old):
+                return True
+        return False
 
     # ---- the look index: which of an entity's items describe its look, and which change it
 
@@ -4223,6 +4312,13 @@ class Illustrator:
                 self._dirty.add(bi)
                 self._save(bi)
             return picks
+
+    def _pick_on_demand(self, bi: int, eid: str) -> None:
+        """Make the look sentences of one entity before its versions are planned on the prompt path (a first portrait's
+        forward look needs them; `_versions` itself only reads the cache). A run made them while planning; a failed call
+        leaves none and the look is planned as its own version."""
+        if self.pick_on_demand and eid in self.books[bi].ents and len(self._look_items(bi, eid)) > 1:
+            self.look_sentences(bi, eid, make=True)
 
     def pick_looks(self, bi: int, eids) -> None:
         """Make the look sentences of these entities of book bi ahead of their prompts (a run, while it plans); an entity with
@@ -4538,6 +4634,7 @@ class Illustrator:
             self.classify(bi, [e["id"]])
         except ValueError:
             pass                     # unclassified: `_versions` plans the first portrait only
+        self._pick_on_demand(bi, e["id"])
         at = b.ord_of[job.anchor] if limit is None else min(b.ord_of[job.anchor], limit)
         fit = [v for v in self._versions(bi, e) if b.ord_of[v.anchor] <= at]
         return fit[-1] if fit else None
@@ -4885,6 +4982,7 @@ class Illustrator:
             if got is None:
                 return fallback
             self.man[bi]["looks"][eid] = {"key": self._items_key(self.items(bi, eid)), "items": dict(got)}   # replaces a stale one
+        self._pick_on_demand(bi, eid)
         planned = self._versions(bi, e)
         reached = [j.anchor for j in planned if b.ord_of[j.anchor] <= b.ord_of[at]]
         return max(reached, key=b.ord_of.__getitem__) if reached else first
@@ -5031,6 +5129,7 @@ class Illustrator:
 
         material: list[str] = []
         others: list[str] = []
+        forward_ids: list[str] = []
         scene = job.kind not in ENTITY_KINDS
         setting_id = None
         if not scene:
@@ -5054,6 +5153,15 @@ class Illustrator:
                         sources.add(f["from"])
                     else:
                         inherits.add(self._bkey(j))
+            # a first portrait: how the book first describes the figure, told later (sentences only, up to the first lasting
+            # change of look; `_forward_look`). Its anchors are not sources: they lie after the picture's own
+            if job.kind == "portrait" and v["type"] in PORTRAIT_TYPES and job.target in b.ents:
+                forward = self._forward_of(bi, b.ents[job.target], anchor)
+                if forward:
+                    later = " ".join(sent for _, sent in forward)
+                    material.append(f"<later_look>{_esc(later)}</later_look>")
+                    plain.append(later)
+                    forward_ids = list(dict.fromkeys(i for i, _ in forward))
             # the passages, within one budget: first what the latest shown profile and details cite (the latest first, up to
             # about half the budget: how it looks at this point, an undead Lucy included), then how it was first described (the
             # first paragraphs that name it, and those its earliest profile and details cite), then the rest of what the shown
@@ -5287,7 +5395,7 @@ class Illustrator:
         return Prompt(self._assemble(body, bi, style, no_text), body, anchor, job.shape or SHAPE_OF[job.kind], [], refs,
                       sorted((a for a in sources if a in b.ord_of), key=b.ord_of.get), writer, check,
                       sorted(inherits - {me}), fin is not None, world, milieu, NOTE_VERSION, body, style, no_text, list(ids),
-                      figures, model_ref(model), list(job.panels) if job.kind == "comic" else None, pending)
+                      figures, model_ref(model), list(job.panels) if job.kind == "comic" else None, pending, forward_ids)
 
     def _say(self, why: str, bi: int, anchor: str, finished: frozenset[str] | None) -> str:
         """`explain(why)` for the reader at `anchor`: a caught name only when the whole name, as caught, occurs in the text the
@@ -6117,6 +6225,8 @@ class Illustrator:
                "references": [self.ref_id(r) for _, r in pr.references] if figures is None else [self.ref_id(r) for _, r, _ in sent or []],
                "sources": pr.sources, "inherits": list(pr.inherits),
                **({"notes": pr.version} if pr.version is not None else {})}
+        if pr.forward:
+            rec["forwardLook"] = list(pr.forward)      # metadata (item ids): never served
         if figures is not None:
             rec["figures"] = figures
         # no key: a bust (every older entity picture), and a person's own words with no type frame in them, which read as one
