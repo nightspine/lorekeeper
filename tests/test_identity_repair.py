@@ -19,7 +19,8 @@ TEXTS = [
     "Mrs. Westenra was naturally anxious concerning Lucy Westenra and sent for the doctor that day.",  # 6
     "Mrs. Westenra kissed Lucy and went upstairs to rest quietly in her small room tonight.",  # 7
     "Chapter II",                                                                  # 8
-    "Jack Seward kept his diary by the window every single night of the week.",    # 9
+    "Jack Seward kept his diary by the window every single night of the week, and wrote down what the patients said "
+    "at breakfast, at noon and in the evening, because the asylum was quiet and the long hours had to be filled by something, and so he wrote, and wrote again, until dawn.",    # 9
     "Morris laughed loudly at the supper table and Arthur could not help but smile.",  # 10
 ]
 CHAPTERS = (("Title page", 0), ("Chapter I", 3), ("Chapter II", 8))

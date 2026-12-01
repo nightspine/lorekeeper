@@ -14,10 +14,11 @@ Three faults the generator used to make (see `merge.two_people`, `merge.relative
    when the book uses it as a second person beside the entry's own names (`generate.names_two_people`, or a kin
    phrase, `generate.names_a_relative`) and never as an apposition ("Lucy, Mrs. Westenra"). It then folds into the
    one entry that already carries it, else becomes its own entry. `merge.canonicalize` then picks the display name.
-3. An entry made only from the book's credits (`credits_only`): every name appears only in front or back matter
-   (title page, imprint, licence: sections before the first story chapter, a short "To ..." block on a page of
-   short blocks or in a dedication section, and trailing sections the
-   web app's `NOT_STORY` rule calls not-story) and the story text never uses any of them. It is removed with its
+3. An entry made only from the book's credits (`credits_only`): every name appears only in publication matter
+   (`front_blocks`: the blocks before the first toc entry, a short "To ..." block on a page of short blocks or in
+   a dedication section, and every toc section the build's own story rule, `web.jobs.mark_story`, does not read as
+   story: title page, copyright, map, a licence, a cast list, "About the author", trailing back matter; a prologue
+   or a named chapter is story) and the story text never uses any of them. It is removed with its
    ties and its place in events (an event left with no entity is removed too). Every type is covered: a licence
    boilerplate "group" is as much a credit as an author "person".
 
@@ -52,22 +53,44 @@ def _toc(chapters) -> list[tuple[str, int]]:
                   key=lambda t: t[1])
 
 
-def front_blocks(blocks: list[Block], chapters=None) -> set[int]:
-    """The seqs of the book's publication matter: the blocks before the first story chapter (the first toc entry
-    `chapters.classify` calls a chapter or a divider; none: the first block of over `validate.PROSE_WORDS` words)
-    that sit in a toc section not in the story's voice (`VOICE`) and in the section's own spine document, or before
-    the first toc entry; plus every section after the story began whose title the web app's `NOT_STORY` rule
-    calls not-story (a licence, "About the author"; `VOICE` excepted), up to the next entry. A block before the
-    first story chapter that is in no section of its own (the spine document after a contents list: an author's
-    note with no title) is read as story text."""
-    from . import chapters as chapters_mod
-    from .web.jobs import NOT_STORY
-    toc = _toc(chapters)
+def story_sections(blocks: list[Block], chapters) -> list[dict]:
+    """The toc's sections with the build's own story rule applied (`web.jobs.mark_story`, over each section's real
+    word count, as `jobs.describe` passes them): `{title, start, end, words, story, titled}` in reading order. The rule that
+    decided what was extracted is the one that decides what is publication matter."""
+    from .web.jobs import mark_story
     n = len(blocks)
-    first = next((s for t, s in toc if chapters_mod.classify(t or "") in ("chapter", "divider")),
-                 n if toc else next((b.seq for b in blocks if len(b.words) > validate.PROSE_WORDS), n))
+    toc = [(t, s) for t, s in _toc(chapters) if 0 <= s < n]
+    secs = [{"title": t or "", "start": s, "end": toc[k + 1][1] if k + 1 < len(toc) else n} for k, (t, s) in enumerate(toc)]
+    for sec in secs:
+        sec["words"] = sum(len(b.words) for b in blocks[sec["start"]:sec["end"]])
+    mark_story(secs)
+    # the same rule by title alone: a short chapter (under `is_story`'s word floor) is not publication matter
+    # unless it comes before the story began; the generator reads short chapters, the web build just skips them
+    titled = [{"title": sec["title"], "words": max(sec["words"], 60)} for sec in secs]
+    mark_story(titled)
+    for sec, t in zip(secs, titled):
+        sec["titled"] = t["story"]
+    return secs
+
+
+def front_blocks(blocks: list[Block], chapters=None) -> set[int]:
+    """The seqs of the book's publication matter: the blocks before the first toc entry, and every toc section the
+    build's own story rule (`web.jobs.mark_story`) does not read as story (title page, copyright, a dedication, a
+    map, "About the author", a licence, a cast list, trailing back matter), except an author's note, preface or
+    introduction in the story's voice (`VOICE`). Before the first story section a section counts only in its own
+    spine document: a block after a contents list that sits in no section of its own is read as story text. A
+    prologue or a named chapter is story, whatever the toc calls the first "Chapter" or "Part". With no toc: the
+    blocks before the first block of over `validate.PROSE_WORDS` words."""
+    n = len(blocks)
+    toc = _toc(chapters)
+    if not toc:
+        first = next((b.seq for b in blocks if len(b.words) > validate.PROSE_WORDS), n)
+        secs: list[dict] = []
+    else:
+        secs = story_sections(blocks, chapters)
+        first = next((s["start"] for s in secs if s["story"]), next((s["start"] for s in secs if s["titled"]), n))
     out: set[int] = set()
-    # a dedication: a short block before the first story chapter that opens "To ...", "For ..." or "Dedicated ...",
+    # a dedication: a short block before the first story section that opens "To ...", "For ..." or "Dedicated ...",
     # and either sits on a page of short blocks only (its spine document holds none over DEDICATION_PAGE_WORDS words)
     # or in a toc section titled as a dedication; "For three days they rode..." beside long paragraphs is story
     long_spines = {b.spine for b in blocks if len(b.words) > DEDICATION_PAGE_WORDS}
@@ -77,17 +100,18 @@ def front_blocks(blocks: list[Block], chapters=None) -> set[int]:
         return bool(re.search(r"dedicat", title or "", re.I))
     out.update(b.seq for b in blocks[:min(first, n)] if b.words and len(b.words) <= DEDICATION_WORDS
                and b.words[0] in DEDICATION_OPENERS and (b.spine not in long_spines or titled_dedication(b.seq)))
-    start0 = toc[0][1] if toc else first
-    out.update(range(0, min(start0, first, n)))
-    for k, (title, start) in enumerate(toc):
-        end = toc[k + 1][1] if k + 1 < len(toc) else n
-        if not 0 <= start < n or VOICE.search((title or "").strip()):
+    out.update(range(0, min(secs[0]["start"] if secs else first, n)))
+    for sec in secs:
+        if sec["story"] or VOICE.search(sec["title"].strip()):
             continue
+        if sec["titled"] and sec["start"] >= first:   # only too short to count; the story has begun
+            continue
+        start, end = sec["start"], sec["end"]
         if start < first:
             spine = blocks[start].spine
-            out.update(b.seq for b in blocks[start:min(end, first, n)] if b.spine == spine)
-        elif NOT_STORY.search(title or ""):
-            out.update(range(start, min(end, n)))
+            out.update(b.seq for b in blocks[start:min(end, first)] if b.spine == spine)
+        else:
+            out.update(range(start, end))
     return out
 
 
