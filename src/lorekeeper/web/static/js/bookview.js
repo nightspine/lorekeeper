@@ -13,6 +13,7 @@
 import { api } from "./api.js";
 import { blocksFromDocument } from "./lorekeeper-client.js";
 import { DOCUMENT_TYPES, activeType, cleanCss, cleanDocument } from "./booksafe.js";
+import { marginTurns, reflowSeq } from "./booktype.js";
 import { readerMoved, savedCfi, seqAtFraction, seqOnBlankPage, seqOnScreen, spineStarts, tagSeqs, tapTurn, targetFor } from "./bookmap.js";
 
 const FOLIATE = new URL("../vendor/foliate/view.js", import.meta.url).href;
@@ -177,12 +178,12 @@ export async function createBookView(o) {
     if (st.destroyed) return;
     // The block being read now, and whether it changed since the last relocation (this view's own navigations count
     // here, so a re-layout after one, keeping the page, is not taken for a move).
-    const seq = seqNow(detail);
+    let seq = seqNow(detail);
+    // Just after a re-layout around the same place the first block on the page can only be at or before the block being
+    // read: that block is the position now (never a later one).
+    if (detail.reason === "anchor" && performance.now() < st.relayoutUntil && st.seq != null) seq = reflowSeq(st.seq, seq);
     const changed = seq !== st.shown;
     st.shown = seq;
-    // A change of size, spacing, typeface or margins re-lays the pages out around the same place: the page may then start a
-    // few paragraphs earlier, which is not the reader going back. The block they were on stays the position.
-    if (detail.reason === "anchor" && performance.now() < st.relayoutUntil) { st.relayoutUntil = 0; return; }
     if (!readerMoved(detail.reason, st.ours > 0, changed)) return;
     // Reported even when the block is the same (another page of one long paragraph): the Reader keeps that page.
     st.seq = seq;
@@ -203,7 +204,9 @@ export async function createBookView(o) {
 
   // The empty margins beside a centred column are the view's own, not the page's: a tap there turns the page too.
   view.addEventListener("click", (ev) => {
-    if (st.flow !== "paginated" || ev.defaultPrevented || ev.button !== 0 || ev.target !== view) return;
+    if (ev.defaultPrevented || ev.button !== 0 || ev.target !== view) return;
+    const selected = view.renderer?.getContents?.().some((c) => String(c.doc?.getSelection?.() || "").trim());
+    if (!marginTurns(st.flow, selected)) return;
     const box = view.getBoundingClientRect();
     const d = tapTurn(ev.clientX - box.left, box.width);
     if (d < 0) view.goLeft(); else if (d > 0) view.goRight();
@@ -281,20 +284,21 @@ export async function createBookView(o) {
           try {
             await new Promise((res) => setTimeout(res, 80));
             if (seq != null && !st.destroyed) await goTo(seq);
-          } finally { st.ours--; st.shown = seq; }
+          } finally { st.ours--; }
         })();
       }
     },
     /** The layout: margins and the column's width, in px (`gap` a percentage), and the CSS that wins over the book's. */
     setLayout({ margin, gap, maxInline, columns, css }) {
-      let changed = false;
-      const set = (k, v) => { if (r.getAttribute(k) !== String(v)) { r.setAttribute(k, String(v)); changed = true; } };
+      // Armed before anything is written: a size change reflows inside the attribute write itself, and the fonts loading
+      // afterwards relocates again.
+      if (st.shown != null) st.relayoutUntil = performance.now() + 2500;
+      const set = (k, v) => { if (r.getAttribute(k) !== String(v)) r.setAttribute(k, String(v)); };
       set("margin", `${margin}px`);
       set("gap", `${gap}%`);
       set("max-inline-size", `${maxInline}px`);
       set("max-column-count", columns);
-      if (css !== st.css) { st.css = css; r.setStyles(css); changed = true; }
-      if (changed && st.shown != null) st.relayoutUntil = performance.now() + 1500;
+      if (css !== st.css) { st.css = css; r.setStyles(css); }
     },
     /** Whether section `index` was tagged (a section not loaded yet is undefined). */
     mapped: (index) => st.mapped.get(index),

@@ -94,3 +94,15 @@ export function contrast(a, b) {
 
 /** The stored prefs with `mine` laid over them: keys this view does not own (another part's) are kept. */
 export const mergePrefs = (stored, mine) => ({ ...(stored && typeof stored === "object" ? stored : {}), ...mine });
+
+/**
+ * The block to report after the pages were re-laid out around the same place (size, spacing, typeface, margins, theme):
+ * the first block on the page, which can only start at or before the block being read, so it is never later than it.
+ */
+export const reflowSeq = (committed, onPage) => (Number.isInteger(onPage) && (!Number.isInteger(committed) || onPage <= committed) ? onPage : committed);
+
+/** Whether a tap in the page's margin (outside the text) may turn the page: never while text is selected. */
+export const marginTurns = (flow, selected) => flow === "paginated" && !selected;
+
+/** Whether an arrow key turns the page (Shift+arrow extends a selection instead). */
+export const arrowTurns = (key, shift) => (key === "ArrowLeft" || key === "ArrowRight") && !shift;

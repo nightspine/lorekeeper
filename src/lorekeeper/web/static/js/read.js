@@ -18,7 +18,7 @@ import { ALWAYS, WITH_TOGGLE, litForms, litSpans, matcher } from "./readnames.js
 import { artImg, SIZES as ART_SIZES } from "./art.js";
 import { END, figureAspect, figureMode, figureSpot, inlineMoments, noteReveals, plateAfter, positionAt } from "./keymoments.js";
 import { escapeGoesBack } from "./wayback.js";
-import { mergePrefs, BOOK_FONTS, BOOK_THEMES, MARGINS, bookPrefs, columnCount, flowOf, fontStack, marginPx, resolveTheme, themeChoices } from "./booktype.js";
+import { arrowTurns, mergePrefs, BOOK_FONTS, BOOK_THEMES, MARGINS, bookPrefs, columnCount, flowOf, fontStack, marginPx, resolveTheme, themeChoices } from "./booktype.js";
 
 const PREFS_KEY = "lk-read-prefs";
 const AT_KEY = "lk-read-at";
@@ -1050,7 +1050,7 @@ export function createReading(ctx) {
       // themselves or with nothing focused.
       // A tap in the book's margins leaves focus on the tab panel around it: that is still "the pages".
       const onPage = t === document.body || t === document.documentElement || t.ownerDocument !== document || bookHost.contains(t) || t.matches?.(".rd-panel, main");
-      const go = { PageDown: "next", PageUp: "prev", " ": ev.shiftKey ? "prev" : "next", ...(onPage ? { ArrowRight: "right", ArrowLeft: "left" } : {}) }[ev.key];
+      const go = { PageDown: "next", PageUp: "prev", " ": ev.shiftKey ? "prev" : "next", ...(onPage && arrowTurns(ev.key, ev.shiftKey) ? { ArrowRight: "right", ArrowLeft: "left" } : {}) }[ev.key];
       if (!go || !st.book) return;
       ev.preventDefault();
       st.book[go]();

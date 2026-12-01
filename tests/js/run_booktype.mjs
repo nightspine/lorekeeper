@@ -73,4 +73,21 @@ test("mergePrefs keeps keys it does not own", () => {
   assert.deepEqual(T.mergePrefs({ companion: true, size: 17 }, { size: 19, btheme: "sepia" }), { companion: true, size: 19, btheme: "sepia" });
   assert.deepEqual(T.mergePrefs(null, { size: 19 }), { size: 19 });
 });
+test("reflowSeq: the page's first block after a reflow, never later than the block being read", () => {
+  assert.equal(T.reflowSeq(502, 499), 499);   // the page now starts a few paragraphs earlier
+  assert.equal(T.reflowSeq(502, 502), 502);
+  assert.equal(T.reflowSeq(502, 510), 502);   // never forward
+  assert.equal(T.reflowSeq(502, null), 502);
+  assert.equal(T.reflowSeq(null, 7), 7);
+});
+test("marginTurns: no turn while text is selected, none when scrolled", () => {
+  assert.equal(T.marginTurns("paginated", false), true);
+  assert.equal(T.marginTurns("paginated", true), false);
+  assert.equal(T.marginTurns("scrolled", false), false);
+});
+test("arrowTurns: Shift+arrow extends a selection", () => {
+  assert.equal(T.arrowTurns("ArrowRight", false), true);
+  assert.equal(T.arrowTurns("ArrowLeft", true), false);
+  assert.equal(T.arrowTurns("PageDown", false), false);
+});
 process.exit(failed ? 1 : 0);
