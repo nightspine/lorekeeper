@@ -51,6 +51,7 @@ export function writeCompanion(on, storage = globalThis.localStorage) {
  *   open(k, host)  the Reader draws tab k into `host` and keeps drawing it there until close() ; returns nothing
  *   show(k)        the Reader draws another tab into the same host
  *   close()        the Reader goes back to the Read tab's own panel
+ *   relaid()       the page's width changed because the pane opened or closed (the Reader puts the page back on its block)
  *   openContents() the contents sheet (booktoc.js through reader.js)
  */
 export function createCompanion(d, o) {
@@ -99,6 +100,7 @@ export function createCompanion(d, o) {
       paintStrip(tabs, strip);
       pane.hidden = false; paneOn = true;
       o.open(tab, host);
+      o.relaid?.();
       if (remember) writeCompanion(true);
       if (focus) strip.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
     }
@@ -110,8 +112,18 @@ export function createCompanion(d, o) {
     compBtn.setAttribute("aria-expanded", "false");
     if (remember) writeCompanion(false);
     o.close();
+    o.relaid?.();
     if (remember) compBtn.focus({ preventScroll: true });
   }
+  /** The width crossed 1100px with the companion open: the pane becomes the sheet and the sheet the pane, on the same tab. */
+  function rehome() {
+    if (!(sh || paneOn)) return;
+    if ((paneOn && wide()) || (sh && !wide())) return;
+    const t = tab;
+    close(false);
+    openAt(t, { remember: false, focus: false });
+  }
+  matchMedia(`(min-width: ${PANE_MIN}px)`).addEventListener?.("change", rehome);
   function toggle() { if (sh || paneOn) close(true); else openAt(tab); }
 
   return {

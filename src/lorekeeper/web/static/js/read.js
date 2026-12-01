@@ -1164,6 +1164,8 @@ export function createReading(ctx) {
       paintBar();
       paintBack();
     }),
+    /** The reading area changed width (the companion pane): the pages go back to the block being read, quietly. */
+    refit() { if (st.mode === "book" && st.book && st.topSeq != null) st.book.goTo(st.topSeq); },
     /** Another tab was chosen. */
     leave,
     /** Another index was opened: nothing loaded for the last one stays. */

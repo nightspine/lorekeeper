@@ -75,4 +75,15 @@ test("the jump question names only the number", () => {
   assert.ok(!JSON.stringify(q).includes("Secret"));
 });
 
+test("an entry placed only to its section counts as reached once the whole section is read", () => {
+  const entries = [{ label: "Dr. Seward's Diary", href: "c3.xhtml#late" }];
+  const rows = (atSeq) => tocRows(entries, { seqOf: () => ({ seq: 90, safe: 120 }), chapterOf: () => ({ number: 3, start: 90 }), atSeq });
+  assert.equal(rows(100)[0].reached, false);
+  assert.equal(rows(100)[0].label, "Chapter 3");
+  assert.ok(!JSON.stringify(rows(100)).includes("Seward"));
+  assert.equal(rows(120)[0].reached, true);
+  assert.equal(rows(120)[0].label, "Dr. Seward's Diary");
+  assert.equal(rows(100)[0].seq, 90);
+});
+
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
