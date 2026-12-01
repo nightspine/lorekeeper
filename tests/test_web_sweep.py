@@ -50,6 +50,7 @@ EXEMPT = {
     "/api/ask": "answers from the view at the asker's own position (tests/test_web_ask.py)",
     "/api/catalog/cover/{key}": "a cover image",
     "/api/art/{text_hash}/refs/{sha}": "the person's own uploaded picture",
+    "/api/library/{key}/bookmarks": "the person's own bookmarks: a position and a note they typed, no book text",
     "/api/library": "the library summary: index documents' own summary fields (§7.5, the index is sent whole)",
     "/api/library/{key}": "the index document, sent whole by design (§8.3)",
     "/api/library/{key}/duplicates": "a view of the index document's entries for editing, which is the index itself",

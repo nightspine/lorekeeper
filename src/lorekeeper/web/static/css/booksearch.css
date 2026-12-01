@@ -1,0 +1,32 @@
+/* ---------- Book view: search and bookmarks (bookmarks.js) ----------
+   One sheet with two tabs. Flat rows on hairlines; no glow. */
+.read-bar .bk-mark.on .svg-icon path { fill: currentColor; }
+.read-bar .bk-mark.on { color: var(--beacon); }
+
+.bks-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.bks-tabs { align-self: flex-start; }
+.bks-tabs button { min-height: 36px; }
+.bks-pane[hidden] { display: none; }
+.bks-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.bks-field { flex: 1 1 14rem; min-width: 0; font-size: 16px; }
+.bks-whole { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); min-height: 32px; }
+.bks-status { margin: 10px 0 4px; color: var(--text-3); min-height: 1.4em; }
+.bks-results { min-width: 0; }
+.bks-chap { margin: 14px 0 2px; font-size: var(--text-sm, 13px); font-weight: 600; color: var(--text-2); }
+.bks-list, .bks-marklist { list-style: none; margin: 0; padding: 0; }
+.bks-list li { border-bottom: 1px solid var(--line); }
+.bks-hit { display: block; width: 100%; min-height: 44px; padding: 10px 4px; background: none; border: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.bks-hit mark { background: none; color: var(--beacon); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+@media (hover: hover) { .bks-hit:hover, .bks-go:hover { background: var(--hover); } }
+
+.bks-add { margin-bottom: 8px; }
+.bks-mark { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; border-bottom: 1px solid var(--line); }
+.bks-go { display: flex; flex-direction: column; gap: 2px; min-height: 44px; padding: 10px 4px; background: none; border: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.bks-mark-chap { font-weight: 600; }
+.bks-mark-text { color: var(--text-2); overflow-wrap: anywhere; }
+.bks-mark-text.quiet, .bks-mark.ahead .bks-mark-chap { color: var(--text-3); }
+.bks-mark-note { color: var(--ember); overflow-wrap: anywhere; }
+.bks-edit, .bks-del { min-width: 44px; min-height: 44px; }
+.bks-note { grid-column: 1 / -1; margin: 0 0 10px; font-size: 16px; }
+.bks-empty { color: var(--text-3); padding: 12px 4px; }
+@media (max-width: 640px) { .bks-tabs button { min-height: 44px; } .bks-whole { min-height: 44px; } }
