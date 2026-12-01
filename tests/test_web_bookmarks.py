@@ -140,8 +140,11 @@ def test_never_in_an_index_v0_or_a_bundle(client, book, tmp_path):
         r = client.get(path)
         assert row["id"] not in r.text and "SECRET-NOTE" not in r.text and CFI not in r.text, path
     assert "SECRET-NOTE" not in client.get(f"/api/library/{key}").text
-    shared = client.post(f"/api/library/{key}/share/bundle", json={"license": "CC0-1.0", "publisher": "me"})
-    assert "SECRET-NOTE" not in shared.text and row["id"] not in shared.text
+    assert client.post(f"/api/library/{key}/edits", json={"op": "set-complete", "complete": True}).status_code == 200
+    shared = client.get(f"/api/community/share/{key}/bundle")
+    assert shared.status_code == 200, shared.text           # a real bundle, not a refusal
+    assert json.loads(shared.content).get("index")
+    assert "SECRET-NOTE" not in shared.text and row["id"] not in shared.text and CFI not in shared.text
     for f in (tmp_path / "data").rglob("*.json"):
         if f.name != "bookmarks.json":
             assert "SECRET-NOTE" not in f.read_text(), f
