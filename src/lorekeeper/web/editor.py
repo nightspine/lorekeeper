@@ -14,6 +14,7 @@ picks the first paragraph at or after it that can carry an anchor (6+ words, uni
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -211,6 +212,7 @@ class Editor:
         self._shingles: dict[tuple, set] = {}
         if identity is not None:
             identity.recorder = self._record_merge   # every merge, the checker's included, outlives a rebuild
+            identity.reader = self.reader            # the join check reads books through the same cache
 
     # ---- books ---------------------------------------------------------------------------------
 
@@ -333,14 +335,94 @@ class Editor:
                     self._forget(it["doc"], entry_id)
             return out
 
-    def merge(self, key: str, pairs: list[tuple[str, str, str | None]]) -> dict:
+    def merge(self, key: str, pairs: list[tuple[str, str, str | None]], reveal: dict | None = None,
+              manual: bool = True) -> dict:
         """A merge the person picked: the identity merge with its manual checks. Like every merge it is
-        recorded in the edits of each book it changed (`_record_merge`), so a rebuild redoes it."""
+        recorded in the edits of each book it changed (`_record_merge`), so a rebuild redoes it.
+
+        `reveal` (`{"book": index key, "seq": paragraph}`) merges a hidden identity from the point the book reveals
+        it: books before the reveal book are left alone, in the reveal book the two entries stay apart and each takes
+        the other's name from the first anchorable paragraph at or after `seq`, and later books are folded."""
         with self._lock:
-            return self.identity.merge(key, pairs, manual=True)
+            place = self._placer(reveal, pairs) if reveal is not None else None
+            return self.identity.merge(key, pairs, manual=manual, place=place)
+
+    def _placer(self, reveal, pairs):
+        """`Identity.merge`'s `place` for a reveal: resolves the paragraph to an anchor in every version of the
+        reveal book built from the same edition (another edition's version is left as it is, which can only hide
+        more), and says which books it folds: only those after the reveal book in every declared reading order of the
+        series (a book earlier in any order, or in no order beside it, is left unchanged)."""
+        from .identity import BadMerge
+        if not isinstance(reveal, dict) or not isinstance(reveal.get("book"), str) or \
+                not isinstance(reveal.get("seq"), int) or isinstance(reveal.get("seq"), bool):
+            raise BadMerge("a reveal is {\"book\": an index key, \"seq\": a paragraph number}")
+
+        def place(items: list[dict], docs: list[dict]):
+            r = next((j for j, it in enumerate(items) if it["key"] == reveal["book"]), None)
+            if r is None:
+                raise BadMerge("the reveal book is not a book of this series")
+            book = self.book_for(docs[r])
+            if book is None:
+                raise BadMerge("the book file for the reveal book isn't on this machine, so the paragraph can't be placed")
+            bk = [(d.get("series") or {}).get("book") for d in docs]
+            first: dict = {}
+            for j, b in enumerate(bk):
+                first.setdefault(b, j)
+            th = self._edition(docs[r])
+            elig = self.eligible(book)
+            out: dict[int, str | None] = {}
+            changed: set[int] = set()
+            orders = self._orders((docs[r].get("series") or {}).get("id"))
+
+            def after(b) -> bool:
+                if not orders:
+                    return first[b] > first[bk[r]]
+                both = [o for o in orders if b in o and bk[r] in o]
+                return bool(both) and all(o.index(b) > o.index(bk[r]) for o in both)
+
+            def before(b) -> bool:
+                if not orders:
+                    return first[b] < first[bk[r]]
+                both = [o for o in orders if b in o and bk[r] in o]
+                return bool(both) and all(o.index(b) < o.index(bk[r]) for o in both)
+            for j, d in enumerate(docs):
+                if bk[j] == bk[r]:
+                    if j == r or (th and self._edition(d) == th):
+                        ctx = _Ctx(items, docs, j, book, elig)
+                        try:
+                            out[j] = ctx.reveal(reveal["seq"])
+                        except EditError as e:
+                            raise BadMerge(str(e)) from e
+                        changed |= ctx.changed
+                    else:
+                        out[j] = None
+                elif not after(bk[j]):
+                    out[j] = None
+            keep, drop = pairs[0][0], pairs[0][1]
+            # The names the reveal book takes: its own at the reveal anchor, else one of a book earlier in every order.
+            earlier = [j for j in range(len(docs)) if bk[j] != bk[r] and bk[j] is not None and before(bk[j])]
+            shown = merge.reveal_names(docs, keep, drop, out, earlier)
+            fp = next(a["fp"] for a in docs[r]["anchors"] if a["id"] == out[r])
+            return out, changed, {"book": bk[r], "key": reveal["book"], "seq": reveal["seq"], "fp": fp,
+                                  "anchor": out[r], "shown": shown}
+        return place
+
+    def _orders(self, sid: str | None) -> list[list[str]]:
+        """The declared reading orders of a series (its manifest in the library), or [] when there is none."""
+        if not sid or not hasattr(self.library, "scan"):
+            return []
+        for it in self.library.scan().values():
+            d = it["doc"]
+            if d.get("kind") == "series" and d.get("id") == sid:
+                return [list(o) for o in (d.get("orders") or {}).values()] or [[b["key"] for b in d.get("books", [])]]
+        return []
+
+    @staticmethod
+    def _edition(doc: dict) -> str | None:
+        return next((ed.get("textHash") for ed in doc.get("editions", []) if ed.get("builtFrom", True) and ed.get("textHash")), None)
 
     def _record_merge(self, docs: list[dict], changed: set[int], entry: dict, done: list[tuple[str, str]],
-                      names: dict, chosen: dict) -> None:
+                      names: dict, chosen: dict, reveal: dict | None = None) -> None:
         seen: set = set()
         for i in sorted(changed):
             p = self._sidecar(docs[i])
@@ -348,8 +430,12 @@ class Editor:
                 continue
             seen.add(p)
             for keep, drop in done:
-                self._record(docs[i], {"op": "merge", "keep": keep, "drop": drop, "name": chosen.get(keep) or None},
-                             {"keepNames": names.get(keep, []), "dropNames": names.get(drop, [])}, entry["id"])
+                op = {"op": "merge", "keep": keep, "drop": drop, "name": chosen.get(keep) or None}
+                if reveal is not None:
+                    # How this book takes it on a rebuild: the reveal book links the two from the paragraph, a later
+                    # book folds them. A book before the reveal is never changed, so never records it.
+                    op["reveal"] = {"book": reveal["book"], "seq": reveal["seq"], "fp": reveal["fp"], "shown": reveal["shown"]}
+                self._record(docs[i], op, {"keepNames": names.get(keep, []), "dropNames": names.get(drop, [])}, entry["id"])
 
     @staticmethod
     def _touch(doc: dict, user: str) -> None:
@@ -470,6 +556,125 @@ class Editor:
             if json.dumps(d, sort_keys=True) != before:
                 ctx.changed.add(j)
         return f"Deleted {name}", {"entity": eid}
+
+    def _op_split_entity(self, ctx: _Ctx, op: dict) -> tuple[str, dict]:
+        """Move some of an entry's names, details, event roles and connections in this book into a new entry: the
+        undo of a merge that joined two people (or a hidden identity joined too early). The new entry takes the
+        type, an id made from its first moved name, and the earliest moved name's anchor as its `from`; the source
+        keeps the rest and at least one name. `name`, when given, is the new entry's display name; `id`, when given, its
+        id (unused in this index, and elsewhere in the series only by an entry of the same type: the same person in
+        another book or version). Arcs move as they are (their text is never changed by hand)."""
+        eid, = self._need(op, "entity")
+        ent = ctx.entity(eid)
+        lists = {}
+        for f in ("names", "facets", "events", "relations"):
+            v = op.get(f, [])
+            if not isinstance(v, list):
+                raise EditError(f"{f} must be a list")
+            lists[f] = v
+        try:
+            idx = sorted({int(x) for x in lists["names"]})
+        except (TypeError, ValueError) as e:
+            raise EditError("names must be indices of the entry's names") from e
+        if not idx or any(not 0 <= k < len(ent["names"]) for k in idx):
+            raise EditError("names must point at one or more of the entry's names")
+        if len(idx) == len(ent["names"]):
+            raise EditError("an entry keeps at least one name; leave one behind")
+        moved = [ent["names"][k] for k in idx]
+        ords = ctx.ords()
+        start = min(moved, key=lambda n: ords.get(n["from"], 0))["from"]
+        at = ords.get(start, 0)
+        mine = {f["id"]: f for f in ent.get("facets", [])}
+        facets = []
+        for fid in dict.fromkeys(str(x) for x in lists["facets"]):
+            f = mine.get(fid)
+            if f is None:
+                raise EditError(f"{fid!r} is not a detail of this entry")
+            if ords.get(f["from"], 0) < at:
+                raise EditError("a detail can't move to the new entry before its first name is revealed")
+            facets.append(f)
+        evs = {x["id"]: x for x in ctx.doc.get("events", [])}
+        events = []
+        for xid in dict.fromkeys(str(x) for x in lists["events"]):
+            ev = evs.get(xid)
+            if ev is None or (eid not in ev["entities"] and (ev.get("setting") or {}).get("place") != eid):
+                raise EditError(f"{xid!r} is not an event of this entry")
+            if ords.get(ev["from"], 0) < at:
+                raise EditError("an event can't move to the new entry before its first name is revealed")
+            events.append(ev)
+        rels = {x["id"]: x for x in ctx.doc.get("relations", [])}
+        relations = []
+        for xid in dict.fromkeys(str(x) for x in lists["relations"]):
+            r = rels.get(xid)
+            if r is None or eid not in (r["src"], r["dst"]):
+                raise EditError(f"{xid!r} is not a connection of this entry")
+            if ords.get(r["from"], 0) < at:
+                raise EditError("a connection can't move to the new entry before its first name is revealed")
+            relations.append(r)
+        left = [nm for k, nm in enumerate(ent["names"]) if k not in set(idx)]
+        stay_at = min(ords.get(nm["from"], 0) for nm in left)
+        moving = {id(x) for x in [*facets, *events, *relations]}
+        early = [x for x in [*ent.get("facets", []),
+                             *(ev for ev in ctx.doc.get("events", [])
+                               if eid in ev["entities"] or (ev.get("setting") or {}).get("place") == eid),
+                             *(r for r in ctx.doc.get("relations", []) if eid in (r["src"], r["dst"]))]
+                 if id(x) not in moving and ords.get(x["from"], 0) < stay_at]
+        if early:
+            raise EditError(f"{ctx.names(eid)[0]} would keep something from before its first remaining name; move it too")
+        display = " ".join(str(op.get("name") or "").split())
+        if display and _norm(display) not in {_norm(n["value"]) for n in moved}:
+            raise EditError("the name to show must be one of the names that move")
+        here = {e["id"] for e in ctx.doc.get("entities", [])}
+        elsewhere: dict[str, set] = {}       # every type each id has in the other indexes of the group
+        for j, d in enumerate(ctx.docs):
+            if j != ctx.i:
+                for e in d.get("entities", []):
+                    elsewhere.setdefault(e["id"], set()).add(e["type"])
+
+        def free(x: str) -> bool:
+            return x not in here and elsewhere.get(x, {ent["type"]}) == {ent["type"]}
+        if op.get("id") is not None:
+            nid = str(op["id"]).strip()
+            if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,127}", nid):
+                raise EditError("id must be a slug: lower-case letters, digits, dots, hyphens and underscores")
+            if not free(nid):
+                raise EditError(f"the id {nid!r} is taken by another entry")
+        else:
+            base = slug(moved[0]["value"]) or "entity"
+            nid, n = base, 1
+            while not free(nid):
+                n += 1
+                nid = f"{base}-{n}"
+        target = {"entity": eid, "left": [nm["value"] for nm in left],
+                  "names": [nm["value"] for nm in moved], "facets": [f["text"] for f in facets],
+                  "events": [ev["summary"] for ev in events],
+                  "relations": [[r["src"], r["dst"], r["label"]] for r in relations]}   # as they stood, to find again
+        names = [dict(nm) for nm in moved]
+        if display:
+            for nm in names:
+                nm["kind"] = "primary" if _norm(nm["value"]) == _norm(display) else ("alias" if nm.get("kind") == "primary" else nm.get("kind", "alias"))
+        ent["names"] = left
+        gone = {f["id"] for f in facets}
+        ent["facets"] = [f for f in ent.get("facets", []) if f["id"] not in gone]
+        new_facets = [dict(f) for f in facets]
+        for f in new_facets:                 # a replacement never crosses from one entry to the other
+            self._unreplace(f, set(mine) - gone)
+        for f in ent["facets"]:
+            self._unreplace(f, gone)
+        new = {"id": nid, "type": ent["type"], "from": start, "names": names, "facets": new_facets}
+        self._fix_from(ctx, new)
+        self._fix_from(ctx, ent)
+        ctx.doc["entities"].append(new)
+        for ev in events:
+            ev["entities"] = list(dict.fromkeys(nid if x == eid else x for x in ev["entities"]))
+            if (ev.get("setting") or {}).get("place") == eid:
+                ev["setting"]["place"] = nid
+        for r in relations:
+            r["src"], r["dst"] = (nid if r["src"] == eid else r["src"]), (nid if r["dst"] == eid else r["dst"])
+        ctx.changed.add(ctx.i)
+        ctx.extra["id"] = nid
+        what = f"Split {', '.join(nm['value'] for nm in moved)} off {ctx.names(eid)[0]}"
+        return what, target
 
     @staticmethod
     def _unlink_place(doc: dict, eid: str) -> bool:
@@ -930,18 +1135,40 @@ class Editor:
             return {"applied": 0, "skipped": 0}
         book = self.book_for(doc)
         ctx = _Ctx([], [doc], 0, book, self.eligible(book) if book else [])
-        applied, skipped = 0, []
+        applied, skipped, held = 0, [], 0
         into: dict[str, str] = {}
         for e in edits:
             if (e.get("op") or {}).get("op") != "merge":
                 continue
+            rv = (e.get("op") or {}).get("reveal")
+            if isinstance(rv, dict) and rv.get("book") == (doc.get("series") or {}).get("book"):
+                # The reveal book: the two stay apart and take each other's name from the paragraph.
+                try:
+                    ok = self._replay_link(ctx, e["op"], e.get("target") or {})
+                except (EditError, KeyError, TypeError, ValueError):
+                    ok = False
+                if ok:
+                    applied += 1
+                else:
+                    skipped.append(e)
+                continue
+            op = e.get("op") or {}
+            trial = copy.deepcopy(doc)
             try:
-                got = self._replay_merge(doc, e.get("op") or {}, e.get("target") or {})
+                got = self._replay_merge(trial, op, e.get("target") or {})
             except (KeyError, TypeError, ValueError):
                 got = None
             if got is None:
                 skipped.append(e)
                 continue
+            if not isinstance(rv, dict) and self.identity is not None and \
+                    self.identity.replay_held(path, doc, got[2], got[3], op.get("name") or None, (op.get("keep"), op.get("drop"))):
+                # A merge recorded before hidden identities were guarded, of a pair the book links only later (or the
+                # judge marked hidden): not redone, the record kept so a person can redo it from the reveal.
+                held += 1
+                continue
+            doc = ctx.doc = trial
+            ctx.docs = [trial]
             applied += 1
             keep, drop, k, d = got
             into[drop] = into[d] = k
@@ -961,16 +1188,53 @@ class Editor:
                 applied += 1
             except (EditError, WordingError, KeyError, TypeError, ValueError):
                 skipped.append(e)
+        extra = {"held": held} if held else {}
         if not applied:
-            return {"applied": 0, "skipped": len(skipped)}
+            return {"applied": 0, "skipped": len(skipped), **extra}
         errors = [x for x in validate.check_index(doc) if x.level == "error"]
         if errors:
-            return {"applied": 0, "skipped": len(edits), "failed": str(errors[0])}
+            return {"applied": 0, "skipped": len(edits), "failed": str(errors[0]), **extra}
         self._touch(doc, user)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
         tmp.replace(path)
-        return {"applied": applied, "skipped": len(skipped)}
+        return {"applied": applied, "skipped": len(skipped), **extra}
+
+    @staticmethod
+    def _replay_link(ctx: _Ctx, op: dict, target: dict) -> bool:
+        """Redo a recorded reveal in a fresh build of the reveal book: each side found by its id (while it still
+        carries one of its recorded names) or by those names alone, at least one of them present, gets the other's
+        recorded display name from the paragraph's anchor. False when it no longer applies."""
+        doc = ctx.doc
+        ents = {e["id"]: e for e in doc.get("entities", [])}
+        rv = op["reveal"]
+        kn = {_norm(n) for n in target.get("keepNames") or []}
+        dn = {_norm(n) for n in target.get("dropNames") or []}
+
+        def side(i, want: set, other: set) -> str | None:
+            if i in ents and (not want or any(_norm(n["value"]) in want for n in ents[i].get("names", []))):
+                return i
+            want = want - other
+            hits = [x for x, e in ents.items() if any(_norm(n["value"]) in want for n in e.get("names", []))]
+            return hits[0] if len(hits) == 1 else None
+        k, d = side(op.get("keep"), kn, dn), side(op.get("drop"), dn, kn)
+        if (k is None and d is None) or k == d:
+            return False
+        shown = rv.get("shown") or {}
+        names = {(k or "\0k"): shown.get(op.get("keep")), (d or "\0d"): shown.get(op.get("drop"))}
+        seq = rv["seq"]
+        if rv.get("fp"):
+            # The paragraph by its words, not its number: a parse that splits or joins paragraphs keeps the text hash
+            # but moves the numbers, and the alias must never land before the sentence that reveals it.
+            if ctx.book is None:
+                return False
+            at = [b.seq for b in ctx.book.blocks if b.fingerprint == rv["fp"]]
+            if len(at) != 1:
+                return False
+            seq = at[0]
+        anchor = ctx.reveal(seq)
+        merge.link(doc, k or "\0k", d or "\0d", anchor, names)
+        return True
 
     @staticmethod
     def _replay_merge(doc: dict, op: dict, target: dict) -> tuple[str, str, str, str] | None:
@@ -1035,6 +1299,64 @@ class Editor:
         return op, target
 
     @staticmethod
+    def _retarget_split(ctx: _Ctx, op: dict, target: dict) -> dict | None:
+        """A recorded split in a fresh build: names found by value, details, events and connections by id while it
+        is there and still the entry's, else by text (connections by label and their other end). What is no longer
+        there is left out; no moved name found, or none left behind, means it no longer applies."""
+        norm = _norm
+        eid = op.get("entity")
+        want = {norm(v) for v in target.get("names") or []}
+        left = {norm(v) for v in target.get("left") or []}
+        ent = next((e for e in ctx.doc.get("entities", []) if e["id"] == eid), None)
+        if ent is None or not any(norm(n["value"]) in want for n in ent["names"]):
+            # A rebuild may name the entry anew: the one entry that holds a moved name and a name that stays.
+            hits = [e for e in ctx.doc.get("entities", []) if any(norm(n["value"]) in want for n in e["names"])
+                    and (not left or any(norm(n["value"]) in left for n in e["names"]))]
+            if len(hits) != 1:
+                return None
+            ent = hits[0]
+            op = {**op, "entity": ent["id"]}
+            eid = ent["id"]
+        idx = [k for k, n in enumerate(ent["names"]) if norm(n["value"]) in want]
+        if not idx or len(idx) == len(ent["names"]):
+            return None
+        facets = []
+        texts = [norm(t) for t in target.get("facets") or []]
+        for k, fid in enumerate(op.get("facets") or []):
+            f = next((f for f in ent.get("facets", []) if f["id"] == fid), None)
+            if f is None and k < len(texts):
+                f = next((f for f in ent.get("facets", []) if norm(f["text"]) == texts[k]), None)
+            if f is not None and f["id"] not in facets:
+                facets.append(f["id"])
+        events = []
+        sums = [norm(t) for t in target.get("events") or []]
+        mine = [ev for ev in ctx.doc.get("events", []) if eid in ev["entities"] or (ev.get("setting") or {}).get("place") == eid]
+        for k, xid in enumerate(op.get("events") or []):
+            ev = next((x for x in mine if x["id"] == xid), None)
+            if ev is None and k < len(sums):
+                ev = next((x for x in mine if norm(x["summary"]) == sums[k]), None)
+            if ev is not None and ev["id"] not in events:
+                events.append(ev["id"])
+        rels = []
+        ends = target.get("relations") or []
+        own = [r for r in ctx.doc.get("relations", []) if eid in (r["src"], r["dst"])]
+        for k, xid in enumerate(op.get("relations") or []):
+            r = next((x for x in own if x["id"] == xid), None)
+            if r is None and k < len(ends) and isinstance(ends[k], list) and len(ends[k]) == 3:
+                src, dst, label = ends[k]
+                old = target.get("entity")
+                mine_src = src == old           # which end the entry was at
+                other = dst if mine_src else src
+                cands = [x for x in own if norm(x["label"]) == norm(label) and (x["src"] == eid) == mine_src]
+                # The other end by its id when it kept it; else the one tie with that label and direction.
+                same = [x for x in cands if (x["dst"] if mine_src else x["src"]) == other]
+                pick = same or cands
+                r = pick[0] if len(pick) == 1 else None
+            if r is not None and r["id"] not in rels:
+                rels.append(r["id"])
+        return {**op, "names": idx, "facets": facets, "events": events, "relations": rels}
+
+    @staticmethod
     def _retarget(ctx: _Ctx, op: dict, target: dict) -> dict | None:
         """The op with ids that exist in the new document, or None when its target is gone."""
         op = dict(op)
@@ -1063,6 +1385,8 @@ class Editor:
                 return op
             f = next((f for f in ent["facets"] if norm(f["text"]) == norm(target.get("text"))), None)
             return {**op, "id": f["id"]} if f else None
+        if name == "split-entity":
+            return Editor._retarget_split(ctx, op, target)
         if name in ("add-relation", "add-event", "add-recap"):
             ids = [op.get("src"), op.get("dst")] if name == "add-relation" else op.get("entities", [])
             return op if all(x in ents for x in ids) else None

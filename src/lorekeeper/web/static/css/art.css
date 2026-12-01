@@ -163,9 +163,7 @@ dialog.lightbox::backdrop { background: rgba(3, 5, 8, .86); backdrop-filter: blu
 .lb-details > summary .svg-icon { width: 14px; height: 14px; transition: transform var(--dur-fast); }
 .lb-details[open] > summary .svg-icon { transform: rotate(90deg); }
 .lb-details-body { display: grid; gap: 12px; padding-top: 8px; }
-.lb-prompt, .lb-facts-from { display: grid; gap: 4px; }
-.lb-face-facts { margin: 0; padding-left: 18px; max-width: 72ch; font-size: var(--text-sm); line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
-.art-face-note { margin: 0 0 8px; }
+.lb-prompt { display: grid; gap: 4px; }
 .art-prompt[readonly] { color: var(--text-2); }
 .lb-styleref { margin: 0; color: var(--text-2); font-size: var(--text-sm); }
 .lb-prompt p { margin: 0; max-width: 72ch; font-size: var(--text-base); line-height: 1.55; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -197,7 +195,13 @@ dialog.lightbox::backdrop { background: rgba(3, 5, 8, .86); backdrop-filter: blu
 .art-error > .btn { margin-top: 8px; }
 .art-drawn { margin: 0; font-size: var(--text-sm); }
 .art-foot { flex: 1; display: flex; align-items: center; gap: 12px; justify-content: flex-end; }
-.art-price { margin-right: auto; font-size: var(--text-sm); color: var(--text-2); }
+.art-foot-text { margin-right: auto; display: grid; gap: 2px; min-width: 0; }
+.art-price { font-size: var(--text-sm); color: var(--text-2); }
+.art-owes { margin: 0; font-size: var(--text-sm); color: var(--text-2); }
+.art-owes[hidden] { display: none; }
+.art-owes .art-owes-btn { display: inline; min-height: 0; padding: 0 4px; font-size: inherit; }
+@media (max-width: 640px) { .art-owes .art-owes-btn { display: inline-flex; align-items: center; min-height: 44px; } }
+.art-drew-portraits { color: var(--text-2); }
 .art-done { display: grid; gap: 12px; }
 .art-done p { margin: 0; }
 .art-done-img { display: block; width: 100%; max-height: 50dvh; object-fit: contain; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); }

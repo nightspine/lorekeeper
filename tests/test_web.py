@@ -386,7 +386,8 @@ def test_checker_policy_proper_names_proposals_and_different_pairs(client, tmp_p
     assert {"stranger", "weaver", "nell"} <= ids                      # descriptors stay; "different" stays apart
     left = {(p["keep"], p["drop"]) for p in dup["pairs"]}
     assert ("gabriel", "stranger") in left and ("mara", "weaver") in left   # review
-    assert ("wren", "worm") in left and "worm" in ids                 # same, but the book hides it: review
+    # Same, but the book hides it: never merged, and never listed in the reading view (that alone would tell).
+    assert ("wren", "worm") not in left and "worm" in ids
     assert ("orrin", "nell") not in left                              # judged different: not listed
     assert len(prompts) >= 1 and "Heir to the Hale estate" in prompts[0]
     entry = json.loads(next((tmp_path / "data" / "merges").glob("*/entry.json")).read_text())

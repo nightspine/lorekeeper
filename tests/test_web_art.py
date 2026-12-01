@@ -2127,60 +2127,92 @@ def test_a_portrait_asked_for_later_answers_and_draws_from_its_first_look(env):
     assert env.c.post(f"/api/library/{KEY}/art/prompt", json={**ask, "p": "a6"}).json()["anchor"] == "a5"
 
 
-def test_a_drawn_text_no_prompt_was_written_for_here_is_filed_at_the_position(env):
+def test_a_drawn_text_no_prompt_was_written_for_here_is_filed_at_the_position_for_a_place(env):
     env.key()
-    promised(env)
-    ask = {"kind": "portrait", "target": "mira", "style": "ink", "p": "a13"}
+    ask = {"kind": "place", "target": "mill", "style": "ink", "p": "a13"}
     # no prompt route first (a cache that expired): the text may use anything the reader has read
-    r = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": "A young woman in a brown shawl by a mill."})
+    r = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": "A mill by a river at dusk."})
     assert r.status_code == 200, r.text
     assert r.json()["from"] == "a13"
 
 
-def test_an_edited_prompt_is_filed_at_the_position_and_the_servers_own_text_at_its_first_look(env):
+def test_a_persons_portrait_is_never_drawn_from_text_the_server_did_not_write(env):
     env.key()
     promised(env)
     ask = {"kind": "portrait", "target": "mira", "style": "ink", "p": "a13"}
+    r = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": "A young woman in a brown shawl by a mill."})
+    assert r.status_code == 422 and r.json()["code"] == "bad-prompt", r.text
     got = env.c.post(f"/api/library/{KEY}/art/prompt", json=ask).json()
-    assert got["anchor"] == "a5"
     edited = got["body"] + " She is promised to the rider from the hills. " + got["style"] + " " + got["noText"]
+    r = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": edited})
+    assert r.status_code == 422 and r.json()["code"] == "bad-prompt", r.text
+    r = env.c.post(f"/api/library/{KEY}/art/soften", json={**ask, "text": "Her own words.", "reason": "IMAGE_SAFETY"})
+    assert r.status_code == 422 and r.json()["code"] == "bad-prompt", r.text
+    # the server's own text is drawn, filed where the look is known, never at the reader's position
+    r = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": got["prompt"]})
+    assert r.status_code == 200 and r.json()["from"] == "a5", r.text
+    restyled = " ".join([got["body"], got["styles"]["anime"], got["noText"]])
+    r = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "style": "anime", "prompt": restyled})
+    assert r.status_code == 200 and r.json()["from"] == "a5", r.text
+
+
+def test_a_redraw_note_on_a_persons_portrait_is_refused_but_not_on_a_place(env):
+    env.key()
+    ask = {"kind": "portrait", "target": "mira", "style": "ink", "p": "a13"}
+    got = env.c.post(f"/api/library/{KEY}/art/prompt", json=ask).json()
+    drawn = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": got["prompt"]}).json()
+    r = env.c.post(f"/api/library/{KEY}/art/{drawn['id']}/redraw", json={"note": "make her older"})
+    assert r.status_code == 422 and r.json()["code"] == "bad-note", r.text
+    assert env.c.post(f"/api/library/{KEY}/art/{drawn['id']}/redraw", json={}).status_code == 200      # the same prompt
+    place = {"kind": "place", "target": "mill", "style": "ink", "p": "a13"}
+    pg = env.c.post(f"/api/library/{KEY}/art/prompt", json=place).json()
+    pd = env.c.post(f"/api/library/{KEY}/art/draw", json={**place, "prompt": pg["prompt"]}).json()
+    assert env.c.post(f"/api/library/{KEY}/art/{pd['id']}/redraw", json={"note": "at night"}).status_code == 200
+
+
+def test_an_edited_place_prompt_is_filed_at_the_position_and_the_servers_own_text_at_its_first_look(env):
+    env.key()
+    ask = {"kind": "place", "target": "mill", "style": "ink", "p": "a13"}
+    got = env.c.post(f"/api/library/{KEY}/art/prompt", json=ask).json()
+    first = got["anchor"]
+    assert first != "a13"
+    edited = got["body"] + " A new wheel turns. " + got["style"] + " " + got["noText"]
     r = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": edited})       # a cache hit, edited
     assert r.status_code == 200, r.text
     assert r.json()["from"] == "a13"
     r = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": got["prompt"]})   # unedited
-    assert r.json()["from"] == "a5"
+    assert r.json()["from"] == first
     restyled = " ".join([got["body"], got["styles"]["anime"], got["noText"]])              # only the style changed
     r = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "style": "anime", "prompt": restyled})
     assert r.status_code == 200, r.text
-    assert r.json()["from"] == "a5"
-    # "Write a new prompt" redraw: a draw with `replaces` and an edited text is filed at the position too
+    assert r.json()["from"] == first
     old = r.json()["id"]
     r = env.c.post(f"/api/library/{KEY}/art/draw",
-                   json={**ask, "style": "anime", "prompt": "A young woman, promised to a rider.", "replaces": old})
+                   json={**ask, "style": "anime", "prompt": "A mill with a new wheel.", "replaces": old})
     assert r.status_code == 200, r.text
     assert r.json()["from"] == "a13" and r.json()["replaces"] == old
 
 
 def test_a_softened_prompt_keeps_the_first_look_only_when_the_refused_text_was_the_servers(env, monkeypatch):
     env.key()
-    promised(env)
     import dataclasses
     seen = []
 
     def soften(self, job, text_, reason, finished=None):      # a quieter body that says which material it was written from
         seen.append({"job": job})
         pr = self.make_prompt(job)
-        quiet = f"A young woman stands with her face turned away, as known at {job.anchor}."
+        quiet = f"A mill stands with its wheel still, as known at {job.anchor}."
         return dataclasses.replace(pr, body=quiet, scene=quiet, text=" ".join([quiet, pr.style, pr.no_text]).strip())
     monkeypatch.setattr(art.Illustrator, "soften", soften, raising=False)
-    ask = {"kind": "portrait", "target": "mira", "style": "ink", "p": "a13"}
+    ask = {"kind": "place", "target": "mill", "style": "ink", "p": "a13"}
     got = env.c.post(f"/api/library/{KEY}/art/prompt", json=ask).json()
+    first = got["anchor"]
     soft = env.c.post(f"/api/library/{KEY}/art/soften", json={**ask, "text": got["prompt"], "reason": "IMAGE_SAFETY"})
     assert soft.status_code == 200, soft.text
-    assert soft.json()["anchor"] == "a5" and seen[-1]["job"].anchor == "a5"
+    assert soft.json()["anchor"] == first and seen[-1]["job"].anchor == first
     r = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": soft.json()["prompt"]})
     assert r.status_code == 200, r.text
-    assert r.json()["from"] == "a5"
+    assert r.json()["from"] == first
     # a refused text the person wrote: rewritten from the material at the position, and drawn there
     mine = "A young woman promised to the rider from the hills, weeping."
     soft = env.c.post(f"/api/library/{KEY}/art/soften", json={**ask, "text": mine, "reason": "IMAGE_SAFETY"})
@@ -2218,12 +2250,12 @@ def test_a_same_prompt_redraw_of_an_older_portrait_takes_the_mid_chest_frame(env
     rec["prompt"] = art.PORTRAIT_FRAME_OLD + rest           # drawn before the crop was fixed
     path.write_text(json.dumps(m))
     env.image.calls.clear()
-    r = env.c.post(f"/api/library/{KEY}/art/{rec['id']}/redraw", json={"note": "Make it night"})
+    r = env.c.post(f"/api/library/{KEY}/art/{rec['id']}/redraw", json={})      # a person's portrait takes no note
     assert r.status_code == 200, r.text
     sent = env.image.calls[-1]["prompt"]
     body, tail = rest.split(" " + art.STYLES["ink"] + " ")
-    # the new frame first (after the note), the crop line closing the old body, then the style and no-text line
-    assert sent == f"Make it night. {art.PORTRAIT_FRAME}{body} {art.PORTRAIT_CROP} {art.STYLES['ink']} {tail}"
+    # the new frame first, the crop line closing the old body, then the style and no-text line
+    assert sent == f"{art.PORTRAIT_FRAME}{body} {art.PORTRAIT_CROP} {art.STYLES['ink']} {tail}"
     assert art.PORTRAIT_FRAME_OLD not in sent and sent.count(art.PORTRAIT_CROP) == 1
     # a portrait whose prompt is the person's own words is drawn as given
     m = json.loads(path.read_text())

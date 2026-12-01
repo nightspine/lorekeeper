@@ -135,7 +135,7 @@ def world(env, tmp_path, monkeypatch):
     # a picture of chapter two redrawn: the journal keeps the replaced file for `before`
     whole0 = c.get(f"/api/library/{KEY}/art?style=ink&p=1").json()
     old = next(r for r in whole0["pictures"] if r["kind"] == "portrait" and r["target"] == "gabriel")
-    redo = c.post(f"/api/library/{KEY}/art/{old['id']}/redraw", json={"note": "night", "p": 1.0})
+    redo = c.post(f"/api/library/{KEY}/art/{old['id']}/redraw", json={"p": 1.0})
     assert redo.status_code == 200, redo.text
     c.before_id = redo.json()["id"]
     assert c.get(f"/api/library/{KEY}/art/{c.before_id}/before?p=1").status_code == 200
