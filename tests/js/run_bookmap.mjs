@@ -74,12 +74,22 @@ test("unmapped: the block at the fraction through the section, rounded down, wit
   assert.equal(seqAtFraction(0.5, 15, 0), 15);   // no blocks: the next seq
 });
 
-test("a blank edge page passed on the way to the next section is the section's end, never its start", () => {
-  // Turning past a section's last page, foliate shows its blank trailing page (fraction 1) before loading the next
-  // section: that must not read as the section's first block (a move back), only as everything in it read.
-  assert.equal(seqOnBlankPage(1, 10, 29), 39);
-  assert.equal(seqOnBlankPage(0, 10, 29), 10);   // the blank page before the first, going back
-  assert.equal(seqOnBlankPage(NaN, 10, 29), 10);
+test("a page with no text never moves the position forward", () => {
+  // Section 10..39 (30 blocks). The reader is at block 26 and turns on to a full-page picture at fraction 0.6: nothing
+  // on it is read, so the position stays at 26 (never the next section's first block, never block 28).
+  assert.equal(seqOnBlankPage(0.6, 10, 30, 26), 26);
+  // foliate's blank page after the section's end, on the way to the next one: still 26; the next section's first text
+  // page commits.
+  assert.equal(seqOnBlankPage(1, 10, 30, 26), 26);
+  assert.equal(seqOnBlankPage(1, 10, 30, 39), 39);
+  // The same picture page reached going back from block 35: back to the block at that fraction, rounded down.
+  assert.equal(seqOnBlankPage(0.6, 10, 30, 35), 28);
+  // Going back past the section's start: its first block. Unknown position: the section's first block.
+  assert.equal(seqOnBlankPage(0, 10, 30, 40), 10);
+  assert.equal(seqOnBlankPage(0.6, 10, 30, null), 10);
+  assert.equal(seqOnBlankPage(NaN, 10, 30, 20), 10);
+  assert.equal(seqOnBlankPage(0.5, 15, 0, 20), 15);   // a section with no blocks: where the next seq is
+  assert.equal(seqOnBlankPage(0.5, 15, 0, 12), 12);
 });
 
 test("in: the spine item holding the seq, with the seq to find and the fraction to fall back on", () => {

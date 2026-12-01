@@ -16,13 +16,37 @@ import { DOCUMENT_TYPES, activeType, cleanCss, cleanDocument } from "./booksafe.
 import { readerMoved, savedCfi, seqAtFraction, seqOnBlankPage, seqOnScreen, spineStarts, tagSeqs, tapTurn, targetFor } from "./bookmap.js";
 
 const FOLIATE = new URL("../vendor/foliate/view.js", import.meta.url).href;
-let files = { key: null, file: null, spine: null };   // the last book fetched, so switching back and forth is instant
+// The last book fetched, kept for the session so switching tabs or Scroll and Book is instant: its file and spine (one
+// request each, shared by a prefetch and the open that follows), and one zip index made ahead by a prefetch, used once.
+let files = { key: null, got: null, book: null };
 
-async function fetchBook(key) {
-  if (files.key === key && files.file && files.spine) return files;
-  const [file, spine] = await Promise.all([api.bookFile(key), api.bookSpine(key)]);
-  files = { key, file, spine };
-  return files;
+function fetchBook(key) {
+  if (files.key !== key || !files.got) {
+    const got = Promise.all([api.bookFile(key), api.bookSpine(key)]).then(([file, spine]) => ({ file, spine }));
+    files = { key, got, book: null };
+    got.catch(() => { if (files.got === got) files = { key: null, got: null, book: null }; });
+  }
+  return files.got;
+}
+/** The book opened by foliate's makeBook with our guard on it, before any of its files is loaded. */
+async function makeGuarded(makeBook, file) {
+  const book = await makeBook(new File([file], "book.epub", { type: "application/epub+zip" }));
+  guard(book);
+  return book;
+}
+/** Fetch the book and the engine and read the zip's index now, while the Reader loads the index. */
+export function prefetch(key) {
+  const got = fetchBook(key);
+  if (files.book) return;
+  const made = Promise.all([got, import(FOLIATE)]).then(([{ file }, { makeBook }]) => makeGuarded(makeBook, file));
+  files.book = made;
+  made.catch(() => { if (files.book === made) files.book = null; });
+}
+/** A book made ahead for `key`, taken once (foliate's book belongs to the view that opens it), else a new one. */
+async function bookFor(key, makeBook, file) {
+  const made = files.key === key ? files.book : null;
+  if (made) { files.book = null; try { return await made; } catch {} }
+  return makeGuarded(makeBook, file);
 }
 
 /** The first character of an element's text as a point (node, offset); the element itself when it has none. */
@@ -91,6 +115,7 @@ function guard(book) {
  *   host           the element the view goes in (before it opens, so it lays out at its real size)
  *   flow           "paginated" | "scrolled"
  *   onMove(seq)    the reader moved to the block `seq` (finished mode: the blocks before it are read)
+ *   current()      the block the Reader is at now (a page with no text never moves past it)
  *   onKey(ev)      a key pressed while focus is inside the book's pages (the Reader's own keys)
  *   onUnmapped(i, reason)  a section whose blocks do not agree with the server (said once per section)
  * @returns {Promise<object>} the view, opened at `seq` (or at the saved page `cfi` when it holds that block)
@@ -132,8 +157,8 @@ export async function createBookView(o) {
     const count = item?.count > 0 ? item.count : 0;
     if (!count) return first;
     const doc = range?.startContainer?.ownerDocument;
-    // Nothing visible (foliate's blank edge page): the range is empty at the body.
-    if (range && range.collapsed && (!doc || range.startContainer === doc.body || range.startContainer === doc.documentElement)) return seqOnBlankPage(fraction, first, count);
+    // No text on the page (a full-page picture, a blank page): it never moves the position forward (bookmap.js).
+    if (!range || !/\S/.test(range.toString())) return seqOnBlankPage(fraction, first, count, o.current?.() ?? st.seq);
     if (!st.mapped.get(index) || !doc) return seqAtFraction(fraction, first, count);
     // The visible range ends at an element (a picture) with offset 0: that element is wholly on screen.
     const eff = range.cloneRange();
@@ -196,9 +221,7 @@ export async function createBookView(o) {
   // In the page before foliate lays anything out: a detached view measures nothing.
   o.host.replaceChildren(view);
   try {
-    const book = await makeBook(new File([file], "book.epub", { type: "application/epub+zip" }));
-    guard(book);
-    await view.open(book);
+    await view.open(await bookFor(o.key, makeBook, file));
   } catch (e) { view.remove(); throw e; }
   // A link out of the book opens only as a web or mail address, in a new tab with no way back to this page.
   view.addEventListener("external-link", (ev) => {

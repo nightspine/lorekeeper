@@ -16,6 +16,9 @@ export const DROP = new Set(["script", "iframe", "frame", "frameset", "object", 
   "portal", "noembed", "param"]);
 /** Elements removed but whose children stay (a form's text is the book's). */
 export const UNWRAP = new Set(["form"]);
+/** Attributes that would attach a shadow root from markup (declarative shadow DOM): its content is the template's. */
+export const SHADOW_ATTRS = new Set(["shadowrootmode", "shadowroot", "shadowrootdelegatesfocus", "shadowrootclonable",
+  "shadowrootserializable"]);
 /** Attributes that hold a URL a browser may follow or load. */
 export const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", "poster", "srcset", "data", "background",
   "lowsrc", "dynsrc", "codebase", "cite", "longdesc", "ping"]);
@@ -32,18 +35,55 @@ export function activeUrl(value) {
   return v.includes(",") && String(value).split(",").some((part) => ACTIVE_URL.test(squeeze(part.trim().split(/\s+/)[0])));
 }
 
+/** CSS escapes resolved (`\69 ` → "i", `\:` → ":"), and comments taken out, so a rule is judged as a CSS parser reads it. */
+export function unescapeCss(text) {
+  return String(text ?? "")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\\([0-9a-fA-F]{1,6})(\r\n|[ \t\r\n\f])?|\\([^\r\n\f0-9a-fA-F])/g, (_, hex, _ws, ch) => {
+      if (ch != null) return ch;
+      const n = parseInt(hex, 16);
+      return n === 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) ? "�" : String.fromCodePoint(n);
+    });
+}
+
+/** Whether one rule or declaration (already unescaped) may reach outside the book or run. */
+function badRule(u) {
+  const t = u.toLowerCase();
+  const imp = /@import\s+(?:url\(\s*)?["']?\s*([^"')\s;]*)/.exec(t);
+  if (imp) {
+    const url = imp[1];
+    if (!(/^blob:/.test(url) || (!/^[a-z][a-z0-9+.-]*:/.test(url) && !url.startsWith("//")))) return true;
+  }
+  for (const m of t.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)/g)) if (activeUrl(m[1] ?? m[2] ?? m[3])) return true;
+  return /expression\s*\(|(?:^|[\s;{])behavior\s*:|-moz-binding\s*:/.test(t);
+}
+
 /**
- * A style sheet with what may reach outside the book or run taken out: `@import` of anything but a blob: URL (foliate has
- * already turned the book's own relative imports into blob: URLs) or a relative one, and any `url(javascript:…)` or other
- * active URL, `expression(…)`, `behavior:` and `-moz-binding:`.
+ * A style sheet (or a `style` attribute) with every rule or declaration taken out that, read as a CSS parser reads it
+ * (escapes resolved), imports from outside the book (foliate has already turned the book's own imports into blob: URLs;
+ * relative ones stay), uses a script or document URL in `url()`, or uses `expression()`, `behavior` or `-moz-binding`.
+ * Everything else is kept exactly as written.
  */
 export function cleanCss(css) {
-  let s = String(css ?? "");
-  s = s.replace(/@import\s+(?:url\(\s*)?(["']?)([^"')\s;]*)\1\s*\)?[^;]*;?/gi, (m, _q, url) =>
-    /^blob:/i.test(url) || (!/^[a-z][a-z0-9+.-]*:/i.test(url) && !url.startsWith("//")) ? m : "");
-  s = s.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)/gi, (m, d, q, bare) => (activeUrl(d ?? q ?? bare) ? "url()" : m));
-  s = s.replace(/expression\s*\(/gi, "invalid(").replace(/(-moz-binding|behavior)\s*:/gi, "x-removed:");
-  return s;
+  const s = String(css ?? "");
+  // Cut into pieces at ; { } outside strings and comments; each piece is judged on its own.
+  let out = "", piece = "", quote = null;
+  const flush = (end) => {
+    if (badRule(unescapeCss(piece))) out += end === ";" ? "" : end;
+    else out += piece + end;
+    piece = "";
+  };
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "\\" && i + 1 < s.length) { piece += ch + s[++i]; continue; }
+    if (quote) { piece += ch; if (ch === quote) quote = null; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; piece += ch; continue; }
+    if (ch === "/" && s[i + 1] === "*") { const e = s.indexOf("*/", i + 2); const end = e < 0 ? s.length : e + 2; piece += s.slice(i, end); i = end - 1; continue; }
+    if (ch === ";" || ch === "{" || ch === "}") flush(ch);
+    else piece += ch;
+  }
+  if (piece) flush("");
+  return out;
 }
 
 const lname = (n) => String(n.localName || n.nodeName || "").toLowerCase();
@@ -74,7 +114,7 @@ export function cleanDocument(doc) {
       }
       for (const a of attrList(c)) {
         const an = a.name.toLowerCase();
-        if (an.startsWith("on")) { c.removeAttribute(a.name); out.attributes++; continue; }
+        if (an.startsWith("on") || SHADOW_ATTRS.has(an)) { c.removeAttribute(a.name); out.attributes++; continue; }
         const local = an.includes(":") ? an.split(":").pop() : an;
         if ((URL_ATTRS.has(an) || URL_ATTRS.has(local)) && activeUrl(a.value)) { c.removeAttribute(a.name); out.urls++; continue; }
         if (an === "style") { const v = cleanCss(a.value); if (v !== a.value) c.setAttribute(a.name, v); }
@@ -88,6 +128,8 @@ export function cleanDocument(doc) {
         continue;
       }
       walk(c);
+      // A <template> keeps its markup in a separate fragment (template.content), which a walk of childNodes never sees.
+      if (c.content && c.content.childNodes) walk(c.content);
       if (UNWRAP.has(name)) {
         for (const k of Array.from(c.childNodes || [])) c.parentNode.insertBefore(k, c);
         remove(c); out.elements++;

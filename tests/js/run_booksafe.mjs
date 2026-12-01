@@ -7,7 +7,7 @@ import { parseXhtml } from "./dom_shim.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const web = join(here, "../../src/lorekeeper/web/static/js");
-const { activeType, activeUrl, cleanCss, cleanDocument } = await import(join(web, "booksafe.js"));
+const { activeType, activeUrl, cleanCss, cleanDocument, unescapeCss } = await import(join(web, "booksafe.js"));
 const { blocksFromDocument } = await import(join(web, "lorekeeper-client.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.stack}`); } };
@@ -19,9 +19,10 @@ function serialize(n) {
   if (n.nodeType === 7) return `<?${n.target} ${n.data}?>`;
   if (n.nodeType === 9) return n.childNodes.map(serialize).join("");
   const attrs = n.attributes.map(({ name, value }) => ` ${name}="${esc(value).replace(/"/g, "&quot;")}"`).join("");
-  return `<${n.nodeName}${attrs}>${n.childNodes.map(serialize).join("")}</${n.nodeName}>`;
+  const inner = (n.content ? n.content.childNodes : n.childNodes).map(serialize).join("");
+  return `<${n.nodeName}${attrs}>${inner}</${n.nodeName}>`;
 }
-const all = (n, out = []) => { for (const c of n.childNodes) { out.push(c); all(c, out); } return out; };
+const all = (n, out = []) => { for (const c of n.childNodes) { out.push(c); all(c, out); if (c.content) all(c.content, out); } return out; };
 const text = (doc) => all(doc).filter((n) => n.nodeType === 3).map((n) => n.data).join("");
 
 const HOSTILE = `<?xml version="1.0" encoding="utf-8"?>
@@ -51,6 +52,8 @@ const HOSTILE = `<?xml version="1.0" encoding="utf-8"?>
 <a xlink:href="javascript:alert(1)"><text>svg link</text></a><set attributeName="href" to="javascript:alert(1)"/></svg>
 <p style="background:url(javascript:alert(1));color:blue">Styled paragraph.</p>
 <applet code="x"></applet><frameset><frame src="evil.html"/></frameset>
+<div><template shadowrootmode="open" shadowrootdelegatesfocus=""><img src="x" onerror="steal()"/><script>steal()</script><p>Shadow text stays.</p></template></div>
+<style>@\\69 mport "https://evil.example/esc.css"; .e { background: url("\\6a avascript:alert(1)"); color: green }</style>
 </body></html>`;
 
 test("every active vector is taken out", () => {
@@ -68,6 +71,7 @@ test("every active vector is taken out", () => {
     for (const { name, value } of n.attributes) {
       assert.ok(!/^on/i.test(name), `${n.localName} keeps ${name}`);
       assert.ok(name !== "srcdoc", "srcdoc left");
+      assert.ok(!/^shadowroot/i.test(name), `${n.localName} keeps ${name}`);
       assert.ok(!activeUrl(value), `${n.localName} ${name}=${value}`);
     }
   }
@@ -80,6 +84,9 @@ test("every active vector is taken out", () => {
   assert.match(out, /href="#ch2"/);
   assert.match(out, /The form's text stays\./);
   assert.match(out, /Styled paragraph\./);
+  assert.match(out, /Shadow text stays\./);
+  assert.match(out, /color: green/);
+  assert.doesNotMatch(out, /6a avascript|69 mport|esc\.css/);
   assert.ok(r.elements > 0 && r.attributes > 0 && r.urls > 0 && r.instructions === 1);
 });
 
@@ -123,11 +130,25 @@ test("CSS: only imports from outside the book and active URLs go", () => {
   assert.equal(cleanCss("@import url(//e.x/a.css); p{}"), " p{}");
   assert.equal(cleanCss('@import "blob:http://h/1";'), '@import "blob:http://h/1";');
   assert.equal(cleanCss('@import "sub/a.css";'), '@import "sub/a.css";');
-  assert.equal(cleanCss("a{background:url( 'javascript:x()' )}"), "a{background:url()}");
+  assert.equal(cleanCss("a{background:url( 'javascript:x()' )}"), "a{}");
   assert.equal(cleanCss("a{background:url(blob:http://h/2)}"), "a{background:url(blob:http://h/2)}");
-  assert.equal(cleanCss("a{width:expression(alert(1))}"), "a{width:invalid(alert(1))}");
-  assert.equal(cleanCss("a{-moz-binding:url(x)}"), "a{x-removed:url(x)}");
+  assert.equal(cleanCss("a{width:expression(alert(1))}"), "a{}");
+  assert.equal(cleanCss("a{-moz-binding:url(x)}"), "a{}");
+  assert.equal(cleanCss("a{color:red;behavior:url(x.htc);margin:0}"), "a{color:red;margin:0}");
   assert.equal(cleanCss("p { color: red; font-style: italic }"), "p { color: red; font-style: italic }");
+  assert.equal(cleanCss('p{x:url("a;b")} q{}'), 'p{x:url("a;b")} q{}');   // a ; inside a string is not a cut
+});
+
+test("CSS escapes are read as a CSS parser reads them", () => {
+  assert.equal(unescapeCss(String.raw`@\69 mport`), "@import");
+  assert.equal(unescapeCss(String.raw`\6a avascript:`), "javascript:");
+  assert.equal(unescapeCss(String.raw`a\:b /* note */ c`), "a:b  c");
+  assert.equal(cleanCss(String.raw`@\69 mport "https://evil.example/x.css"; p{color:red}`), " p{color:red}");
+  assert.equal(cleanCss(String.raw`a{background:url("\6a avascript:alert(1)");color:red}`), "a{color:red}");
+  assert.equal(cleanCss(String.raw`a{background:u\72l(javascript:x)}`), "a{}");
+  assert.equal(cleanCss(String.raw`a{b\65 havior:url(x)}`), "a{}");
+  assert.equal(cleanCss(String.raw`@im/**/port "https://e.x/a.css";`), "");
+  assert.equal(cleanCss(String.raw`p::before{content:"\201C"}`), String.raw`p::before{content:"\201C"}`);   // an ordinary escape stays
 });
 
 test("active URLs and types", () => {

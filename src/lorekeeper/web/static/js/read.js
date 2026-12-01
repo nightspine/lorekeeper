@@ -55,6 +55,7 @@ function readAt() {
  *   openEntry(id, from)                the entry pane or drawer
  *   canAsk(), ask(text)                Ask, when a model is available
  *   jump()                             the Reader's Jump sheet (chapters and a percent field)
+ *   percent(p)                         the ruler's percentage text for p ("3.9", "34"), used by the progress line
  *   chapterName({ n, title })          what a chapter of the read route's contents may be called at the position: its
  *                                      title once reached, else only its number (chaptershown.js)
  *   wayBack(), goBack()                the way back to the tab Read was opened from ({full, short, label, shortLabel},
@@ -768,7 +769,8 @@ export function createReading(ctx) {
   function paintBar() {
     const p = ctx.p();
     root.style.setProperty("--read-f", String(p));
-    barPct.textContent = `${p >= 0.995 && p < 1 ? 99 : Math.floor(p * 100)}% of the book`;
+    // The ruler's figure exactly (one decimal under 10%), so the two never disagree.
+    barPct.textContent = `${ctx.percent ? ctx.percent(p) : Math.floor(p * 100)}% of the book`;
     const m = map();
     const seq = st.topSeq;
     const c = seq != null ? (st.mode === "book" ? mapChapterOf(seq) : chapterOfSeq(seq)) : null;
@@ -820,7 +822,7 @@ export function createReading(ctx) {
     const size = SIZES.includes(prefs.size) ? prefs.size : phone() ? 17 : 18;
     const em = parseFloat((WIDTHS[prefs.width] || WIDTHS.medium)[1]);
     const font = prefs.font === "sans" ? "Manrope, system-ui, sans-serif" : getComputedStyle(root).getPropertyValue("--font-book").trim() || "Georgia, serif";
-    st.book.setLayout({ margin: phone() ? 20 : 36, gap: phone() ? 7 : 6, maxInline: Math.round(em * size), columns: phone() ? 1 : 2,
+    st.book.setLayout({ margin: phone() ? 20 : 36, gap: 6, maxInline: Math.round(em * size), columns: phone() ? 1 : 2,
       css: st.bookCss({ size, lh: (LINES[prefs.line] || LINES.normal)[1], font, colors: bookColors() }) });
   }
   /** Bring the book's box to the top line, under the pinned bars (the page around it does not move after). */
@@ -837,6 +839,7 @@ export function createReading(ctx) {
       view = await mod.createBookView({
         key: ctx.key(), host: bookHost, flow: bookFlow(),
         onMove: (s) => onBookMove(s),
+        current: () => st.topSeq,
         onKey: (ev) => onKey(ev),
       });
     } catch (e) {
@@ -1137,6 +1140,12 @@ export function createReading(ctx) {
       clear(flow); clear(status);
     },
     dispose() { this.reset(); root.remove(); },
+    /** The Reader is opening index `key` on the Read tab: in the Book view its EPUB, spine, engine and zip index are
+     *  fetched now, beside the index, so the first page is not waiting for them. */
+    prefetch(key) {
+      if (!isBook()) return;
+      import("./bookview.js").then((m) => m.prefetch(key)).catch(() => {});
+    },
   };
 }
 

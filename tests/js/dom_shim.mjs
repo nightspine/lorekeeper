@@ -126,5 +126,13 @@ export function parseXhtml(src, { instructions = false } = {}) {
     }
     cur = el;
   }
+  // A <template>'s markup is its content fragment, as in a browser, not its children.
+  const templates = (n) => { for (const c of n.childNodes) if (c.nodeType === 1) { templates(c); if (c.localName.toLowerCase() === "template") {
+    const frag = new Node(11, "#document-fragment");
+    for (const k of c.childNodes) frag.appendChild(k);
+    c.childNodes = [];
+    c.content = frag;
+  } } };
+  templates(doc);
   return doc;
 }
