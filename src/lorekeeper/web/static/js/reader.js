@@ -22,6 +22,7 @@ import { createAsk, passageBlocks, passageLabel, passageOpenable } from "./ask.j
 import { createReading } from "./read.js";
 import { flattenToc, jumpQuestion, openContents, tocRows } from "./booktoc.js";
 import { companionTabs, createCompanion } from "./bookcompanion.js";
+import { createBookTools } from "./bookmarks.js";
 import { blocksFromDocument } from "./lorekeeper-client.js";
 import { variantUrl } from "./artsrc.js";
 import { currentAt, WHOLE } from "./serverat.js";
@@ -258,8 +259,29 @@ export function mountReader(root) {
         moveTo(s.map.blockStart(row.seq));
       } });
   }
+  // Search up to the position and bookmarks (bookmarks.js): the Reader only says where the person is and how to move them.
+  const bookTools = createBookTools({ h, icon, sheet, toast, confirmDialog }, {
+    root: reading.root,
+    key: () => s.key,
+    canUse: () => Boolean(s.map?.exact) && reading.root.classList.contains("is-book"),
+    atSeq: () => { const q = bookSeqNow(); return q == null ? null : q; },
+    lastSeq: () => (s.map?.cum?.length || 1) - 1,
+    at: () => serverAt(),
+    pAt: (seq) => Math.min(1, Math.max(0, s.map.blockStart(seq))),
+    cfi: () => { const c = reading.root.querySelector("foliate-view")?.lastLocation?.cfi; return typeof c === "string" && c.startsWith("epubcfi(") && c.length <= 512 ? c : null; },
+    chapterOf: (seq) => {
+      const chs = s.map?.chapters || [];
+      let i = -1;
+      chs.forEach((c, k) => { if (c.start <= seq) i = k; });
+      if (i < 0) return null;
+      const c = chs[i];
+      return { n: i + 1, name: chapterName(c) };
+    },
+    goTo: (seq) => moveTo(s.map.blockStart(seq)),
+  });
   const companion = createCompanion({ h, icon, sheet }, {
     root: reading.root,
+    extraButtons: () => bookTools.buttons(),
     canOpen: () => Boolean(s.view) && mainTab() === "read" && reading.root.classList.contains("is-book"),
     tabs: (pane) => companionTabs({ ask: !preview, pane }),
     open: (k, host) => { if (compTab == null) mainPanel = el.panel; compTab = k; el.panel = host; s.tab = k; paintTabs(); },

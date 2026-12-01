@@ -209,6 +209,14 @@ export const api = {
     return res.blob();
   },
   /** The EPUB's spine with the seqs each item holds: {items: [{spineChild, href, linear, first, count}], blocks}. */
+  /** The person's own bookmarks of this book (oldest first), kept on this server, never in an index. */
+  bookmarks: (key) => request("GET", `/api/library/${encodeURIComponent(key)}/bookmarks`),
+  addBookmark: (key, b) => request("POST", `/api/library/${encodeURIComponent(key)}/bookmarks`, b),
+  noteBookmark: (key, id, note) => request("PUT", `/api/library/${encodeURIComponent(key)}/bookmarks/${encodeURIComponent(id)}`, { note }),
+  deleteBookmark: async (key, id) => {
+    const res = await fetch(`/api/library/${encodeURIComponent(key)}/bookmarks/${encodeURIComponent(id)}`, { method: "DELETE", headers: { "X-Lorekeeper": "1" } });
+    if (!res.ok && res.status !== 404) { const e = new Error(res.statusText); e.status = res.status; throw e; }
+  },
   bookSpine: (key) => request("GET", `/api/library/${encodeURIComponent(key)}/book/spine`),
   /** Start an empty index for a library book, to write by hand. */
   handmade: (catalogKey, license = null) => request("POST", `/api/catalog/books/${encodeURIComponent(catalogKey)}/handmade`, license ? { license } : {}),
