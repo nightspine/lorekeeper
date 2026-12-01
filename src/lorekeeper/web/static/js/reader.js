@@ -20,6 +20,9 @@ import { mentionsSection, forgetMentions } from "./mentions.js";
 import { fetchPreview, previewError, previewStrip } from "./community.js";
 import { createAsk, passageBlocks, passageLabel, passageOpenable } from "./ask.js";
 import { createReading } from "./read.js";
+import { flattenToc, jumpQuestion, openContents, tocRows } from "./booktoc.js";
+import { companionTabs, createCompanion } from "./bookcompanion.js";
+import { blocksFromDocument } from "./lorekeeper-client.js";
 import { variantUrl } from "./artsrc.js";
 import { currentAt, WHOLE } from "./serverat.js";
 import { artImg, artOn, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageModels, imageProviders, modelProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt } from "./art.js";
@@ -183,6 +186,102 @@ export function mountReader(root) {
     chapterName: (c) => { const m = s.map?.chapters?.[c.n - 1]; return m ? chapterName(m) : `Section ${c.n}`; },
     wayBack: () => wayBackLabel(wayBack(history.state).tab), goBack: () => goWayBack(), entryOpen: () => Boolean(s.drawer),
   });
+  // ---- the Book view's shell: Contents and the companion (booktoc.js, bookcompanion.js) ----
+  // `mainPanel` is the Read tab's panel; while the companion is open `el.panel` is its host (see paintTabs).
+  let mainPanel = null, compTab = null, compLeaving = false, contents = null, spineMemo = null;
+  const mainTab = () => (compTab != null ? "read" : s.tab);
+  /** The block being read now (past the last block at 100%). */
+  const bookSeqNow = () => (!s.map?.exact ? null : sendP() >= 1 - 1e-12 ? Number.MAX_SAFE_INTEGER : s.map.seqAt(sendP()));
+  function foliateBook() { return reading.root.querySelector("foliate-view")?.book || null; }
+  /** Where each toc entry really starts: the block holding its fragment (the section's blocks are parsed as the server
+   *  parses them), else the start of its section with `safe`, the section's last block, so an entry whose place is not
+   *  exactly known counts as reached only once its whole section is read, never early. Without a fragment the entry
+   *  starts where its section does. */
+  async function placeToc(book, items) {
+    const starts = [], counts = [];
+    let at = 0;
+    for (const it of items) { const n = it?.count > 0 ? it.count : 0; const first = n && Number.isInteger(it.first) ? it.first : at; starts.push(n ? first : null); counts.push(n); at = first + n; }
+    const places = new Map(), blocks = new Map();
+    const blocksOf = async (index) => {
+      if (!blocks.has(index)) {
+        let got = null;
+        try { const doc = await book.sections[index].createDocument(); const b = blocksFromDocument(doc); if (b.length === counts[index]) got = { doc, b }; } catch {}
+        blocks.set(index, got);
+      }
+      return blocks.get(index);
+    };
+    for (const e of flattenToc(book.toc)) {
+      if (!e.href || places.has(e.href)) continue;
+      let r = null;
+      try { r = book.resolveHref(e.href); } catch {}
+      if (!r || starts[r.index] == null) { places.set(e.href, null); continue; }
+      const start = starts[r.index], end = start + counts[r.index] - 1, hash = e.href.includes("#") ? e.href.slice(e.href.indexOf("#") + 1) : "";
+      let place = hash ? { seq: start, safe: end } : { seq: start };
+      if (hash) {
+        const got = await blocksOf(r.index);
+        let id = hash; try { id = decodeURIComponent(hash); } catch {}
+        const el = got && (got.doc.getElementById(id) || got.doc.querySelector(`[name="${CSS.escape(id)}"]`));
+        if (el) {
+          const k = got.b.findIndex((x) => x.element === el || x.element.contains(el) || (el.compareDocumentPosition(x.element) & 4));
+          if (k >= 0) place = { seq: start + k };
+        }
+      }
+      places.set(e.href, place);
+    }
+    return places;
+  }
+  /** The toc as the Reader may name it now: rows from foliate's own toc, placed by placeToc, named by the map. */
+  function bookTocRows() {
+    const book = foliateBook();
+    if (!book || !spineMemo || spineMemo.key !== s.key || !spineMemo.places || !s.map?.exact) return [];
+    const byStart = mapPlaced();
+    const chs = s.map.chapters || [];
+    const chapterOf = (seq) => { let c = null; for (const x of chs) if (x.start <= seq) c = x; else break; const x = c && byStart.get(c.start); return x ? { number: x.number ?? null, start: x.start } : null; };
+    return tocRows(flattenToc(book.toc), { seqOf: (href) => spineMemo.places.get(href) ?? null, chapterOf, atSeq: bookSeqNow(), tidy: tidyTitle });
+  }
+  async function openBookContents() {
+    if (!s.map?.exact) return;
+    if (!spineMemo || spineMemo.key !== s.key) {
+      const key = s.key;
+      try { spineMemo = { key, items: (await api.bookSpine(key))?.items || [] }; } catch { toast("Couldn't read the book's contents.", "error"); return; }
+    }
+    const book = foliateBook();
+    if (!book) return;
+    if (!spineMemo.places) { try { spineMemo.places = await placeToc(book, spineMemo.items); } catch { toast("Couldn't read the book's contents.", "error"); return; } }
+    if (disposed) return;
+    contents?.close();
+    contents = openContents({ sheet, h, rows: bookTocRows, onClose: () => { contents = null; },
+      go: async (row) => {
+        if (row.disabled || row.seq == null) return;
+        if (!row.reached && !(await confirmDialog({ ...jumpQuestion(row), danger: false }))) return;
+        contents?.close();
+        moveTo(s.map.blockStart(row.seq));
+      } });
+  }
+  const companion = createCompanion({ h, icon, sheet }, {
+    root: reading.root,
+    canOpen: () => Boolean(s.view) && mainTab() === "read" && reading.root.classList.contains("is-book"),
+    tabs: (pane) => companionTabs({ ask: !preview, pane }),
+    open: (k, host) => { if (compTab == null) mainPanel = el.panel; compTab = k; el.panel = host; s.tab = k; paintTabs(); },
+    show: (k) => { s.tab = compTab = k; paintTabs(); },
+    close: () => {
+      if (compTab == null) return;
+      compTab = null; el.panel = mainPanel; s.tab = "read";
+      if (!compLeaving && !disposed) paintTabs();
+    },
+    openContents: () => openBookContents(),
+    // The pane changes the page's width: once the layout has settled the pages go back to the block being read.
+    relaid: () => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { if (!disposed) reading.refit(); }, 300))); },
+  });
+  // The buttons follow the Book view (Aa can switch it on and off without a repaint), and the remembered pane opens with it.
+  const shellWatch = typeof MutationObserver === "function" ? new MutationObserver(() => {
+    if (disposed) return;
+    companion.mountButtons();
+    const book = reading.root.classList.contains("is-book");
+    if (!book && companion.isOpen()) companion.close();
+    else if (book && !companion.isOpen() && s.tab === "read" && companion.wantPane()) companion.open("overview", { remember: false, focus: false });
+  }) : null;
+  shellWatch?.observe(reading.root, { attributes: true, attributeFilter: ["class"] });
   // ---- pictures in the Read tab's text: what read.js is given (the gated view and visiblePictures() only) ----
   const clampSummary = (t) => (t.length > 80 ? `${t.slice(0, 79)}…` : t);
   /** The view's events of the book being read, as keymoments.js takes them: { id, kind, entities, summary, ord, seq,
@@ -673,7 +772,7 @@ export function mountReader(root) {
   }
 
   /** The Reader's address now: the index, the position, the series choices, edit mode and the Read or Ask tab. */
-  function addressParams(tab = s.tab) {
+  function addressParams(tab = mainTab()) {
     const q = { i: s.key, p: String(Math.round(s.p * 1000)) };
     if (s.series) { q.book = s.book; q.order = s.order; if (s.finished != null) q.fin = s.finished; }
     if (s.edit) q.edit = "1";
@@ -719,13 +818,14 @@ export function mountReader(root) {
       if (!a || a === document.body || !a.isConnected) document.getElementById(`tab-${s.tab}`)?.focus({ preventScroll: true });
     }
     clearTimeout(urlTimer);
-    setParams(addressParams(), { state: { ...(history.state || {}), lkTab: s.tab } });
+    setParams(addressParams(), { state: { ...(history.state || {}), lkTab: mainTab() } });
     saveUrl();
     return true;
   });
   /** The way back from Read: Back when Read was opened from another tab here, else a switch to Overview. */
   function goWayBack() {
-    if (s.tab !== "read") return;
+    if (mainTab() !== "read") return;
+    if (compTab != null) { compLeaving = true; try { companion.close(); } finally { compLeaving = false; } }
     const w = wayBack(history.state);
     if (w.back) { history.back(); return; }
     s.tab = w.tab; paintTabs(); saveUrl();
@@ -805,7 +905,7 @@ export function mountReader(root) {
         return;
       }
       const q = addressParams();
-      setParams(q, { state: { ...(history.state || {}), lkTab: s.tab } });
+      setParams(q, { state: { ...(history.state || {}), lkTab: mainTab() } });
       // The rail's "Reading" list: the title and the position the person set, nothing from the index.
       const back = { ...q };
       delete back.edit;   // reopening from the rail reads; it does not reopen edit mode
@@ -1016,7 +1116,8 @@ export function mountReader(root) {
         keydown: (ev) => { if (ev.key === "Escape" && !ev.defaultPrevented) { ev.preventDefault(); requestCloseDrawer(); } } } });
     // The Connections tab's side panel sits in the same right-hand place as the entry.
     el.mapSide = h("div.map-side");
-    el.split = h("div.rd-split", h("section.rd-list", el.tabs, el.panel), el.pane, el.mapSide);
+    mainPanel = el.panel;
+    el.split = h("div.rd-split", h("section.rd-list", el.tabs, el.panel), el.pane, el.mapSide, companion.pane);
     el.panel.addEventListener("keydown", onListKey);
 
     // The overflow (Edit, Switch book) lives in the phone app bar's slot; the slot is hidden beside the rail and emptied on every route change.
@@ -1471,6 +1572,7 @@ export function mountReader(root) {
       // each picture by its id now or the one it opened with (a fix files a new id before the art set is fetched again)
       if (lightboxHides(s.art.lightbox.ids(), shown)) { s.art.lightbox.close(); s.art.lightbox = null; }
     }
+    contents?.refresh();   // the Book view's contents name chapters by the position now
     editor.viewChanged();   // an open Merge with… sheet follows the view, or closes when an entry left it
     if (s.art.sheet && !sheetVisible(s.art.sheet)) { const o = s.art.sheet.opened; s.art.sheet = null; o.then((sh) => sh?.close(true)); }
     else if (s.art.sheet?.sh && !sheetTextVisible(s.art.sheet.sh)) {
@@ -1509,18 +1611,27 @@ export function mountReader(root) {
   }
   function paintTabs() {
     const v = s.view;
-    wrap.classList.toggle("wide", s.tab === "links");
-    wrap.classList.toggle("asking-tab", s.tab === "ask");
-    wrap.classList.toggle("on-overview", s.tab === "overview");   // the Overview's card carries the steps
+    // The Book view's companion (bookcompanion.js) shows another tab beside the page: `s.tab` is that tab and `el.panel`
+    // its host for as long as it is open, while the page, the tab row and the address stay on Read (`mainTab`). A tab it
+    // does not offer, or Read itself, closes it first.
+    if (compTab != null && s.tab !== compTab) {
+      const k = s.tab;
+      if (k !== "read" && companion.offers(k)) { compTab = k; companion.syncTab(k); }
+      else { compLeaving = true; try { companion.close(); } finally { compLeaving = false; } s.tab = k; }
+    }
+    const main = mainTab();
+    wrap.classList.toggle("wide", main === "links");
+    wrap.classList.toggle("asking-tab", main === "ask");
+    wrap.classList.toggle("on-overview", main === "overview");   // the Overview's card carries the steps
     // The Overview's "All N people" opens Cast filtered for that one visit: leaving Cast puts the person's own filter back.
     if (s.tab !== "cast" && s.typesRestore) { s.types = s.typesRestore; s.typesRestore = null; }
     if (s.tab === "read" && !canRead()) s.tab = "overview";
-    wrap.classList.toggle("reading-tab", s.tab === "read");
-    if (s.tab !== "read") reading.leave();
-    noteTab(paintedTab, s.tab);
+    wrap.classList.toggle("reading-tab", main === "read");
+    if (main !== "read") reading.leave();
+    noteTab(paintedTab, main);
     // Leaving Read deep in the book: the page height drops to the other tab's, so it opens at its top with its tab row.
-    if (paintedTab === "read" && s.tab !== "read") window.scrollTo({ top: 0, behavior: "instant" });
-    paintedTab = s.tab;
+    if (paintedTab === "read" && main !== "read") window.scrollTo({ top: 0, behavior: "instant" });
+    paintedTab = main;
     // The short names are for a phone, where all four tabs share one row without scrolling sideways.
     const tab = (k, n = null) => [k, TAB_NAMES[k][0], n, TAB_NAMES[k][1]];
     const tabs = [tab("overview"), ...(canRead() ? [tab("read")] : []), tab("chapters", chapterTabCount()), tab("cast", castEntities().length),
@@ -1530,13 +1641,14 @@ export function mountReader(root) {
     const keys = tabs.map((x) => x[0]);
     el.tabs.classList.toggle("five", tabs.length > 4);   // a phone has no room for the counts beside five names
     const select = (k, focus) => {
-      const was = s.tab;
+      const was = mainTab();
+      if (compTab != null) { compLeaving = true; try { companion.close(); } finally { compLeaving = false; } }
       s.tab = k; paintTabs();
       if (k === "ask" || was === "ask" || k === "read" || was === "read") saveUrl();
       if (focus) document.getElementById(`tab-${k}`)?.focus();
     };
     clear(el.tabs, tabs.map(([k, label, n, short]) => h("button", { type: "button", role: "tab", id: `tab-${k}`, "aria-controls": "panel-view",
-      "aria-selected": String(s.tab === k), tabindex: s.tab === k ? "0" : "-1",
+      "aria-selected": String(main === k), tabindex: main === k ? "0" : "-1",
       on: { click: () => select(k, false), keydown: (ev) => {
         const i = keys.indexOf(k);
         const to = { ArrowRight: keys[(i + 1) % keys.length], ArrowLeft: keys[(i + keys.length - 1) % keys.length], Home: keys[0], End: keys[keys.length - 1] }[ev.key];
@@ -1552,7 +1664,9 @@ export function mountReader(root) {
     el.panel.setAttribute("aria-labelledby", `tab-${s.tab}`);
     if (s.tab !== "links") { clear(el.mapSide); el.split.classList.remove("has-side"); }
     ({ overview: paintOverview, chapters: paintChapterRecaps, cast: paintCast, timeline: paintTimeline, links: paintLinks, ask: () => ask.mount(el.panel), read: () => reading.mount(el.panel) })[s.tab]();
-    el.panel.prepend(h("h2.sr-only", tabs.find((x) => x[0] === s.tab)[1]));
+    el.panel.prepend(h("h2.sr-only", (tabs.find((x) => x[0] === s.tab) || tabs[0])[1]));
+    if (compTab != null) reading.mount(mainPanel);   // the page keeps following the position while the companion is open
+    companion.mountButtons();
   }
 
   function entityFresh(e) { return s.fresh.has(e.id) || e.facets.some((f) => s.fresh.has(f.id)) || (e.profile && s.fresh.has(e.profile.id)); }
@@ -2195,6 +2309,7 @@ export function mountReader(root) {
   }
   /** Switch tabs from inside a tab (the Overview's links), keeping the tab row and the address in step. */
   function selectTab(k) {
+    if (compTab != null && k !== "read" && companion.offers(k)) { companion.choose(k); return; }
     s.tab = k;
     paintTabs();
     if (k === "ask") saveUrl();
@@ -3597,7 +3712,7 @@ export function mountReader(root) {
   import("./palette.js").then((m) => { if (!disposed) unregister = m.registerProvider("reader", paletteItems); }).catch((e) => { console.warn("palette provider", e); });
 
   return () => {
-    disposed = true; dropFinAsk(); s.art.styleSheet?.close(true); s.art.lightbox?.close(); s.art.sheet?.opened.then((sh) => sh?.close(true)); if (s.mergeToast && s.mergeToast.host?.contains(s.mergeToast.node) !== false && s.mergeToast.node?.isConnected) toastedMerges.delete(s.mergeToast.auto.id); s.dropMergeToast?.(); ask.dispose(); s.askPassage?.close(true); reading.dispose(); dropPending(); unregister?.(); clearTimeout(s.autoTimer); clearTimeout(s.dupesTimer); closeDrawer({ focus: false }); clearTimeout(urlTimer); clearInterval(pollTimer); releaseHash(); try { history.scrollRestoration = "auto"; } catch {}
+    disposed = true; dropFinAsk(); s.art.styleSheet?.close(true); s.art.lightbox?.close(); s.art.sheet?.opened.then((sh) => sh?.close(true)); if (s.mergeToast && s.mergeToast.host?.contains(s.mergeToast.node) !== false && s.mergeToast.node?.isConnected) toastedMerges.delete(s.mergeToast.auto.id); s.dropMergeToast?.(); ask.dispose(); s.askPassage?.close(true); shellWatch?.disconnect(); contents?.close(); reading.dispose(); dropPending(); unregister?.(); clearTimeout(s.autoTimer); clearTimeout(s.dupesTimer); closeDrawer({ focus: false }); clearTimeout(urlTimer); clearInterval(pollTimer); releaseHash(); try { history.scrollRestoration = "auto"; } catch {}
     window.removeEventListener("resize", onResize);
     document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("focus", onVisible);
   };

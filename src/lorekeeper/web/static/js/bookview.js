@@ -13,6 +13,7 @@
 import { api } from "./api.js";
 import { blocksFromDocument } from "./lorekeeper-client.js";
 import { DOCUMENT_TYPES, activeType, cleanCss, cleanDocument } from "./booksafe.js";
+import { afterRelayout, marginTurns } from "./booktype.js";
 import { readerMoved, savedCfi, seqAtFraction, seqOnBlankPage, seqOnScreen, spineStarts, tagSeqs, tapTurn, targetFor } from "./bookmap.js";
 
 const FOLIATE = new URL("../vendor/foliate/view.js", import.meta.url).href;
@@ -128,7 +129,7 @@ export async function createBookView(o) {
   const starts = spineStarts(items);
   const view = document.createElement("foliate-view");
   view.className = "book-foliate";
-  const st = { ours: 0, flow: o.flow === "scrolled" ? "scrolled" : "paginated", mapped: new Map(), told: new Set(), seq: null, shown: null, destroyed: false, css: "" };
+  const st = { ours: 0, flow: o.flow === "scrolled" ? "scrolled" : "paginated", mapped: new Map(), told: new Set(), seq: null, shown: null, destroyed: false, css: "", selected: false, relayoutUntil: 0, anchor: null, settleTimer: 0 };
 
   // ---- tagging, before each section is laid out -------------------------------------------------------------------
   function tag(doc, index) {
@@ -146,6 +147,8 @@ export async function createBookView(o) {
   view.addEventListener("load", ({ detail: { doc, index } }) => {
     tag(doc, index);
     doc.addEventListener("keydown", (ev) => o.onKey?.(ev));
+    // A tap that only clears a selection (one was there when the finger went down) never turns the page.
+    doc.addEventListener("pointerdown", () => { st.selected = Boolean(String(doc.getSelection?.() || "").trim()); }, true);
     doc.addEventListener("click", (ev) => onTap(ev, doc));
   });
 
@@ -176,19 +179,35 @@ export async function createBookView(o) {
     // The block being read now, and whether it changed since the last relocation (this view's own navigations count
     // here, so a re-layout after one, keeping the page, is not taken for a move).
     const seq = seqNow(detail);
+    // A re-layout moves the pages around the same place: never a move by the reader. Once the reflows stop (fonts load,
+    // the pane settles) `settle` puts the pages back on the layout anchor and reports the page's first block.
+    if (detail.reason === "anchor" && st.anchor != null && performance.now() < st.relayoutUntil) { scheduleSettle(); return; }
     const changed = seq !== st.shown;
     st.shown = seq;
     if (!readerMoved(detail.reason, st.ours > 0, changed)) return;
     // Reported even when the block is the same (another page of one long paragraph): the Reader keeps that page.
     st.seq = seq;
+    st.anchor = seq;   // a real move: the layout anchor follows it
     o.onMove?.(seq);
+  }
+  function scheduleSettle() {
+    clearTimeout(st.settleTimer);
+    st.settleTimer = setTimeout(() => { st.settleTimer = 0; settle(); }, 150);
+  }
+  /** Back on the page holding the layout anchor; that page's first block (never a later one) is the position. */
+  async function settle() {
+    if (st.destroyed || st.anchor == null) return;
+    await goTo(st.anchor, { keep: true });
+    if (st.destroyed) return;
+    const r = afterRelayout(st.anchor, current());
+    if (r.seq != null && r.seq !== st.seq) { st.seq = r.seq; o.onMove?.(r.seq); }
   }
 
   // ---- page turns -------------------------------------------------------------------------------------------------
   function onTap(ev, doc) {
     if (st.flow !== "paginated" || ev.defaultPrevented || ev.button !== 0) return;
     if (ev.target.closest?.("a[href], button, input, select, textarea, audio, video")) return;
-    if (String(doc.getSelection?.() || "").trim()) return;   // a tap that ends a selection never turns the page
+    if (st.selected || String(doc.getSelection?.() || "").trim()) { st.selected = false; return; }   // a selection never turns the page
     const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
     const box = view.getBoundingClientRect();
     if (!frame) return;
@@ -196,18 +215,29 @@ export async function createBookView(o) {
     if (d < 0) view.goLeft(); else if (d > 0) view.goRight();
   }
 
+  // The empty margins beside a centred column are the view's own, not the page's: a tap there turns the page too.
+  view.addEventListener("click", (ev) => {
+    if (ev.defaultPrevented || ev.button !== 0 || ev.target !== view) return;
+    const selected = view.renderer?.getContents?.().some((c) => String(c.doc?.getSelection?.() || "").trim());
+    if (!marginTurns(st.flow, selected)) return;
+    const box = view.getBoundingClientRect();
+    const d = tapTurn(ev.clientX - box.left, box.width);
+    if (d < 0) view.goLeft(); else if (d > 0) view.goRight();
+  });
+
   // ---- position in ------------------------------------------------------------------------------------------------
   async function own(fn) {
     st.ours++;
     try { return await fn(); } finally { st.ours--; }
   }
   /** Show the page that starts with block `seq` or holds it (past the last block: the end of the book). */
-  async function goTo(seq) {
+  async function goTo(seq, { keep = false } = {}) {
     const t = targetFor(seq, items, total);
-    st.seq = seq;
+    if (!keep) { st.seq = seq; st.anchor = seq; }
     if (!t || !view.renderer) return;
     const anchor = (doc) => (t.seq != null && st.mapped.get(t.index) && doc.querySelector(`[data-lk-seq="${t.seq}"]`)) || t.fraction;
     await own(() => view.renderer.goTo({ index: t.index, anchor }));
+    st.shown = current();   // the page now shown is the baseline: a focus or selection that keeps it is no move
   }
   /** The seq of the page on screen now, by the same rule as a page turn (null before anything is shown). */
   function current() {
@@ -258,52 +288,44 @@ export async function createBookView(o) {
     /** Paginated or scrolled; the page keeps its place (foliate re-lays out around its anchor). */
     setFlow(flow) {
       st.flow = flow === "scrolled" ? "scrolled" : "paginated";
-      if (r.getAttribute("flow") !== st.flow) r.setAttribute("flow", st.flow);
+      if (r.getAttribute("flow") !== st.flow) {
+        // Pages to scrolling or back re-lays everything out and loses the place: the block being read is opened again.
+        st.ours++;   // nothing the re-layout reports is the reader moving
+        st.relayoutUntil = performance.now() + 2500;
+        r.setAttribute("flow", st.flow);
+        (async () => {
+          try {
+            await new Promise((res) => setTimeout(res, 80));
+            await settle();
+          } finally { st.ours--; }
+        })();
+      }
     },
     /** The layout: margins and the column's width, in px (`gap` a percentage), and the CSS that wins over the book's. */
     setLayout({ margin, gap, maxInline, columns, css }) {
+      // Armed before anything is written: a size change reflows inside the attribute write itself, and the fonts loading
+      // afterwards relocates again.
+      if (st.shown != null) st.relayoutUntil = performance.now() + 2500;
       const set = (k, v) => { if (r.getAttribute(k) !== String(v)) r.setAttribute(k, String(v)); };
       set("margin", `${margin}px`);
       set("gap", `${gap}%`);
       set("max-inline-size", `${maxInline}px`);
       set("max-column-count", columns);
       if (css !== st.css) { st.css = css; r.setStyles(css); }
+      scheduleSettle();
     },
+    /** The pages were resized from outside (the companion pane): back on the layout anchor's page. */
+    relayout() { st.relayoutUntil = performance.now() + 2500; scheduleSettle(); },
     /** Whether section `index` was tagged (a section not loaded yet is undefined). */
     mapped: (index) => st.mapped.get(index),
     destroy() {
       st.destroyed = true;
+      clearTimeout(st.settleTimer);
       try { view.close(); } catch {}
       view.remove();
     },
   };
 }
 
-/**
- * The CSS that makes the Reader's text settings and theme win over the book's own on size, line height, typeface and
- * colours, while the book keeps everything else (its italics, centring, indents, small caps).
- */
-export function bookCss({ size, lh, font, colors }) {
-  const { bg, text, link, line } = colors;
-  // The pages are their own document: Manrope (the app's self-hosted face) is declared again for them, from this server.
-  const face = (file, range) => `@font-face { font-family: 'Manrope'; font-style: normal; font-weight: 400 800; font-display: swap;
-  src: url(${location.origin}/static/fonts/${file}) format('woff2'); unicode-range: ${range}; }`;
-  return `
-${face("manrope-latin-ext.woff2", "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C4, U+2C60-2C7F, U+A720-A7FF")}
-${face("manrope-latin.woff2", "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD")}
-html { color-scheme: ${colors.scheme}; font-size: ${size}px !important; background: ${bg} !important; color: ${text} !important;
-  -webkit-text-size-adjust: none; text-size-adjust: none; }
-body { font-family: ${font} !important; font-size: 1rem !important; line-height: ${lh} !important; color: ${text} !important;
-  background: transparent !important; overflow-wrap: break-word; }
-body * { color: inherit !important; background-color: transparent !important; border-color: ${line} !important; }
-p, li, dd, dt, blockquote, div { line-height: ${lh} !important; }
-p, li, dd, dt { font-size: 1rem !important; }
-h1, h2, h3, h4, h5, h6 { line-height: 1.3 !important; }
-a, a * { color: ${link} !important; }
-p { hyphens: auto; -webkit-hyphens: auto; }
-img, svg { background: transparent !important; }
-/* A forced break at the very start of a section would leave the first column empty (WebKit honours it there). */
-body > :first-child, body > :first-child > :first-child, body > :first-child > :first-child > :first-child {
-  break-before: auto !important; -webkit-column-break-before: auto !important; page-break-before: auto !important; }
-`;
-}
+// The pages' CSS (typeface, size, spacing, colours) is built by booktype.js, which has no dependencies.
+export { bookCss } from "./booktype.js";
