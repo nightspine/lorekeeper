@@ -4020,6 +4020,11 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 which = llm.PROVIDERS[prov]["label"] if prov else "Gemini or OpenAI"
                 raise ArtRefusal(409, "no-image-key", f"Add a {which} key in Settings to fix this picture.")
             art_gate(ctx, il, rec, body, fin)
+            if str(body.get("note") or "").strip() and rec.get("kind") == "portrait" \
+                    and il._kind_of(rec.get("target")) in artmod.PORTRAIT_TYPES:
+                # shown from its version anchor, a typed note could carry later details there; the checker's faults stay
+                raise ArtRefusal(422, "bad-note", "A character's portrait is made from what the book says, so it takes no "
+                                                  "note. Fix the faults the check found instead.")
             try:
                 new = edit(il, rec, checker)
             except images.ImageRefused as e:

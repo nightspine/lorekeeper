@@ -72,3 +72,21 @@ def test_a_legacy_face_can_be_redrawn_as_a_portrait(env):
     r = env.c.post(f"/api/library/{KEY}/art/p0000face/redraw", json={})
     assert r.status_code == 200, r.text
     assert r.json()["kind"] == "portrait" and r.json()["replaces"] == "p0000face"
+
+
+def test_a_fix_note_on_a_persons_portrait_is_refused_but_the_checkers_faults_stay(env):
+    env.key()
+    ask = {"kind": "portrait", "target": "mira", "style": "ink", "p": "a13"}
+    got = env.c.post(f"/api/library/{KEY}/art/prompt", json=ask).json()
+    drawn = env.c.post(f"/api/library/{KEY}/art/draw", json={**ask, "prompt": got["prompt"]}).json()
+    fault = {"what": "an extra finger", "where": "left hand"}
+    r = env.c.post(f"/api/library/{KEY}/art/{drawn['id']}/fix", json={"faults": [fault], "note": "make her older"})
+    assert r.status_code == 422 and r.json()["code"] == "bad-note", r.text
+    r = env.c.post(f"/api/library/{KEY}/art/{drawn['id']}/fix", json={"faults": [fault]})
+    assert r.status_code == 200, r.text
+    # a place still takes a note
+    place = {"kind": "place", "target": "mill", "style": "ink", "p": "a13"}
+    pg = env.c.post(f"/api/library/{KEY}/art/prompt", json=place).json()
+    pd = env.c.post(f"/api/library/{KEY}/art/draw", json={**place, "prompt": pg["prompt"]}).json()
+    r = env.c.post(f"/api/library/{KEY}/art/{pd['id']}/fix", json={"note": "the wheel is crooked"})
+    assert r.status_code == 200, r.text
