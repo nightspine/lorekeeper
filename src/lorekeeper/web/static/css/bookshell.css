@@ -1,6 +1,8 @@
 /* ---------- Reader: around the Book view (booktoc.js, bookcompanion.js) ----------
    Contents and Companion buttons on the progress line, the contents sheet and the companion's side pane and sheet.
    Flat surfaces on hairlines; no glow (the light budget is the position orb and the primary button). */
+.read-view.is-book .read-bar-row { max-width: none; padding-left: 16px; padding-right: 16px; }
+.read-view.is-book .read-progress { flex: 1 1 8rem; min-width: 0; }
 .read-bar .bk-btn { gap: 6px; flex: 0 0 auto; }
 .read-bar .bk-btn .svg-icon { width: 16px; height: 16px; }
 
@@ -24,7 +26,7 @@
 .bk-comp-host { min-width: 0; }
 .bk-comp-sheet .bk-comp-tabs button { min-height: 44px; }
 
-.book-companion { position: sticky; top: calc(var(--topbar-h) + var(--ruler-h, 0px)); align-self: start; width: 380px; max-height: calc(100vh - var(--topbar-h) - var(--ruler-h, 0px));
+.book-companion { position: sticky; top: calc(var(--topbar-h) + var(--ruler-h, 0px)); align-self: start; width: 380px; height: calc(100vh - var(--topbar-h) - var(--ruler-h, 0px));
   overflow: auto; background: var(--pane); border-left: 1px solid var(--line); }
 .book-companion[hidden] { display: none; }
 .bk-comp-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: var(--pane); border-bottom: 1px solid var(--line); }
@@ -33,6 +35,11 @@
 /* The entry pane and the map's side panel take the same place; the companion steps aside while either is open. */
 .rd-split.has-entry > .book-companion, .rd-split.has-side > .book-companion { display: none; }
 
+/* Icons alone where the line is short (the labels stay as accessible names). */
+@media (max-width: 1500px) {
+  .read-bar .bk-btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .read-bar .bk-btn { min-width: 36px; padding: 0 8px; }
+}
 @media (max-width: 1100px) { .book-companion { display: none; } }
 @media (max-width: 640px) {
   /* Room for "34% of the book": the way back is its arrow alone while the buttons are on the line. */
