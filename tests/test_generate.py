@@ -1702,3 +1702,15 @@ def test_real_front_matter_is_still_credits(tmp_path):
         assert not g.entities, who
         if who != "Sela Brant":   # a cast list is never a use of a name, so it is dropped before the credits rule
             assert g.stats["dropped: book credits, not cast"] == 1, (who, dict(g.stats))
+
+
+def test_a_short_chapter_after_the_story_began_is_story_not_credits(tmp_path):
+    letter = ["Ines Voss read the letter twice by the window and said nothing to anyone at all that evening, "
+              "though her hands shook a little as she folded it."]
+    sections = [("Title Page", ["The Fen by A. Writer, published in London by the Harbour Press."]),
+                ("Chapter One", ["Tomas Reed took the road north in the rain.", *STORY_FILLER]),
+                ("The Letter", letter),
+                ("Chapter Two", ["Tomas Reed reached the town at last.", *STORY_FILLER])]
+    g, _ = _first_chapter_cast(tmp_path, sections, "Ines Voss", "The Letter")
+    assert "ines-voss" in g.entities
+    assert "dropped: book credits, not cast" not in g.stats

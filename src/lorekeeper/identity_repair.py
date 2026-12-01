@@ -14,10 +14,11 @@ Three faults the generator used to make (see `merge.two_people`, `merge.relative
    when the book uses it as a second person beside the entry's own names (`generate.names_two_people`, or a kin
    phrase, `generate.names_a_relative`) and never as an apposition ("Lucy, Mrs. Westenra"). It then folds into the
    one entry that already carries it, else becomes its own entry. `merge.canonicalize` then picks the display name.
-3. An entry made only from the book's credits (`credits_only`): every name appears only in front or back matter
-   (title page, imprint, licence: sections before the first story chapter, a short "To ..." block on a page of
-   short blocks or in a dedication section, and trailing sections the
-   web app's `NOT_STORY` rule calls not-story) and the story text never uses any of them. It is removed with its
+3. An entry made only from the book's credits (`credits_only`): every name appears only in publication matter
+   (`front_blocks`: the blocks before the first toc entry, a short "To ..." block on a page of short blocks or in
+   a dedication section, and every toc section the build's own story rule, `web.jobs.mark_story`, does not read as
+   story: title page, copyright, map, a licence, a cast list, "About the author", trailing back matter; a prologue
+   or a named chapter is story) and the story text never uses any of them. It is removed with its
    ties and its place in events (an event left with no entity is removed too). Every type is covered: a licence
    boilerplate "group" is as much a credit as an author "person".
 
