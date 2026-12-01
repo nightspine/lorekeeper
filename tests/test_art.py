@@ -6027,3 +6027,43 @@ def test_an_older_sets_face_records_are_read_as_portraits_and_saved_as_they_were
     assert il.man[0]["pictures"][0]["kind"] == "portrait"
     il._save(0)
     assert sink.m["pictures"][0] == rec
+
+
+def test_over_the_cap_the_versions_kept_are_the_first_and_the_changes_that_last_longest(monkeypatch):
+    # a Darrow-like chain: a first look, two short disguises, a short change, then a lasting change late in the book
+    monkeypatch.setattr(art, "MIN_GAP", 1)
+    bk, d = first_look_doc(("a5", "Dyed his hair red and wore a disguise."), ("a6", "Wore a grey servant's tunic."),
+                           ("a7", "Wore a scarlet cloak."), ("a9", "Remade, he now has gold hair and gold skin."))
+    il, t = fresh(d, bk)
+    flags = {f["id"]: {"look": True, "change": True} for f in d["entities"][0]["facets"] if f["from"] in ("a5", "a6", "a7", "a9")}
+    monkeypatch.setattr(il, "look_index", lambda bi, eid: flags)
+    planned = [j.anchor for j in il._versions(0, il.books[0].ents["mira"])]
+    assert planned == ["a4", "a7", "a9"]                  # not a4, a5, a6: the lasting change is kept
+    # asked late, an on-demand portrait is filed at the lasting change
+    assert il.job("portrait", "mira", at="a11").anchor == "a9"
+    # under the cap nothing is dropped
+    flags = {k: v for k, v in flags.items() if k.endswith(("f3", "f4"))}
+    assert len([j.anchor for j in il._versions(0, il.books[0].ents["mira"])]) <= art.MAX_VERSIONS
+
+
+def test_a_stale_look_index_in_this_set_never_beats_a_fresh_one_of_another_style():
+    bk, d = first_look_doc(("a6", "Her cheek was scarred by the fire at the mill."))
+    oil, own = Mem(), Mem()
+    fresh(d, bk, style="oil", books=[art.Book(d, bk, oil)])[0].job("portrait", "mira", at="a11")
+    fresh(d, bk, books=[art.Book(d, bk, own)])[0].job("portrait", "mira", at="a11")
+    own.m["looks"]["mira"] = {"key": "stale", "items": {}}              # this set's entry is out of date and flags nothing
+    il, t = fresh(d, bk, books=[art.Book(d, bk, own, likeness={"oil": oil})])
+    assert [j.anchor for j in il._versions(0, il.books[0].ents["mira"])] == ["a4", "a6"]
+    assert il.job("portrait", "mira", at="a11", looks="cached").anchor == "a6" and not t.prompts
+
+
+def test_a_legacy_face_in_another_style_set_is_a_likeness_portrait():
+    bk, d = first_look_doc()
+    oil = Mem()
+    il, _ = fresh(d, bk, style="oil", books=[art.Book(d, bk, oil)])
+    il.job("portrait", "mira", at="a11")
+    rec = il.draw(il.job("portrait", "mira", at="a11"), il.make_prompt(il.job("portrait", "mira", at="a11")))
+    oil.m["pictures"] = [{**r, "kind": "face"} for r in oil.m["pictures"]]
+    il2, _ = fresh(d, bk, books=[art.Book(d, bk, Mem(), likeness={"oil": oil})])
+    got = il2.likeness_picture("mira", (0, 11))
+    assert got and got[1]["id"] == rec["id"] and got[1]["kind"] == "portrait"

@@ -2812,7 +2812,7 @@ class Illustrator:
             own = style_slug(m["style"] or style)
             sets = []
             for slug, sink in (b.b.likeness or {}).items():
-                lm = sink.manifest() if slug != own else None
+                lm = read_faces_as_portraits(sink.manifest()) if slug != own else None
                 if lm and (not lm.get("textHash") or lm["textHash"] == m["textHash"]) and style_slug(str(lm.get("style", ""))) != own:
                     sets.append((slug, sink, lm))
             self.like.append(sets)
@@ -3992,7 +3992,7 @@ class Illustrator:
 
     def _versions(self, bi: int, e: dict) -> list[Job]:
         """The portraits of one entity in book bi, from the look index (bulk runs only): the first at its first appearance (its first
-        item that describes it), then one at its first look item when that comes MIN_GAP blocks later, then one per look change, within MAX_VERSIONS and MIN_GAP blocks; two versions never share one
+        item that describes it), then one at its first look item when that comes MIN_GAP blocks later, then one per look change, MIN_GAP blocks apart and at most MAX_VERSIONS (the first and the changes whose look lasts longest); two versions never share one
         anchor (the later stands for both)."""
         b, eid = self.books[bi], e["id"]
         # under `until` the versions are planned from the items up to it only: the same versions a bulk run plans up to there
@@ -4038,10 +4038,18 @@ class Illustrator:
                 continue                # told already where the first portrait shows from
             if versions and versions[-1][2] == a:
                 versions[-1] = [a, why if (len(versions) > 1 or before) else "", a]   # the later one stands for both
-            elif len(versions) >= MAX_VERSIONS or (versions and b.seq_of[a] - b.seq_of[versions[-1][2]] < MIN_GAP):
+            elif versions and b.seq_of[a] - b.seq_of[versions[-1][2]] < MIN_GAP:
                 continue
             else:
                 versions.append([a, why, a])
+        if len(versions) > MAX_VERSIONS:
+            # over the cap: keep the first and the changes whose look lasts longest (from the change to the next candidate, or
+            # to the end of the book), so a disguise replaced soon loses to a lasting look; then back in reading order
+            end = max(b.seq_of.values())
+            span = [(versions[i + 1][2] if i + 1 < len(versions) else None) for i in range(len(versions))]
+            length = [(b.seq_of[nxt] if nxt else end) - b.seq_of[v[2]] for v, nxt in zip(versions, span)]
+            rest = sorted(range(1, len(versions)), key=lambda i: (-length[i], i))[:MAX_VERSIONS - 1]
+            versions = [versions[i] for i in [0] + sorted(rest)]
         shape = shape_for("portrait", e.get("type"))
         return [Job("portrait", eid, bi, a, change=why, shape=shape, first_look=a == look_at and bool(why)) for a, why, _ in versions]
 
@@ -4075,8 +4083,10 @@ class Illustrator:
         The manifest holds item ids and flags only, so it says nothing the index the Reader holds does not."""
         items = self.items(bi, eid)
         got = self.man[bi]["looks"].get(eid)
-        if not items or not isinstance(got, dict) or got.get("key") != self._items_key(items):
+        if not items:
             return {}
+        if not isinstance(got, dict) or got.get("key") != self._items_key(items):
+            return self._fresh_looks(bi, eid) or {}     # this set's is stale or missing: a fresh one of another style stands
         ids = {i["id"] for i in items}
         return {k: v for k, v in (got.get("items") or {}).items() if k in ids}
 
@@ -4868,7 +4878,7 @@ class Illustrator:
                 got = self._fresh_looks(bi, eid)
             if got is None:
                 return fallback
-            self.man[bi]["looks"].setdefault(eid, {"key": self._items_key(self.items(bi, eid)), "items": dict(got)})
+            self.man[bi]["looks"][eid] = {"key": self._items_key(self.items(bi, eid)), "items": dict(got)}   # replaces a stale one
         planned = self._versions(bi, e)
         reached = [j.anchor for j in planned if b.ord_of[j.anchor] <= b.ord_of[at]]
         return max(reached, key=b.ord_of.__getitem__) if reached else first
