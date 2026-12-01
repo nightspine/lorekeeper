@@ -156,11 +156,14 @@ export async function createBookView(o) {
     const c = view.renderer?.getContents?.()[0];
     const range = loc?.range;
     if (!range || !c || c.doc !== doc || range.startContainer?.ownerDocument !== doc) return null;
+    // The same extended range as seqNow: one ending on an element at offset 0 has that element wholly on the page.
+    const eff = range.cloneRange();
+    if (eff.endContainer.nodeType === 1 && eff.endOffset === 0 && eff.endContainer !== doc.body) eff.setEndAfter(eff.endContainer);
     const out = [];
     for (const el of doc.querySelectorAll("[data-lk-seq]")) {
       const [n, off] = firstPoint(el);
       let at;
-      try { at = range.comparePoint(n, off); } catch { at = 0; }
+      try { at = eff.comparePoint(n, off); } catch { at = 0; }
       if (at > 0) out.push(+el.dataset.lkSeq);
     }
     return out;
@@ -248,7 +251,7 @@ export async function createBookView(o) {
   // ---- page turns -------------------------------------------------------------------------------------------------
   function onTap(ev, doc) {
     if (st.flow !== "paginated" || ev.defaultPrevented || ev.button !== 0) return;
-    if (ev.target.closest?.("a[href], button, input, select, textarea, audio, video")) return;
+    if (ev.target.closest?.("a[href], button, input, select, textarea, audio, video, .lk-fig")) return;   // a picture, its caption or note never turns the page
     if (st.selected || String(doc.getSelection?.() || "").trim()) { st.selected = false; return; }   // a selection never turns the page
     const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
     const box = view.getBoundingClientRect();

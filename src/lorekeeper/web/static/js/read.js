@@ -789,7 +789,10 @@ export function createReading(ctx) {
     const p = ctx.p();
     root.style.setProperty("--read-f", String(p));
     // The ruler's figure exactly (one decimal under 10%), so the two never disagree.
-    barPct.textContent = `${ctx.percent ? ctx.percent(p) : Math.floor(p * 100)}% of the book`;
+    const pct = ctx.percent ? ctx.percent(p) : Math.floor(p * 100);
+    // On a phone the line is two short ones: "4.9%" and "15 min left" (the full words stay in the tooltip).
+    barPct.textContent = phone() ? `${pct}%` : `${pct}% of the book`;
+    barPct.title = `${pct}% of the book`;
     const m = map();
     const seq = st.topSeq;
     const c = seq != null ? (st.mode === "book" ? mapChapterOf(seq) : chapterOfSeq(seq)) : null;
@@ -797,7 +800,9 @@ export function createReading(ctx) {
     if (c && m?.cum) {
       const words = m.cum[c.lastSeq] - (seq > 0 ? m.cum[seq - 1] : 0);
       const min = Math.ceil(words / WPM);
-      left = words <= 0 ? "" : min <= 1 ? "Under a minute left in this chapter" : `${min} minutes left in this chapter`;
+      const full = words <= 0 ? "" : min <= 1 ? "Under a minute left in this chapter" : `${min} minutes left in this chapter`;
+      left = phone() && full ? (min <= 1 ? "<1 min left" : `${min} min left`) : full;
+      barLeft.title = full;
     } else if (seq != null && seq >= totalBlocks()) left = "Finished";
     barLeft.textContent = left;
     // The same name as the divider and the ruler: a chapter the position has not entered is only its number.
@@ -848,7 +853,7 @@ export function createReading(ctx) {
     // Chapter-end plates, plates anchored past their chapter and the chapter's comic.
     const spots = ctx.plates().map((p) => [p, ctx.plateSpot ? ctx.plateSpot(p) : null]);
     const chs = m.chapters || [];
-    const open = (list) => (i) => ctx.openPictures(list, i);
+    const open = (list, cap) => (i) => ctx.openPictures(list, i, cap);
     for (let i = 0; i < chs.length; i++) {
       const c = { n: i + 1, title: chs[i].title, firstSeq: chs[i].start, lastSeq: (chs[i + 1]?.start ?? m.cum.length) - 1 };
       const lo = m.blockStart(c.firstSeq), hi = m.blockEnd(c.lastSeq);
@@ -858,7 +863,7 @@ export function createReading(ctx) {
       if (end.length) {
         const own = end.every((p) => [p.rec.from, ...(Array.isArray(p.rec.sources) ? p.rec.sources : [])].every(inChapter));
         out.push({ id: `plate:${c.n}`, seq: c.lastSeq, variant: "plate", pics: end.map(picOf), caption: title, alt: title,
-          note: own ? "Drawn from this chapter, up to where you are." : "", open: open(end) });
+          note: own ? "Drawn from this chapter, up to where you are." : "", open: open(end, title) });
       }
       const after = new Map();
       for (const [p, sp] of spots) {
@@ -869,11 +874,11 @@ export function createReading(ctx) {
       for (const [q, g] of after) {
         const name = g.sp.title || g.sp.name || title;
         out.push({ id: `plate-at:${q}`, seq: q + 1 <= c.lastSeq ? q + 1 : c.lastSeq, variant: "plate", pics: g.pics.map(picOf), caption: name, alt: name,
-          note: g.sp.name ? `From ${g.sp.name}.` : "", open: open(g.pics) });
+          note: g.sp.name ? `From ${g.sp.name}.` : "", open: open(g.pics, name) });
       }
       const comics = ctx.comics ? ctx.comics(c.n) : [];
       if (comics.length) out.push({ id: `comic:${c.n}`, seq: c.lastSeq, variant: "comic", label: "Comic", pics: [picOf(comics.at(-1))], caption: title, alt: `Comic: ${title}`,
-        open: () => ctx.openPictures(comics, comics.length - 1) });
+        open: () => ctx.openPictures(comics, comics.length - 1, `Comic: ${title}`) });
     }
     return out;
   }
