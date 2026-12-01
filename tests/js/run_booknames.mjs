@@ -8,7 +8,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 globalThis.fetch = async () => ({ ok: true, text: async () => ".lk-name { text-decoration: underline; }" });
 const { apply, clear, names } = await import(join(here, "../../src/lorekeeper/web/static/js/booknames.js"));
 let failed = 0;
-const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.stack}`); } };
+let chain = Promise.resolve();
+const test = (name, fn) => { chain = chain.then(async () => { try { await fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.stack}`); } }); };
 
 class N {
   constructor(type, name) { this.nodeType = type; this.nodeName = name; this.localName = name; this.parentNode = null; this.childNodes = []; this.attrs = {}; this.on = {}; }
@@ -24,6 +25,8 @@ class N {
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   addEventListener(t, f) { this.on[t] = f; }
+  set id(v) { this.attrs.id = String(v); }
+  get id() { return this.attrs.id ?? ""; }
   set textContent(v) { this.childNodes = []; this.appendChild(text(v)); }
   get textContent() { return this.nodeType === 3 ? this.data : this.childNodes.map((c) => c.textContent).join(""); }
 }
@@ -127,4 +130,5 @@ test("a nested tagged block keeps its own text; the style is injected once", asy
 
 test("names is the decorator shape", () => { assert.equal(names.apply, apply); assert.equal(names.clear, clear); });
 
+await chain;
 process.exit(failed ? 1 : 0);

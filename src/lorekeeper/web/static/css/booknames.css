@@ -3,5 +3,5 @@
 .lk-name { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .22em; text-decoration-color: color-mix(in srgb, currentColor 55%, transparent); cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .lk-name.lk-t-creature { text-decoration-style: dashed; }
 .lk-name.lk-t-place, .lk-name.lk-t-group, .lk-name.lk-t-object { text-decoration-style: dotted; text-decoration-thickness: 2px; }
-.lk-name:hover { text-decoration-color: currentColor; }
+@media (hover: hover) { .lk-name:hover { text-decoration-color: currentColor; } }
 .lk-name:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
