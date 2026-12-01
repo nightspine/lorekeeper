@@ -2,10 +2,12 @@
    The EPUB's own pages through foliate-js, in a box filling the screen between the pinned bars and the progress line
    (read.js sets its height). The pages' colours, size and spacing come from the Read tab's text settings and the theme
    (bookview.js bookCss); the box itself is flat ground, no edge, no shadow. */
-.book-host { position: relative; width: 100%; min-height: 240px; background: var(--bg); overflow: hidden; }
+/* contain: size keeps foliate's very wide iframe (every page of a section side by side) out of the box's intrinsic width,
+   so the box is exactly as wide as the reading area and the pages' side margins stay even. */
+.book-host { position: relative; width: 100%; min-height: 240px; background: var(--bg); overflow: hidden; contain: size; }
 .book-host[hidden] { display: none; }
 .book-foliate { display: block; width: 100%; height: 100%; }
-.read-view.is-book { padding-top: 0; }
+.read-view.is-book { padding-top: 0; min-width: 0; }
 .read-view.is-book .read-bar { margin-top: 0; }
 .read-view.is-book .read-skip { display: none; }   /* nothing to skip: the pages hold no controls */
 /* The page around the book does not scroll: nothing follows the progress line (read.js sizes the box to the screen). */

@@ -62,12 +62,19 @@ export function seqOnScreen(blocks, flow, after) {
 }
 
 /**
- * A page with no text on it at all (foliate's blank page at either edge of a section, passed through on the way to the
- * next one): at the section's start before its first block, at its end after its last.
+ * The seq for a page with no text on it (a full-page picture, a blank left by a column break, foliate's blank page at a
+ * section's edge), in either flow. Such a page never moves the position forward: nothing on it has been read. It may
+ * only move it back, when the page lies before the block being read (a backward turn, a jump back): then to the block at
+ * that fraction through the section's seqs, rounded down, never past the current one. Otherwise the position stays.
  * @param {number} fraction  foliate's fraction through the section
+ * @param {number} first  the section's first seq; `count` its block count
+ * @param {number|null} current  the block the Reader is at now (null: unknown, the section's first block is taken)
  */
-export function seqOnBlankPage(fraction, first, count) {
-  return Number.isFinite(fraction) && fraction >= 0.5 ? first + Math.max(0, count) : first;
+export function seqOnBlankPage(fraction, first, count, current) {
+  const f = Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0;
+  const here = count > 0 ? first + Math.min(count - 1, Math.floor(f * count)) : first;
+  if (!Number.isInteger(current)) return first;
+  return here < current ? here : current;
 }
 
 /**
