@@ -230,10 +230,8 @@ def art_config(raw) -> dict:
     level is "main" (missing), "all" or "none" (no chapter pictures); chapters is None (missing: every chapter) or the
     sorted plan chapter numbers `n` whose scenes are drawn (an empty list: none; portraits are never limited by it; that
     each `n` is one of the book's chapters is checked where the index is known, `chapter_choice`); portraits is "main",
-    "all" or False. faces (missing: false) is "cast" (the series cast's faces, `portraits="main"`'s rule over every book), "all"
-    (everyone with a part) or false: one face per character in the book where it first appears, drawn before the portraits,
-    never with the cast rule of a run for entries (`entities`). A config that draws nothing (no scenes, no portraits and no
-    faces) is refused. Raises ValueError with a sentence for the person."""
+    "all" or False. A `faces` key from an older client is ignored (faces are gone: portraits are filed where a look begins). A config that
+    draws nothing (no scenes and no portraits) is refused. Raises ValueError with a sentence for the person."""
     if not isinstance(raw, dict):
         raise ValueError("art must be an object")
     style = " ".join(str(raw.get("style") or "").split())
@@ -286,14 +284,7 @@ def art_config(raw) -> dict:
                 any(not isinstance(k, str) or not 0 < len(k) <= 128 for k in finished):
             raise ValueError("finished must be a list of book keys.")
         finished = sorted(set(finished))
-    faces = raw.get("faces", False)     # the cast's faces: "cast", "all" or false (missing: none)
-    if faces is True or faces is None:
-        faces = "cast" if faces is True else False
-    if faces is not False and faces not in artmod.FACE_CASTS:
-        raise ValueError("faces must be \"cast\", \"all\" or false.")
-    if faces and entities:
-        raise ValueError("An entry's pictures through the book can't also draw the cast's faces.")
-    if (level == "none" or chapters == []) and not cast and not entities and not faces:
+    if (level == "none" or chapters == []) and not cast and not entities:
         raise ValueError("Choose chapters or portraits.")
     check = raw.get("check", False)     # look at every picture for drawing faults and fix them once (missing: off)
     if not isinstance(check, bool):
@@ -315,7 +306,7 @@ def art_config(raw) -> dict:
             "provider": provider, "model": model, "cap": cap, **writers,
             "portraitProvider": portrait_provider, "portraitModel": portrait_model,
             "entities": entities, "until": until, "finished": finished, "check": check,
-            "fidelity": fidelity, "faces": faces}
+            "fidelity": fidelity}
 
 
 def entity_run(cfg: dict, doc: dict) -> bool:
@@ -1045,7 +1036,6 @@ class JobManager:
                     # hook (picture-model-choices): an entity run draws portraits only; once there is a portrait writer and a
                     # portrait image model, they are the ones to use here
                     il = box["il"] = artmod.Illustrator(books, text_model, image, style, **{"portraits": cfg["portraits"], **extra},
-                                                        faces=cfg["faces"] or None,
                                                         scene_chapters=cfg["chapters"], quality=cfg["quality"],
                                                         cap=cfg["cap"], log=log, progress=progress, cheap_text=picker,
                                                         portrait_text=portrait_text, portrait_image=portrait_image,

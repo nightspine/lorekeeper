@@ -21,8 +21,8 @@ import { fetchPreview, previewError, previewStrip } from "./community.js";
 import { createAsk, passageBlocks, passageLabel, passageOpenable } from "./ask.js";
 import { createReading } from "./read.js";
 import { variantUrl } from "./artsrc.js";
-import { currentAt, WHOLE, withPosition } from "./serverat.js";
-import { artImg, artOn, faceUrl, firstAppearances, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageModels, imageProviders, modelProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt, earlierFacesShown, gateFaceFacts, latestFace } from "./art.js";
+import { currentAt, WHOLE } from "./serverat.js";
+import { artImg, artOn, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageModels, imageProviders, modelProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt } from "./art.js";
 import { pictureNoun } from "./artkind.js";
 
 const TYPES = ["person", "creature", "place", "group", "object", "concept", "term"];
@@ -1458,7 +1458,7 @@ export function mountReader(root) {
     const books = pictureBooks().map(bkKey).join(",");
     if (!preview && s.art.loadedBooks != null && s.art.loadedBooks !== books) loadPictures();
     if (s.art.lightbox) {
-      const shown = new Set([...visiblePictures(), ...visibleFaces()].map((p) => p.rec.id));
+      const shown = new Set(visiblePictures().map((p) => p.rec.id));
       // each picture by its id now or the one it opened with (a fix files a new id before the art set is fetched again)
       if (lightboxHides(s.art.lightbox.ids(), shown)) { s.art.lightbox.close(); s.art.lightbox = null; }
     }
@@ -1472,7 +1472,6 @@ export function mountReader(root) {
     // Names and thumbnails on an open lightbox or sheet follow the view now, not the one they were painted from.
     s.art.lightbox?.refresh?.();
     s.art.sheet?.sh?.refreshFigures?.();
-    s.art.sheet?.sh?.faceMoved?.();   // an open face sheet: its words follow the position and the finished books
     s.art.sheet?.sh?.moved?.();   // "Through the book so far" counts again up to the position now
     // The Picture style sheet shows the book's previews as the position it was opened at may see them: any move closes it.
     if (s.art.styleSheet && s.art.styleSheet.atKey !== JSON.stringify(previewsAt())) { const o = s.art.styleSheet; s.art.styleSheet = null; o.close(true); }
@@ -2416,7 +2415,7 @@ export function mountReader(root) {
       revealed, hereLabel: here ? shortChapter(here) : "this chapter",
       openEntity: (id, from) => openDrawer(id, { from }),
       repaint: () => paintTabs(),
-      portrait: (id) => { const f = facePicture(id); const pics = f ? [f] : entityPictures(id); return pics.length ? h("div.g-face", pictureButton(pics, pics.length - 1, () => nameOf(id)?.name || "", "art-face-btn", { sizes: SIZES.map, px: 120 })) : null; },
+      portrait: (id) => { const pics = entityPictures(id); return pics.length ? h("div.g-face", pictureButton(pics, pics.length - 1, () => nameOf(id)?.name || "", "art-face-btn", { sizes: SIZES.map, px: 120 })) : null; },
     });
     // Beside the list (1101px and up) the map's details take the entry's place on the right; narrower they stay under the map.
     const side = el.panel.querySelector(".g-panel");
@@ -2462,8 +2461,7 @@ export function mountReader(root) {
     const slugs = s.art.styles.map((x) => x.slug);
     // The remembered style when this book has it, else the first one it has.
     const want = slugs.includes(s.art.style) ? s.art.style : first?.slug && slugs.includes(first.slug) ? first.slug : slugs[0]
-      // an earlier book's face can show here while this book's own set holds nothing visible yet (styles with no visible picture are not listed)
-      || (first?.manifest?.earlierFaces?.length && first.slug) || null;
+      || null;
     const sets = new Map();
     // Every book's set is asked at once (a series used to wait for each in turn).
     const wanted = pictureBooks().map((book) => ({ book, key: s.bookKeys.get(bkKey(book)) || (book == null || book === s.book ? s.key : null) }))
@@ -2475,10 +2473,10 @@ export function mountReader(root) {
       const d = docOf(book);
       const hashes = new Set((d?.editions || []).filter((e) => e.builtFrom).map((e) => e.textHash));
       // The art set must be for this index's own edition: its anchors are the ones its pictures are compared against.
-      if (got && got.manifest && (hashes.has(got.manifest.textHash) || (key === s.key && got.manifest.earlierFaces?.length))) sets.set(bkKey(book), { ...got, key, slug: want, at: key === s.key ? at : WHOLE });
+      if (got && got.manifest && hashes.has(got.manifest.textHash)) sets.set(bkKey(book), { ...got, key, slug: want, at: key === s.key ? at : WHOLE });
     }
     // A refetch made only because the position moved on repaints nothing when the server added nothing.
-    const sig = JSON.stringify([want, s.art.styles.map((x) => `${x.slug}:${x.pictures}`), [...sets].map(([bk, x]) => [bk, (x.manifest.pictures || []).map((p) => p.id), (x.manifest.earlierFaces || []).map((p) => p.id), x.manifest.world?.text ?? null, Object.keys(x.screened || {})])]);
+    const sig = JSON.stringify([want, s.art.styles.map((x) => `${x.slug}:${x.pictures}`), [...sets].map(([bk, x]) => [bk, (x.manifest.pictures || []).map((p) => p.id), x.manifest.world?.text ?? null, Object.keys(x.screened || {})])]);
     const same = movedOnly && s.art.sig === sig && s.art.sets.size === sets.size;
     s.art.sig = sig;
     if (same) { decide(); return; }
@@ -2541,60 +2539,15 @@ export function mountReader(root) {
     return list;
   }
   /** The plain URL of a picture file; placements add their own `sizes` (artImg) so only a variant is ever asked for. */
-  const picSrc = (p) => (p.earlierFace ? withPosition(faceUrl(p.rec.url), p.faceAt, null) : artUrl(p.rec, p.set.manifest.textHash, p.set.slug, { at: p.set.at, key: p.set.key }));
+  const picSrc = (p) => artUrl(p.rec, p.set.manifest.textHash, p.set.slug, { at: p.set.at, key: p.set.key });
   const bookRank = (b) => { if (!s.series) return 0; const o = s.series.orders[s.order] || []; const i = o.indexOf(b); return i < 0 ? -1 : i; };
   /** An entry's visible pictures (portraits, places, things), oldest first: by book in reading order, then by anchor. */
   function entityPictures(id) {
     return visiblePictures().filter((p) => ENTITY_KINDS.has(p.rec.kind) && p.rec.target === id)
       .sort((a, b) => bookRank(a.book) - bookRank(b.book) || a.ord - b.ord);
   }
-  /** What `visibleFace` needs for the book being read: its anchors, first appearances, the position, the finished books and
-   *  the books before it. */
-  function faceCtx() {
-    const ords = ordsOf(s.doc);
-    const front = s.map.frontier(s.p);
-    return { ords, firsts: firstAppearances(s.doc, ords), position: front == null ? -1 : ords.get(front) ?? -1,
-      fin: new Set(finishedSet() || []), before: new Set(booksBefore(s.book)) };
-  }
-  /** Does an earlier book's face (an open sheet's) still pass `visibleFace` here? */
-  const earlierFaceHolds = (rec) => { const c = faceCtx(); return earlierFacesShown([rec], { ...c, finished: c.fin }).length === 1; };
-  /** The item ids the reader's view holds (facets, profiles and their history): a face's sentence of this book shows only
-   *  when its item is among them, since the view holds only what is visible. */
-  function viewItemIds() {
-    if (s.art.itemIds?.view !== s.view) {
-      const ids = new Set();
-      for (const e of s.view?.entities || []) {
-        if (e.profile?.id) ids.add(e.profile.id);
-        for (const f of [...(e.facets || []), ...(e.history || [])]) if (f?.id) ids.add(f.id);
-      }
-      s.art.itemIds = { view: s.view, ids };
-    }
-    return s.art.itemIds.ids;
-  }
-  /** Every face the reader may see now, as [{ rec, book, set, ord }]: this book's (and a finished earlier book's) by their
-   *  own anchors, and the earlier books' faces the manifest carries (`earlierFaces`) by `visibleFace`: shown once the character
-   *  has appeared in this book by the position, or when that book is finished. Never run through `visibleArt`. */
-  function visibleFaces() {
-    if (!s.art.on || !s.art.sets.size || !s.view) return [];
-    const m = s.art.faceMemo;
-    if (m && m.view === s.view && m.rev === s.art.rev && m.on === s.art.on) return m.list;
-    const list = visiblePictures().filter((p) => p.rec.kind === "face");
-    const set = s.art.sets.get(bkKey(s.series ? s.book : null));
-    if (s.series && set && Array.isArray(set.manifest.earlierFaces) && set.manifest.earlierFaces.length) {
-      const { ords, firsts, position, fin, before } = faceCtx();
-      const have = new Set(list.map((p) => `${p.set.manifest.textHash}/${p.rec.id}`));
-      for (const rec of earlierFacesShown(set.manifest.earlierFaces, { before, have, ords, firsts, position, finished: fin })) {
-        list.push({ rec, book: rec.book, ord: ordsOf(docOf(rec.book)).get(rec.from) ?? -1, earlierFace: true, faceAt: set.at,
-          set: { manifest: { textHash: rec.textHash, style: set.manifest.style }, slug: set.slug, key: s.bookKeys.get(bkKey(rec.book)) || null, at: WHOLE } });
-      }
-    }
-    s.art.faceMemo = { view: s.view, rev: s.art.rev, on: s.art.on, list };
-    return list;
-  }
-  /** The face shown for a character: the latest visible one (the latest book, then the latest anchor), or null. */
-  const facePicture = (id) => latestFace(visibleFaces(), id, (p) => [bookRank(p.book), p.ord]);
-  /** What stands for a character: its face when one is visible, else the latest visible portrait (the old behaviour). */
-  const latestPicture = (id) => facePicture(id) || entityPictures(id).at(-1) || null;
+  /** What stands for a character: its latest visible portrait (a face an older server filed arrives as one). */
+  const latestPicture = (id) => entityPictures(id).at(-1) || null;
   /** An event's latest visible picture. */
   const eventPicture = (ev) => visiblePictures().filter((p) => p.rec.kind === "event" && p.rec.target === ev.id && (!s.series || !ev.book || p.book === ev.book)).at(-1) || null;
   /** The plates of a book's chapter rows: Map(row → [picture]) (rows from currentRows or earlierRows). */
@@ -2660,16 +2613,15 @@ export function mountReader(root) {
   /** Lightbox items for pictures, with their captions (a chapter title or the entry's name, never the prompt). */
   function lightboxItems(pics, caption) {
     return pics.map((p) => {
-      // An earlier book's face is edited through that book's own key, and only once that book is finished (it is read whole).
-      const canEdit = s.art.canDraw && (p.set.key === s.key || (p.earlierFace && Boolean(p.set.key) && (finishedSet() || []).includes(p.book)));
-      return { rec: p.rec, src: picSrc(p), srcFor: (rec) => picSrc({ ...p, rec }), caption: caption(p), key: p.set.key,
+      const canEdit = s.art.canDraw && p.set.key === s.key;
+      // a person's or creature's portrait is filed by the book's own version: the server takes no note on a redraw or a fix
+      const noNote = p.rec.kind === "portrait" && ["person", "creature"].includes(nameOf(p.rec.target)?.type);
+      return { rec: p.rec, src: picSrc(p), noNote, srcFor: (rec) => picSrc({ ...p, rec }), caption: caption(p), key: p.set.key,
         style: p.set.slug, styleText: p.set.manifest.style, canEdit, canRedraw: Boolean(s.art.hasProvider),
         newPrompt: canEdit && s.art.hasProvider && canRewrite(p.rec) ? (rec) => redrawPicture(rec, caption(p), p.set.slug) : null,
-        // a face is gated sentence by sentence (faceGate), never by `inherits`
-        promptHiddenUntil: (rec) => (rec.kind === "face" ? null : promptHiddenUntil(rec, p.book)),
-        faceGate: (rec) => gateFaceFacts(rec.faceFacts, { book: s.series ? s.book : rec.book, viewIds: viewItemIds(), finished: new Set(finishedSet() || []) }),
+        promptHiddenUntil: (rec) => promptHiddenUntil(rec, p.book),
         // the reader's frontier for a same-prompt redraw (a picture of the book being read; an earlier book's is whole)
-        position: p.set.key === s.key ? () => s.map.frontier(sendP()) : p.earlierFace ? () => "1" : null,
+        position: p.set.key === s.key ? () => s.map.frontier(sendP()) : null,
         // the finished earlier books, sent with a check and a fix (the same gate as a redraw)
         finished: () => (s.series ? finishedSet() || [] : []),
         figureName: figureName, figureThumb: (rec, f) => figureThumb(p, f), panelText: (id) => eventSummary(id, p.book) };
@@ -2807,9 +2759,7 @@ export function mountReader(root) {
     const { world, canEditWorld } = sheetWorld(set);
     // The position and finished books are asked at every call, so "Write it again" after a move writes for where the reader is.
     const opened = openPictureSheet({ fileAt: (hash) => fileAtFor(hash), key: s.key, kind, target, title, moments,
-      // "Their face is drawn." opens it
-      faceHere: (hash) => (s.doc.editions || []).some((e) => e.builtFrom && e.textHash === hash),
-      openFace: kind === "face" ? () => { const f = facePicture(target); if (f) showPictures([f], 0, () => nameOf(target)?.name || ""); } : null, drawnLine, replaces, replacesStyle, figureName, through, refs, type,
+      drawnLine, replaces, replacesStyle, figureName, through, refs, type,
       panelText: (id) => eventSummary(id, s.series ? s.book : null),
       position: () => ({ p: s.map.frontier(sendP()), finished: s.series ? finishedSet() || [] : [] }),
       // A prompt written for a position the reader has since moved back from is never put on screen.
@@ -2868,8 +2818,7 @@ export function mountReader(root) {
   }
   /** Every anchor the sheet's text was written up to (the prompt's, the World line's) is reached in the book being read. */
   function sheetTextVisible(sh) {
-    const rec = sh.faceRec ? sh.faceRec() : null;   // an earlier book's face: stays while it passes visibleFace
-    return (sh.anchors ? sh.anchors() : []).every(anchorReached) && (!rec || earlierFaceHolds(rec));
+    return (sh.anchors ? sh.anchors() : []).every(anchorReached);
   }
   /** Is an anchor of the book being read at or before the position now? (An unknown anchor never is.) */
   function anchorReached(a) {
@@ -2881,7 +2830,7 @@ export function mountReader(root) {
   /** Is the item a picture sheet was opened for still revealed? (A Book Orbit sync may move the position back.) */
   function sheetItemVisible({ kind, target }) {
     if (kind === "event") return s.view.events.some((ev) => ev.id === target);
-    if (ENTITY_KINDS.has(kind) || kind === "face") return Boolean(nameOf(target));
+    if (ENTITY_KINDS.has(kind)) return Boolean(nameOf(target));
     const rows = currentRows(chapterGroups().filter((g) => !s.series || !g.book || g.book === s.book));
     // A comic needs its chapter reached with two of its moments visible (the chapter may be the one being read).
     if (kind === "comic") return rows.some((r) => artChapterKey(r) === target && comicMoments(r).length >= 2);
@@ -2967,9 +2916,9 @@ export function mountReader(root) {
   }
   /** "Portraits" under "Who they are": every visible picture of the entry, oldest to newest, each captioned with its
    *  chapter, the latest marked as the current one; in a series one row per book. Only with two or more. */
-  function portraitsSection(e, { looks = false, faceShown = false } = {}) {
+  function portraitsSection(e, { looks = false } = {}) {
     const pics = entityPictures(e.id);
-    if (pics.length < (faceShown ? 1 : 2)) return null;
+    if (pics.length < 2) return null;
     const order = s.series ? s.series.orders[s.order] || [] : [];
     const caption = (p) => { const ch = pictureChapter(p); return ch ? `${e.name}, ${ch.full}` : e.name; };
     const last = pics.at(-1);
@@ -2984,7 +2933,7 @@ export function mountReader(root) {
     };
     const row = (list, label) => h("ol.portrait-row", { "aria-label": label }, list.map(tile));
     const books = s.series ? [...new Set(pics.map((p) => p.book))] : [null];
-    const label = !faceShown && pictureNoun(e.type) === "portrait" ? "Portraits" : "Pictures";   // a group's are pictures, never portraits; beside a face they are pictures
+    const label = pictureNoun(e.type) === "portrait" ? "Portraits" : "Pictures";   // a group's are pictures, never portraits
     const groups = books.length > 1
       ? books.map((b) => {
         const full = s.series.books.find((x) => x.key === b)?.title || b;
@@ -3012,7 +2961,7 @@ export function mountReader(root) {
       ...rels.map((r) => `r:${r.id}`), ...evs.map((ev) => `e:${ev.id}`),
       ...others.map((x) => `other:${x}:${nameOf(x)?.name ?? ""}`),
       // Pictures only where the entry shows them: not in edit mode, and none with Pictures off (visiblePictures is then empty).
-      ...(s.edit ? [] : [...visibleFaces().filter((p) => p.rec.target === e.id), ...entityPictures(e.id), ...evs.map(eventPicture).filter(Boolean)].map((p) => `pic:${p.rec.id}`))].filter(Boolean);
+      ...(s.edit ? [] : [...entityPictures(e.id), ...evs.map(eventPicture).filter(Boolean)].map((p) => `pic:${p.rec.id}`))].filter(Boolean);
   }
   // From 1101px the entry opens in a pane on the right (not modal: the list stays usable, another row swaps it,
   // arrow keys in the list move it, Escape or Close returns focus to the row). Narrower, it is the modal drawer.
@@ -3345,12 +3294,10 @@ export function mountReader(root) {
       foldList(rels.map(relationRow), (nodes) => h("ul.relations", nodes), { show: 3, noun: "connections" }),
       currentFamilies().some((f) => f.members.includes(id)) ? h("p.d-kin", h("button.linkish", { type: "button", on: { click: () => showFamilyTree(id) } }, "See the family tree")) : null) : null;
     // Picture-first: with a visible portrait the entry opens on it, the name over its foot; else it is as it always was.
-    // A character's face is the hero while one is visible; its other portraits are listed under "Pictures", never in the hero.
-    const theFace = s.edit ? null : facePicture(id);
-    const heroPics = s.edit ? [] : theFace ? [theFace] : entityPictures(id);
+    const heroPics = s.edit ? [] : entityPictures(id);
     const hero = heroPics.length ? entryHero(e, heroPics) : null;
     const face = s.edit || hero ? null : entryFace(e);
-    const portraits = s.edit ? null : portraitsSection(e, { looks: Boolean(hero) && !theFace, faceShown: Boolean(theFace) });
+    const portraits = s.edit ? null : portraitsSection(e, { looks: Boolean(hero) });
     const body = s.edit ? editor.drawerBody({ ...e, history: impressionsOf(e) }, rels, evs, { entityChip, bookLabel }) : h("div.body",
       e.profile ? h(`div.profile${face ? ".has-face" : ""}`, face, h("div.profile-text", h("span.eyebrow", e.type === "person" ? "Who they are" : e.type === "group" ? "Who they are" : "What it is"),
         h("p", e.profile.text, e.profile.basis === "inferred" ? h("span.inferred", "inferred") : null),
@@ -3395,12 +3342,10 @@ export function mountReader(root) {
     // replaces one). Only for an entry of the book being read (the prompt is written from this book's passages).
     const drawLink = !s.edit && s.art.canDraw && KIND_OF_TYPE[e.type] && (!s.series || inThisBook(e.id))
       ? h("p.d-art", h("button.linkish.art-draw", { type: "button", on: { click: () => drawPicture(
-        // a person or creature with no face yet gets its face drawn (one plain face, from what the book has said of how they look)
-        (e.type === "person" || e.type === "creature") && !facePicture(e.id) ? { kind: "face", target: e.id, title: e.name, type: e.type }
-        : { kind: KIND_OF_TYPE[e.type], target: e.id, title: e.name, type: e.type,
+        { kind: KIND_OF_TYPE[e.type], target: e.id, title: e.name, type: e.type,
         // a person or creature can also be drawn through the book so far: every look up to the position, as a run
         through: e.type === "person" || e.type === "creature" }) } }, icon("sparkle"),
-        (e.type === "person" || e.type === "creature") && !facePicture(e.id) ? "Draw their face" : "Draw a picture")) : null;
+"Draw a picture")) : null;
     const title = s.edit ? h("div.d-title", h("h2#drawer-title.sr-only", { tabindex: "-1" }, e.name), editor.drawerTitle(e), origin, askLink)
       : h("div.d-title", typeTag(e.type), h("h2#drawer-title", { tabindex: "-1" }, e.name), origin, jumpNav, drawLink, askLink);
     let content = [h("header", title, closeBtn), body];

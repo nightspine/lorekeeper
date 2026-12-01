@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { faceAskKey, faceWordsStale, gateFaceFacts, earlierFacesShown, latestFace, faceFactLines, firstAppearances, visibleFace, cleanPanels, lightboxHides, panelCaptions, refParts, sheetWorld, visibleArt, visibleAt, visibleWorld, unfinishedSources } = await import(join(here, "../../src/lorekeeper/web/static/js/artgate.js"));
+const { cleanPanels, lightboxHides, panelCaptions, refParts, sheetWorld, visibleArt, visibleAt, visibleWorld, unfinishedSources } = await import(join(here, "../../src/lorekeeper/web/static/js/artgate.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -161,79 +161,6 @@ test("a comic's panels and their captions come only from the view the reader has
   assert.deepEqual(panelCaptions(["e1"], () => ""), []);
   assert.deepEqual(panelCaptions(["e1"], null), []);
   assert.deepEqual(panelCaptions(undefined, text), []);
-});
-
-const faceVectors = JSON.parse(readFileSync(join(here, "../fixtures/face_gate.json"), "utf8"));
-test("a face: the shared vectors (shown.face_shown)", () => {
-  const ords = new Map(Object.entries(faceVectors.ords));
-  const firsts = firstAppearances(faceVectors.doc, ords);
-  for (const c of faceVectors.cases) {
-    assert.equal(visibleFace(c.rec, { here: c.here, ords, firsts, position: c.position, whole: c.whole, bookFinished: c.bookFinished }), c.expect, c.name);
-  }
-});
-test("a face's facts: strings only, each once", () => {
-  assert.deepEqual(faceFactLines({ faceFacts: [{ item: "f1", book: "b", text: "Dark hair." }, { text: " Dark hair. " }, { text: "" }, null, { text: 3 }, { text: "Grey eyes." }] }), ["Dark hair.", "Grey eyes."]);
-  assert.deepEqual(faceFactLines({}), []);
-});
-test("between: book one's face shows in book two once the character appears there, book one unfinished, and is the one choice", () => {
-  const ords = new Map(Object.entries(faceVectors.ords));
-  const firsts = firstAppearances(faceVectors.doc, ords);
-  const f1 = { id: "f1", kind: "face", target: "e1", from: "zz", book: "one", textHash: "h1", url: "/api/art/h1/ink/f1" };
-  const ask = (position, finished = new Set()) => earlierFacesShown([f1], { before: new Set(["one"]), ords, firsts, position, finished });
-  assert.deepEqual(ask(0), []);                      // e1 first appears at ordinal 1
-  assert.deepEqual(ask(1), [f1]);                    // appeared, book one not finished
-  assert.deepEqual(earlierFacesShown([f1], { before: new Set(), ords, firsts, position: 3 }), []);   // not an earlier book
-  assert.deepEqual(earlierFacesShown([f1], { before: new Set(["one"]), have: new Set(["h1/f1"]), ords, firsts, position: 3 }), []);
-  const own = { rec: { id: "f2", target: "e1" }, book: "two", ord: 4 };
-  const early = { rec: f1, book: "one", ord: -1 };
-  const rank = (p) => [p.book === "two" ? 1 : 0, p.ord];
-  assert.equal(latestFace([early], "e1", rank), early);           // the earlier book's face stands for the character
-  assert.equal(latestFace([early, own], "e1", rank), own);        // a later book's face takes over
-  assert.equal(latestFace([early], "e2", rank), null);
-});
-test("a face's facts in the browser: this book's by the view, an earlier book's by the finished set, the prompt only when all pass", () => {
-  const facts = [{ item: "b1.f1", book: "one", text: "Dark braided hair." }, { item: "b2.f1", book: "two", text: "Grey in her hair." }, { item: "b2.f2", book: "two", text: "Aged thirty." }];
-  const gate = (o) => gateFaceFacts(facts, { book: "two", ...o });
-  // book one unfinished: its sentence is out and the prompt (all) with it
-  let g = gate({ viewIds: new Set(["b2.f1", "b2.f2"]), finished: new Set() });
-  assert.deepEqual(g, { lines: ["Grey in her hair.", "Aged thirty."], all: false });
-  // book one finished and both of this book's items in the view: everything shows
-  g = gate({ viewIds: new Set(["b2.f1", "b2.f2"]), finished: new Set(["one"]) });
-  assert.equal(g.all, true); assert.equal(g.lines.length, 3);
-  // unticking book one takes its sentence and the prompt away again
-  g = gate({ viewIds: new Set(["b2.f1", "b2.f2"]), finished: new Set() });
-  assert.equal(g.all, false);
-  // an item of this book not in the view yet (not revealed) is out
-  g = gate({ viewIds: new Set(["b2.f1"]), finished: new Set(["one"]) });
-  assert.deepEqual(g.lines, ["Dark braided hair.", "Grey in her hair."]); assert.equal(g.all, false);
-  // a malformed sentence never shows and no facts is nothing to hide
-  assert.equal(gateFaceFacts([{ text: "x" }, null], { book: "two" }).all, false);
-  assert.deepEqual(gateFaceFacts(undefined, { book: "two" }), { lines: [], all: true });
-});
-test("a face sheet for an earlier book's face holds while visibleFace holds and drops when the character is not in this book yet", () => {
-  const ords = new Map(Object.entries(faceVectors.ords));
-  const firsts = firstAppearances(faceVectors.doc, ords);
-  const rec = { id: "face", kind: "face", target: "e1", from: "x9", book: "one", textHash: "h1", url: "/api/art/h1/ink/f1" };
-  const holds = (position, finished = new Set()) => earlierFacesShown([rec], { before: new Set(["one"]), ords, firsts, position, finished }).length === 1;
-  assert.equal(holds(2), true);
-  assert.equal(holds(0), false);              // moved back before the character's first appearance here
-  assert.equal(holds(0, new Set(["one"])), true);   // but a finished book's face stays
-});
-
-test("an open face sheet's words are stale when the position or the finished books change, and only then", () => {
-  const asked = faceAskKey({ p: "a5", finished: ["one", "two"] });
-  assert.equal(faceWordsStale(asked, { p: "a5", finished: ["two", "one"] }), false);   // same, order aside
-  assert.equal(faceWordsStale(asked, { p: "a5", finished: ["one"] }), true);           // a book unticked
-  assert.equal(faceWordsStale(asked, { p: "a4", finished: ["one", "two"] }), true);    // moved back
-  assert.equal(faceWordsStale(asked, { p: "a6", finished: ["one", "two"] }), true);    // moved on
-  assert.equal(faceWordsStale(faceAskKey({ p: "a5" }), { p: "a5", finished: [] }), false);
-});
-
-test("a face move during a draw is caught when the draw ends: the key asked with at the start differs from the one now", () => {
-  const asked = faceAskKey({ p: "a5", finished: ["one"] });      // the prompt on screen was asked with this
-  const during = { p: "a5", finished: [] };                       // book one unticked while the draw was in flight
-  assert.equal(faceWordsStale(asked, during), true);              // checked again when the draw fails: words down, asked again
-  assert.equal(faceWordsStale(faceAskKey(during), during), false); // and not again once re-asked
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
