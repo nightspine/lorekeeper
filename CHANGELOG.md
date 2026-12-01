@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.47.0](https://github.com/nightspine/lorekeeper/compare/v0.46.0...v0.47.0) (2026-12-01)
+
+
+### Features
+
+* a first portrait uses how the book first describes the character, shown from their first appearance ([#293](https://github.com/nightspine/lorekeeper/issues/293)) ([38327f5](https://github.com/nightspine/lorekeeper/commit/38327f53c6166f981b3baf6ca206d5d79aa5dacb))
+
 ## [0.46.0](https://github.com/nightspine/lorekeeper/compare/v0.45.0...v0.46.0) (2026-12-01)
 
 
