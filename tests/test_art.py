@@ -644,6 +644,24 @@ def test_an_on_demand_portrait_at_a_later_position_gets_the_forward_look_while_t
     assert "later_look" in art.PORTRAIT_WRITER and "no names, roles, ties or events" in art.PORTRAIT_WRITER
 
 
+def test_a_portrait_asked_at_the_first_appearance_before_its_first_item_still_gets_the_forward_look_cut_to_its_clean_clauses():
+    # real shape (Dracula, Lucy): the entity is first named at a1, its first profile is at a2 (where a bulk run files v1), and
+    # the picked sentence names a place the book has not used yet: it is cut at the preposition, not dropped
+    bk, d = forward_doc()
+    v = d["entities"][-1]
+    v["from"] = "a1"
+    v["names"][0]["from"] = "a1"
+    v["facets"][-1]["text"] = "Is a tall old woman with white hair, and her cloak was patched at Zlatibor, where she is staying."
+    il, t = fresh(d, bk)
+    job = il.job("portrait", "vesna", at="a1")
+    assert job.anchor == "a1"                                   # before the first planned version: the first appearance
+    got = il._forward_of(0, il.books[0].ents["vesna"], job.anchor)
+    assert [s for _, s in got] == ["Is a tall old woman with white hair, her cloak was patched."]
+    il.make_prompt(job)
+    assert tag(writer_calls(t)[-1], "later_look") == "Is a tall old woman with white hair, her cloak was patched."
+    assert "Zlatibor" not in writer_calls(t)[-1]
+
+
 # ---- portraits round 2 (review-portraits.md): no look reaches a picture unless the text states it
 
 def test_names_are_replaced_by_a_role_when_the_rewrite_still_names_someone():
@@ -1589,6 +1607,7 @@ def test_the_material_is_never_past_the_anchor():
     il, t = fresh(d, bk)
     pr = il.make_prompt(il.job("portrait", "mira", at="a5"))
     [w] = writer_calls(t)
+    w = re.sub(r"<later_look>.*?</later_look>", "", w, flags=re.S)     # her first portrait may carry a look told later: see below
     assert "red ribbon" not in w and not any(p in w for p in CH2) and "Stranger" not in w and "Gabriel" not in w
     o = ordinal(d)
     assert all(o[a] <= o[pr.anchor] for a in pr.sources) and o[pr.anchor] <= o["a5"]
