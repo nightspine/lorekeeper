@@ -4160,6 +4160,7 @@ def test_a_comic_uses_a_fresh_screening_when_it_leaves_enough_moments():
 def test_a_comic_prompt_is_one_writer_call_and_code_puts_the_page_together():
     bk, d = comic_doc()
     il, t = fresh(d, bk)
+    il.portraits = None        # the writer call alone: no portraits owed, so no look-index call before it
     j = il.job("comic", "Two", at="a9")
     pr = il.make_prompt(j)
     assert len(t.prompts) == 1 and t.systems == [art.COMIC_WRITER]
@@ -4328,7 +4329,7 @@ def crowd(pictured=(), pictures_files=True, events=(), **text_kw):
         for r in sink.m["pictures"]:
             sink.files[r["file"]] = b"bytes of " + r["id"].encode()
     t, im = Text(**text_kw), Image()
-    il = art.Illustrator([art.Book(d, bk, sink)], t, im, "ink", portraits="all", workers=1, log=lambda *_: None, pause=0)
+    il = art.Illustrator([art.Book(d, bk, sink)], t, im, "ink", portraits=None, workers=1, log=lambda *_: None, pause=0)
     return il, t, im, sink
 
 
@@ -5676,6 +5677,7 @@ def test_a_portrait_place_thing_comic_and_portrait_soften_are_not_checked_for_lo
     bk, d = comic_doc()
     panel = lambda p: [f"{PANEL} Figure A, a dark-haired man with green eyes, waits." for _ in re.findall(r'<moment n="(\d+)"', p)]  # noqa: E731
     il, t = fresh(d, bk, Text(comic=panel))
+    il.portraits = None                   # no portraits owed: only the page is written
     pr = il.make_prompt(il.job("comic", "Two", at="a9"))
     assert "dark-haired" in pr.body and len(t.prompts) == 1 and not any("look words" in k for k in il.report.dropped)
 
