@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.44.0](https://github.com/nightspine/lorekeeper/compare/v0.43.0...v0.44.0) (2026-12-01)
+
+
+### Features
+
+* the Book view becomes a reader: typography, page themes, pages or scrolled, contents and the companion beside the page (EPUB reader phase 1) ([#285](https://github.com/nightspine/lorekeeper/issues/285)) ([a57ebeb](https://github.com/nightspine/lorekeeper/commit/a57ebebed31ea6f8c965034b621ee2a2200eab9d))
+* the Book view, a paginated preview of the EPUB behind the Read tab (EPUB reader phase 0 spike) ([#283](https://github.com/nightspine/lorekeeper/issues/283)) ([dbfc572](https://github.com/nightspine/lorekeeper/commit/dbfc572e7e184092ed3340d0887417d897000fc9))
+
 ## [0.43.0](https://github.com/nightspine/lorekeeper/compare/v0.42.1...v0.43.0) (2026-12-01)
 
 
