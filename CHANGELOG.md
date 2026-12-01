@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.0](https://github.com/nightspine/lorekeeper/compare/v0.44.0...v0.45.0) (2026-12-01)
+
+
+### Features
+
+* lit names and key-moment pictures inside the Book view's pages (EPUB reader phase 2) ([#287](https://github.com/nightspine/lorekeeper/issues/287)) ([d4d9d5e](https://github.com/nightspine/lorekeeper/commit/d4d9d5e7f6376f69d343d7873eada5490fe22a88))
+
 ## [0.44.0](https://github.com/nightspine/lorekeeper/compare/v0.43.0...v0.44.0) (2026-12-01)
 
 
