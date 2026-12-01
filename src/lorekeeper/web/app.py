@@ -2043,7 +2043,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         `portraitProvider` / `portraitModel` when it sends either (a model alone is one of `provider`'s), else `provider` /
         `model` as for every picture."""
         prov, mod = body.get("provider"), body.get("model")
-        if (kind in PORTRAIT_KINDS or kind == "face") and (body.get("portraitProvider") is not None or body.get("portraitModel") is not None):
+        if kind in PORTRAIT_KINDS and (body.get("portraitProvider") is not None or body.get("portraitModel") is not None):
             pp = body.get("portraitProvider")
             return pp if pp is not None else prov, body.get("portraitModel")
         return prov, mod
@@ -2051,8 +2051,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     def illustrator(ctx: dict, style: str, quality: str = "standard", provider=None, model=None, text_needed=True,
                     portraits: str | bool | None = "main", tier: str = "cheap", writer: dict | None = None,
                     cfg: dict | None = None, picker=None, check: bool = False, checker=None,
-                    fidelity: bool = False, fidelity_checker=None, faces=None, face_books: bool = False,
-                    portrait_choice=None):
+                    fidelity: bool = False, fidelity_checker=None, portrait_choice=None):
         """(Illustrator, image model or None, slug) for one book and style. The set is found by its slug and the
         pipeline gets the set's stored style text, so a style written another way ("Ink") never starts the set over.
         `writer` (checked, `art_writer`) writes every kind's prompt; else the `tier` model does. `cfg`, an entity run's
@@ -2060,10 +2059,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         entries, position and finished books (`jobs.run_limits`). `picker`, a text backend, makes the choosing calls (the
         drawing-fault check among them) instead of the cheap tier; `check` has every picture drawn checked and fixed once, by
         `checker` when given (a model that sees pictures; every other choosing call stays with the picker). `fidelity` has each
-        scene and plate checked against its moment by `fidelity_checker` (a strong model that sees pictures). `faces` (the
-        pipeline's, "cast", "all" or None) plans the cast's faces; `face_books` makes every earlier book's set writable, with its
-        EPUB when it is here and without one otherwise, since a face is written from the index alone and filed in the book where
-        its facts come from (an earlier book's set); nothing else is drawn there.
+        scene and plate checked against its moment by `fidelity_checker` (a strong model that sees pictures).
         `portrait_choice` (provider, model): the image model the portraits drawn before an on-demand scene use, else the
         picture's own."""
         if provider is not None and provider not in llm.IMAGE_PROVIDERS:
@@ -2097,8 +2093,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         for d in art_prior(ctx):   # every earlier book; what a reader has not finished is kept out by `finished` on the job
             ph = artstore.text_hash(d)
             if artstore.HASH.fullmatch(ph):
-                pb = prior_epub(ph) if (cfg is not None and entity_run(cfg, d)) or face_books else None
-                books_.append(arts.book(d, pb, ph, arts.resolve(ph, style)[1], None, draw=pb is not None or face_books))
+                pb = prior_epub(ph) if cfg is not None and entity_run(cfg, d) else None
+                books_.append(arts.book(d, pb, ph, arts.resolve(ph, style)[1], None, draw=pb is not None))
         books_.append(arts.book(ctx["doc"], art_epub(ctx), ctx["hash"], style, None))
         extra = run_limits(cfg, ctx["doc"], len(books_) - 1) if cfg is not None else {}
         if "portraits" in extra:
@@ -2372,10 +2368,17 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             at = None
         return [{**c, "title": t["title"]} for c, t in zip(chapters, name_chapters(chapters, book, at))]
 
-    def art_job(il, kind: str, target, given: bool, at: str | None, shape=None, finished: list[str] | None = None,
-                looks: str = "make"):
+    def check_kind(kind) -> None:
+        """422 `bad-kind` for a kind the sheet cannot ask for; the removed "face" has its own sentence for an older client."""
+        if kind == "face":
+            raise ArtRefusal(422, "bad-kind", "Faces are gone: a character's portrait is drawn where its look begins. Ask for a "
+                                              "portrait instead.")
         if kind not in artmod.SHAPE_OF:
             raise ArtRefusal(422, "bad-kind", "kind must be plate, event, comic, portrait, place or thing.")
+
+    def art_job(il, kind: str, target, given: bool, at: str | None, shape=None, finished: list[str] | None = None,
+                looks: str = "make"):
+        check_kind(kind)
         if not isinstance(target, str) or not target:
             raise ArtRefusal(422, "bad-target", "Say what the picture is of.")
         if shape is not None and shape not in ("square", "portrait", "landscape"):
@@ -2700,6 +2703,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         ords = il.books[job.bi].ord_of
         return at is not None and ords[at] > ords[job.anchor]
 
+    BY_VERSION = ("A character's portrait is drawn from what the book says where their look begins, so its words are the "
+                  "server's own: draw the prompt as written, or write it again.")
+
+    def by_version(il, job) -> bool:
+        """Whether this job is a person's or creature's portrait: filed at the version in force (`Illustrator.job`), with words
+        only the server writes, never at the reader's position."""
+        return job.kind == "portrait" and il._kind_of(job.target) in artmod.PORTRAIT_TYPES
+
     def at_position(il, job, at: str | None) -> bool:
         """File an entity picture of the book being read at the reader's position `at` (text the server did not write at
         the job's anchor is bounded only by what the reader has read). True when the anchor moved."""
@@ -2802,7 +2813,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         h = ctx["hash"]
         styles = arts.styles(h)
         slug_ = artmod.style_slug(style) if style else (styles[0]["slug"] if styles else None)
-        m = arts.manifest(h, slug_) if slug_ else None
+        m = artmod.read_faces_as_portraits(arts.manifest(h, slug_)) if slug_ else None    # a legacy "face" is a portrait now
         body = copy.deepcopy(m) if m else artmod.blank(h, style or "")
         bg = arts.background(h)                 # the person's note is the edition's, in every style
         if bg:
@@ -2825,7 +2836,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 if texts and len(texts) == len([x for x in r.get("panels") or [] if isinstance(x, str)]):
                     r["panelTexts"] = texts
         out = {**body, "slug": slug_ if m else None, "styles": styles, "size": arts.size(h)}
-        out = gate_art(ctx, key, out, request, p, finished, faces_slug=slug_ or earlier_faces_slug(ctx, style))
+        out = gate_art(ctx, key, out, request, p, finished)
         # Weak: the same content is sent gzipped or not by JsonGzip, so the bytes are not the one thing the tag names.
         tag = '"' + hashlib.sha256(json.dumps(out, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:32] + '"'
         headers = {"ETag": "W/" + tag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding"}   # a 304 says what the 200 says
@@ -2862,63 +2873,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             return "A later chapter" if at != "all" else title
         return shown.mask_titles(title, placed, at)
 
-    def book_tag(doc: dict) -> str:
-        """A book as a face's facts name it (`art.Illustrator._bkey`): its series book key, else its id."""
-        return str((doc.get("series") or {}).get("book") or doc.get("id") or "")
-
-    def earlier_faces_slug(ctx: dict, style: str | None) -> str | None:
-        """The style set an earlier book's faces are read from when this book has no set: the style asked for, else the first
-        set any earlier book of the series has."""
-        if style:
-            return artmod.style_slug(style)
-        for d in art_prior(ctx):
-            ph = artstore.text_hash(d)
-            if artstore.HASH.fullmatch(ph) and (sets := arts.styles(ph)):
-                return sets[0]["slug"]
-        return None
-
-    def gate_face(ctx: dict, r: dict, *, known: bool, whole: bool, pos: int, fin: list[str], ords: dict, items: dict) -> dict:
-        """A face record as the reader may be sent it: `faceFacts` only the sentences each item of which the reader may see
-        (`shown.visible_face_facts`, none when the position is unknown), and when any sentence is held back the drawing text
-        too (the prompt was written from every sentence, so it would give the held-back ones away)."""
-        r = dict(r)
-        facts = r.get("faceFacts")
-        if not isinstance(facts, list):
-            return r
-        mine = book_tag(ctx["doc"])
-        vis = shown.visible_face_facts(facts, book=mine, items=items, ords=ords, position=pos, finished=fin,
-                                       whole=whole) if known else []
-        r["faceFacts"] = vis
-        if len(vis) != len(facts):
-            for k in DRAWING_TEXT:
-                r.pop(k, None)
-        return r
-
-    def earlier_faces(ctx: dict, key: str | None, slug_: str | None, *, whole: bool, pos: int, fin: list[str],
-                      ords: dict, items: dict) -> list[dict]:
-        """The faces of the earlier books of the series this reader may be sent (`shown.visible_earlier_faces`: a face filed in
-        an earlier book shows once the character has appeared in this book, finished or not), each tagged with its book key and
-        edition (`book`, `textHash`) and served from its own set. Their `from` is an anchor of that book: never compared with this
-        book's anchors. Only for a known position."""
-        if not slug_:
-            return []
-        out = []
-        firsts = shown.first_appearances(ctx["doc"], ords)
-        for d in art_prior(ctx):
-            ph = artstore.text_hash(d)
-            m = arts.manifest(ph, slug_) if artstore.HASH.fullmatch(ph) else None
-            if not m:
-                continue
-            fkey = book_tag(d)
-            for r in shown.visible_earlier_faces(m, ords=ords, firsts=firsts, position=pos, whole=whole,
-                                                 book_finished=fkey in fin):
-                r = gate_face(ctx, {k: v for k, v in r.items() if k not in ("url",)}, known=True, whole=whole, pos=pos, fin=fin,
-                              ords=ords, items=items)
-                out.append({**r, "book": fkey, "textHash": ph,
-                            "url": f"/api/art/{ph}/{slug_}/{r['id']}" + (f"?i={quote(key, safe='')}" if key else "")})
-        return out
-
-    def gate_art(ctx: dict, key: str | None, out: dict, request: Request, p, finished, faces_slug: str | None = None) -> dict:
+    def gate_art(ctx: dict, key: str | None, out: dict, request: Request, p, finished) -> dict:
         """The art set `out` as the reader may be sent it (`shown.py`): visible pictures only, drawing text only for the
         ones whose earlier books are finished, the world note by its rule, chapter names unread past the position, and no
         count, cost or size that includes a picture held back."""
@@ -2934,17 +2889,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         at = at_of(reach, book, doc) if reach.known else None
         placed = gated_rows(book_rows(pe, book), book, at) if book is not None else []
 
-        def face_items() -> dict[str, str]:
-            """item id -> its anchor, for the facets and profiles of this book (what a face's sentences come from)."""
-            return {f["id"]: f.get("from") for e in doc.get("entities", []) for f in e.get("facets", []) if isinstance(f.get("id"), str)}
-
         def gate_set(m: dict) -> list[dict]:
             keep = []
             for r in (shown.visible_art(m, ords, pos, whole) if known else m.get("pictures", [])):
-                r = dict(r)
-                if r.get("kind") == "face":      # a face: its sentences each by their own item, tagged with its book
-                    r = {**gate_face(ctx, r, known=known, whole=whole, pos=pos, fin=fin, ords=ords, items=face_items()),
-                         "book": book_tag(doc), "textHash": ctx["hash"]}
+                r = {k: v for k, v in r.items() if k not in ("faceFacts", artmod.LEGACY_FACE)}
                 if known and shown.unfinished_sources(r.get("inherits"), book=book_key, finished=fin, earlier=earlier,
                                             fallback=bool(earlier)):
                     for k in DRAWING_TEXT:
@@ -2956,9 +2904,6 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             return keep
         before = len(out.get("pictures", []))
         pics = gate_set(out)
-        # the faces of earlier books come beside the pictures, never among them (their anchors are another book's)
-        out["earlierFaces"] = earlier_faces(ctx, key, out.get("slug") or faces_slug, whole=whole, pos=pos, fin=fin, ords=ords,
-                                            items=face_items()) if known else []
         w = out.get("world")
         seen = (shown.visible_world(w, ords=ords, position=pos, book=book_key, finished=fin, earlier=earlier) if known
                 else w) if w else None
@@ -3004,7 +2949,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                      chapters: str | None = None, portraitProvider: str | None = None, portraitModel: str | None = None,
                      entities: str | None = None, until: str | None = None, finished: str | None = None,
                      check: bool = False, pickerProvider: str | None = None, pickerModel: str | None = None,
-                     p: str | None = None, build: bool = False, fidelity: bool = False, faces: str | None = None):
+                     p: str | None = None, build: bool = False, fidelity: bool = False):
         """How many pictures a run would draw and what they would cost, without a model call: the screened moments
         when the set has them, else the chapters' turning points (main) or non-minor events (all). `level` main, all or
         none; `chapters` the plan numbers chosen ("1,3,4"; absent: every chapter, empty: none). Each chapter row carries
@@ -3024,15 +2969,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         model that cannot see pictures leaves the run unchecked, so nothing is added and there is no `check` key.
         With `fidelity`, every scene and plate also costs two fidelity checks on the strong model that sees pictures
         (`art.FIDELITY_TOKENS`) and, for the share expected to have a confirmed major fault (`art.FIDELITY_FIX_RATE`), a fix and
-        its verification; answered as `fidelity` {each, verify, fixRate, price, priceMax, provider, model}.
-        `faces` ("cast", "all", "none"; absent: none) adds the cast's faces (one per character, in the book it first appears in,
-        drawn with the portrait image model): `faces` and `newFaces` (the ones a run would still draw, from the face facts
-        already made: an entry whose facts are not made yet counts its first face) are in the answer, `newFaces` is in `pictures`
-        and `price`, and `planned` holds `faces`; a chapter past the reader's position counts none (as portraits)."""
+        its verification; answered as `fidelity` {each, verify, fixRate, price, priceMax, provider, model}."""
         ctx = art_index(key)
-        fcast = {None: None, "none": None, "false": None, "cast": "cast", "all": "all", "true": "cast"}.get((faces or "").lower() or None, "?")
-        if fcast == "?":
-            raise ArtRefusal(422, "bad-config", "faces must be cast, all or none.")
         if level not in artmod.LEVELS:
             raise ArtRefusal(422, "bad-config", "level must be main, all or none.")
         # main, all or none; true and false from an older page mean all and none
@@ -3083,7 +3021,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 except ArtRefusal:
                     reach = -1
         il, image, _ = illustrator(ctx, art_style(style), quality, provider, model, text_needed=False, portraits=cast,
-                                   cfg=ecfg, faces=fcast if not ecfg else None)
+                                   cfg=ecfg)
         if reach is not None and front_p is not None and il.until is None:
             # the reached chapter that holds the position counts only what lies at or before it (SPEC §7.5); an entity run
             # that sent no `until` is limited by the reader's frontier too
@@ -3141,7 +3079,6 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             return not gated or (c["n"] in starts and starts[c["n"]] <= reach)
         if gated and not ecfg:      # portraits are cast the reader has not met yet: no count either
             got["new_portraits"] = got["portraits"] = 0
-            got["new_faces"] = got["faces"] = 0
             extra_max = 0
         # the totals and the price are what a run would still draw (it skips what the set holds); `planned` the full plan
         plates = sum(c["pictures"] for c in got["chapters"] if ok(c)) if gated else \
@@ -3157,7 +3094,6 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                      for c in rows]
         planned_plates = plates if gated else got["plates"]
         ports = got["new_portraits"]
-        faces_n, faces_planned = got.get("new_faces", 0), got.get("faces", 0)     # drawn like portraits, with the portrait model
         prov = provider or getattr(image, "provider", None) or next(iter(llm.IMAGE_PROVIDERS))
         name = model or getattr(image, "name", None) or llm.IMAGE_PROVIDERS[prov]["default"]
         # Portraits are priced with their own image model (`portraitProvider` / `portraitModel`; a model alone is one of
@@ -3172,8 +3108,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         # each at the level its model is drawn at: the one asked for, else the nearest it offers (`llm.nearest_quality`)
         squal, pqual = llm.nearest_quality(prov, name, quality), llm.nearest_quality(pprov, pname, quality)
         each = [llm.image_price(prov, name, squal, "landscape"), llm.image_price(pprov, pname, pqual, "portrait")]
-        price = None if (plates and each[0] is None) or ((ports or faces_n) and each[1] is None) else \
-            round(plates * (each[0] or 0) + (ports + faces_n) * (each[1] or 0), 4)
+        price = None if (plates and each[0] is None) or (ports and each[1] is None) else \
+            round(plates * (each[0] or 0) + ports * (each[1] or 0), 4)
         high = ports + extra_max
         price_max = None if price is None or (high and each[1] is None) else round(price + extra_max * (each[1] or 0), 4)
         # a portrait version after the first is compared with the one before (two small calls) and a share are drawn once more
@@ -3209,8 +3145,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 if total is None:
                     return None
                 # a check per picture, and for the share expected to have a major fault one fix and its verification
-                return round(total + (n_plates + n_ports + faces_n) * (one + artmod.FIX_RATE * verify)
-                             + artmod.FIX_RATE * (n_plates * (each[0] or 0) + (n_ports + faces_n) * (each[1] or 0)), 4)
+                return round(total + (n_plates + n_ports) * (one + artmod.FIX_RATE * verify)
+                             + artmod.FIX_RATE * (n_plates * (each[0] or 0) + n_ports * (each[1] or 0)), 4)
             check_ = {"each": round(one, 6), "verify": round(verify, 6), "fixRate": artmod.FIX_RATE,
                       "price": None if price is None else round(with_check(price, plates, ports) - price, 4),
                       "priceMax": None if price_max is None else round(with_check(price_max, plates, high) - price_max, 4),
@@ -3239,14 +3175,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                         "priceMax": None if price_max is None else round(with_fidelity(price_max, plates) - price_max, 4),
                         "provider": fref["provider"], "model": fref["model"]}
                 price, price_max = with_fidelity(price, plates), with_fidelity(price_max, plates)
-        return {**({"check": check_} if check_ else {}), **({"fidelity": fid_} if fid_ else {}), "pictures": plates + ports + faces_n,
-                "plates": plates, "portraits": ports, "faces": faces_planned, "newFaces": faces_n, "price": price, "provider": prov,
-                "picturesMax": plates + high + faces_n, "portraitsMax": high, "priceMax": price_max,
+        return {**({"check": check_} if check_ else {}), **({"fidelity": fid_} if fid_ else {}), "pictures": plates + ports,
+                "plates": plates, "portraits": ports, "price": price, "provider": prov,
+                "picturesMax": plates + high, "portraitsMax": high, "priceMax": price_max,
                 **({"entities": ecfg["entities"], "until": ecfg["until"], "finished": ecfg["finished"]} if ecfg else {}),
                 "model": name, "quality": squal, "portraitProvider": pprov, "portraitModel": pname, "portraitQuality": pqual,
                 "level": level, "chapters": chapters_,
-                "planned": {"pictures": planned_plates + got["portraits"] + faces_planned, "plates": planned_plates,
-                            "portraits": got["portraits"], **({"faces": faces_planned} if fcast else {})}}
+                "planned": {"pictures": planned_plates + got["portraits"], "plates": planned_plates,
+                            "portraits": got["portraits"]}}
 
     def served_width(w: int | None, thumb: int | None) -> int | None:
         """The width a picture route was asked for (`resize.width_of`), a width not served being 422."""
@@ -3293,34 +3229,12 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         item = library.get(i) if i else next((it for k in keys if (it := library.get(k))), None)
         if item is None:       # no index holds this edition any more: nothing says where the reader is
             return None
-        if rec.get("kind") == "face" and i and item["doc"].get("kind") == "index" \
-                and artstore.text_hash(item["doc"]) != text_hash:
-            return hidden_earlier_face(item, i, text_hash, rec, request, p, finished)
         ctx = {"item": item, "doc": item["doc"], "hash": text_hash}
         reach, pos, whole = art_reach(ctx, i, request, p, finished) if i else art_reach(ctx, None, request, p, finished)
         if not reach.known:
             return None
         if not shown.visible_art({"pictures": [rec]}, {a["id"]: n for n, a in enumerate(item["doc"].get("anchors", []))},
                                  pos, whole):
-            raise HTTPException(404, "no such picture")
-        return reach.source
-
-    def hidden_earlier_face(item: dict, i: str, text_hash: str, rec: dict, request: Request, p, finished) -> str | None:
-        """The face file route for a face filed in an EARLIER book (`text_hash`), asked for by a reader of the book whose index
-        key is `i`: the face shows by `shown.face_shown` (the character has appeared in the reader's book by the position, or
-        the earlier book is finished). Another book's face that is not an earlier book of this one is 404. An unknown position
-        serves it, as for every picture (the id is the hash of the bytes)."""
-        ctx = {"item": item, "doc": item["doc"], "hash": artstore.text_hash(item["doc"])}
-        reach, pos, whole = art_reach(ctx, i, request, p, finished)
-        if not reach.known:
-            return None
-        fdoc = next((d["doc"] for k in keys_of_hash(text_hash) if (d := library.get(k)) and d["doc"].get("kind") == "index"), None)
-        fkey = book_tag(fdoc) if fdoc else None
-        if fkey is None or fkey not in earlier_keys(ctx):
-            raise HTTPException(404, "no such picture")
-        ords = {a["id"]: n for n, a in enumerate(item["doc"].get("anchors", []))}
-        if not shown.face_shown(rec, here=False, ords=ords, firsts=shown.first_appearances(item["doc"], ords), position=pos,
-                                whole=whole, book_finished=fkey in (reach.finished or [])):
             raise HTTPException(404, "no such picture")
         return reach.source
 
@@ -3372,237 +3286,6 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             return job_json(job)
         return await work()
 
-    # ---- faces: one face per character per series, filed in the set of the book its facts come from (art.py, Part 1) ----
-    # Kept apart from the scene routes: `art_prompt`, `art_soften` and `art_draw` hand a body with `kind: "face"` to these.
-
-    def face_illustrator(ctx: dict, style: str, quality: str, body: dict, **kw):
-        """The pipeline for a face: every earlier book of the series with its set writable (a face is filed in the book its
-        facts come from, and its facts are cached in the set of the character's first book), with its EPUB when it is here,
-        the portrait image model of the request."""
-        return illustrator(ctx, style, quality, *art_image_choice(body, "face"), face_books=True, **kw)
-
-    class FaceLocks:
-        """Every set of the pipeline's books held in one order, one at a time per set, for the length of a face request."""
-        def __init__(self, il, style: str) -> None:
-            self.keys = sorted({(artstore.text_hash(b.doc), arts.resolve(artstore.text_hash(b.doc), style)[0]) for b in il.books})
-
-        def __enter__(self):
-            self.stack = contextlib.ExitStack()
-            for k in self.keys:
-                self.stack.enter_context(arts.lock(*k))
-            return self
-
-        def __exit__(self, *exc):
-            return self.stack.__exit__(*exc)
-
-    def face_set(il, job, style: str) -> tuple[str, str]:
-        """(edition hash, set slug) of the set a face job is filed in."""
-        fh = artstore.text_hash(il.books[job.bi].doc)
-        return fh, arts.resolve(fh, style)[0]
-
-    def face_drawn(il, c: dict, target: str, style: str) -> bool:
-        fh = artstore.text_hash(il.books[c["bi"]].doc)
-        slug_ = arts.resolve(fh, style)[0]
-        return any(r.get("kind") == "face" and r.get("target") == target and r.get("from") == c["anchor"]
-                   for r in (arts.manifest(fh, slug_) or {}).get("pictures", []))
-
-    def face_job(il, ctx: dict, body: dict, fin: list[str], style: str):
-        """The Job of the face a reader at `p` asks for: the earliest face of the character not yet drawn whose anchor the
-        reader has reached (a first face first, a second face only once the first is drawn, since it takes it as reference);
-        with no position only the first face. 422 `bad-target`, `bad-kind` (only a person or creature), `not-visible`, `no-face`
-        (nothing about how the character looks is stated up to there: a generic face is never drawn), 404 `no-target`, 409
-        `has-face` (every face reached is drawn: redraw it from its picture), 502 `model-failed` (the facts call failed)."""
-        target = body.get("target")
-        if not isinstance(target, str) or not target:
-            raise ArtRefusal(422, "bad-target", "Say whose face to draw.")
-        if body.get("p", body.get("anchor")) is None:
-            raise ArtRefusal(422, "bad-position", "A face is drawn for where the reader is: give the position, p.")
-        given, at = art_position(ctx, body)
-        if at is None:
-            raise ArtRefusal(422, "not-visible", "You haven't reached that yet.")
-        last = len(il.books) - 1
-        fset = frozenset(fin)
-        try:       # checks the entry and makes the face facts (one cheap call, cached); which face is chosen below
-            job = il.job("face", target, bi=last, at=at, finished=fset)
-        except artmod.NotVisible as e:
-            raise ArtRefusal(422, "not-visible", "You haven't reached that yet.") from e
-        except artmod.TextFailed as e:
-            raise ArtRefusal(502, "model-failed", str(e)[:200] or "The text model failed.") from e
-        except ValueError as e:
-            if "no such entry" in str(e):
-                raise ArtRefusal(404, "no-target", "There is no such entry in this index.") from e
-            raise ArtRefusal(422, "bad-kind", "Only a person or a creature has a face.") from e
-        chain = il.face_plan(target, make=False) or []
-        ords = il.books[last].ord_of
-        firsts = shown.first_appearances(ctx["doc"], ords)
-
-        def reached(c: dict) -> bool:
-            """The reader may have this face (`shown.face_shown`): one filed in this book once its anchor is at or before the
-            position; one filed in an earlier book once that book is finished or the character has appeared here."""
-            if c["bi"] == last:
-                return at is None or ords[c["anchor"]] <= ords[at]
-            return book_tag(il.books[c["bi"]].doc) in fin or (at is not None and firsts.get(target, len(ords)) <= ords[at])
-        reach = [c for c in chain if reached(c)]
-        if not reach:
-            raise ArtRefusal(422, "not-visible", "You haven't reached that yet.")
-        todo = [c for c in reach if c["facts"] and not face_drawn(il, c, target, style)]
-        if not todo and any(c["facts"] for c in reach):
-            raise ArtRefusal(409, "has-face", "This character already has a face here. Draw it again from its picture.")
-        pick = todo[0] if todo else reach[0]
-        if (pick["bi"], pick["anchor"]) != (job.bi, job.anchor):
-            job = il.job("face", target, bi=pick["bi"], at=pick["anchor"], finished=fset, looks="cached")
-        if not job.facts:
-            raise ArtRefusal(422, "no-face", NO_FACE)
-        return job
-
-    NO_FACE = "Nothing in the book says how this character looks yet, so there is no face to draw."
-
-    def face_failed(e: Exception) -> ArtRefusal:
-        """A face prompt's failure as the sheet reads it."""
-        if isinstance(e, artmod.NotVisible):
-            return ArtRefusal(422, "not-visible", "You haven't reached that yet.")
-        if isinstance(e, artmod.TextFailed):
-            return ArtRefusal(502, "model-failed", str(e)[:200] or "The text model failed.")
-        if isinstance(e, artmod.Dropped):
-            if str(e).startswith("skipped: no face described"):
-                return ArtRefusal(422, "no-face", NO_FACE)
-            return ArtRefusal(422, "dropped", str(e), e.say)
-        return ArtRefusal(422, "dropped", str(e))
-
-    def face_prompt_of(il, job):
-        try:
-            return il.make_prompt(job)
-        except (artmod.NotVisible, artmod.TextFailed, artmod.Dropped, ValueError) as e:
-            raise face_failed(e) from e
-
-    def face_facts_json(ctx: dict, facts, body: dict, fin: list[str]) -> list[dict]:
-        """A face's facts as the reader may be sent them (`shown.visible_face_facts`), at the position of the request (none
-        sent: nothing is visible)."""
-        doc = ctx["doc"]
-        ords = {a["id"]: n for n, a in enumerate(doc.get("anchors", []))}
-        p = body.get("p", body.get("anchor"))
-        whole = isinstance(p, (int, float)) and not isinstance(p, bool) and p >= 1
-        _, at = art_position(ctx, body)
-        pos = len(ords) - 1 if whole else ords.get(at, -1) if at else -1
-        items = {f["id"]: f.get("from") for e in doc.get("entities", []) for f in e.get("facets", []) if isinstance(f.get("id"), str)}
-        return shown.visible_face_facts(facts, book=book_tag(doc), items=items, ords=ords, position=pos, finished=fin,
-                                        whole=whole) if at else []
-
-    def face_held(out: dict, facts, held_facts, words=DRAWING_TEXT) -> dict:
-        """`out` (a reply about a face) with `faceFacts` as gated and, when any sentence is held back, the words written from
-        them removed (the prompt in every part): what the manifest does."""
-        out = {**out, "faceFacts": held_facts}
-        if len(held_facts) != len(facts or []):
-            for k in words:
-                out.pop(k, None)
-        return out
-
-    def face_guard(ctx: dict, rec: dict, body: dict, note: str = "") -> None:
-        """Redraw and fix of a face: no words from the caller (`bad-note`), and only for a reader at a position (`bad-position`)
-        who has the face (`shown.visible_at`, its own book's anchors: its `from` at or before `p`), else 404 `no-picture`, as a hidden picture."""
-        if note:
-            raise ArtRefusal(422, "bad-note", "A face is made from what the book says, so it takes no note.")
-        if body.get("p", body.get("anchor")) is None:
-            raise ArtRefusal(422, "bad-position", "A face is drawn for where the reader is: give the position, p.")
-        _, at = art_position(ctx, body)
-        ords = {a["id"]: n for n, a in enumerate(ctx["doc"].get("anchors", []))}
-        if at is None or not shown.visible_at(rec.get("from"), ords, ords[at]):
-            raise ArtRefusal(404, "no-picture", "no such picture")
-
-    def face_reply(ctx: dict, out: dict, rec: dict, body: dict, fin: list[str]) -> dict:
-        """A redraw's or fix's answer for a face, as the manifest would send the record."""
-        return face_held(out, rec.get("faceFacts"), face_facts_json(ctx, rec.get("faceFacts") or [], body, fin))
-
-    def face_answer(ctx: dict, il, image, job, pr, style: str, quality: str, body: dict, fin: list[str]) -> dict:
-        """The prompt route's answer for a face, filed where the face goes: its set (`slug`, `textHash`, `book`) and its facts
-        as the reader may see them."""
-        out = prompt_answer(ctx, il, image, job, pr, style, quality, body, fin)
-        fh, fslug = face_set(il, job, style)
-        return face_held({**out, "slug": fslug, "textHash": fh, "book": book_tag(il.books[job.bi].doc)}, job.facts,
-                         face_facts_json(ctx, job.facts, body, fin), ("prompt", "body", "scene"))
-
-    def face_prompt(ctx: dict, key: str, body: dict) -> dict:
-        style = art_style(body.get("style"))
-        quality = body.get("quality") or "standard"
-        fin = art_finished(ctx, body)
-        art_busy(ctx["hash"])
-        il, image, _ = face_illustrator(ctx, style, quality, body, tier="strong", writer=art_writer(body))
-        for b in il.books:
-            art_busy(artstore.text_hash(b.doc))
-        with FaceLocks(il, style):
-            job = face_job(il, ctx, body, fin, style)
-            pr = face_prompt_of(il, job)
-        out = face_answer(ctx, il, image, job, pr, style, quality, body, fin)
-        remember_prompt(prompt_key(key, job, fin), pr, out["slug"])
-        return out
-
-    def face_soften(ctx: dict, key: str, body: dict, refused: str, reason: str) -> dict:
-        style = art_style(body.get("style"))
-        quality = body.get("quality") or "standard"
-        fin = art_finished(ctx, body)
-        art_busy(ctx["hash"])
-        il, image, _ = face_illustrator(ctx, style, quality, body, tier="strong", writer=art_writer(body))
-        with FaceLocks(il, style):
-            job = face_job(il, ctx, body, fin, style)      # the face the refused prompt was for: nothing was drawn since
-            if not server_written(il, ctx["hash"], style, prompt_key(key, job, fin), refused):
-                raise ArtRefusal(422, "bad-prompt", "Only the face's own prompt can be rewritten.")
-            try:
-                pr = il.soften(job, refused, reason, finished=set(fin))
-            except (artmod.NotVisible, artmod.TextFailed, artmod.Dropped, ValueError) as e:
-                raise face_failed(e) from e
-            remember_soft(prompt_key(key, job, fin), pr)
-        return face_answer(ctx, il, image, job, pr, style, quality, body, fin)
-
-    def face_draw(ctx: dict, key: str, body: dict, given: str) -> dict:
-        """Draw a face into the set of the book it is filed in, one journal entry. The words are the server's own, never the
-        client's: the cached prompt of the face job (written on a miss), or with `softened: true` its latest rewrite
-        (`face_soften`). A `prompt` that is sent must be that text (else 422 `bad-prompt`); it is otherwise ignored. A face takes
-        no reference pictures of the person's, and a redraw keeps its facts."""
-        if body.get("refs"):
-            raise ArtRefusal(422, "bad-refs", "A face takes no reference pictures.")
-        style = art_style(body.get("style"))
-        art_busy(ctx["hash"])
-        fin = art_finished(ctx, body)
-        soft = body.get("softened", False)
-        if not isinstance(soft, bool):
-            raise ArtRefusal(422, "bad-config", "softened must be true or false.")
-        check = body.get("check", False)
-        if not isinstance(check, bool):
-            raise ArtRefusal(422, "bad-config", "check must be true or false.")
-        checker = art_picker(body) if check else None
-        il, image, _ = face_illustrator(ctx, style, body.get("quality") or "standard", body, tier="strong", writer=art_writer(body),
-                                        checker=checker, check=check and checker is not None)
-        if image is None:
-            raise ArtRefusal(409, "no-image-key", "Add a Gemini or OpenAI key in Settings to draw pictures.")
-        for b in il.books:
-            art_busy(artstore.text_hash(b.doc))
-        with FaceLocks(il, style):
-            job = face_job(il, ctx, body, fin, style)
-            k = prompt_key(key, job, fin)
-            fh, fslug = face_set(il, job, style)
-            if soft:
-                softs = recall_softs(k)
-                if not softs:
-                    raise ArtRefusal(422, "bad-prompt", "There is no rewritten prompt for this face to draw.")
-                pr = softs[-1]
-            else:
-                pr, made_in = recall_prompt(k, with_slug=True)
-                if pr is None:
-                    pr = face_prompt_of(il, job)
-            if given and not written_as(il, ctx["hash"], style, pr, given):
-                raise ArtRefusal(422, "bad-prompt", "A face is drawn from what the book says about the character, so its "
-                                                    "words can't be changed.")
-            text_ = " ".join(pr.text.split()) if not given else " ".join(given.split())
-            pr = copy.copy(pr)
-            pr.shape = job.shape or artmod.SHAPE_OF["face"]
-            pr.references = picked_references(il, job, pr, frozenset(fin))   # a second face's first face, from this set
-            pr.inherits = []           # a face carries nothing of an earlier book beyond its facts, whatever a reference is
-            rec = draw_given(il, job, pr, text_)
-            entry = journal_art(key, [], {"op": "add", "textHash": fh, "style": fslug, "added": [rec["id"]]},
-                                "drew a picture (face)")
-        pj = {**rec, "url": f"/api/art/{fh}/{fslug}/{rec['id']}", "book": book_tag(il.books[job.bi].doc), "textHash": fh}
-        return {**face_reply(ctx, pj, rec, body, fin), "slug": fslug, "undo": entry["id"]}
-
     @app.post("/api/library/{key}/art/prompt")
     async def art_prompt(key: str, request: Request):
         """Write the prompt for one picture (one writer call, nothing drawn). The answer has the prompt whole and in its parts
@@ -3613,8 +3296,6 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         @art_route
         def work():
             ctx = art_index(key)
-            if body.get("kind") == "face":
-                return face_prompt(ctx, key, body)
             style = art_style(body.get("style"))
             art_busy(ctx["hash"])
             quality = body.get("quality") or "standard"
@@ -3683,8 +3364,6 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 raise ArtRefusal(422, "bad-prompt", "Give the refused prompt, at most 4,000 characters.")
             if len(reason) > 300:
                 raise ArtRefusal(422, "bad-reason", "Keep the reason to 300 characters.")
-            if body.get("kind") == "face":
-                return face_soften(ctx, key, body, refused, reason)
             art_busy(ctx["hash"])
             quality = body.get("quality") or "standard"
             fin = art_finished(ctx, body)
@@ -3712,6 +3391,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                         job.anchor = at                # the person's text: rewritten from everything up to the position
                 else:
                     own = server_written(il, ctx["hash"], style, k, refused)
+                    if not own and by_version(il, job):
+                        raise ArtRefusal(422, "bad-prompt", BY_VERSION)
                     if not own:
                         at_position(il, job, at)
                 try:
@@ -3738,11 +3419,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         def work():
             ctx = art_index(key)
             style = art_style(body.get("style"))
+            check_kind(body.get("kind"))
             text_ = " ".join(str(body.get("prompt") or "").split())
-            if body.get("kind") == "face":      # the words are the server's: a prompt is optional and only checked
-                if len(text_) > 4000:
-                    raise ArtRefusal(422, "bad-prompt", "Give the prompt to draw, at most 4,000 characters.")
-                return face_draw(ctx, key, body, text_)
             if not text_ or len(text_) > 4000:
                 raise ArtRefusal(422, "bad-prompt", "Give the prompt to draw, at most 4,000 characters.")
             items = refs_request(ctx, body.get("refs"))     # the person's own pictures, checked before any call
@@ -3814,6 +3492,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 # An entity's picture shows from its first look only when the text drawn is the server's own, written from
                 # the material there (the prompt, in any style, or a soften reply of it); any other text (the person's
                 # edit) may use whatever the reader has read, so it is filed at the reader's position.
+                if not own and by_version(il, job):      # a person's portrait is never filed at the position, nor drawn from other words
+                    raise ArtRefusal(422, "bad-prompt", BY_VERSION)
                 if not own and at_position(il, job, at):
                     pr.anchor = job.anchor
                 old_rec = replaced_record(ctx, il, job, slug_, at, fin, body.get("replaces"))
@@ -3896,6 +3576,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         hit = arts.find(ctx["hash"], pid)
         if hit is None:
             raise ArtRefusal(404, "no-picture", "no such picture")
+        if hit[1].get("kind") == "face":       # a legacy face is a portrait at its own anchor (never written as one)
+            hit = (hit[0], {k: v for k, v in hit[1].items() if k != "faceFacts"} | {"kind": "portrait"})
         return hit
 
     # ---- the person's own reference pictures (`refs`): uploads kept by content per edition (`ArtStore.put_ref`)
@@ -4133,8 +3815,6 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             # the person's pictures: the record's own as stored, unless `refs` replaces them (`[]` drops them all)
             given_refs = refs_request(ctx, body["refs"], absent_ok=False) if "refs" in body else None
             art_busy(ctx["hash"])
-            if rec.get("kind") == "face":
-                face_guard(ctx, rec, body, note)
             with arts.lock(ctx["hash"], slug_):
                 slug_, rec = art_record(ctx, pid)       # read again under the lock: a `PUT .../refs` that came first stands
                 prov = rec.get("provider") if rec.get("provider") in llm.IMAGE_PROVIDERS else None
@@ -4147,6 +3827,9 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 # the stored record is what the journal keeps
                 stale_panels(ctx, rec)
                 stored_rec, rec = rec, art_read(ctx, rec)
+                if note and rec.get("kind") == "portrait" and il._kind_of(rec.get("target")) in artmod.PORTRAIT_TYPES:
+                    raise ArtRefusal(422, "bad-note", "A character's portrait is made from what the book says, so it takes no "
+                                                      "note. Write the prompt again instead.")
                 if rec.get("kind") not in artmod.SHAPE_OF or rec.get("from") not in il.books[-1].ord_of or rec.get("target") is None:
                     raise ArtRefusal(409, "stale", "This picture no longer fits the index, so it can't be drawn again.")
                 panels = [x for x in rec.get("panels") or [] if isinstance(x, str)] if rec["kind"] == "comic" else []
@@ -4183,7 +3866,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                     new.pop("inherits", None)
                 entry = take_place_of(key, ctx["hash"], slug_, stored_rec, new)
             out = {**picture_json(ctx, slug_, {**new, "replaces": pid}), "slug": slug_, "undo": entry["id"]}
-            return face_reply(ctx, out, new, body, art_finished(ctx, body)) if new.get("kind") == "face" else out
+            return out
         return await work()
 
     def art_gate(ctx: dict, il, rec: dict, body: dict, fin: list[str] | None) -> None:
@@ -4310,10 +3993,6 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         @art_route
         def work():
             faults, note = fix_request(body)
-            c0 = art_index(key)
-            r0 = art_record(c0, pid)[1]
-            if r0.get("kind") == "face":
-                face_guard(c0, r0, body, note)
             return file_fix(key, pid, body,
                             lambda il, rec, checker: il.fix(rec, faults, note, bi=len(il.books) - 1,
                                                             verify=checker is not None, checker=checker,
@@ -4370,7 +4049,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                "verified": ({**verified, "new": [fault_json(f) for f in verified.get("new") or []]}
                             if isinstance(verified, dict) else None),
                "beforeUrl": f"/api/library/{key}/art/{new['id']}/before" if before else None}
-        return face_reply(ctx, out, new, body, fin) if new.get("kind") == "face" else out
+        return out
 
     @app.post("/api/library/{key}/art/{pid}/panel")
     async def art_panel(key: str, pid: str, request: Request):

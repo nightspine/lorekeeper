@@ -111,67 +111,6 @@ def visible_art(manifest: dict, ords: dict, position: int, finished: bool) -> li
     return out
 
 
-# ---- faces (SPEC-free, art sets only): one face per character per series, filed in the book its facts come from --------
-
-def first_appearances(doc: dict, ords: dict) -> dict[str, int]:
-    """entity id -> the ordinal, in `ords` (this book's anchors), of its first appearance in this book: the earliest of its own
-    `from` and its names' `from`. An entity with no anchor of this book is left out."""
-    out: dict[str, int] = {}
-    for e in (doc or {}).get("entities", []) or []:
-        if not isinstance(e, dict) or not isinstance(e.get("id"), str):
-            continue
-        at = [ords[a] for a in [e.get("from"), *(n.get("from") for n in e.get("names", []) or [] if isinstance(n, dict))]
-              if isinstance(a, str) and a in ords]
-        if at:
-            out[e["id"]] = min(at)
-    return out
-
-
-def face_shown(rec: dict, *, here: bool, ords: dict, firsts: dict, position: int, whole: bool, book_finished: bool = False) -> bool:
-    """Whether a face (a picture record of kind `face`) filed in some book of the series may be sent to a reader of the book
-    whose anchors are `ords` and whose first appearances are `firsts` (`first_appearances`).
-
-    `here`: the face is filed in this very book: its `from` (an anchor of this book) is at or before `position`, or the book is
-    `whole` read. Otherwise the face is filed in an EARLIER series book (its anchors are not this book's and are never compared with
-    them): it is shown when that book is finished (`book_finished`), and also when the entity has appeared in this book by
-    `position` (`firsts`), whether or not the earlier book is finished. That is the one exception to "an unfinished earlier book
-    shows nothing": a face is written from first-description facts only, never from a later turn, and the reader has already met
-    the character here. The face's `faceFacts` sentences are not covered by the exception: they follow `visible_face_facts`."""
-    if not isinstance(rec, dict) or rec.get("kind") != "face" or not isinstance(rec.get("id"), str) \
-            or not isinstance(rec.get("target"), str):
-        return False
-    if here:
-        return visible_at(rec.get("from"), ords, position, whole)
-    if book_finished is True:
-        return True
-    seen = firsts.get(rec["target"])
-    return seen is not None and (whole is True or (_int(position) and position >= 0 and seen <= position))
-
-
-def visible_earlier_faces(manifest: dict, *, ords: dict, firsts: dict, position: int, whole: bool, book_finished: bool) -> list[dict]:
-    """The faces of an earlier book's art set that a reader of this book may be sent (`face_shown` with `here=False`)."""
-    pics = manifest.get("pictures") if isinstance(manifest, dict) else None
-    return [r for r in pics if face_shown(r, here=False, ords=ords, firsts=firsts, position=position, whole=whole,
-                                         book_finished=book_finished)] if isinstance(pics, list) else []
-
-
-def visible_face_facts(facts, *, book: str, items: dict, ords: dict, position: int, finished=(), whole: bool = False) -> list[dict]:
-    """The sentences of a face's `faceFacts` ([{item, book, text}]) a reader may be sent, each by its own item: one of this
-    `book` when the item's `from` (`items`: item id -> anchor id of this book) is at or before `position` (or the book is
-    `whole` read); one of an earlier book only when that book is in `finished`. The rest are dropped, never counted."""
-    done = set(finished or ())
-    out = []
-    for f in facts if isinstance(facts, list) else []:
-        if not isinstance(f, dict) or not all(isinstance(f.get(k), str) for k in ("item", "book", "text")):
-            continue
-        if f["book"] == book:
-            if visible_at(items.get(f["item"]), ords, position, whole):
-                out.append(f)
-        elif f["book"] in done:
-            out.append(f)
-    return out
-
-
 def visible_at(frm, ords: dict, position: int, finished: bool = False) -> bool:
     o = ords.get(frm) if isinstance(frm, str) else None
     return o is not None and (finished is True or (_int(position) and position >= 0 and o <= position))
