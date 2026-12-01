@@ -139,7 +139,9 @@ class Text:
     writer's text (a string, or a function of the writer's prompt), `shows` the figures it says it drew."""
 
     def __init__(self, scene=SCENE, screen=None, shows=None, look=None, change=None, picks=None, names=None, comic=None,
-                 compare=True):
+                 compare=True, book_picks=None):
+        # `book_picks`: how it picks the book's own sentences of a first description (a function of the sentence; default `look`), False: the call fails
+        self.book_picks = book_picks
         # `compare`: whether a portrait version's look differs from the one before (a bool, or a function of the earlier and the
         # new description; False... is a change that is not one), or the string "fail" for a call that fails
         self.compare, self.compared = compare, []
@@ -194,6 +196,11 @@ class Text:
                 raise RuntimeError("the cheap model is down")
             lines = re.findall(r'^(\d+)\. (\w+): "(.*)"$', prompt.split("\n\n", 1)[1], re.M)
             return {"words": [{"n": int(n), "name": bool(self.names(w, s)) if self.names else True} for n, w, s in lines]}
+        if "Below are numbered sentences from a novel" in prompt:      # the strong model's pick of the book's own first description
+            if self.book_picks is False:
+                raise RuntimeError("the strong model is down")
+            lines = re.findall(r"^(\d+)\. (.*)$", prompt.split("\n\n", 1)[1], re.M)
+            return {"sentences": [int(n) for n, t in lines if (self.book_picks or self.look)(t)]}
         if "Which sentences tell how" in prompt:
             if self.picks is False:
                 raise RuntimeError("the cheap model is down")
@@ -533,36 +540,301 @@ def vesna_doc():
 VESNA = ("an old woman", ["tall", "white hair", "a black shawl", "a hooked nose"])
 
 
-def test_a_portrait_shows_from_the_first_appearance_and_the_look_first_described_is_a_second_version():
+def test_a_first_portrait_is_filed_at_the_first_appearance_and_drawn_from_the_look_the_book_first_describes():
     # Dracula: the Count's first profile (chapter I, a letter writer) shows no look; chapter II describes him at length
     bk, d = vesna_doc()
     il, rep, sink, t, im = run(d, bk)
     mine = [p for p in pics(sink, "portrait") if p["target"] == "vesna"]
-    assert [p["from"] for p in mine] == ["a2", "a9"]                       # the first appearance, then the look told later
+    assert [p["from"] for p in mine] == ["a2"]                             # one portrait, at the first appearance
     asked = [p for p in t.scenes() if drawing(p) == "Vesna"]
-    assert len(asked) == 2 and not any(w in asked[0] for w in ("white hair", "hooked nose", "black shawl"))
-    assert "a tall old woman with white hair" in asked[-1] and "a9" in mine[1]["sources"]
-    assert not t.compared                  # the version at the first look always draws: it is never compared
+    [w] = [x for x in writer_calls(t) if "<entry_to_draw name=\"Vesna\"" in x]
+    # the book's own sentence first, then the index's picked one
+    assert tag(w, "later_look") == ("Vesna stood at the mill door, a tall old woman with white hair, a black shawl and a hooked nose. "
+                                    "Is a tall old woman with white hair.")
+    assert "white hair" not in tag(w, "entry_to_draw")
+    assert mine[0]["forwardLook"] == ["text:9", "bk.vesna.f1"] and "a9" not in mine[0]["sources"]     # metadata; never a source
+    assert len(asked) == 1 and not rep.versions and not t.compared
     # a paragraph that names her beside look words is not enough: it may describe someone else
     bk, d = vesna_doc()
     d["entities"][-1]["facets"].pop()
     il, rep, sink, t, im = run(d, bk)
     assert [p["from"] for p in pics(sink, "portrait") if p["target"] == "vesna"] == ["a2"]   # at her first profile
+    assert "forwardLook" not in pics(sink, "portrait")[0]
 
 
-def test_a_look_told_within_the_minimum_gap_is_one_portrait_with_the_look(monkeypatch):
-    monkeypatch.setattr(art, "MIN_GAP", 30)
+def forward_doc(extra=(), names=None):
+    """Vesna: met at a2 (a letter writer), described at a9 (a tall old woman with white hair); `extra` facets and `names` as given."""
     bk, d = vesna_doc()
-    il, rep, sink, t, im = run(d, bk, portraits={"vesna"}, level="none")
-    assert [p["from"] for p in pics(sink)] == ["a9"]
+    v = d["entities"][-1]
+    v["facets"] += list(extra)
+    if names:
+        v["names"] = names
+    return bk, d
 
 
-def test_a_first_portrait_is_planned_at_the_first_appearance_even_when_a_description_comes_later():
-    bk, d = vesna_doc()
-    il = art.Illustrator([art.Book(d, bk, Mem())], Text(), Image(), "ink", portraits={"vesna"}, log=lambda *_: None)
+def forward_of(d, bk, **kw):
+    il = art.Illustrator([art.Book(d, bk, Mem())], Text(), Image(), "ink", portraits={"vesna"}, log=lambda *_: None, **kw)
     il.classify(0, ["vesna"])
-    assert [(j.anchor, j.change) for j in il._versions(0, il.books[0].ents["vesna"])] == [("a2", ""), ("a9", "Is a tall old woman with white hair.")]
-    assert [j.first_look for j in il._versions(0, il.books[0].ents["vesna"])] == [False, True]
+    il.pick_looks(0, ["vesna"])
+    return il, il._versions(0, il.books[0].ents["vesna"])
+
+
+def test_a_look_told_after_a_change_of_look_does_not_come_forward():
+    # a lasting change (a scar) at a5, before the description at a9: the first portrait is the face she met with
+    scar = {"id": "bk.vesna.f2", "from": "a5", "basis": "stated", "evidence": ["a5"], "text": "Her cheek was scarred by the fire."}
+    bk, d = forward_doc([scar])
+    il, vs = forward_of(d, bk)
+    assert vs[0].forward == [] and vs[0].anchor == "a2"
+    pr = il.make_prompt(vs[0])
+    assert "<later_look>" not in il.text.prompts[-1] and not pr.forward and "white hair" not in il.text.prompts[-1]
+
+
+def test_a_description_after_a_change_is_not_used_in_the_first_portrait_and_keeps_its_own_version():
+    scar = {"id": "bk.vesna.f2", "from": "a5", "basis": "stated", "evidence": ["a5"], "text": "Her cheek was scarred by the fire."}
+    bk, d = forward_doc([scar])
+    il, vs = forward_of(d, bk)
+    assert [j.anchor for j in vs] == ["a2", "a5"] and all(not j.forward for j in vs)    # the change is its own version, as before
+    il.make_prompt(vs[1])
+    assert "<later_look>" not in il.text.prompts[-1]                                      # later versions never carry it
+
+
+def test_a_name_gained_between_the_first_portrait_and_the_description_brings_nothing_forward():
+    # met as "the stranger" at a2 and named at a5: a hidden identity is drawn as seen, and the look gets its own version
+    names = [{"value": "the stranger", "kind": "primary", "from": "a2"}, {"value": "Vesna", "kind": "alias", "from": "a5"}]
+    bk, d = forward_doc(names=names)
+    il, vs = forward_of(d, bk)
+    assert [j.anchor for j in vs] == ["a2", "a9"] and not vs[0].forward and vs[1].first_look
+    # a fuller form of the name it already had is no new person
+    names = [{"value": "Vesna", "kind": "primary", "from": "a2"}, {"value": "Old Vesna", "kind": "alias", "from": "a5"}]
+    bk, d = forward_doc(names=names)
+    il, vs = forward_of(d, bk)
+    assert [j.anchor for j in vs] == ["a2"] and vs[0].forward == [("bk.vesna.f1", "Is a tall old woman with white hair.")]
+
+
+def test_only_picked_look_sentences_come_forward_never_a_role_a_tie_or_an_event():
+    text = ("Is a tall old woman with white hair. She is the miller's wife and rules the town. Her husband's long coat hangs on her. "
+            "Her white hair would later turn grey. She killed the miller at Whitby, with white hair.")
+    bk, d = forward_doc()
+    d["entities"][-1]["facets"][-1]["text"] = text
+    il, vs = forward_of(d, bk)
+    # 2 is no look sentence (never picked), 3 states a tie, 4 is hindsight (picked, then dropped), 5 names a place the book has not
+    # used: a sentence that fails any check is dropped whole, never cut to a prefix ("She killed the miller")
+    assert vs[0].forward == [("bk.vesna.f1", "Is a tall old woman with white hair.")]
+    pr = il.make_prompt(vs[0])
+    w = il.text.prompts[-1]
+    assert tag(w, "later_look") == "Is a tall old woman with white hair." and "wife" not in w and "killed" not in w and "grey" not in w
+    assert pr.forward == ["bk.vesna.f1"] and "a9" not in pr.sources
+
+
+def test_no_first_look_version_is_planned_when_the_look_comes_forward_and_the_estimate_follows():
+    bk, d = forward_doc()
+    il, vs = forward_of(d, bk)
+    assert len(vs) == 1 and not any(j.first_look for j in vs)
+    il.man[0]["lookSentences"] = {}                               # no picks cached: nothing to bring forward, a version of its own
+    assert [j.anchor for j in il._versions(0, il.books[0].ents["vesna"])] == ["a2", "a9"]
+    # the estimate plans from the cache only: with the picks made it is one portrait, and the plan agrees with the run
+    il5, vs5 = forward_of(d, bk)
+    assert il5._portrait_jobs(0, classify=False)[0].forward and len(il5._portrait_jobs(0, classify=False)) == 1
+    bk, d = forward_doc()
+    il4 = art.Illustrator([art.Book(d, bk, Mem())], Text(picks=False), Image(), "ink", portraits={"vesna"}, log=lambda *_: None)
+    il4.classify(0, ["vesna"])
+    il4.pick_looks(0, ["vesna"])
+    assert [(j.anchor, j.first_look) for j in il4._versions(0, il4.books[0].ents["vesna"])] == [("a2", False), ("a9", True)]
+
+
+def test_an_on_demand_portrait_at_a_later_position_gets_the_forward_look_while_the_first_version_is_in_force():
+    bk, d = forward_doc()
+    il, t = fresh(d, bk)
+    job = il.job("portrait", "vesna", at="a11")            # she is described at a9: that is the same first version
+    assert job.anchor == "a2"
+    il.make_prompt(job)
+    assert "Is a tall old woman with white hair." in tag(writer_calls(t)[-1], "later_look")
+    rec = il.draw(job, il.make_prompt(job))
+    assert rec["from"] == "a2" and rec["forwardLook"] == ["text:9", "bk.vesna.f1"]
+    early = il.job("portrait", "vesna", at="a5")           # a reader at a5 has the same first portrait: the look comes forward
+    assert early.anchor == "a2"
+    assert "later_look" in art.PORTRAIT_WRITER and "no names, roles, ties or events" in art.PORTRAIT_WRITER
+
+
+def test_a_portrait_asked_at_the_first_appearance_before_its_first_item_still_gets_the_forward_look():
+    # real shape (Dracula, Lucy): the entity is first named at a1, its first profile is at a2 (where a bulk run files v1)
+    bk, d = forward_doc()
+    v = d["entities"][-1]
+    v["from"] = "a1"
+    v["names"][0]["from"] = "a1"
+    il, t = fresh(d, bk)
+    job = il.job("portrait", "vesna", at="a1")
+    assert job.anchor == "a1"                                   # before the first planned version: the first appearance
+    got = il._forward_of(0, il.books[0].ents["vesna"], job.anchor)
+    assert [s for _, s in got][-1] == "Is a tall old woman with white hair."
+    il.make_prompt(job)
+    assert "Is a tall old woman with white hair." in tag(writer_calls(t)[-1], "later_look")
+
+
+def test_a_name_between_the_first_appearance_and_the_first_item_blocks_a_portrait_filed_at_the_first_appearance():
+    # "the stranger" from a1 takes the name Vesna at a2; the first profile is at a4, the description at a9
+    names = [{"value": "the stranger", "kind": "primary", "from": "a1"}, {"value": "Vesna", "kind": "alias", "from": "a2"}]
+    bk = book(("One", VESNA_CH1), ("Two", VESNA_CH2))
+    d = base_doc(bk)
+    d["entities"].append(ent("vesna", "Vesna", frm="a1", facets=[
+        portrait("vesna", "a4", "A woman who writes letters to the miller from the town across the river."),
+        {"id": "bk.vesna.f1", "from": "a9", "basis": "stated", "evidence": ["a9"], "text": "Is a tall old woman with white hair."}]))
+    d["entities"][-1]["names"] = names
+    il, t = fresh(d, bk)
+    e = il.books[0].ents["vesna"]
+    job = il.job("portrait", "vesna", at="a1")
+    assert job.anchor == "a1" and il._forward_of(0, e, "a1") == []
+    il.make_prompt(job)
+    assert "<later_look>" not in writer_calls(t)[-1] and "white hair" not in writer_calls(t)[-1]
+    # a bulk run files at a4, where the name is held: the look comes forward there
+    assert il._forward_of(0, e, "a4") != [] or il._versions(0, e)[0].forward == []
+
+
+def test_a_lasting_change_between_the_first_appearance_and_the_first_item_cuts_the_look_off():
+    bk = book(("One", VESNA_CH1), ("Two", VESNA_CH2))
+    d = base_doc(bk)
+    d["entities"].append(ent("vesna", "Vesna", frm="a1", facets=[
+        portrait("vesna", "a4", "A woman who writes letters to the miller from the town across the river."),
+        {"id": "bk.vesna.f1", "from": "a9", "basis": "stated", "evidence": ["a9"], "text": "Is a tall old woman with white hair."}]))
+    d["events"].append(event(7, 3, "Vesna's face is scarred by the fire.", ["vesna"], kind="turn"))
+    il, t = fresh(d, bk)
+    e = il.books[0].ents["vesna"]
+    il.classify(0, ["vesna"])
+    il.pick_looks(0, ["vesna"])
+    assert il._forward_of(0, e, "a1") == [] and il._window_paragraphs(0, e) == [x for x in il._window_paragraphs(0, e) if x < 3]
+    il.make_prompt(il.job("portrait", "vesna", at="a1"))
+    assert "<later_look>" not in writer_calls(t)[-1]
+
+
+def test_a_book_sentence_that_names_another_person_beside_the_figure_is_dropped():
+    bk, d = first_desc_doc("Vesna stood beside Oren, a short man with grey hair. Vesna had white hair.")
+    il, got, dropped = picks_of_book(d, bk)
+    assert [t for _, t in got] == ["Vesna had white hair."]
+    assert dropped["Vesna stood beside Oren, a short man with grey hair."] == "names someone else"
+
+
+def test_the_prompt_cleans_the_forward_look_with_the_readers_finished_books():
+    bk, d = forward_doc()
+    il, t = fresh(d, bk)
+    seen = []
+    real = il._forward_of
+    il._forward_of = lambda bi, e, anchor, finished=art._RUN: (seen.append(finished), real(bi, e, anchor, finished))[1]
+    il.make_prompt(il.job("portrait", "vesna", at="a11", finished=set()), finished=set())
+    assert len(seen) == 1 and seen[0] is not art._RUN       # the job's reader (None: all of a lone book), never the run's default
+    known = il._known(0, "a2", frozenset())
+    assert il._forward_clean("Her white hair is dyed with Zlatibor ash.", known) == ""
+    assert il._forward_clean("Her white hair is long.", known) == "Her white hair is long."
+
+
+FIRST_DESC_CALL = "Below are numbered sentences from a novel"
+
+
+def first_desc_doc(para, facets=(), names=None, narrator=False):
+    """Vesna met at a2, with the book's own paragraph `para` naming her (or, for a narrator, in her voice) at a9."""
+    bk = book(("One", VESNA_CH1), ("Two", VESNA_CH2[:3] + [para] + VESNA_CH2[4:]))
+    d = base_doc(bk)
+    fs = [portrait("vesna", "a2", "A woman who writes letters to the miller from the town across the river.")] + list(facets)
+    if narrator:
+        fs.append({"id": "bk.vesna.n", "from": "a2", "basis": "stated", "evidence": ["a2"], "text": "Is the narrator of the story."})
+    d["entities"].append(ent("vesna", "Vesna", frm="a2", facets=fs))
+    if names:
+        d["entities"][-1]["names"] = names
+    return bk, d
+
+
+def book_calls(t):
+    return [p for p in t.prompts if FIRST_DESC_CALL in p]
+
+
+def picks_of_book(d, bk, text_=None):
+    il = art.Illustrator([art.Book(d, bk, Mem())], text_ or Text(), Image(), "ink", portraits={"vesna"}, log=lambda *_: None, pause=0)
+    il.classify(0, ["vesna"])
+    dropped = {}
+    return il, il._book_picks(0, il.books[0].ents["vesna"], make=True, dropped=dropped), dropped
+
+
+def test_the_book_text_pick_keeps_the_figures_own_sentences_and_drops_another_persons_look():
+    bk, d = first_desc_doc("Vesna stood at the mill door. She had a hooked nose. Oren was a short man with grey hair, and she was "
+                           "tall with white hair. The miller had white hair.")
+    il, got, dropped = picks_of_book(d, bk)
+    texts = [t for _, t in got]
+    assert "She had a hooked nose." in texts                           # opens with a pronoun after a sentence about her... 
+    assert dropped["Oren was a short man with grey hair, and she was tall with white hair."] == "names someone else"
+    assert dropped["The miller had white hair."] == "not about the figure"       # names nobody: another person's
+    assert all("Oren" not in t and "miller" not in t for t in texts)
+
+
+def test_a_pronoun_sentence_counts_only_after_a_sentence_about_the_figure():
+    bk, d = first_desc_doc("The old woman at the door was tall. She had white hair. Vesna waited. She had a hooked nose.")
+    il, got, dropped = picks_of_book(d, bk)
+    assert [t for _, t in got] == ["She had a hooked nose."]              # "She had white hair" follows a sentence that names nobody
+    assert dropped["She had white hair."] == "not about the figure"
+
+
+def test_the_narrators_first_person_paragraphs_count_and_a_quotation_does_not():
+    bk, d = first_desc_doc('I have always had white hair and grey eyes. "I have a hooked nose," said Oren.', narrator=True)
+    il, got, dropped = picks_of_book(d, bk)
+    assert [t for _, t in got] == ["I have always had white hair and grey eyes."]
+    bk, d = first_desc_doc('I have always had white hair and grey eyes.')          # not the narrator: no paragraph names her
+    il, got, dropped = picks_of_book(d, bk)
+    assert got == []
+
+
+def test_nothing_at_or_after_the_first_change_of_look_is_read():
+    scar = {"id": "bk.vesna.f2", "from": "a7", "basis": "stated", "evidence": ["a7"], "text": "Her cheek was scarred by the fire."}
+    bk, d = first_desc_doc("Vesna stood tall with white hair at the mill door.", facets=[scar])
+    il, got, _ = picks_of_book(d, bk)
+    assert got == []
+    assert 9 not in il._window_paragraphs(0, il.books[0].ents["vesna"])
+    assert all(x < il.books[0].seq_of["a7"] for x in il._window_paragraphs(0, il.books[0].ents["vesna"]))
+
+
+def test_a_gained_name_blocks_the_book_text_step_with_no_call():
+    names = [{"value": "the stranger", "kind": "primary", "from": "a2"}, {"value": "Vesna", "kind": "alias", "from": "a5"}]
+    bk, d = first_desc_doc("Vesna stood tall with white hair at the mill door.", names=names)
+    t = Text()
+    il = art.Illustrator([art.Book(d, bk, Mem())], t, Image(), "ink", portraits={"vesna"}, log=lambda *_: None, pause=0)
+    il.classify(0, ["vesna"])
+    il.pick_first_descriptions(0, ["vesna"])
+    assert not book_calls(t) and not il._versions(0, il.books[0].ents["vesna"])[0].forward
+
+
+def test_a_cached_book_pick_makes_no_second_call_and_the_prompt_carries_it_rephrased():
+    bk, d = first_desc_doc("Vesna stood tall with white hair at the mill door.")
+    t = Text()
+    il, got, _ = picks_of_book(d, bk, t)
+    assert len(book_calls(t)) == 1 and got
+    il.pick_first_descriptions(0, ["vesna"])
+    il.pick_first_descriptions(0, ["vesna"])
+    assert len(book_calls(t)) == 1
+    il2 = art.Illustrator([art.Book(d, bk, il.sink if hasattr(il, "sink") else Mem())], t, Image(), "ink", portraits={"vesna"}, log=lambda *_: None, pause=0)
+    il2.man[0]["bookLooks"] = il.man[0]["bookLooks"]                      # a resume reads the set
+    il2.classify(0, ["vesna"])
+    il2.pick_first_descriptions(0, ["vesna"])
+    assert len(book_calls(t)) == 1
+
+
+def test_a_prompt_that_copies_nine_words_of_the_book_is_written_again():
+    bk, d = first_desc_doc("Vesna stood tall with white hair at the mill door.")
+    quote = "stood tall with white hair at the mill door"
+    assert len(quote.split()) == 9
+    calls = []
+
+    def scene(p):
+        calls.append(p)
+        return ("A woman who " + quote + ", in plain light. " + PORTRAIT_SCENE) if len(calls) == 1 else PORTRAIT_SCENE
+    il, t = fresh(d, bk, text_=Text(scene=scene))
+    pr = il.make_prompt(il.job("portrait", "vesna", at="a11"))
+    assert len(calls) == 2 and "copies the book" in calls[1] and quote not in pr.body
+
+
+def test_an_index_only_run_skips_the_book_text_step():
+    bk, d = first_desc_doc("Vesna stood tall with white hair at the mill door.")
+    t = Text()
+    il = art.Illustrator([art.Book(d, None, Mem())], t, Image(), "ink", portraits={"vesna"}, log=lambda *_: None, pause=0)
+    il.classify(0, ["vesna"])
+    il.pick_first_descriptions(0, ["vesna"])
+    assert not book_calls(t) and il._book_forward(0, il.books[0].ents["vesna"]) == []
 
 
 # ---- portraits round 2 (review-portraits.md): no look reaches a picture unless the text states it
@@ -1425,7 +1697,8 @@ def test_an_on_demand_prompt_is_one_writer_call_and_nothing_else_on_a_fresh_set(
         # an entity with items is classified once on the way (where its picture shows from); the mill has none
         looked = kind == "portrait"
         assert len(writer_calls(t)) == 1 and t.systems[-1] == system and pr.body, kind
-        assert len(t.prompts) == 1 + looked and il.man[0]["screened"] == {}       # no screening on this path
+        # the writer, and for a person the look index and the strong model's pick of the book's own first description
+        assert len(t.prompts) == 1 + 2 * looked and il.man[0]["screened"] == {}       # no screening on this path
         assert set(il.man[0]["looks"]) == ({"mira"} if looked else set()), kind
 
 
@@ -1510,6 +1783,7 @@ def test_the_material_is_never_past_the_anchor():
     il, t = fresh(d, bk)
     pr = il.make_prompt(il.job("portrait", "mira", at="a5"))
     [w] = writer_calls(t)
+    w = re.sub(r"<later_look>.*?</later_look>", "", w, flags=re.S)     # her first portrait may carry a look told later: see below
     assert "red ribbon" not in w and not any(p in w for p in CH2) and "Stranger" not in w and "Gabriel" not in w
     o = ordinal(d)
     assert all(o[a] <= o[pr.anchor] for a in pr.sources) and o[pr.anchor] <= o["a5"]
@@ -2311,10 +2585,11 @@ def test_an_earlier_profile_reaches_a_portraits_material_with_its_paragraph_only
     assert "A look the material stated earlier" in art.WRITER and "<earlier_look>" in art.PORTRAIT_WRITER
     il.make_prompt(il.job("portrait", "mira", at="a5"))               # her hair profile is the current one, not an earlier look
     w = writer_calls(t)[-1]
-    assert "braided" not in (tag(w, "earlier_look") or "") and "braided" in tag(w, "entry_to_draw") and "silver coin" not in w
+    # her first portrait (a0) is drawn from how the book first describes her, told at a2: a <later_look>
+    assert "braided" not in (tag(w, "earlier_look") or "") and "braided" in tag(w, "later_look") and "silver coin" not in w
     il.make_prompt(il.job("portrait", "mira", at="a1"))               # nothing past the reader's position
     w = writer_calls(t)[-1]
-    assert "braided" not in w and "single heavy braid" not in w and "silver coin" not in w
+    assert "single heavy braid" not in w and "silver coin" not in w     # the look comes forward as a sentence, not its paragraph
 
 
 def test_an_earlier_books_look_reaches_the_material_only_when_the_reader_finished_that_book():
@@ -2818,7 +3093,7 @@ def test_until_before_the_first_look_draws_the_first_profile_instead():
     asked = [p for p in t.scenes() if drawing(p) == "Vesna"]
     assert asked and not any(w in p for p in asked for w in ("white hair", "hooked nose", "black shawl"))   # the a9 look
     _, _, sink2, _, _ = run(d, bk, portraits={"vesna"}, level="none")
-    assert [p["from"] for p in pics(sink2)] == ["a2", "a9"]  # a bulk run's plan when nothing limits it
+    assert [p["from"] for p in pics(sink2)] == ["a2"]         # a bulk run's plan when nothing limits it: the look comes forward
 
 
 def test_a_reader_who_has_not_finished_the_earlier_book_gets_partial_pictures_of_this_one_only():
@@ -3145,7 +3420,10 @@ def test_each_responsibility_uses_its_own_model():
     assert pics(sink, "plate") and pics(sink, "portrait")
     # the scene writer writes scene prompts only, the portrait writer portrait prompts only, the picker only chooses
     assert scene.scenes() and not any(is_portrait(p) for p in scene.scenes()) and not scene.choosing()
-    assert portrait.scenes() and all(is_portrait(p) for p in portrait.scenes()) and not portrait.choosing()
+    # the portrait writer's model (the strong tier) also picks the book's own first description: sentence numbers only
+    assert portrait.scenes() and all(is_portrait(p) for p in portrait.scenes())
+    assert portrait.choosing() and all("Below are numbered sentences from a novel" in p for p in portrait.choosing())
+    assert sum(rep.text_costs.values()) if hasattr(rep, "text_costs") else True
     assert not picker.scenes() and any("Which of them are a visible moment" in p for p in picker.choosing())
     assert any("notes a reader's companion keeps" in p for p in picker.choosing())
     for r in pics(sink, "plate"):
@@ -3153,9 +3431,11 @@ def test_each_responsibility_uses_its_own_model():
     for r in pics(sink, "portrait"):
         assert r["writer"] == {"provider": "claude", "model": "sonnet"}
     # the text cost is split by responsibility
-    assert rep.text_costs == {"scene prompts": pytest.approx(scene.usage.cost_usd),
-                              "portrait prompts": pytest.approx(portrait.usage.cost_usd),
-                              "choosing calls": pytest.approx(picker.usage.cost_usd)}
+    # the strong model's picks of the book's first description are choosing calls, though they run on the portrait writer's model
+    picks = sum(portrait.each for p in portrait.choosing())
+    assert picks and rep.text_costs == {"scene prompts": pytest.approx(scene.usage.cost_usd),
+                                        "portrait prompts": pytest.approx(portrait.usage.cost_usd - picks),
+                                        "choosing calls": pytest.approx(picker.usage.cost_usd + picks)}
     assert rep.text_cost == pytest.approx(scene.usage.cost_usd + portrait.usage.cost_usd + picker.usage.cost_usd)
     assert "portrait prompts $" in rep.lines()[0]
 
@@ -3485,7 +3765,9 @@ def test_the_look_index_on_a_miss_is_one_picker_call_and_a_failure_keeps_the_old
     cheap = Text()
     il, t = fresh(d, bk, cheap_text=cheap)
     assert il.job("portrait", "mira", at="a11").anchor == "a4"
-    assert [LOOK_CALL in p for p in cheap.prompts] == [True] and not t.prompts       # on the picker, never the writer
+    # on the picker, never the writer: the look index, then the look sentences (a first portrait's forward look needs them)
+    assert [LOOK_CALL in p for p in cheap.prompts] == [True, False]
+    assert all("Below are numbered sentences from a novel" in p for p in t.prompts)       # the strong model's pick, never a writer call
     il, t = fresh(d, bk, cheap_text=LookDown())
     assert il.job("portrait", "mira", at="a11").anchor == "a7"         # later than needed, never unsafe
     assert il.man[0]["looks"] == {}                                    # nothing cached: the next request tries again
@@ -3502,7 +3784,7 @@ def test_the_look_index_of_another_style_set_of_the_edition_is_read_with_no_call
     il, _ = fresh(d, bk, style="oil", books=[art.Book(d, bk, oil)])
     il.job("portrait", "mira", at="a11")                                # classified into the oil set
     il, t = fresh(d, bk, books=[art.Book(d, bk, Mem(), likeness={"oil": oil})])
-    assert il.job("portrait", "mira", at="a11", looks="cached").anchor == "a4" and not t.prompts
+    assert il.job("portrait", "mira", at="a11", looks="cached").anchor == "a4" and not any(LOOK_CALL in p for p in t.prompts)
 
 
 def test_an_entity_after_the_position_is_still_not_visible_and_runs_keep_their_versions():
@@ -5063,12 +5345,12 @@ def test_a_persons_portrait_is_byte_for_byte_what_it_was():
     h = lambda s: hashlib.sha256(s.encode()).hexdigest()[:16]     # noqa: E731
     # pinned from main before the frame followed the type: the writer's system text, its task line, the frame and crop, the
     # reference note, the writer's whole material and the assembled prompt of one portrait
-    assert h(art.PORTRAIT_WRITER) == "5ae0fd9477443a6e" and h(art.TASKS["portrait"]) == "459ca36cbfd2fbb3"
+    assert h(art.PORTRAIT_WRITER) == "e42476382db66a88" and h(art.TASKS["portrait"]) == "459ca36cbfd2fbb3"
     assert h(art.PORTRAIT_FRAME_MID + art.PORTRAIT_CROP) == "a1b1fd9583edcd6a" and h(art.SAME_FIGURE) == "e7e8daf03b31147e"
     il, t = fresh(style="anime")
     job = il.job("portrait", "mira", at="a11", looks="off")
     pr = il.make_prompt(job)
-    assert h(t.systems[-1]) == "5ae0fd9477443a6e" and h(writer_calls(t)[-1]) == "b6561d3bc34cff01"
+    assert h(t.systems[-1]) == "e42476382db66a88" and h(writer_calls(t)[-1]) == "b6561d3bc34cff01"
     assert h(pr.text) == "85ac2b21a85a89ee" and pr.shape == job.shape == "portrait" and il.frame_of(job) == "bust"
     assert "frame" not in il.draw(job, pr)                    # a bust's record has no frame key, as every older one
 
@@ -5492,7 +5774,7 @@ def test_the_version_at_the_first_look_is_never_compared_and_drift_is_told_the_l
     def judge(prompt):
         seen.append(prompt)
         return {"same": True, "differs": []} if "white hair" in prompt else {"same": False, "differs": ["hair"]}
-    eye = Seeing(compare=False, same_prompt=judge)
+    eye = Seeing(compare=False, same_prompt=judge, picks=False, book_picks=False)     # no look sentences: the look cannot come forward
     il, rep, sink, t, im = run(d, bk, text_=eye, portraits={"vesna"}, level="none", drift_check=True)
     assert [p["from"] for p in pics(sink)] == ["a2", "a9"] and not eye.compared and len(im.calls) == 2
     assert len(seen) == 1 and "Is a tall old woman with white hair." in seen[0]

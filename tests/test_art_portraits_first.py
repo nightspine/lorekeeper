@@ -226,7 +226,7 @@ def vesna_book():
     d = copy.deepcopy(base_doc(bk))
     d["entities"].append(ent("vesna", "Vesna", frm="a2", facets=[
         portrait("vesna", "a2", "A woman who writes letters to the miller from the town across the river."),
-        {"id": "bk.vesna.f1", "from": "a9", "basis": "stated", "evidence": ["a9"], "text": "Is a tall old woman with white hair."}]))
+        {"id": "bk.vesna.f1", "from": "a9", "basis": "stated", "evidence": ["a9"], "text": "Is a tall old woman with white hair and a face scarred by the fire."}]))     # a lasting change: a version of its own
     d["events"] += [event(7, 2, "Mira tells Oren that a letter from the town is coming.", ["vesna", "oren"]),
                     event(8, 9, "Vesna arrives at the mill door at last.", ["vesna", "mira"]),
                     event(9, 10, "Vesna sits with Mira by the fire.", ["vesna", "mira"]),

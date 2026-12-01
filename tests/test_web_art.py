@@ -2267,6 +2267,23 @@ def test_a_same_prompt_redraw_of_an_older_portrait_takes_the_mid_chest_frame(env
     assert env.image.calls[-1]["prompt"] == "A woman by a window, drawn in ink."
 
 
+def test_the_forward_look_items_of_a_portrait_are_never_served(env):
+    import json
+    env.key()
+    run_set(env, portraits="all")
+    path = env.data / "art" / env.hash / "ink" / "art.json"
+    m = json.loads(path.read_text())
+    rec = next(p for p in m["pictures"] if p["kind"] == "portrait")
+    rec["forwardLook"] = ["bk.mira.f1"]                # what the pipeline writes for a first portrait drawn from a later look
+    path.write_text(json.dumps(m))
+    for q in ("", "?style=ink&p=1"):
+        got = env.c.get(f"/api/library/{KEY}/art{q}").json()
+        assert got["pictures"] and not any("forwardLook" in p for p in got["pictures"])
+    r = env.c.post(f"/api/library/{KEY}/art/{rec['id']}/redraw", json={})
+    assert r.status_code == 200, r.text
+    assert "forwardLook" not in r.json() and "bk.mira.f1" not in r.text
+
+
 def test_the_art_manifest_has_an_etag_and_answers_304(env):
     env.key()
     r = env.c.get(f"/api/library/{KEY}/art")
