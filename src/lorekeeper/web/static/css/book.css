@@ -20,3 +20,20 @@ html:has(.read-view.is-book) { overscroll-behavior: none; }
   .read-view.is-book .book-host { width: auto; margin: 0 calc(-1 * var(--main-px)); }
   main[data-route="reader"]:has(.read-view.is-book) { padding-bottom: var(--tabbar-h); }
 }
+
+/* ---------- Book themes: the pages and the reading area behind them. Day and Night are what "Match the app" gives in the
+   light and the dark theme; Sepia and Black are the person's own choice. Text on ground passes 4.5:1 (run_booktype.mjs). */
+.book-host { --bk-bg: var(--bg); --bk-text: var(--text); --bk-link: var(--beacon); --bk-line: var(--line-2); background: var(--bk-bg); }
+[data-bk-theme="day"]   { --bk-bg: #FBFAF7; --bk-text: #1B1F24; --bk-link: #076A63; --bk-line: rgba(27, 31, 36, .28); --bk-scheme: light; }
+[data-bk-theme="sepia"] { --bk-bg: #F4ECD8; --bk-text: #3A2E1F; --bk-link: #7A4A12; --bk-line: rgba(58, 46, 31, .30); --bk-scheme: light; }
+[data-bk-theme="night"] { --bk-bg: #14171C; --bk-text: #D6DAE0; --bk-link: #5CE1D6; --bk-line: rgba(214, 218, 224, .24); --bk-scheme: dark; }
+[data-bk-theme="black"] { --bk-bg: #000000; --bk-text: #C4C8CE; --bk-link: #5CE1D6; --bk-line: rgba(196, 200, 206, .24); --bk-scheme: dark; }
+/* The chosen page colours show behind a page as it turns and at the edges. */
+.book-foliate { background: var(--bk-bg); }
+.read-pref-themes { display: flex; flex-wrap: wrap; gap: 8px; }
+.read-theme { min-width: 64px; min-height: 36px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line-2); font: inherit; font-size: var(--text-sm, 13px);
+  cursor: pointer; background: var(--bk-bg); color: var(--bk-text); }
+.read-theme[aria-pressed="true"] { outline: 2px solid var(--beacon); outline-offset: 1px; }
+.read-theme[data-bk-theme=""] { background: linear-gradient(105deg, #FBFAF7 50%, #14171C 50%); color: #FBFAF7; mix-blend-mode: normal; font-weight: 600; text-shadow: 0 0 3px #000; }
+.read-pref-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
+@media (max-width: 640px) { .read-theme { min-height: 44px; } .read-pref-switch { min-height: 44px; } }

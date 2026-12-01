@@ -128,7 +128,7 @@ export async function createBookView(o) {
   const starts = spineStarts(items);
   const view = document.createElement("foliate-view");
   view.className = "book-foliate";
-  const st = { ours: 0, flow: o.flow === "scrolled" ? "scrolled" : "paginated", mapped: new Map(), told: new Set(), seq: null, shown: null, destroyed: false, css: "" };
+  const st = { ours: 0, flow: o.flow === "scrolled" ? "scrolled" : "paginated", mapped: new Map(), told: new Set(), seq: null, shown: null, destroyed: false, css: "", selected: false };
 
   // ---- tagging, before each section is laid out -------------------------------------------------------------------
   function tag(doc, index) {
@@ -146,6 +146,8 @@ export async function createBookView(o) {
   view.addEventListener("load", ({ detail: { doc, index } }) => {
     tag(doc, index);
     doc.addEventListener("keydown", (ev) => o.onKey?.(ev));
+    // A tap that only clears a selection (one was there when the finger went down) never turns the page.
+    doc.addEventListener("pointerdown", () => { st.selected = Boolean(String(doc.getSelection?.() || "").trim()); }, true);
     doc.addEventListener("click", (ev) => onTap(ev, doc));
   });
 
@@ -188,7 +190,7 @@ export async function createBookView(o) {
   function onTap(ev, doc) {
     if (st.flow !== "paginated" || ev.defaultPrevented || ev.button !== 0) return;
     if (ev.target.closest?.("a[href], button, input, select, textarea, audio, video")) return;
-    if (String(doc.getSelection?.() || "").trim()) return;   // a tap that ends a selection never turns the page
+    if (st.selected || String(doc.getSelection?.() || "").trim()) { st.selected = false; return; }   // a selection never turns the page
     const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
     const box = view.getBoundingClientRect();
     if (!frame) return;
@@ -279,31 +281,5 @@ export async function createBookView(o) {
   };
 }
 
-/**
- * The CSS that makes the Reader's text settings and theme win over the book's own on size, line height, typeface and
- * colours, while the book keeps everything else (its italics, centring, indents, small caps).
- */
-export function bookCss({ size, lh, font, colors }) {
-  const { bg, text, link, line } = colors;
-  // The pages are their own document: Manrope (the app's self-hosted face) is declared again for them, from this server.
-  const face = (file, range) => `@font-face { font-family: 'Manrope'; font-style: normal; font-weight: 400 800; font-display: swap;
-  src: url(${location.origin}/static/fonts/${file}) format('woff2'); unicode-range: ${range}; }`;
-  return `
-${face("manrope-latin-ext.woff2", "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C4, U+2C60-2C7F, U+A720-A7FF")}
-${face("manrope-latin.woff2", "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD")}
-html { color-scheme: ${colors.scheme}; font-size: ${size}px !important; background: ${bg} !important; color: ${text} !important;
-  -webkit-text-size-adjust: none; text-size-adjust: none; }
-body { font-family: ${font} !important; font-size: 1rem !important; line-height: ${lh} !important; color: ${text} !important;
-  background: transparent !important; overflow-wrap: break-word; }
-body * { color: inherit !important; background-color: transparent !important; border-color: ${line} !important; }
-p, li, dd, dt, blockquote, div { line-height: ${lh} !important; }
-p, li, dd, dt { font-size: 1rem !important; }
-h1, h2, h3, h4, h5, h6 { line-height: 1.3 !important; }
-a, a * { color: ${link} !important; }
-p { hyphens: auto; -webkit-hyphens: auto; }
-img, svg { background: transparent !important; }
-/* A forced break at the very start of a section would leave the first column empty (WebKit honours it there). */
-body > :first-child, body > :first-child > :first-child, body > :first-child > :first-child > :first-child {
-  break-before: auto !important; -webkit-column-break-before: auto !important; page-break-before: auto !important; }
-`;
-}
+// The pages' CSS (typeface, size, spacing, colours) is built by booktype.js, which has no dependencies.
+export { bookCss } from "./booktype.js";
