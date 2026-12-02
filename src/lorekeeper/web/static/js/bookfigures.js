@@ -17,8 +17,10 @@ const finite = (x) => typeof x === "number" && Number.isFinite(x);
  *   kept      the place it already has in this session (wins when given)
  *   displayed whether the target's section is the one on screen
  *   later     the seqs of the section's blocks that start on a later page than the one on screen, in order (displayed only)
+ *   limit     the last block of the chapter the figure belongs to: a section can hold several chapters, and the Timeline lists
+ *             the event under its own, so the figure never goes past it (null: no limit)
  */
-export function resolveSpot({ target, kept = null, displayed = false, later = [] }) {
+export function resolveSpot({ target, kept = null, displayed = false, later = [], limit = null }) {
   if (finite(kept)) return kept;
   if (!finite(target)) return null;
   if (!displayed) return target;
@@ -26,7 +28,9 @@ export function resolveSpot({ target, kept = null, displayed = false, later = []
   // that does, after the target. None yet: wait (the next page turn tries again).
   if (later.includes(target)) return target;
   const next = later.find((s) => s > target);
-  return finite(next) ? next : null;
+  if (!finite(next)) return null;
+  if (finite(limit) && next > limit) return limit;   // the chapter ends before that page starts: at its last block
+  return next;
 }
 
 /** The block element to insert after: the block itself, lifted out of a list or table it sits in. */
@@ -172,7 +176,7 @@ export function apply(doc, section, ctx) {
   const later = ctx.laterSeqs?.(doc) ?? null;
   const want = new Map();
   for (const it of items) {
-    const spot = resolveSpot({ target: it.seq, kept: kept.get(it.id), displayed: Boolean(later), later: later || [] });
+    const spot = resolveSpot({ target: it.seq, kept: kept.get(it.id), displayed: Boolean(later), later: later || [], limit: it.end });
     if (!finite(spot) || spot < lo || spot >= hi || !blockOf(spot)) continue;
     kept.set(it.id, spot);
     want.set(it.id, { it, spot });

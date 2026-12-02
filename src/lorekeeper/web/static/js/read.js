@@ -566,7 +566,6 @@ export function createReading(ctx) {
     while (lo < hi) { const mid = (lo + hi) >> 1; if (els[mid].getBoundingClientRect().bottom >= line - 0.5) hi = mid; else lo = mid + 1; }
     return lo < els.length ? +els[lo].dataset.seq : null;
   }
-  const lastSeq = () => st.chapters.at(-1)?.blocks.at(-1)?.seq ?? null;
   function figureNode(w, pics) {
     const sum = w.summary || "";
     if (pics.length) {
@@ -639,7 +638,10 @@ export function createReading(ctx) {
         const next = c.blocks[i + 1]?.seq ?? null;
         if (!reading && next == null && c.rest.length) continue;
         if (reading && below === undefined) below = firstBelow();
-        const spot = figureSpot(w.seq, reading ? below : null, reading, lastSeq(), next);
+        // Only inside the figure's own chapter: below the screen may lie in the next chapter, and the Timeline lists the
+        // event under the chapter its anchor is in. The chapter's last block when the screen's foot is past it.
+        const inC = reading && below != null && below >= c.firstSeq && below <= c.lastSeq;
+        const spot = figureSpot(w.seq, inC ? below : null, reading, c.blocks.at(-1)?.seq ?? w.seq, next);
         after = spot === END ? `end:${c.n}` : spot;
         st.spots.set(w.id, after);
       }
@@ -847,7 +849,7 @@ export function createReading(ctx) {
       if (!c) continue;
       // After the paragraph that follows its anchor, else the chapter's last block (Scroll's rule for a figure at load).
       const next = w.seq + 1 <= mapSeqEnd(c) ? w.seq + 1 : w.seq;
-      out.push({ id: `ev:${w.id}`, seq: next, variant: "moment", pics: w.pics.length ? [picOf(w.pics.at(-1))] : [], summary: w.summary, alt: w.summary, caption: w.summary,
+      out.push({ id: `ev:${w.id}`, seq: next, end: mapSeqEnd(c), variant: "moment", pics: w.pics.length ? [picOf(w.pics.at(-1))] : [], summary: w.summary, alt: w.summary, caption: w.summary,
         open: () => openFigure(w.id), draw: () => ctx.drawMoment(w.id) });
     }
     // Chapter-end plates, plates anchored past their chapter and the chapter's comic.

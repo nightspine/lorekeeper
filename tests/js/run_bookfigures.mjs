@@ -16,6 +16,10 @@ test("on screen, target on the page: the first block of a later page", () => ass
 test("on screen, later blocks all before the target: wait", () => assert.equal(resolveSpot({ target: 20, displayed: true, later: [14, 15] }), null));
 test("on screen, no later page in the section: wait", () => assert.equal(resolveSpot({ target: 11, displayed: true, later: [] }), null));
 
+test("on screen, the next page starts past the chapter: the chapter's last block, never the next chapter", () => {
+  assert.equal(resolveSpot({ target: 14, displayed: true, later: [30, 31], limit: 20 }), 20);
+  assert.equal(resolveSpot({ target: 14, displayed: true, later: [18, 30], limit: 20 }), 18);
+});
 const node = (name, parent = null) => ({ nodeType: 1, localName: name, parentNode: parent });
 test("a block in a list goes after the list", () => {
   const ul = node("ul", node("body")); const li = node("li", ul);
