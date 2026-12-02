@@ -160,7 +160,7 @@ function applySession(session) {
   if (signedIn() && !mustChange()) paintVersion();
 }
 
-/** The brand's tooltip names the server's version ("Library. Lorekeeper 0.18.1"); nothing changes when it can't be read. */
+/** The brand's tooltip names the server's version ("Home. Lorekeeper 0.18.1"); nothing changes when it can't be read. */
 async function paintVersion() {
   const d = await api.about();
   const brand = document.querySelector(".app-rail .rail-brand");

@@ -144,14 +144,15 @@ export function mountHome(root) {
     // Worth indexing first: the next book of a series that already has one, then books finished in Book Orbit.
     const indexedSeries = new Map();
     for (const b of data.books) if (b.status !== "missing" && b.series?.name) {
-      const n = Number(b.series.index);
+      const n = b.series.index == null || b.series.index === "" ? NaN : Number(b.series.index);
       indexedSeries.set(b.series.name, Math.max(indexedSeries.get(b.series.name) ?? -Infinity, Number.isFinite(n) ? n : -Infinity));
     }
     // Only the first book after the last indexed one counts as "next".
     const next = new Map();
     for (const b of rest) {
-      const top = b.series?.name ? indexedSeries.get(b.series.name) : undefined, n = Number(b.series?.index);
-      if (top !== undefined && Number.isFinite(n) && n > top && !(next.get(b.series.name)?.n <= n)) next.set(b.series.name, { n, key: b.key });
+      const top = b.series?.name ? indexedSeries.get(b.series.name) : undefined;
+      const n = b.series?.index == null || b.series.index === "" ? NaN : Number(b.series.index);
+      if (top !== undefined && top > -Infinity && Number.isFinite(n) && n > top && !(next.get(b.series.name)?.n <= n)) next.set(b.series.name, { n, key: b.key });
     }
     const why = (b) => {
       if (b.series?.name && next.get(b.series.name)?.key === b.key) return `Next in ${b.series.name}`;
@@ -176,7 +177,7 @@ export function mountHome(root) {
             why(b) ? h("span.home-side-why", why(b)) : authors(b) ? h("span.home-side-author", authors(b)) : null))))) : null,
       h("div.home-side-actions",
         h("a.btn.small", { href: "#/library" }, icon("library"), "Browse library"),
-        bo.length ? null : h("a.btn.small", { href: "#/settings/bookorbit" }, "Connect Book Orbit")));
+        data.books.some((x) => x.source === "bookorbit") ? null : h("a.btn.small", { href: "#/settings/bookorbit" }, "Connect Book Orbit")));
   }
 
   const off = onReading(() => { if (data) paint(); });

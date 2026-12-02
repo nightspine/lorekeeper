@@ -1,5 +1,5 @@
-// The books opened most recently in the Reader, remembered per browser for the rail's "Reading" group and the phone
-// tab bar. An entry holds only what the person set themselves: the book's title, the position they moved to, the
+// The books opened most recently in the Reader, remembered per browser for Home (Continue reading and where you are in
+// each book) and the phone app bar's title. An entry holds only what the person set themselves: the book's title, the position they moved to, the
 // chapter of the book that position falls in, and the address that reopens it there. Nothing from the index (no
 // counts, no names, nothing past the position) is ever stored or shown.
 

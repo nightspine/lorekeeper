@@ -2,7 +2,7 @@
   "name": "Lorekeeper",
   "short_name": "Lorekeeper",
   "description": "Generate and explore spoiler-free book companions.",
-  "start_url": "/#/library",
+  "start_url": "/#/home",
   "scope": "/",
   "display": "standalone",
   "background_color": "#0C0E12",
