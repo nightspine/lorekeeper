@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import bookkind, kinship, merge, stableids, text, validate
+from . import bookkind, kinship, merge, recap_ends, stableids, text, validate
 from .epub import Book
 from .llm import LLM, Cancelled
 
@@ -2376,7 +2376,8 @@ class Generator:
             if len(text_) + len(part) + 1 > 2000:
                 break
             text_ = f"{text_} {part}".strip()
-        from_seq = self.snap_forward(chunk.end)
+        # Revealed at the chapter's end, not in the next chapter when the chapter closes on a short line (recap_ends).
+        from_seq = recap_ends.end_block(self.book, self._eligible, chunk.end)
         if not text_ or from_seq is None:
             return
         self.recaps.append({"id": self._next_id(f"{self.key}.chapter"), "from": self.anchor(from_seq),
@@ -2495,6 +2496,12 @@ class Generator:
             self.summary_parts.append(c.text)
             return
         if c.kind == "recap":
+            # The story so far, like a chapter recap, is revealed at its chapter's end (recap_ends).
+            at = recap_ends.end_block(self.book, self._eligible, c.from_seq)
+            if at is not None and at < from_seq:
+                from_seq = at
+                evidence = [self.anchor(s) for s in sorted({min(at, x) for x in
+                                                            ({self.snap_forward(e) for e in c.evidence} - {None})})]
             self.recaps.append({"id": self._next_id(f"{self.key}.recap"), "from": self.anchor(from_seq),
                                 "text": c.text, "evidence": evidence})
             self.recap_text = c.text

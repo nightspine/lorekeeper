@@ -5,7 +5,9 @@ Millbrook (tests/test_web_art.py) has two chapters, "Chapter One" (blocks 0-6) a
 at 20% is in Chapter One, so Chapter Two, its pictures and everything that names it lie ahead."""
 
 import json
+import math
 import stat
+
 
 import pytest
 
@@ -107,6 +109,16 @@ def test_the_chapter_map_names_unread_chapters_by_number(env):
     assert [c["firstSeq"] for c in rows] == [0, 7] and all("words" in c for c in rows)
     assert env.c.get(f"/api/library/{KEY}/read/toc?p=1").json()["chapters"][1]["title"] == AHEAD
     assert env.c.get(f"/api/library/{KEY}/read/toc?finished=all").json()["chapters"][1]["title"] == AHEAD
+    # At the chapter's very start, as the Reader sends it (floored to 6 decimals, a hair short of the block), the
+    # chapter just entered is named; a few words before it, it is not.
+    rows = env.c.get(f"/api/library/{KEY}/read/toc?finished=all").json()["chapters"]
+    total = sum(c["words"] for c in rows)
+    start = rows[0]["words"] / total
+    floored = math.floor(start * 1e6) / 1e6
+    assert floored < start
+    assert env.c.get(f"/api/library/{KEY}/read/toc?p={floored}").json()["chapters"][1]["title"] == AHEAD
+    before = (rows[0]["words"] - 3) / total
+    assert env.c.get(f"/api/library/{KEY}/read/toc?p={before:.6f}").json()["chapters"][1]["title"] != AHEAD
     none = env.c.get(f"/api/library/{KEY}/read/toc")
     assert "Chapter One" not in none.text and AHEAD not in none.text
 
