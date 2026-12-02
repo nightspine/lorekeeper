@@ -3,6 +3,7 @@
 // leads to the full Library. Positions come only from the Reading list (reading.js): what the person set themselves,
 // never anything from an index, so nothing past a position is named or counted here.
 import { api } from "./api.js";
+import { parseHash } from "./app.js";
 import { cover, partLine } from "./build.js";
 import { readingLine, readingList, onReading } from "./reading.js";
 import { clear, fmtInt, h, icon, loadError, loading } from "./dom.js";
@@ -16,6 +17,10 @@ const readerHref = (b) => {
 };
 const updatedAt = (b) => Math.max(0, ...b.versions.map((v) => Date.parse(v.updated) || 0));
 const SIDE_MAX = 6;
+// A title that is only an ISBN or a long number ("0062407805 (N)", "978-0-06-240780-2") is a file name, not a title:
+// such a book stays in the Library but is never suggested here. A short number ("1984") is a real title.
+const ISBN_ONLY = /^\s*(?:(?:isbn[:\s]*)?[\dXx][\d\s-]{8,}[\dXx]|\d{5,})\s*(?:\([^)]*\))?\s*$/i;
+export const titleIsNumber = (t) => ISBN_ONLY.test(t || "");
 
 /** The newest Reading entry for one of the book's versions, or null. */
 function readingOf(b, list) {
@@ -51,6 +56,9 @@ export function mountHome(root) {
       return;
     }
     if (disposed) return;
+    // Screenshot flag, as on the Library: ?demo=none-ready pretends no book has an index yet.
+    if (parseHash().params.get("demo") === "none-ready")
+      data = { ...data, books: data.books.map((b) => (b.status === "missing" ? b : { ...b, status: "missing", versions: [], job: null })) };
     if (demo === undefined) {
       try {
         const lib = await api.library();
@@ -151,7 +159,7 @@ export function mountHome(root) {
       return null;
     };
     const rank = (b) => { const w = why(b); return w?.startsWith("Next") ? 0 : w ? 1 : b.cover ? 2 : 3; };
-    const shown = rest.filter((b) => b.canBuild)
+    const shown = rest.filter((b) => b.canBuild && !titleIsNumber(b.title))
       .sort((x, y) => rank(x) - rank(y) || (Number(x.series?.index) || 0) - (Number(y.series?.index) || 0) || x.title.localeCompare(y.title))
       .slice(0, SIDE_MAX);
     return h("aside.home-side", { "aria-labelledby": "home-side-head" },
