@@ -1,9 +1,10 @@
 import { api, hooks, safeNext } from "./api.js";
 import { announce, clear, fmtInt, h, hydrateIcons, icon, toast } from "./dom.js";
-import { keepReading, onReading, readingLine, readingList as recentReading } from "./reading.js";
+import { keepReading, onReading, readingList as recentReading } from "./reading.js";
 import { mountStudio, mountBuild } from "./studio.js";
 import { mountReader } from "./reader.js";
 import { mountSettings } from "./settings.js";
+import { mountHome } from "./home.js";
 import { mountLibrary } from "./library.js";
 import { mountBook, mountSeries } from "./bookpage.js";
 import { mountLogin, mountPassword } from "./auth.js";
@@ -46,34 +47,10 @@ const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 kbd.textContent = mac ? "⌘K" : "Ctrl K";
 document.getElementById("palette-btn").title = `Search and commands (${mac ? "⌘K" : "Ctrl K"})`;
 
-const readingList = document.getElementById("rail-reading");
-const readingLabel = document.getElementById("rail-reading-label");
-const tabBook = document.getElementById("tab-book");
-/** The rail's "Reading" group and the tab bar's book: title and the position the person set, nothing else. */
-function paintReading() {
-  const { route, params } = parseHash();
-  const open = route === "reader" ? params.get("i") : null;
-  const list = recentReading();
-  readingList.hidden = readingLabel.hidden = !list.length;
-  clear(readingList, list.map((e) => {
-    const line = readingLine(e);
-    return h("li", h("a.reading-item", { href: e.hash, title: `${e.title}, ${line}`, "aria-current": e.key === open ? "page" : null },
-      h("span.reading-icon", { "aria-hidden": "true" }, icon("book-open")),
-      h("span.reading-title", e.title),
-      h("span.reading-where", line),
-      h("span.reading-bar", { "aria-hidden": "true" }, h("i", { style: { width: `${Math.round(e.p * 1000) / 10}%` } }))));
-  }));
-  // The phone tab bar offers the book open now, else the one read last.
-  const book = list.find((e) => e.key === open) || list[0];
-  // Always shown, so the four icons never move; with no book read yet it opens the books that are ready to read.
-  tabBook.href = book ? book.hash : "#/library?show=ready";
-  if (book) tabBook.setAttribute("aria-label", `${book.title}, ${readingLine(book)}`);
-  else tabBook.removeAttribute("aria-label");
-  paintTitle();
-}
+/** The phone app bar names the book open in the Reader; the rail and tab bar are navigation only. */
+function paintReading() { paintTitle(); }
 onReading(paintReading);
 
-tabBook.addEventListener("click", () => { if (!recentReading().length) toast("Pick a book to start reading."); });
 const appbarTitle = document.getElementById("appbar-title");
 let pageTitle = "Lorekeeper";
 let titleOverride = null;
@@ -88,12 +65,10 @@ export function setAppbarTitle(text) {
   paintTitle();
 }
 
-/** Mark the current page in the rail and the tab bar. In the Reader that is the book (its Reading row, its tab). */
+/** Mark the current page in the rail and the tab bar. */
 function paintCurrent(route, section) {
-  const open = route === "reader";
   for (const a of document.querySelectorAll(".app-rail [data-route], .tabbar [data-route]")) {
-    const on = a.id === "tab-book" ? open : a.dataset.route === section && !open;
-    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    if (a.dataset.route === section) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
 }
 
@@ -189,7 +164,7 @@ function applySession(session) {
 async function paintVersion() {
   const d = await api.about();
   const brand = document.querySelector(".app-rail .rail-brand");
-  if (d && brand) brand.title = `Library. Lorekeeper ${d.version}`;
+  if (d && brand) brand.title = `Home. Lorekeeper ${d.version}`;
 }
 
 hooks.unauthorized = () => { if (state.session.auth && state.session.user) applySession({ auth: true, user: null, setup: false }); };
@@ -197,7 +172,7 @@ hooks.unauthorized = () => { if (state.session.auth && state.session.user) apply
 /** Re-read who is signed in, then go to `next` (a same-page hash) or the Library. */
 export async function refreshSession(next = "") {
   applySession(await api.session());
-  const target = safeNext(next) || "#/library";
+  const target = safeNext(next) || "#/home";
   if (location.hash === target) render(); else location.hash = target;
 }
 
@@ -217,7 +192,7 @@ let unmount = null;
 
 export function parseHash() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
-  return { route: path.split("/")[0] || "library", parts: path.split("/").slice(1), params: new URLSearchParams(query || "") };
+  return { route: path.split("/")[0] || "home", parts: path.split("/").slice(1), params: new URLSearchParams(query || "") };
 }
 
 function paramsUrl(params) {
@@ -250,7 +225,7 @@ let shownHash = null;   // the hash of the page on screen, so a stray "#main" ca
 /** Change the address without adding history or re-rendering (a view that picked what to show for the person). */
 export function replaceHash(url) { shownHash = url; history.replaceState(null, "", url); }
 let firstRender = true;
-const VIEWS = { library: [mountLibrary, "Library"], book: [mountBook, "Book"], series: [mountSeries, "Series"],
+const VIEWS = { home: [mountHome, "Home"], library: [mountLibrary, "Library"], book: [mountBook, "Book"], series: [mountSeries, "Series"],
   studio: [mountStudio, "Runs"], build: [mountBuild, "Build"], reader: [mountReader, "Reader"], preview: [mountReader, "Preview"], settings: [mountSettings, "Settings"],
   login: [mountLogin, "Sign in"], password: [mountPassword, "New password"] };
 
@@ -266,7 +241,7 @@ function render() {
   // "#main" is the skip link's target, not a page: leave the page alone and put the address back.
   if (route === "main") {
     if (shownHash != null) { history.replaceState(null, "", shownHash); main.focus(); return; }
-    history.replaceState(null, "", "#/library");   // first load on "#main": nothing is on screen, so open the Library
+    history.replaceState(null, "", "#/home");   // first load on "#main": nothing is on screen, so open Home
     return render();
   }
   ownHash = null;   // a hash a view wrote itself is spent once a real navigation arrives
@@ -284,8 +259,8 @@ function render() {
     location.replace("#/password" + (next ? "?next=" + encodeURIComponent(next) : ""));
     return;
   }
-  if (signedIn() && route === "login") { location.replace("#/library"); return; }
-  if (route === "password" && !state.session.user) { location.replace(state.session.auth ? "#/login" : "#/library"); return; }
+  if (signedIn() && route === "login") { location.replace("#/home"); return; }
+  if (route === "password" && !state.session.user) { location.replace(state.session.auth ? "#/login" : "#/home"); return; }
   // Old links to the configure screen now open the build page.
   if (route === "studio" && parts[0] === "book" && parts[1]) {
     const q = location.hash.includes("?") ? location.hash.slice(location.hash.indexOf("?")) : "";
@@ -293,10 +268,10 @@ function render() {
     return;
   }
   // The Reader is opened from the Library with a book; without one, show the books that can be read.
-  if (!Object.hasOwn(VIEWS, route)) {   // an unknown address: the Library, without a history entry for the bad one
-    location.replace("#/library"); return; }
-  if (route === "reader" && !params.get("i")) { location.replace("#/library?show=ready"); return; }
-  const section = { book: "library", series: "library", reader: "library", build: "library", preview: "library", login: "", password: "" }[route] ?? route;
+  if (!Object.hasOwn(VIEWS, route)) {   // an unknown address (or none): Home, without a history entry for the bad one
+    location.replace("#/home"); return; }
+  if (route === "reader" && !params.get("i")) { location.replace("#/home"); return; }
+  const section = { book: "library", series: "library", reader: "home", build: "library", preview: "library", login: "", password: "" }[route] ?? route;
   // Dialogs and drawers belong to the page that opened them.
   document.querySelectorAll(".modal-backdrop, .drawer, .drawer-backdrop").forEach((el) => el.remove());
   paintCurrent(route, section);
@@ -304,8 +279,8 @@ function render() {
   main.replaceChildren();
   // Pages may put their own actions in the phone app bar (the Reader's overflow menu); each page starts with it empty.
   document.getElementById("appbar-slot").replaceChildren();
-  main.dataset.route = Object.hasOwn(VIEWS, route) ? route : "library";
-  const [mount, title] = VIEWS[route] || VIEWS.library;
+  main.dataset.route = Object.hasOwn(VIEWS, route) ? route : "home";
+  const [mount, title] = VIEWS[route] || VIEWS.home;
   pageTitle = title;
   titleOverride = null;   // a page names itself again after it mounts
   paintReading();

@@ -181,16 +181,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .nav-busy { margin-left: auto; color: var(--ember); font-size: var(--text-xs); white-space: nowrap; }
 .nav-busy:empty, .nav-n:empty { display: none; }
 .rail-label { padding: 16px 10px 4px; color: var(--text-3); font-size: var(--text-xs); }
-.rail-reading { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; padding: 0; list-style: none; }
-.rail-reading > li { min-width: 0; }   /* long chapter titles end in an ellipsis inside the rail */
-.reading-item { display: block; padding: 8px 10px 10px; border-radius: var(--radius); color: var(--text); text-decoration: none; }
-.reading-item:hover { background: var(--hover); text-decoration: none; }
-.reading-item[aria-current="page"] { background: var(--sel); }
-.reading-title { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reading-where { display: block; margin-top: 1px; color: var(--text-3); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reading-bar { position: relative; display: block; height: 2px; margin-top: 8px; border-radius: 2px; background: var(--line-2); }
-.reading-bar > i { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--beacon); }
-.reading-icon { display: none; }
 .rail-foot { margin-top: auto; display: flex; flex-direction: column; gap: 2px; padding-top: 10px; border-top: 1px solid var(--line); }
 .rail-who { color: var(--text-3); font-size: var(--text-xs); }
 .appbar, .tabbar { display: none; }
@@ -206,14 +196,10 @@ body[data-signed-in="false"] :is(.app-rail, .appbar, .tabbar), body[data-must-ch
   :root { --rail-w: 60px; }
   .app-rail { padding: 14px 8px; align-items: stretch; }
   .rail-brand { justify-content: center; padding: 6px 0 18px; }
-  .rail-brand .brand-name, .nav-lbl, .nav-n, .nav-kbd, .rail-label, .reading-title, .reading-where { display: none; }
+  .rail-brand .brand-name, .nav-lbl, .nav-n, .nav-kbd, .rail-label { display: none; }
   .nav { justify-content: center; padding: 0; min-height: 40px; position: relative; }
   .nav-busy { position: absolute; top: 7px; right: 9px; width: 7px; height: 7px; margin: 0; border-radius: 50%; background: var(--ember); font-size: 0; overflow: hidden; }
   .nav-busy:empty { display: none; }
-  .rail-reading { padding-top: 10px; margin-top: 8px; border-top: 1px solid var(--line); }
-  .reading-item { display: grid; justify-items: center; padding: 8px 6px; }
-  .reading-icon { display: inline-flex; color: var(--text-2); }
-  .reading-bar { width: 100%; margin-top: 6px; }
 }
 
 /* ---------- primitives ---------- */

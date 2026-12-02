@@ -1,0 +1,177 @@
+// Home: the books that have an index, as covers, with where the person is in each; the book read last as the hero
+// with Continue reading; the rest of the library (Book Orbit and uploads with no index) as a quiet side section that
+// leads to the full Library. Positions come only from the Reading list (reading.js): what the person set themselves,
+// never anything from an index, so nothing past a position is named or counted here.
+import { api } from "./api.js";
+import { cover, partLine } from "./build.js";
+import { readingLine, readingList, onReading } from "./reading.js";
+import { clear, fmtInt, h, icon, loadError, loading } from "./dom.js";
+
+const isReady = (b) => b.status === "complete" || b.status === "partial";
+const plural = (n, one, many = `${one}s`) => `${fmtInt(n)} ${n === 1 ? one : many}`;
+const authors = (b) => (b.authors || []).join(", ");
+const readerHref = (b) => {
+  const d = b.versions.find((v) => v.isDefault) || b.versions[0];
+  return d ? `#/reader?i=${encodeURIComponent(d.key)}` : null;
+};
+const updatedAt = (b) => Math.max(0, ...b.versions.map((v) => Date.parse(v.updated) || 0));
+const SIDE_MAX = 6;
+
+/** The newest Reading entry for one of the book's versions, or null. */
+function readingOf(b, list) {
+  const keys = new Set(b.versions.map((v) => v.key));
+  return list.find((e) => keys.has(e.key)) || null;
+}
+
+/** "35%, in Chapter XI", "Finished", "Not started", or how far the build is. */
+function whereLine(b, entry) {
+  if (b.status === "building") {
+    const part = partLine(b.job?.progress, "building");
+    return part ? `Building, ${part}` : "Building";
+  }
+  if (entry) return readingLine(entry);
+  return b.finished ? "Finished in Book Orbit" : "Not started";
+}
+
+function bar(p) {
+  return h("span.home-bar", { "aria-hidden": "true" }, h("i", { style: { width: `${Math.round(p * 1000) / 10}%` } }));
+}
+
+export function mountHome(root) {
+  let disposed = false, timer, data = null, demo;
+  const body = h("div.home-body");
+  root.append(h("div.home", body));
+  clear(body, loading("Loading your books…"));
+
+  async function load() {
+    clearTimeout(timer);
+    try { data = await api.catalogShared(5000); } catch (e) {
+      if (disposed) return;
+      if (!data) clear(body, loadError("your books", e, load));
+      return;
+    }
+    if (disposed) return;
+    if (demo === undefined) {
+      try {
+        const lib = await api.library();
+        const ex = (lib.indexes || []).filter((i) => i.source === "examples");
+        demo = ex.find((i) => i.key.includes("dracula")) || ex[0] || null;
+      } catch { demo = null; }
+    }
+    if (disposed) return;
+    paint();
+    // While something builds, its card's progress line follows the run.
+    if (data.books.some((b) => b.status === "building")) timer = setTimeout(load, 5000);
+  }
+
+  function paint() {
+    const list = readingList();
+    const books = data.books;
+    const mine = books.filter((b) => isReady(b) || b.status === "building")
+      .map((b) => ({ b, entry: readingOf(b, list) }))
+      .sort((x, y) => (y.entry?.at || 0) - (x.entry?.at || 0) || updatedAt(y.b) - updatedAt(x.b) || x.b.title.localeCompare(y.b.title));
+    const hero = mine.find((m) => m.entry && isReady(m.b) && m.entry.p < 0.995) || null;
+    const rest = books.filter((b) => b.status === "missing");
+    clear(body,
+      h("div.home-main",
+        h("header.home-head",
+          h("h1", "Your books"),
+          h("p.home-count", mine.length
+            ? `${plural(mine.filter((m) => isReady(m.b)).length, "book")} with a companion${rest.length ? `, ${fmtInt(rest.length)} more in your library` : ""}.`
+            : "Books you index show up here.")),
+        hero ? heroCard(hero) : null,
+        mine.length ? shelf(mine, hero) : firstRun()),
+      side(rest));
+  }
+
+  function heroCard({ b, entry }) {
+    const href = entry.hash;
+    return h("section.home-hero", { "aria-labelledby": "home-hero-title" },
+      h("a.home-hero-cover", { href, tabindex: "-1", "aria-hidden": "true" }, cover(b, "lg")),
+      h("div.home-hero-text",
+        h("p.home-kicker", "Continue reading"),
+        h("h2", { id: "home-hero-title" }, b.title),
+        authors(b) ? h("p.home-author", authors(b)) : null,
+        h("p.home-where", readingLine(entry)),
+        bar(entry.p),
+        h("a.btn.primary.home-continue", { href }, icon("book-open"), "Continue reading")));
+  }
+
+  function shelf(mine, hero) {
+    const items = mine.filter((m) => m !== hero);
+    if (!items.length) return null;
+    return h("section.home-shelf", { "aria-labelledby": "home-shelf-head" },
+      h("h2.home-sub", { id: "home-shelf-head" }, hero ? "More of your books" : "Pick up a book"),
+      h("ul.home-grid", items.map(card)));
+  }
+
+  function card({ b, entry }) {
+    const building = b.status === "building";
+    const href = building ? (b.job ? `#/studio/job/${b.job.id}` : null) : (entry?.hash || readerHref(b));
+    const where = whereLine(b, entry);
+    return h("li.home-card",
+      h(href ? "a.home-card-link" : "div.home-card-link", { href, "aria-label": `${b.title}, ${where}` },
+        cover(b, "md"),
+        h("span.home-card-title", b.title),
+        h("span.home-card-where", { class: building ? "home-building" : null }, where),
+        entry && !building ? bar(entry.p) : null));
+  }
+
+  /** No index yet: the bundled example, and the two ways to bring a book. */
+  function firstRun() {
+    return h("section.home-first",
+      demo ? h("div.home-hero.demo",
+        cover({ title: demo.title, authors: demo.authors || [] }, "lg"),
+        h("div.home-hero-text",
+          h("p.home-kicker", "Try it now"),
+          h("h2", `Read ${demo.title} with a companion that never spoils`),
+          h("p.home-where", "The cast, places and events appear only as the book reveals them."),
+          h("a.btn.primary.home-continue", { href: `#/reader?i=${encodeURIComponent(demo.key)}` }, icon("book-open"), "Open the example"))) : null,
+      h("p.home-then", "Index a book of your own from ", h("a", { href: "#/library" }, "your library"), "."));
+  }
+
+  /** The rest of the library, second: a few books with no index yet and the way to all of them. */
+  function side(rest) {
+    const bo = rest.filter((b) => b.source === "bookorbit");
+    // Worth indexing first: the next book of a series that already has one, then books finished in Book Orbit.
+    const indexedSeries = new Map();
+    for (const b of data.books) if (b.status !== "missing" && b.series?.name) {
+      const n = Number(b.series.index);
+      indexedSeries.set(b.series.name, Math.max(indexedSeries.get(b.series.name) ?? -Infinity, Number.isFinite(n) ? n : -Infinity));
+    }
+    // Only the first book after the last indexed one counts as "next".
+    const next = new Map();
+    for (const b of rest) {
+      const top = b.series?.name ? indexedSeries.get(b.series.name) : undefined, n = Number(b.series?.index);
+      if (top !== undefined && Number.isFinite(n) && n > top && !(next.get(b.series.name)?.n <= n)) next.set(b.series.name, { n, key: b.key });
+    }
+    const why = (b) => {
+      if (b.series?.name && next.get(b.series.name)?.key === b.key) return `Next in ${b.series.name}`;
+      if (b.finished) return "Finished in Book Orbit";
+      return null;
+    };
+    const rank = (b) => { const w = why(b); return w?.startsWith("Next") ? 0 : w ? 1 : b.cover ? 2 : 3; };
+    const shown = rest.filter((b) => b.canBuild)
+      .sort((x, y) => rank(x) - rank(y) || (Number(x.series?.index) || 0) - (Number(y.series?.index) || 0) || x.title.localeCompare(y.title))
+      .slice(0, SIDE_MAX);
+    return h("aside.home-side", { "aria-labelledby": "home-side-head" },
+      h("div.home-side-head",
+        h("h2.home-sub", { id: "home-side-head" }, "Library"),
+        h("a.home-browse", { href: "#/library?show=missing" }, "Browse all", icon("chevron"))),
+      h("p.home-side-line", rest.length
+        ? `${plural(rest.length, "book")} without an index${bo.length ? `, ${fmtInt(bo.length)} from Book Orbit` : ""}. Choose one to build its companion.`
+        : "Every book in your library has an index."),
+      shown.length ? h("ul.home-side-list", shown.map((b) =>
+        h("li", h("a.home-side-row", { href: `#/library?book=${encodeURIComponent(b.key)}` },
+          cover(b, "xs"),
+          h("span.home-side-text", h("span.home-side-title", b.title),
+            why(b) ? h("span.home-side-why", why(b)) : authors(b) ? h("span.home-side-author", authors(b)) : null))))) : null,
+      h("div.home-side-actions",
+        h("a.btn.small", { href: "#/library" }, icon("library"), "Browse library"),
+        bo.length ? null : h("a.btn.small", { href: "#/settings/bookorbit" }, "Connect Book Orbit")));
+  }
+
+  const off = onReading(() => { if (data) paint(); });
+  load();
+  return () => { disposed = true; clearTimeout(timer); off(); };
+}

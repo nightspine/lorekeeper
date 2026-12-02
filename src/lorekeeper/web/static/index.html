@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="/static/fonts/fonts.css">
   <link rel="stylesheet" href="/static/css/base.css">
   <link rel="stylesheet" href="/static/css/library.css">
+  <link rel="stylesheet" href="/static/css/home.css">
   <link rel="stylesheet" href="/static/css/reader.css">
   <link rel="stylesheet" href="/static/css/read.css">
   <link rel="stylesheet" href="/static/css/book.css">
@@ -46,17 +47,16 @@
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
   <div class="shell">
-    <!-- The rail: where you are, what is building, what you are reading. On a phone it gives way to the app bar and tab bar below. -->
+    <!-- The rail: simple navigation, and what is building. On a phone it gives way to the app bar and tab bar below. -->
     <nav class="app-rail" id="rail" aria-label="App">
-      <a class="brand rail-brand" href="#/library" aria-label="Lorekeeper, go to the Library" title="Library">
+      <a class="brand rail-brand" href="#/home" aria-label="Lorekeeper, go to Home" title="Home">
         <svg class="horizon" viewBox="0 0 22 10" aria-hidden="true"><path class="lit" d="M1 5h11" stroke-width="2" stroke-linecap="round"/><path class="unlit" d="M14 5h7" stroke-width="2" stroke-linecap="round"/><circle class="orb" cx="12.5" cy="5" r="3"/></svg>
         <span class="brand-name">Lorekeeper</span>
       </a>
+      <a class="nav" href="#/home" data-route="home" title="Home"><span data-icon="home"></span><span class="nav-lbl">Home</span></a>
       <a class="nav" href="#/library" data-route="library" title="Library"><span data-icon="library"></span><span class="nav-lbl">Library</span><span class="nav-n" id="rail-count"></span></a>
       <a class="nav" href="#/studio" data-route="studio" id="runs-link" title="Runs"><span data-icon="pulse"></span><span class="nav-lbl">Runs</span><span class="nav-busy" id="runs-busy"></span></a>
       <a class="nav" href="#/settings" data-route="settings" title="Settings"><span data-icon="settings"></span><span class="nav-lbl">Settings</span></a>
-      <p class="rail-label" id="rail-reading-label" hidden>Reading</p>
-      <ul class="rail-reading" id="rail-reading" aria-labelledby="rail-reading-label" hidden></ul>
       <div class="rail-foot">
         <button class="nav" id="palette-btn" type="button" data-palette title="Search and commands"><span data-icon="search"></span><span class="nav-lbl">Search</span><kbd class="nav-kbd" id="palette-kbd">Ctrl K</kbd></button>
         <a class="nav" id="docs-link" href="docs/" title="Docs"><span data-icon="file"></span><span class="nav-lbl">Docs</span></a>
@@ -72,10 +72,10 @@
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme"><span data-icon="sun"></span></button>
     </header>
     <main id="main" tabindex="-1"></main>
-    <!-- Phone only: Library, Reading (the open or last-read book), Runs, Settings. Always four. -->
+    <!-- Phone only: Home, Library, Runs, Settings. Always four. -->
     <nav class="tabbar" id="tabbar" aria-label="App">
+      <a href="#/home" data-route="home"><span data-icon="home"></span><span>Home</span></a>
       <a href="#/library" data-route="library"><span data-icon="library"></span><span>Library</span></a>
-      <a href="#/library" id="tab-book" data-route="reader"><span data-icon="book-open"></span><span class="tab-book-title">Reading</span></a>
       <a href="#/studio" data-route="studio"><span data-icon="pulse"></span><span>Runs</span><span class="tab-busy" id="tab-busy" hidden></span></a>
       <a href="#/settings" data-route="settings"><span data-icon="settings"></span><span>Settings</span></a>
     </nav>
