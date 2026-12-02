@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.49.0](https://github.com/nightspine/lorekeeper/compare/v0.48.0...v0.49.0) (2026-12-02)
+
+
+### Features
+
+* Home opens the current version; Book details from Home, the Reader and the Library ([#306](https://github.com/nightspine/lorekeeper/issues/306)) ([64bdbe7](https://github.com/nightspine/lorekeeper/commit/64bdbe73e8737358a57dcdf3e3cd0a23bf151177))
+
+
+### Bug Fixes
+
+* a chapter finished in Book Orbit reads as finished ([#307](https://github.com/nightspine/lorekeeper/issues/307)) ([c31b685](https://github.com/nightspine/lorekeeper/commit/c31b6851e088fecffc8edd8b7d540ef16a21e242))
+
 ## [0.48.0](https://github.com/nightspine/lorekeeper/compare/v0.47.2...v0.48.0) (2026-12-02)
 
 
