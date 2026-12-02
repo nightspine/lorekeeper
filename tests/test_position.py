@@ -125,3 +125,40 @@ def test_progress_is_trimmed():
     assert bo.progress(77) == [{"fileId": 64, "percentage": 7.9, "updatedAt": "t", "text": {"cfi": "epubcfi(/6/2)"},
                                 "kobo": {"source": "a.xhtml", "contentPercent": 5}, "koreader": "/body/DocFragment[1]"}]
     assert seen == [("GET", "/reading-progress?bookId=77")]
+
+
+def _chaptered(book):
+    import dataclasses
+    return dataclasses.replace(book, chapters=[epub.Chapter("One", 0), epub.Chapter("Two", 4), epub.Chapter("Three", 8)])
+
+
+def test_last_page_of_a_chapter_counts_as_finished(book):
+    b = _chaptered(book)        # 10 words a block; chapter Two is blocks 4-7
+    got = {"seq": 6, "p": position._Layout(b).p(6), "basis": "cfi"}
+    out = position.finish_last_page(b, got, page_words=20)
+    assert out["seq"] == 8 and out["chapterEnd"] is True
+    assert out["p"] == position._Layout(b).p(8)          # every word of chapter Two, none of Three
+
+
+def test_a_page_short_of_the_end_stays_where_it_is(book):
+    b = _chaptered(book)
+    got = {"seq": 5, "p": position._Layout(b).p(5), "basis": "kobo"}
+    assert position.finish_last_page(b, got, page_words=20) == got     # 30 words left: more than a page
+
+
+def test_only_an_exact_position_moves(book):
+    b = _chaptered(book)
+    got = {"seq": 7, "p": position._Layout(b).p(7), "basis": "percentage"}
+    assert position.finish_last_page(b, got, page_words=20) == got
+
+
+def test_the_last_chapter_is_left_to_the_read_status(book):
+    b = _chaptered(book)
+    got = {"seq": 11, "p": position._Layout(b).p(11), "basis": "koreader"}
+    assert position.finish_last_page(b, got, page_words=20) == got
+
+
+def test_a_chapter_start_already_past_the_end_is_kept(book):
+    b = _chaptered(book)
+    got = {"seq": 8, "p": position._Layout(b).p(8), "basis": "cfi"}    # the next chapter's first block: 40 words left
+    assert position.finish_last_page(b, got, page_words=20) == got

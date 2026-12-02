@@ -18,6 +18,12 @@ from urllib.parse import unquote
 from .. import epub, locators
 
 STALE = 0.05      # a candidate this far from the whole-book percentage is older than another device's progress
+# A reading app's position names the first block of the page on screen, so the rest of that page counts as unread.
+# On the last page of a chapter that hides what the chapter's end reveals until the person turns into the next one.
+# When no more than this many words of the chapter remain from that block on, the chapter counts as finished: about
+# one phone page, so at worst the rest of the page the person is on is counted, never a word of the next chapter.
+PAGE_WORDS = 300
+EXACT = ("cfi", "kobo", "koreader")
 
 
 class _Layout:
@@ -130,3 +136,25 @@ def resolve(book: epub.Book, entry: dict) -> dict:
         return {"seq": seq, "p": p, "basis": basis}
     seq = percentage_seq()
     return {"seq": seq, "p": lay.p(seq) if seq is not None else 0.0, "basis": "percentage"}
+
+
+def finish_last_page(book: epub.Book, got: dict, page_words: int = PAGE_WORDS) -> dict:
+    """`got` (from `resolve`) moved to the end of its chapter when its block is on the chapter's last page: at most
+    `page_words` words from that block to the chapter's end. Only an exact position (CFI, Kobo, KOReader) moves, never
+    a whole-book percentage, and never past the chapter: `seq` becomes the next chapter's first block (`p` the words
+    before it). The last chapter never moves: the end of the book is Book Orbit's read status to say. Adds `chapterEnd: true` when it moved."""
+    seq = got.get("seq")
+    if got.get("basis") not in EXACT or seq is None or not book.chapters or not book.blocks:
+        return got
+    starts = [c.start for c in book.chapters]
+    i = bisect.bisect_right(starts, seq)
+    if i == 0:                      # before the first chapter (front matter outside the table of contents)
+        return got
+    if i >= len(starts):            # the last chapter: the end of the book is Book Orbit's read status to say
+        return got
+    end = starts[i]
+    lay = _Layout(book)
+    left = lay.cum[end] - lay.cum[seq]
+    if not 0 < left <= page_words:
+        return got
+    return {**got, "seq": end, "p": lay.p(end), "chapterEnd": True}

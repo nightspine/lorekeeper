@@ -1474,9 +1474,14 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         total = sum(len(b.words) for b in book.blocks)
         if frac >= 1 or not total:
             return len(book.blocks)
+        # The Reader sends `p` floored to 6 decimals (serverAt), so a position at a block's start arrives up to a
+        # millionth of the book short of it and would land on the block before: the chapter just entered would count
+        # as unread (its title held back, "Chapter 5"). A millionth of the book is added back, under one word for
+        # any book below a million words, so the block that starts there is the one being read.
+        target = frac * total + total * 1e-6
         done = 0
         for b in book.blocks:
-            if done + len(b.words) > frac * total:
+            if done + len(b.words) > target:
                 return b.seq
             done += len(b.words)
         return len(book.blocks)
@@ -1628,7 +1633,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if entry is None:
             return {"synced": False, "reason": "no-progress"}
         try:
-            got = position.resolve(parsed(p), entry)
+            got = position.finish_last_page(parsed(p), position.resolve(parsed(p), entry))
         except Exception as e:   # an unreadable EPUB must not break the Reader's poll
             return {"synced": False, "reason": "no-edition", "detail": str(e)}
         if got["seq"] is None:

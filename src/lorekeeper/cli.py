@@ -532,6 +532,47 @@ def cmd_repair_names(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_repair_recaps(args) -> int:
+    """Move chapter recaps revealed in the next chapter to their own chapter's end (no model). Dry run unless --write."""
+    import shutil
+    import time
+
+    from . import recap_ends
+    paths = [Path(x) for x in args.index]
+    if len(args.epub) != len(paths):
+        print("give one --epub per index, in the same order", file=sys.stderr)
+        return 2
+    results, failed = [], False
+    for path, ep in zip(paths, args.epub):
+        doc = _load(str(path))
+        res = recap_ends.repair(doc, epub.read(ep), [] if "series" not in doc else None)
+        print(f"{path}:")
+        for c in res.changes:
+            print(f"  {c.line()}")
+        if not res.ok:
+            failed = True
+            for p in res.problems:
+                print(f"  not repaired: {p}")
+        print(f"{path}: {len(res.changes)} recap(s) moved{'' if res.ok else ' (not kept)'}")
+        if res.ok and res.changed:
+            results.append((path, res))
+    if not args.write:
+        print("dry run: nothing written")
+        return 1 if failed else 0
+    if results:
+        backup = Path(args.backup) / time.strftime("%Y%m%d-%H%M%S")
+        backup.mkdir(parents=True, exist_ok=True)
+        for path, res in results:
+            shutil.copy2(path, backup / path.name)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(_dump(res.doc))
+            tmp.replace(path)
+        print(f"wrote {len(results)} file(s); originals in {backup}")
+    else:
+        print("nothing to write")
+    return 1 if failed else 0
+
+
 def cmd_audit_joins(args) -> int:
     """List entries that show two names as one before the book links them (`joins`; no model, writes nothing)."""
     from . import joins
@@ -1249,6 +1290,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--write", action="store_true", help="write the repaired indexes (originals copied to --backup first)")
     s.add_argument("--backup", default="lorekeeper-data/backups", help="where originals are copied first")
     s.set_defaults(fn=cmd_repair_names)
+
+    s = sub.add_parser("repair-recaps", help="move chapter recaps revealed in the next chapter to their own chapter's "
+                       "end (no model; a dry run unless --write)")
+    s.add_argument("index", nargs="+", help="index files")
+    s.add_argument("--epub", nargs="+", required=True, help="the book of each index, in the same order")
+    s.add_argument("--write", action="store_true", help="write the repaired indexes (originals copied to --backup first)")
+    s.add_argument("--backup", default="lorekeeper-data/backups", help="where originals are copied first")
+    s.set_defaults(fn=cmd_repair_recaps)
 
     s = sub.add_parser("audit-joins", help="list entries that show two names as one before the book links them "
                        "(no model; writes nothing)")

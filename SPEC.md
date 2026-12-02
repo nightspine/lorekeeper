@@ -317,7 +317,10 @@ means unknown; indexes without it stay valid.
 - `"story"` (the default): the story so far, as of `from`. Clients show the
   latest visible story recap.
 - `"chapter"`: what happens in the text since the previous chapter recap,
-  revealed at the end of that text. `title` (at most 120 characters) names the
+  revealed at the end of that text. When the text ends on blocks too short to
+  carry an anchor (§3.5), a generator MAY reveal it at the last block that can,
+  provided only a few words follow it in that chapter (the reference
+  implementation allows 30), rather than in the next chapter's text. `title` (at most 120 characters) names the
   chapter. A long chapter MAY be summarized in several consecutive parts that
   share a `title`; clients join them into one chapter summary. Clients list
   every visible chapter recap in reading order.
