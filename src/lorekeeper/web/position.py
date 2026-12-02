@@ -142,7 +142,7 @@ def finish_last_page(book: epub.Book, got: dict, page_words: int = PAGE_WORDS) -
     """`got` (from `resolve`) moved to the end of its chapter when its block is on the chapter's last page: at most
     `page_words` words from that block to the chapter's end. Only an exact position (CFI, Kobo, KOReader) moves, never
     a whole-book percentage, and never past the chapter: `seq` becomes the next chapter's first block (`p` the words
-    before it), or the last block with `p` 1 at the end of the book. Adds `chapterEnd: true` when it moved."""
+    before it). The last chapter never moves: the end of the book is Book Orbit's read status to say. Adds `chapterEnd: true` when it moved."""
     seq = got.get("seq")
     if got.get("basis") not in EXACT or seq is None or not book.chapters or not book.blocks:
         return got
@@ -150,11 +150,11 @@ def finish_last_page(book: epub.Book, got: dict, page_words: int = PAGE_WORDS) -
     i = bisect.bisect_right(starts, seq)
     if i == 0:                      # before the first chapter (front matter outside the table of contents)
         return got
-    end = starts[i] if i < len(starts) else len(book.blocks)
+    if i >= len(starts):            # the last chapter: the end of the book is Book Orbit's read status to say
+        return got
+    end = starts[i]
     lay = _Layout(book)
     left = lay.cum[end] - lay.cum[seq]
     if not 0 < left <= page_words:
         return got
-    if end >= len(book.blocks):
-        return {**got, "seq": len(book.blocks) - 1, "p": 1.0, "chapterEnd": True}
     return {**got, "seq": end, "p": lay.p(end), "chapterEnd": True}

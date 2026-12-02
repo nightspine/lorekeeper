@@ -70,3 +70,20 @@ def test_repair_leaves_a_clean_index_alone():
     doc["recaps"] = doc["recaps"][2:]
     res = recap_ends.repair(doc, BOOK, [])
     assert res.ok and not res.changed
+
+
+def test_a_shared_anchor_with_the_next_chapters_own_recap_is_left():
+    doc = _index()
+    doc["recaps"].insert(2, {"id": "t.chapter.9", "from": "a4", "text": "The river froze.", "evidence": ["a4"],
+                             "scope": "chapter", "title": "Chapter 2"})
+    res = recap_ends.repair(doc, BOOK, [])
+    assert res.ok and not res.changed
+
+
+def test_a_title_cut_at_120_characters_still_matches():
+    long = "A" * 130
+    book = Book(blocks=BOOK.blocks, chapters=[Chapter(long, 0), Chapter("Two", 3)])
+    doc = _index()
+    doc["recaps"][0]["title"] = long[:120]
+    res = recap_ends.repair(doc, book, [])
+    assert res.ok and len(res.changes) == 2

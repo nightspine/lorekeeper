@@ -152,10 +152,10 @@ def test_only_an_exact_position_moves(book):
     assert position.finish_last_page(b, got, page_words=20) == got
 
 
-def test_last_page_of_the_book_is_the_end(book):
+def test_the_last_chapter_is_left_to_the_read_status(book):
     b = _chaptered(book)
-    out = position.finish_last_page(b, {"seq": 11, "p": position._Layout(b).p(11), "basis": "koreader"}, page_words=20)
-    assert out == {"seq": 11, "p": 1.0, "basis": "koreader", "chapterEnd": True}
+    got = {"seq": 11, "p": position._Layout(b).p(11), "basis": "koreader"}
+    assert position.finish_last_page(b, got, page_words=20) == got
 
 
 def test_a_chapter_start_already_past_the_end_is_kept(book):

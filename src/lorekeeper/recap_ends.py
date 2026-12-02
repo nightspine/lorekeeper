@@ -13,7 +13,9 @@ of the next chapter's text is involved. With a longer tail the recap stays where
 
 `repair` applies it to an existing index: a chapter recap (`scope: "chapter"`) anchored at the first block of a
 chapter that can carry an anchor, with only that chapter's opening short blocks (a heading) before it, moves to the
-previous chapter's end block by the rule, with the story recap on the same anchor; its `evidence` follows. No id or
+previous chapter's end block by the rule, with the story recap on the same anchor, but only when every chapter
+recap on that anchor is the previous chapter's by its title (one of this chapter's own keeps the anchor for all of
+them); its `evidence` follows. No id or
 text changes. The repaired index must have no validation error the original did not have, else nothing is kept.
 """
 from __future__ import annotations
@@ -89,24 +91,30 @@ def repair(index: dict, book: Book, prior: list[dict] | None = None) -> Result:
     eligible = anchor_mod.eligible(blocks)
     resolved = anchor_mod.resolve(doc["anchors"], blocks)
     starts = [c.start for c in book.chapters]
+    title = lambda t: (t or "").strip()[:120].strip()   # the generator stores at most 120 characters
     moves: dict[str, tuple[int, int]] = {}            # old anchor id → (old seq, new seq)
+    by_anchor: dict[str, list[dict]] = {}
     for r in doc.get("recaps", []):
-        if r.get("scope") != "chapter":
-            continue
-        s = resolved.get(r["from"])
-        if s is None:
+        by_anchor.setdefault(r.get("from"), []).append(r)
+    for aid, recs in by_anchor.items():
+        s = resolved.get(aid)
+        chapter_recs = [r for r in recs if r.get("scope") == "chapter"]
+        if s is None or not chapter_recs:
             continue
         ch = bisect.bisect_right(starts, s) - 1
         if ch < 1:
             continue
-        first = eligible[bisect.bisect_left(eligible, starts[ch])] if bisect.bisect_left(eligible, starts[ch]) < len(eligible) else None
-        if first != s:                                 # not the chapter's first block that can carry an anchor
+        i = bisect.bisect_left(eligible, starts[ch])
+        if i >= len(eligible) or eligible[i] != s:    # not the chapter's first block that can carry an anchor
             continue
-        if (r.get("title") or "").strip() == (book.chapters[ch].title or "").strip():
-            continue                                   # a recap of this chapter's own opening part
+        # Every chapter recap on this anchor must be the previous chapter's, by its title: one of this chapter's
+        # own (a short chapter whose only anchorable block this is) keeps the anchor, and so does the story so far
+        # beside it, which may tell this chapter too.
+        if any(title(r.get("title")) != title(book.chapters[ch - 1].title) for r in chapter_recs):
+            continue
         new = end_block(book, eligible, starts[ch] - 1)
         if new is not None and new < s:
-            moves[r["from"]] = (s, new)
+            moves[aid] = (s, new)
     if not moves:
         return res
     before = _errors(index, book, prior)
@@ -119,8 +127,9 @@ def repair(index: dict, book: Book, prior: list[dict] | None = None) -> Result:
         old = r["from"]
         new_id, created = ids[old]
         r["from"] = new_id
+        order = {x["id"]: i for i, x in enumerate(doc["anchors"])}
         r["evidence"] = sorted({new_id if e == old else e for e in r.get("evidence", [])},
-                               key=lambda a: next(i for i, x in enumerate(doc["anchors"]) if x["id"] == a))
+                               key=lambda a: order.get(a, len(order)))
         res.changes.append(Change(r["id"], r.get("title") if r.get("scope") == "chapter" else None,
                                   moves[old][0], moves[old][1], new_id, created))
     after = _errors(doc, book, prior)
