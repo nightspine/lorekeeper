@@ -5,6 +5,7 @@
 import { api } from "./api.js";
 import { parseHash } from "./app.js";
 import { cover, partLine } from "./build.js";
+import { currentHash } from "./openversion.js";
 import { readingLine, readingList, onReading } from "./reading.js";
 import { clear, fmtInt, h, icon, loadError, loading } from "./dom.js";
 
@@ -93,7 +94,7 @@ export function mountHome(root) {
   }
 
   function heroCard({ b, entry }) {
-    const href = entry.hash;
+    const href = currentHash(b, entry);
     return h("section.home-hero", { "aria-labelledby": "home-hero-title" },
       h("a.home-hero-cover", { href, tabindex: "-1", "aria-hidden": "true" }, cover(b, "lg")),
       h("div.home-hero-text",
@@ -115,7 +116,7 @@ export function mountHome(root) {
 
   function card({ b, entry }) {
     const building = b.status === "building";
-    const href = building ? (b.job ? `#/studio/job/${b.job.id}` : null) : (entry?.hash || readerHref(b));
+    const href = building ? (b.job ? `#/studio/job/${b.job.id}` : null) : (entry ? currentHash(b, entry) : readerHref(b));
     const where = whereLine(b, entry);
     return h("li.home-card",
       h(href ? "a.home-card-link" : "div.home-card-link", { href, "aria-label": `${b.title}, ${where}` },
