@@ -5,16 +5,12 @@
 // nothing here can count, mark or place it. A chapter's key moments are worked out from its visible events alone, so a
 // key moment never depends on an event the reader has not reached.
 //
-// The rule, per chapter of the book being read:
-// - the main moment is the chapter's first turning point (`kind: "turn"`) in reading order, as the pipeline picks a
-//   chapter's plate moment (art.py `_main_moment`); with no turning point, the non-minor event naming the most entries
-//   (ties: the earliest);
-// - plus at most one more turning point at least KEY_GAP_BLOCKS blocks after the previous key one, KEY_CAP a chapter;
-// - an event with a visible picture always shows it, key or not (a small moment too: the picture exists);
+// The rule: every turning point (`kind: "turn"`) of the book being read is a key moment, with no cap and no gap, so each
+// turning point the Timeline lists has its place in the text. A chapter with no turning point has no key moment and no
+// placeholder (plain events are not offered for drawing here; the Timeline's own button still draws them).
+// - the chapter's first turning point is its `main` one;
+// - an event with a visible picture always shows it, key or not (a plain or small moment too: the picture exists);
 // - a small moment never gets a placeholder.
-
-export const KEY_CAP = 2;
-export const KEY_GAP_BLOCKS = 20;
 
 const finite = (x) => typeof x === "number" && Number.isFinite(x);
 
@@ -30,46 +26,23 @@ function ordered(events) {
  * `chapter` any key of the chapter it happens in (null or undefined: not placed in a chapter, never key).
  */
 export function keyMoments(events) {
-  const by = new Map();
-  for (const ev of Array.isArray(events) ? events : []) {
-    if (!ev || typeof ev.id !== "string" || ev.chapter == null || !finite(ev.ord) || !finite(ev.seq)) continue;
-    if (!by.has(ev.chapter)) by.set(ev.chapter, []);
-    by.get(ev.chapter).push(ev);
+  const seen = new Set(), out = [];
+  for (const ev of ordered(Array.isArray(events) ? events : [])) {
+    if (!ev || typeof ev.id !== "string" || ev.kind !== "turn" || ev.chapter == null || !finite(ev.ord) || !finite(ev.seq) || seen.has(ev.id)) continue;
+    seen.add(ev.id);
+    out.push({ id: ev.id, chapter: ev.chapter, main: !out.some((k) => k.chapter === ev.chapter) });
   }
-  const out = [];
-  for (const [chapter, list] of by) {
-    const evs = ordered(list);
-    const turns = evs.filter((ev) => ev.kind === "turn");
-    let main = turns[0] || null;
-    if (!main) {
-      let best = -1;
-      for (const ev of evs) {
-        if (ev.kind === "minor") continue;
-        const n = Array.isArray(ev.entities) ? new Set(ev.entities).size : 0;
-        if (n > best) { best = n; main = ev; }   // strictly more: a tie keeps the earliest
-      }
-    }
-    if (!main) continue;
-    const keys = [main];
-    for (const ev of turns) {
-      if (keys.length >= KEY_CAP) break;
-      if (ev === main || evs.indexOf(ev) < evs.indexOf(keys.at(-1))) continue;
-      if (ev.seq - keys.at(-1).seq >= KEY_GAP_BLOCKS) keys.push(ev);
-    }
-    keys.forEach((ev, i) => out.push({ id: ev.id, chapter, main: i === 0, ord: ev.ord, seq: ev.seq }));
-  }
-  return ordered(out).map(({ id, chapter, main }) => ({ id, chapter, main }));
+  return out;
 }
 
 /**
  * The figures of the text: [{ id, chapter, seq, ord, key, main, pictured }] in reading order, one per event shown.
  * - pictured: a Set of event ids with a visible picture (always shown);
- * - plated: a Set of chapter keys whose plate is visible (the plate shows the main moment, so it gets no placeholder);
  * - placeholders: whether key moments with no picture are shown as placeholders ("Pictures only" says no);
  * - picturesOn: the Reader's Pictures switch; off, nothing at all is shown (no picture, and no placeholder standing in
  *   for a picture that is only hidden).
  */
-export function inlineMoments(events, { pictured = new Set(), plated = new Set(), placeholders = true, picturesOn = true } = {}) {
+export function inlineMoments(events, { pictured = new Set(), placeholders = true, picturesOn = true } = {}) {
   if (!picturesOn) return [];
   const list = (Array.isArray(events) ? events : []).filter((ev) => ev && typeof ev.id === "string" && finite(ev.ord) && finite(ev.seq));
   const keys = new Map(keyMoments(list).map((k) => [k.id, k]));
@@ -79,7 +52,6 @@ export function inlineMoments(events, { pictured = new Set(), plated = new Set()
     const pic = pictured.has(ev.id);
     if (!pic) {
       if (!k || !placeholders || ev.kind === "minor") continue;
-      if (k.main && plated.has(k.chapter)) continue;
     }
     out.push({ id: ev.id, chapter: ev.chapter ?? null, seq: ev.seq, ord: ev.ord, key: Boolean(k), main: Boolean(k?.main), pictured: pic });
   }

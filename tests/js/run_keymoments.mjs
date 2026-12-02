@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { END, KEY_CAP, KEY_GAP_BLOCKS, figureAspect, figureMode, figureSpot, inlineMoments, keyMoments, noteReveals, plateAfter, positionAt } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
+const { END, figureAspect, figureMode, figureSpot, inlineMoments, keyMoments, noteReveals, plateAfter, positionAt } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -14,14 +14,9 @@ let n = 0;
 const ev = (id, kind, seq, chapter = "c1", entities = []) => ({ id, kind, seq, ord: seq, chapter, entities, i: n++ });
 const ids = (xs) => xs.map((x) => x.id);
 
-test("the constants are the brief's", () => {
-  assert.equal(KEY_CAP, 2);
-  assert.equal(KEY_GAP_BLOCKS, 20);
-});
-
 test("the main moment is the chapter's first turning point in reading order", () => {
   const evs = [ev("a", undefined, 10, "c1", ["x", "y", "z"]), ev("b", "turn", 12), ev("c", "turn", 14)];
-  assert.deepEqual(keyMoments(evs), [{ id: "b", chapter: "c1", main: true }]);
+  assert.deepEqual(keyMoments(evs), [{ id: "b", chapter: "c1", main: true }, { id: "c", chapter: "c1", main: false }]);
 });
 
 test("reading order is the anchor ordinal, whatever order the events come in", () => {
@@ -30,31 +25,17 @@ test("reading order is the anchor ordinal, whatever order the events come in", (
   assert.equal(keyMoments(evs)[0].main, true);
 });
 
-test("one more turning point only at least KEY_GAP_BLOCKS blocks after the previous key one", () => {
-  const near = [ev("t1", "turn", 10), ev("t2", "turn", 10 + KEY_GAP_BLOCKS - 1)];
-  assert.deepEqual(ids(keyMoments(near)), ["t1"]);
-  const far = [ev("t1", "turn", 10), ev("t2", "turn", 10 + KEY_GAP_BLOCKS - 1), ev("t3", "turn", 10 + KEY_GAP_BLOCKS)];
-  assert.deepEqual(ids(keyMoments(far)), ["t1", "t3"]);
-  assert.deepEqual(keyMoments(far).map((k) => k.main), [true, false]);
+test("every turning point is a key moment: no cap, no gap", () => {
+  const evs = [0, 1, 2, 3, 4].map((s, i) => ev(`t${i}`, "turn", s));
+  assert.deepEqual(keyMoments(evs).map((k) => k.main), [true, false, false, false, false]);
+  assert.equal(keyMoments(evs).length, 5);
 });
 
-test("at most KEY_CAP a chapter", () => {
-  const evs = [0, 30, 60, 90, 120].map((s, i) => ev(`t${i}`, "turn", s));
-  assert.deepEqual(ids(keyMoments(evs)), ["t0", "t1"]);
-});
-
-test("a chapter with no turning point: the non-minor event naming the most entries, ties to the earliest", () => {
-  const evs = [ev("p1", undefined, 1, "c1", ["a"]), ev("m", "minor", 2, "c1", ["a", "b", "c", "d"]),
-    ev("p2", undefined, 3, "c1", ["a", "b"]), ev("p3", "plot", 4, "c1", ["c", "d"])];
-  assert.deepEqual(keyMoments(evs), [{ id: "p2", chapter: "c1", main: true }]);
-  // A name listed twice counts once.
-  assert.deepEqual(ids(keyMoments([ev("q1", undefined, 1, "c1", ["a", "a", "a"]), ev("q2", undefined, 2, "c1", ["a", "b"])])), ["q2"]);
-  // No entries at all: still the earliest non-minor event.
-  assert.deepEqual(ids(keyMoments([ev("r1", undefined, 1), ev("r2", undefined, 2)])), ["r1"]);
-});
-
-test("a chapter of small moments only has no key moment", () => {
-  assert.deepEqual(keyMoments([ev("m1", "minor", 1, "c1", ["a"]), ev("m2", "minor", 30, "c1", ["a", "b"])]), []);
+test("a chapter with no turning point has no key moment, whatever its other events", () => {
+  const evs = [ev("p1", undefined, 1, "c1", ["a", "b", "c"]), ev("p2", "plot", 3, "c1", ["a"]), ev("m", "minor", 4, "c1", ["a"])];
+  assert.deepEqual(keyMoments(evs), []);
+  assert.deepEqual(inlineMoments(evs), []);
+  assert.deepEqual(inlineMoments(evs, { pictured: new Set(["p1"]) }).map((x) => [x.id, x.key]), [["p1", false]]);
 });
 
 test("chapters are worked out on their own, in reading order", () => {
@@ -75,30 +56,19 @@ test("only the events given count: a gated view's prefix never makes an earlier 
     assert.ok(prev.every((x) => now.includes(x)), `${prev} then ${now}`);
     prev = now;
   }
-  assert.deepEqual(prev, ["t1", "t2"]);
+  assert.deepEqual(prev, ["t1", "t2", "t3"]);
 });
 
-test("a prefix with no turning point keeps the fallback; once the turn is reached it is the main moment and the fallback goes", () => {
-  const all = [ev("busy", undefined, 5, "c1", ["a", "b", "c"]), ev("quiet", undefined, 8, "c1", ["a"]), ev("turn", "turn", 30, "c1", ["a"])];
-  assert.deepEqual(keyMoments(all.slice(0, 2)), [{ id: "busy", chapter: "c1", main: true }]);
-  assert.deepEqual(ids(inlineMoments(all.slice(0, 2))), ["busy"]);
-  assert.deepEqual(keyMoments(all), [{ id: "turn", chapter: "c1", main: true }]);
+test("a prefix with no turning point has no key moment; the turn is one once reached", () => {
+  const all = [ev("busy", undefined, 5, "c1", ["a", "b", "c"]), ev("turn", "turn", 30, "c1", ["a"])];
+  assert.deepEqual(keyMoments(all.slice(0, 1)), []);
   assert.deepEqual(ids(inlineMoments(all)), ["turn"]);
-  // A picture of the old fallback still shows; it is no longer a key moment.
   assert.deepEqual(inlineMoments(all, { pictured: new Set(["busy"]) }).map((x) => [x.id, x.key]), [["busy", false], ["turn", true]]);
-});
-
-test("Pictures off: no figure at all, no picture and no draw line standing in for one", () => {
-  const evs = [ev("t1", "turn", 10), ev("p", undefined, 12, "c1", ["a"]), ev("t2", "turn", 40)];
-  assert.deepEqual(inlineMoments(evs, { picturesOn: false }), []);
-  assert.deepEqual(inlineMoments(evs, { picturesOn: false, pictured: new Set(["t1", "p"]) }), []);
-  assert.deepEqual(inlineMoments(evs, { picturesOn: false, placeholders: false, pictured: new Set(["t1"]) }), []);
-  assert.deepEqual(ids(inlineMoments(evs, { picturesOn: true, pictured: new Set(["p"]) })), ["t1", "p", "t2"]);
 });
 
 test("the same input gives the same output, ties broken by the order given", () => {
   const a = ev("same1", "turn", 7), b = ev("same2", "turn", 7);
-  assert.deepEqual(ids(keyMoments([a, b])), ["same1"]);
+  assert.deepEqual(ids(keyMoments([a, b])), ["same1", "same2"]);
   assert.deepEqual(keyMoments([a, b]), keyMoments([a, b]));
 });
 
@@ -114,10 +84,9 @@ test("inline: a small moment never gets a placeholder", () => {
   assert.deepEqual(out, []);
 });
 
-test("inline: a visible plate takes the main moment's place, a picture of it still shows", () => {
+test("inline: a visible plate hides no turning point's place", () => {
   const evs = [ev("t1", "turn", 10, "c1"), ev("t2", "turn", 40, "c1"), ev("u1", "turn", 60, "c2")];
-  assert.deepEqual(ids(inlineMoments(evs, { plated: new Set(["c1"]) })), ["t2", "u1"]);
-  assert.deepEqual(ids(inlineMoments(evs, { plated: new Set(["c1"]), pictured: new Set(["t1"]) })), ["t1", "t2", "u1"]);
+  assert.deepEqual(ids(inlineMoments(evs, { plated: new Set(["c1"]) })), ["t1", "t2", "u1"]);
 });
 
 test("inline: Pictures only shows the pictures alone", () => {

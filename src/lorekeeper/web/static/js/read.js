@@ -539,23 +539,12 @@ export function createReading(ctx) {
 
   // ---- pictures of key moments in the text -------------------------------------------------------
   // After an event's anchor paragraph: its visible picture (the latest, as the Timeline shows), or for a key moment with
-  // none (keymoments.js: about one or two a chapter) a quiet placeholder with "Draw this moment". Only the view's events
+  // none (keymoments.js: every turning point) a quiet placeholder with "Draw this moment". Only the view's events
   // and visiblePictures() are given, so nothing past the position is placed, counted or named. Nothing here moves the
   // block being read: every change is made inside keepPlace, and a figure revealed by scrolling on goes at the first
   // paragraph break below the screen (the reader meets it next) and stays there; one already visible at load or after a
   // jump goes after the paragraph that follows its anchor (right after the anchor it could never be seen whole: the anchor
   // crossing the top line moves the position back before it). Moving back before an anchor takes its figure away.
-  /** The chapters (map numbers) whose plate is visible: the plate shows the main moment, so it gets no placeholder. */
-  function platedChapters() {
-    const out = new Set();
-    const chs = map()?.chapters || [];
-    for (const p of ctx.plates()) {
-      const sp = ctx.plateSpot ? ctx.plateSpot(p) : null;
-      const i = sp?.chapter ? chs.findIndex((x) => x.start === sp.chapter.start) : -1;
-      if (i >= 0) out.add(i + 1);
-    }
-    return out;
-  }
   function blockOf(seq) { return chapterOfSeq(seq)?.blocks.find((b) => b.seq === seq) || null; }
   /** The first block in the page whose bottom is at or below the bottom of the reading viewport (null: the text ends on
    *  screen); measured once per paint. */
@@ -566,7 +555,6 @@ export function createReading(ctx) {
     while (lo < hi) { const mid = (lo + hi) >> 1; if (els[mid].getBoundingClientRect().bottom >= line - 0.5) hi = mid; else lo = mid + 1; }
     return lo < els.length ? +els[lo].dataset.seq : null;
   }
-  const lastSeq = () => st.chapters.at(-1)?.blocks.at(-1)?.seq ?? null;
   function figureNode(w, pics) {
     const sum = w.summary || "";
     if (pics.length) {
@@ -611,7 +599,7 @@ export function createReading(ctx) {
       const byId = new Map(evs.map((ev) => [ev.id, ev]));
       const pics = new Map();
       for (const ev of evs) { const p = ctx.eventPictures(ev.id); if (p.length) pics.set(ev.id, p); }
-      want = inlineMoments(evs, { pictured: new Set(pics.keys()), plated: platedChapters(), placeholders: mode === "all" && ctx.canDrawMoments(),
+      want = inlineMoments(evs, { pictured: new Set(pics.keys()), placeholders: mode === "all" && ctx.canDrawMoments(),
         picturesOn: ctx.picturesOn ? ctx.picturesOn() : true })
         .map((w) => ({ ...w, summary: byId.get(w.id)?.summary || "", pics: pics.get(w.id) || [] }));
     }
@@ -639,7 +627,10 @@ export function createReading(ctx) {
         const next = c.blocks[i + 1]?.seq ?? null;
         if (!reading && next == null && c.rest.length) continue;
         if (reading && below === undefined) below = firstBelow();
-        const spot = figureSpot(w.seq, reading ? below : null, reading, lastSeq(), next);
+        // Only inside the figure's own chapter: below the screen may lie in the next chapter, and the Timeline lists the
+        // event under the chapter its anchor is in. The chapter's last block when the screen's foot is past it.
+        const inC = reading && below != null && below >= c.firstSeq && below <= c.lastSeq;
+        const spot = figureSpot(w.seq, inC ? below : null, reading, c.blocks.at(-1)?.seq ?? w.seq, next);
         after = spot === END ? `end:${c.n}` : spot;
         st.spots.set(w.id, after);
       }
@@ -839,7 +830,7 @@ export function createReading(ctx) {
     const byId = new Map(evs.map((ev) => [ev.id, ev]));
     const pics = new Map();
     for (const ev of evs) { const p = ctx.eventPictures(ev.id); if (p.length) pics.set(ev.id, p); }
-    const want = inlineMoments(evs, { pictured: new Set(pics.keys()), plated: platedChapters(), placeholders: mode === "all" && ctx.canDrawMoments(),
+    const want = inlineMoments(evs, { pictured: new Set(pics.keys()), placeholders: mode === "all" && ctx.canDrawMoments(),
       picturesOn: ctx.picturesOn ? ctx.picturesOn() : true }).map((w) => ({ ...w, summary: byId.get(w.id)?.summary || "", pics: pics.get(w.id) || [] }));
     st.figList = want;
     for (const w of want) {
@@ -847,7 +838,7 @@ export function createReading(ctx) {
       if (!c) continue;
       // After the paragraph that follows its anchor, else the chapter's last block (Scroll's rule for a figure at load).
       const next = w.seq + 1 <= mapSeqEnd(c) ? w.seq + 1 : w.seq;
-      out.push({ id: `ev:${w.id}`, seq: next, variant: "moment", pics: w.pics.length ? [picOf(w.pics.at(-1))] : [], summary: w.summary, alt: w.summary, caption: w.summary,
+      out.push({ id: `ev:${w.id}`, seq: next, end: mapSeqEnd(c), variant: "moment", pics: w.pics.length ? [picOf(w.pics.at(-1))] : [], summary: w.summary, alt: w.summary, caption: w.summary,
         open: () => openFigure(w.id), draw: () => ctx.drawMoment(w.id) });
     }
     // Chapter-end plates, plates anchored past their chapter and the chapter's comic.
