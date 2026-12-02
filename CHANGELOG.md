@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.48.0](https://github.com/nightspine/lorekeeper/compare/v0.47.2...v0.48.0) (2026-12-02)
+
+
+### Features
+
+* Home dashboard with indexed books first, the library second and a plain rail ([#303](https://github.com/nightspine/lorekeeper/issues/303)) ([348f96f](https://github.com/nightspine/lorekeeper/commit/348f96fa0c5a4c711c7bcbcad91b50b82dccbe58))
+
 ## [0.47.2](https://github.com/nightspine/lorekeeper/compare/v0.47.1...v0.47.2) (2026-12-02)
 
 
