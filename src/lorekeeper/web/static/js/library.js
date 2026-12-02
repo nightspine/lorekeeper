@@ -550,7 +550,7 @@ export function mountLibrary(root) {
         h("ul.pane-list", series.books.map((k) => byKey[k]).filter(Boolean).map((x) => h(`li${x.key === b.key ? ".here" : ""}`,
           h("a", { href: `#/book/${encodeURIComponent(x.key)}`, "aria-current": x.key === b.key ? "true" : null },
             h("span.subtle.num", `${x.series.index ?? "?"}.`), " ", x.title), statusChip(x))))) : null,
-      h("p.pane-more", h("a", { href: `#/book/${encodeURIComponent(b.key)}`, dataset: { act: "page" } }, "Versions, runs and book settings"))];
+      h("p.pane-more", h("a", { href: `#/book/${encodeURIComponent(b.key)}`, dataset: { act: "page" } }, "Book details"), " for versions, runs and picture style.")];
     if (!asSheet) {
       clear(pane, content);
       pane.scrollTop = scroll;

@@ -778,3 +778,5 @@ li.cast-edit .cast-merge { flex: none; }
 .fin-ask-book span { min-width: 0; overflow-wrap: anywhere; }
 @media (hover: hover) { .fin-ask-book:hover { background: var(--hover); } }
 @media (max-width: 640px) { .fin-ask-sheet .sheet-foot > .btn { min-height: 44px; } }
+a.more-item { text-decoration: none; }
+.book-details[hidden] { display: none; }
