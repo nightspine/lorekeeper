@@ -4,6 +4,7 @@
 import { lingerTimer } from "./lingertimer.js";
 
 const ICONS = {
+  home: '<path d="M3 11 12 4l9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/>',
   "book-open": '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
   wand: '<path d="m15 4 1.5-1.5M20 9l1.5-1.5M18 4l-1 1M14 2v2M22 10h-2M4 20 15 9"/><path d="m17 7-2-2"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',

@@ -62,6 +62,7 @@ function collect(query) {
 // ---- built-in providers ---------------------------------------------------------------------
 const go = (hash) => () => { location.hash = hash; };
 const NAV = [
+  { id: "nav-home", label: "Home", hint: "Your books", hash: "#/home" },
   { id: "nav-library", label: "Library", hint: "All books", hash: "#/library" },
   { id: "nav-ready", label: "Ready to read", hint: "Books with an index", hash: "#/library?show=ready" },
   { id: "nav-runs", label: "Runs", hint: "Generation jobs", hash: "#/studio" },

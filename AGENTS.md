@@ -23,7 +23,7 @@ uv run --extra web --extra claude lorekeeper web      # then open http://localho
 
 The first start prints the `admin` password once and asks for a new one at sign-in. For local development, `lorekeeper web --no-auth` skips sign-in.
 
-With no books, the Library opens on the bundled example index; press "Try it now" to open it in the Reader.
+The app opens on Home. With no indexed books it offers the bundled example index; press "Open the example" to open it in the Reader.
 
 ## Checks
 
