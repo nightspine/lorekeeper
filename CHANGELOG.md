@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.47.2](https://github.com/nightspine/lorekeeper/compare/v0.47.1...v0.47.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* every turning point gets its own draw spot in the reader, under the chapter the Timeline lists it ([#300](https://github.com/nightspine/lorekeeper/issues/300)) ([bd225d4](https://github.com/nightspine/lorekeeper/commit/bd225d457617188110a567474c6860ae11c24735))
+
 ## [0.47.1](https://github.com/nightspine/lorekeeper/compare/v0.47.0...v0.47.1) (2026-12-01)
 
 
