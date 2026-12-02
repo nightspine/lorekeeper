@@ -539,7 +539,7 @@ export function createReading(ctx) {
 
   // ---- pictures of key moments in the text -------------------------------------------------------
   // After an event's anchor paragraph: its visible picture (the latest, as the Timeline shows), or for a key moment with
-  // none (keymoments.js: about one or two a chapter) a quiet placeholder with "Draw this moment". Only the view's events
+  // none (keymoments.js: every turning point) a quiet placeholder with "Draw this moment". Only the view's events
   // and visiblePictures() are given, so nothing past the position is placed, counted or named. Nothing here moves the
   // block being read: every change is made inside keepPlace, and a figure revealed by scrolling on goes at the first
   // paragraph break below the screen (the reader meets it next) and stays there; one already visible at load or after a
