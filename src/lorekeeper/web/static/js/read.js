@@ -545,17 +545,6 @@ export function createReading(ctx) {
   // paragraph break below the screen (the reader meets it next) and stays there; one already visible at load or after a
   // jump goes after the paragraph that follows its anchor (right after the anchor it could never be seen whole: the anchor
   // crossing the top line moves the position back before it). Moving back before an anchor takes its figure away.
-  /** The chapters (map numbers) whose plate is visible: the plate shows the main moment, so it gets no placeholder. */
-  function platedChapters() {
-    const out = new Set();
-    const chs = map()?.chapters || [];
-    for (const p of ctx.plates()) {
-      const sp = ctx.plateSpot ? ctx.plateSpot(p) : null;
-      const i = sp?.chapter ? chs.findIndex((x) => x.start === sp.chapter.start) : -1;
-      if (i >= 0) out.add(i + 1);
-    }
-    return out;
-  }
   function blockOf(seq) { return chapterOfSeq(seq)?.blocks.find((b) => b.seq === seq) || null; }
   /** The first block in the page whose bottom is at or below the bottom of the reading viewport (null: the text ends on
    *  screen); measured once per paint. */
@@ -610,7 +599,7 @@ export function createReading(ctx) {
       const byId = new Map(evs.map((ev) => [ev.id, ev]));
       const pics = new Map();
       for (const ev of evs) { const p = ctx.eventPictures(ev.id); if (p.length) pics.set(ev.id, p); }
-      want = inlineMoments(evs, { pictured: new Set(pics.keys()), plated: platedChapters(), placeholders: mode === "all" && ctx.canDrawMoments(),
+      want = inlineMoments(evs, { pictured: new Set(pics.keys()), placeholders: mode === "all" && ctx.canDrawMoments(),
         picturesOn: ctx.picturesOn ? ctx.picturesOn() : true })
         .map((w) => ({ ...w, summary: byId.get(w.id)?.summary || "", pics: pics.get(w.id) || [] }));
     }
@@ -841,7 +830,7 @@ export function createReading(ctx) {
     const byId = new Map(evs.map((ev) => [ev.id, ev]));
     const pics = new Map();
     for (const ev of evs) { const p = ctx.eventPictures(ev.id); if (p.length) pics.set(ev.id, p); }
-    const want = inlineMoments(evs, { pictured: new Set(pics.keys()), plated: platedChapters(), placeholders: mode === "all" && ctx.canDrawMoments(),
+    const want = inlineMoments(evs, { pictured: new Set(pics.keys()), placeholders: mode === "all" && ctx.canDrawMoments(),
       picturesOn: ctx.picturesOn ? ctx.picturesOn() : true }).map((w) => ({ ...w, summary: byId.get(w.id)?.summary || "", pics: pics.get(w.id) || [] }));
     st.figList = want;
     for (const w of want) {

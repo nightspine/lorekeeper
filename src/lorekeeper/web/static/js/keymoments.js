@@ -38,12 +38,11 @@ export function keyMoments(events) {
 /**
  * The figures of the text: [{ id, chapter, seq, ord, key, main, pictured }] in reading order, one per event shown.
  * - pictured: a Set of event ids with a visible picture (always shown);
- * - plated: accepted and ignored. A chapter plate does not say which event it shows, so it hides no turning point's place;
  * - placeholders: whether key moments with no picture are shown as placeholders ("Pictures only" says no);
  * - picturesOn: the Reader's Pictures switch; off, nothing at all is shown (no picture, and no placeholder standing in
  *   for a picture that is only hidden).
  */
-export function inlineMoments(events, { pictured = new Set(), plated = new Set(), placeholders = true, picturesOn = true } = {}) {
+export function inlineMoments(events, { pictured = new Set(), placeholders = true, picturesOn = true } = {}) {
   if (!picturesOn) return [];
   const list = (Array.isArray(events) ? events : []).filter((ev) => ev && typeof ev.id === "string" && finite(ev.ord) && finite(ev.seq));
   const keys = new Map(keyMoments(list).map((k) => [k.id, k]));

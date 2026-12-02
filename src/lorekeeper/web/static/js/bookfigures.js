@@ -18,7 +18,8 @@ const finite = (x) => typeof x === "number" && Number.isFinite(x);
  *   displayed whether the target's section is the one on screen
  *   later     the seqs of the section's blocks that start on a later page than the one on screen, in order (displayed only)
  *   limit     the last block of the chapter the figure belongs to: a section can hold several chapters, and the Timeline lists
- *             the event under its own, so the figure never goes past it (null: no limit)
+ *             the event under its own, so the figure never goes past it: with no later page starting inside the chapter it
+ *             waits (null: no limit)
  */
 export function resolveSpot({ target, kept = null, displayed = false, later = [], limit = null }) {
   if (finite(kept)) return kept;
@@ -29,7 +30,7 @@ export function resolveSpot({ target, kept = null, displayed = false, later = []
   if (later.includes(target)) return target;
   const next = later.find((s) => s > target);
   if (!finite(next)) return null;
-  if (finite(limit) && next > limit) return limit;   // the chapter ends before that page starts: at its last block
+  if (finite(limit) && next > limit) return null;   // that page starts in a later chapter: wait, never on the page being read
   return next;
 }
 
