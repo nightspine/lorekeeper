@@ -2,7 +2,7 @@ import { api } from "./api.js";
 import { claimHash, parseHash, pushParams, setParams } from "./app.js";
 import { entryTab, readEntry, TAB_NAMES, tabSwitchEntry, wayBack, wayBackLabel } from "./wayback.js";
 import { readingList, rememberReading } from "./reading.js";
-import { chapterReached, chapterShown, placed } from "./chaptershown.js";
+import { UNREAD_NOTE, chapterReached, chapterShown, firstUnread, placed } from "./chaptershown.js";
 import { afterFailedSwitch, askAbout, chosenFinished, question, questionHint, rememberedFinished, rememberFinished, seedFromReading, startFinished } from "./finished.js";
 import { loadBookStyle, openBookStyle } from "./bookpreviews.js";
 import { announce, clear, describe, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
@@ -984,15 +984,19 @@ export function mountReader(root) {
     const submit = () => go(Math.min(100, Math.max(0, +pct.value || 0)) / 100);
     pct.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); submit(); } });
     const here = hereChapter();
+    const reached = s.map.exact ? s.map.chapters.map((c) => chapterIsReached(c)) : [];
     const rows = s.map.exact ? s.map.chapters.map((c, i) => {
       const next = s.map.chapters[i + 1]?.start;
       const nowHere = here && here.start === c.start;
       // A chapter after the position is named by its number only (chaptershown.js), never by its title.
       const name = chapterName(c);
-      return h(`li.jump-row${nowHere ? ".now" : ""}`,
+      return h(`li.jump-row${nowHere ? ".now" : ""}${reached[i] ? "" : ".ahead"}`,
         h("button.jump-go", { type: "button", "aria-current": nowHere ? "true" : null, on: { click: () => go(s.map.blockStart(c.start)) } }, h("span.jump-name", name)),
         h("button.jump-end", { type: "button", "aria-label": `End of ${name}`, on: { click: () => go(next != null ? s.map.blockStart(next) : 1) } }, "End"));
     }) : [];
+    // One quiet line before the first unread chapter, so the numbered rows read as held back, not as missing titles.
+    const cut = firstUnread(reached);
+    if (cut >= 0) rows.splice(cut, 0, h("li.unread-divider", UNREAD_NOTE));
     const list = rows.length ? h("ol.jump-list", rows) : h("p.hint", "Chapter marks need the book file in the library.");
     const sh = openSheet({ title: "Jump to", focus: pct,
       content: [h("div.jump-field", h("label.label", { for: "jump-pct" }, "Percent of the book"), h("div.jump-pct-row", pct, h("button.btn.primary", { type: "button", on: { click: submit } }, "Go"))), list] });
@@ -1455,13 +1459,16 @@ export function mountReader(root) {
       const c = s.map.chapters[i];
       if (c) t.classList.toggle("part", /^(part|book)\b/i.test(c.title) && chapterIsReached(c));
     });
-    const sig = `${s.key}|${names.join("\u0001")}`;
+    const cut = firstUnread(s.map.chapters.map((c) => chapterIsReached(c)));
+    const sig = `${s.key}|${cut}|${names.join("\u0001")}`;
     if (el.chapSel.dataset.sig === sig) return;
     el.chapSel.dataset.sig = sig;
-    clear(el.chapSel, h("option", { value: "" }, "Chapter…"),
-      s.map.chapters.map((c, i) => h("optgroup", { label: names[i] },
-        h("option", { value: `start:${c.start}` }, `Start of ${names[i]}`),
-        h("option", { value: `end:${c.start}` }, `End of ${names[i]}`))));
+    const groups = s.map.chapters.map((c, i) => h("optgroup", { label: names[i] },
+      h("option", { value: `start:${c.start}` }, `Start of ${names[i]}`),
+      h("option", { value: `end:${c.start}` }, `End of ${names[i]}`)));
+    // Optgroups cannot nest, so the unread chapters are introduced by one disabled line before the first of them.
+    if (cut >= 0) groups.splice(cut, 0, h("option.unread-divider", { value: "", disabled: true }, UNREAD_NOTE));
+    clear(el.chapSel, h("option", { value: "" }, "Chapter…"), groups);
   }
 
   /** The series controls: which book, the reading order, and which earlier books are finished. They sit in a bar on

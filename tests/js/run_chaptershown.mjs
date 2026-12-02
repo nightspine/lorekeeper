@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const js = join(here, "../../src/lorekeeper/web/static/js");
-const { bookReach, chapterReached, chapterShown, maskRunText, maskTitles, placed, unreadName } = await import(join(js, "chaptershown.js"));
+const { UNREAD_NOTE, bookReach, chapterReached, chapterShown, firstUnread, maskRunText, maskTitles, placed, unreadName } = await import(join(js, "chaptershown.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -131,6 +131,16 @@ test("maskRunText: an unknown or empty chapter list withholds the text, whatever
   assert.equal(maskRunText("whatever", [], "all"), "whatever");
   assert.equal(maskRunText("[4/9] Mina Harker's Journal", book, { p: 0.3 }), "[4/9] Chapter 3");
   assert.equal(maskRunText(null, [], null), null);
+});
+
+test("firstUnread: the first row not reached, from flags or rows; -1 when all are", () => {
+  assert.equal(firstUnread([true, true, false, false]), 2);
+  assert.equal(firstUnread([{ reached: true }, { reached: false }]), 1);
+  assert.equal(firstUnread([false, false]), 0);
+  assert.equal(firstUnread([true, true]), -1);
+  assert.equal(firstUnread([]), -1);
+  assert.equal(firstUnread(null), -1);
+  assert.match(UNREAD_NOTE, /^Not read yet\./);
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
