@@ -5,6 +5,7 @@
 import { api } from "./api.js";
 import { parseHash } from "./app.js";
 import { cover, partLine } from "./build.js";
+import { currentHash } from "./openversion.js";
 import { readingLine, readingList, onReading } from "./reading.js";
 import { clear, fmtInt, h, icon, loadError, loading } from "./dom.js";
 
@@ -15,6 +16,7 @@ const readerHref = (b) => {
   const d = b.versions.find((v) => v.isDefault) || b.versions[0];
   return d ? `#/reader?i=${encodeURIComponent(d.key)}` : null;
 };
+const bookHref = (b) => `#/book/${encodeURIComponent(b.key)}`;
 const updatedAt = (b) => Math.max(0, ...b.versions.map((v) => Date.parse(v.updated) || 0));
 const SIDE_MAX = 6;
 // A title that is only an ISBN or a long number ("0062407805 (N)", "978-0-06-240780-2") is a file name, not a title:
@@ -93,7 +95,7 @@ export function mountHome(root) {
   }
 
   function heroCard({ b, entry }) {
-    const href = entry.hash;
+    const href = currentHash(b, entry);
     return h("section.home-hero", { "aria-labelledby": "home-hero-title" },
       h("a.home-hero-cover", { href, tabindex: "-1", "aria-hidden": "true" }, cover(b, "lg")),
       h("div.home-hero-text",
@@ -102,7 +104,9 @@ export function mountHome(root) {
         authors(b) ? h("p.home-author", authors(b)) : null,
         h("p.home-where", readingLine(entry)),
         bar(entry.p),
-        h("a.btn.primary.home-continue", { href }, icon("book-open"), "Continue reading")));
+        h("div.home-hero-actions",
+          h("a.btn.primary.home-continue", { href }, icon("book-open"), "Continue reading"),
+          h("a.home-details", { href: bookHref(b), "aria-label": `Book details, ${b.title}` }, "Book details"))));
   }
 
   function shelf(mine, hero) {
@@ -115,14 +119,15 @@ export function mountHome(root) {
 
   function card({ b, entry }) {
     const building = b.status === "building";
-    const href = building ? (b.job ? `#/studio/job/${b.job.id}` : null) : (entry?.hash || readerHref(b));
+    const href = building ? (b.job ? `#/studio/job/${b.job.id}` : null) : (entry ? currentHash(b, entry) : readerHref(b));
     const where = whereLine(b, entry);
     return h("li.home-card",
       h(href ? "a.home-card-link" : "div.home-card-link", { href, "aria-label": `${b.title}, ${where}` },
         cover(b, "md"),
         h("span.home-card-title", b.title),
         h("span.home-card-where", { class: building ? "home-building" : null }, where),
-        entry && !building ? bar(entry.p) : null));
+        entry && !building ? bar(entry.p) : null),
+      h("a.home-details.home-card-details", { href: bookHref(b), "aria-label": `Book details, ${b.title}` }, "Details"));
   }
 
   /** No index yet: the bundled example, and the two ways to bring a book. */

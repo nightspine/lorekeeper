@@ -337,3 +337,4 @@ body:has(#lib-upload:focus-visible) label[for="lib-upload"] { outline: 2px solid
 .rm-cap { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rm-item .btn { flex: none; }
 @media (max-width: 640px) { .rm-item .btn { min-height: 44px; } .rm-cap { white-space: normal; } }
+@media (max-width: 640px) { .pane-more a { display: inline-block; padding: 13px 0; } }

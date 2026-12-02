@@ -1005,6 +1005,8 @@ export function mountReader(root) {
   function openMore() {
     const items = [];
     if (canEdit()) items.push(h("button.more-item", { type: "button", on: { click: () => { closeTop(); setEdit(!s.edit); } } }, icon(s.edit ? "check" : "pen"), s.edit ? "Done editing" : "Edit this index"));
+    const here = !preview && catalogBook();
+    if (here) items.push(h("a.more-item", { href: `#/book/${encodeURIComponent(here.key)}`, on: { click: () => closeTop() } }, icon("book-open"), "Book details"));
     if (!preview) items.push(h("button.more-item", { type: "button", on: { click: () => { closeTop(); pickBook(); } } }, icon("layers"), "Switch book"));
     if (canBookStyle()) items.push(h("button.more-item", { type: "button", on: { click: () => { closeTop(); openStyleSheet(); } } }, icon("feather"), "Picture style"));
     if (!preview && s.art.styles.length) {
@@ -1026,7 +1028,7 @@ export function mountReader(root) {
     el.headFacts = h("span.rd-cover");
     const head = h("header.page-head.rd-head",
       h("div.rd-title", h("h1", s.doc.work.title), el.headLine),
-      el.headActions = h("div.reader-switch", el.artCtl = h("span.art-ctl"), editButton(), preview ? null : h("button.btn.quiet.switch-book", { type: "button", "aria-label": "Switch book", title: "Switch book", on: { click: pickBook } }, icon("layers"), h("span.btn-lbl", "Switch book"))));
+      el.headActions = h("div.reader-switch", el.artCtl = h("span.art-ctl"), editButton(), el.detailsLink = h("a.btn.quiet.book-details", { hidden: true, href: "#/book/" }, icon("book-open"), h("span.btn-lbl", "Book details")), preview ? null : h("button.btn.quiet.switch-book", { type: "button", "aria-label": "Switch book", title: "Switch book", on: { click: pickBook } }, icon("layers"), h("span.btn-lbl", "Switch book"))));
     paintHead();
     wrap.classList.toggle("editing", s.edit);
 
@@ -1249,6 +1251,8 @@ export function mountReader(root) {
     const book = catalogBook();
     const series = book?.series ? s.catalog.series.find((g) => g.id === book.series.id) : null;
     const authors = s.doc.work.authors.join(", ") || "Unknown author";
+    // "Book details": the book page (versions, runs, picture style). Not for a community preview or an index with no catalog book.
+    if (el.detailsLink) { el.detailsLink.hidden = !book || Boolean(preview); if (book) el.detailsLink.href = `#/book/${encodeURIComponent(book.key)}`; }
     clear(el.headLine, book ? h("a", { href: `#/book/${encodeURIComponent(book.key)}`, title: "Versions, runs and book settings" }, authors) : authors,
       series ? [", ", h("a", { href: `#/series/${encodeURIComponent(series.id)}` }, series.name), bookNo(book.series) ? `, ${bookNo(book.series)}` : ""] : null);
     // Provenance (who built the index, review state, versions) lives on the book page.
