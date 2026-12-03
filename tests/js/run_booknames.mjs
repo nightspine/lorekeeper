@@ -128,6 +128,35 @@ test("a nested tagged block keeps its own text; the style is injected once", asy
   assert.equal(all(d.documentElement).filter((x) => x.attrs.id === "lk-booknames").length, 1);
 });
 
+test("the page on screen is lit from a view gated at its last block; later blocks and other sections keep the position's view", () => {
+  const base = { entities: [view.entities[0]] };   // the position's view holds only Mina
+  const screen = { entities: [view.entities[0], view.entities[1]] };   // gated at block 8, that block counted: Count Dracula too
+  const asked = [];
+  const mk = (last) => ctx({ view: base, lastOnScreen: () => last, viewAt: (seq) => { asked.push(seq); return screen; } });
+  const blk = (s) => el("p", { "data-lk-seq": String(s) }, "Mina Murray saw Count Dracula.");
+  const d = page(blk(7), blk(8), blk(9));
+  apply(d, { index: 0 }, mk(8));
+  const ps = all(d.documentElement).filter((x) => x.localName === "p");
+  assert.deepEqual(asked, [8]);
+  assert.match(html(ps[0]), /<span\.lk-t-person>Count Dracula<\/span>/);   // on screen, past its reveal: lit before the page turn
+  assert.match(html(ps[1]), /<span\.lk-t-person>Count Dracula<\/span>/);
+  assert.ok(!/Count Dracula<\/span>/.test(html(ps[2])));   // past the last block on screen: the position's view
+  assert.match(html(ps[2]), /<span\.lk-t-person>Mina Murray<\/span>/);
+  // A section that is not on screen (lastOnScreen null) never asks for the wider view.
+  const d2 = page(blk(7), blk(8));
+  asked.length = 0;
+  apply(d2, { index: 1 }, mk(null));
+  assert.deepEqual(asked, []);
+  assert.ok(!/Count Dracula<\/span>/.test(html(all(d2.documentElement).filter((x) => x.localName === "p")[0])));
+});
+test("a name the wider view reveals is still lit only where its own reveal point allows", () => {
+  const screen = { entities: view.entities.slice(0, 2) };
+  const d = page(el("p", { "data-lk-seq": "5" }, "Count Dracula came."), el("p", { "data-lk-seq": "8" }, "Count Dracula came."));
+  apply(d, { index: 0 }, ctx({ view: { entities: [] }, lastOnScreen: () => 8, viewAt: () => screen }));
+  const ps = all(d.documentElement).filter((x) => x.localName === "p");
+  assert.ok(!/<span/.test(html(ps[0])));   // block 5 ends at 0.6, before 0.8
+  assert.match(html(ps[1]), /<span\.lk-t-person>Count Dracula<\/span>/);
+});
 test("names is the decorator shape", () => { assert.equal(names.apply, apply); assert.equal(names.clear, clear); });
 
 await chain;

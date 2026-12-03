@@ -115,6 +115,18 @@ def test_the_check_and_fix_keep_the_redraw_gates(env, eye):
         assert r.status_code == 409 and r.json()["code"] == "busy", route
 
 
+def test_redraw_fix_and_refs_are_refused_while_a_build_writes_the_index(env, eye):
+    old = one_picture(env)
+    build = jobs_mod.Job(id="build1", book_id="", book_title="Millbrook", config={}, output=str(env.index), status="running")
+    env.jobs.jobs["build1"] = build
+    for route, body in (("redraw", {}), ("fix", {"faults": [HEAD]})):
+        r = env.c.post(f"/api/library/{KEY}/art/{old['id']}/{route}", json=body)
+        assert r.status_code == 409 and r.json()["code"] == "building", route
+    r = env.c.put(f"/api/library/{KEY}/art/{old['id']}/refs", json={"refs": []})
+    assert r.status_code == 409 and r.json()["code"] == "building"
+    build.status = "done"
+
+
 def test_fix_edits_the_picture_in_its_place_and_undo_brings_it_back(env):
     old = one_picture(env)
     old_bytes = env.c.get(old["url"]).content

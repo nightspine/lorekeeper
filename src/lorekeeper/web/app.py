@@ -2669,9 +2669,13 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                  "ref": (ref_json(il, [hit], slug_)[0]["url"] if hit else None), **worn_json(f)}
                 for f, hit in artmod.Illustrator.pair_figures(pr.figures, pr.references)]
 
-    def art_busy(h: str) -> None:
+    def art_busy(h: str, ctx: dict | None = None) -> None:
         if jobs.drawing(h):
             raise ArtRefusal(409, "busy", "Pictures are being drawn for this book. Try again once that run has finished.")
+        # A build writes its index after every part with fresh ids and gives them the previous version's ids at the end,
+        # so a picture drawn meanwhile can be left naming another thing. Routes that write or cache by index ids pass `ctx`.
+        if ctx is not None and jobs.writing(ctx["item"]["path"]):
+            raise ArtRefusal(409, "building", "This book's index is being rebuilt. Draw once the build has finished.")
 
     def art_route(fn):
         """Run a pictures route off the event loop (they read books and wait on models), answering refusals as
@@ -3391,7 +3395,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         def work():
             ctx = art_index(key)
             style = art_style(body.get("style"))
-            art_busy(ctx["hash"])
+            art_busy(ctx["hash"], ctx)
             quality = body.get("quality") or "standard"
             fin = art_finished(ctx, body)
             slug_ = arts.resolve(ctx["hash"], style)[0]
@@ -3458,7 +3462,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
                 raise ArtRefusal(422, "bad-prompt", "Give the refused prompt, at most 4,000 characters.")
             if len(reason) > 300:
                 raise ArtRefusal(422, "bad-reason", "Keep the reason to 300 characters.")
-            art_busy(ctx["hash"])
+            art_busy(ctx["hash"], ctx)
             quality = body.get("quality") or "standard"
             fin = art_finished(ctx, body)
             slug_ = arts.resolve(ctx["hash"], style)[0]
@@ -3518,7 +3522,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             if not text_ or len(text_) > 4000:
                 raise ArtRefusal(422, "bad-prompt", "Give the prompt to draw, at most 4,000 characters.")
             items = refs_request(ctx, body.get("refs"))     # the person's own pictures, checked before any call
-            art_busy(ctx["hash"])
+            art_busy(ctx["hash"], ctx)
             fin = art_finished(ctx, body)
             check = body.get("check", False)
             if not isinstance(check, bool):
@@ -3819,7 +3823,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         def work():
             ctx = art_index(key)
             slug_, rec = art_record(ctx, pid)
-            art_busy(ctx["hash"])
+            art_busy(ctx["hash"], ctx)
             if "refs" not in body:
                 raise ArtRefusal(422, "bad-refs", "Send the reference pictures to keep as refs.")
             items = refs_request(ctx, body.get("refs"), absent_ok=False)
@@ -3908,7 +3912,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             slug_, rec = art_record(ctx, pid)
             # the person's pictures: the record's own as stored, unless `refs` replaces them (`[]` drops them all)
             given_refs = refs_request(ctx, body["refs"], absent_ok=False) if "refs" in body else None
-            art_busy(ctx["hash"])
+            art_busy(ctx["hash"], ctx)
             with arts.lock(ctx["hash"], slug_):
                 slug_, rec = art_record(ctx, pid)       # read again under the lock: a `PUT .../refs` that came first stands
                 prov = rec.get("provider") if rec.get("provider") in llm.IMAGE_PROVIDERS else None
@@ -4101,7 +4105,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         `unchanged` serves the pipeline's own verdict as it built it (its results, never a count made from the request)."""
         ctx = art_index(key)
         slug_, rec = art_record(ctx, pid)
-        art_busy(ctx["hash"])
+        art_busy(ctx["hash"], ctx)
         fin = art_finished(ctx, body)
         checker = art_checker(body)
         with arts.lock(ctx["hash"], slug_):
