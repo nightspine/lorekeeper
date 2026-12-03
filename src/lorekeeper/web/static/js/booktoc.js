@@ -7,7 +7,7 @@
 // ("Chapter 7", the Reader's own chapter numbering where the entry matches a chapter of the chapter map, else
 // "Section k" by its place), never its label, in text, titles, accessible names or the question asked before jumping to it.
 
-import { chapterReached, unreadName } from "./chaptershown.js";
+import { UNREAD_NOTE, chapterReached, firstUnread, unreadName } from "./chaptershown.js";
 
 /** foliate's nested toc ([{label, href, subitems?}]) as one list in reading order: [{label, href, depth}]. */
 export function flattenToc(toc, depth = 0, out = []) {
@@ -77,10 +77,13 @@ export function openContents(o) {
   const paint = () => {
     const rows = o.rows();
     const had = list.contains(document.activeElement) ? document.activeElement.closest(".bk-toc-item")?.dataset.key : null;
-    list.replaceChildren(...(rows.length ? rows.map((r) => h("li", { class: `bk-toc-item${r.reached ? "" : " ahead"}`, style: `--depth:${r.depth}`, dataset: { key: r.key } },
+    const items = rows.map((r) => h("li", { class: `bk-toc-item${r.reached ? "" : " ahead"}`, style: `--depth:${r.depth}`, dataset: { key: r.key } },
       h("button.bk-toc-go", { type: "button", disabled: r.disabled, "aria-current": r.current ? "true" : null, on: { click: () => o.go(r) } },
-        h("span.bk-toc-name", r.label), r.current ? h("span.bk-toc-here", "You're here") : null)))
-      : [h("li.bk-toc-empty", "This book has no table of contents.")]));
+        h("span.bk-toc-name", r.label), r.current ? h("span.bk-toc-here", "You're here") : null)));
+    // One quiet line before the first unread entry, so numbered entries read as held back, not as missing titles.
+    const at = firstUnread(rows.map((r) => r.reached || r.disabled));   // an entry with no place is neither
+    if (at >= 0) items.splice(at, 0, h("li.unread-divider", UNREAD_NOTE));
+    list.replaceChildren(...(rows.length ? items : [h("li.bk-toc-empty", "This book has no table of contents.")]));
     if (had != null) list.querySelector(`[data-key="${had}"] button`)?.focus({ preventScroll: true });
   };
   paint();

@@ -383,6 +383,9 @@ details.history .fact-list { padding-bottom: var(--space-3); }
 .jump-go { flex: 1 1 auto; min-width: 0; min-height: 48px; padding: 8px 4px; text-align: left; }
 .jump-name { display: block; overflow-wrap: anywhere; }
 .jump-row.now .jump-go { color: var(--beacon); font-weight: 650; }
+.jump-row.ahead .jump-go { color: var(--text-3); }
+/* The one line before the first unread chapter in a list of every chapter (Jump to, Book view Contents). */
+li.unread-divider { padding: 16px 4px 8px; border-bottom: 1px solid var(--line); color: var(--text-3); font-size: var(--text-sm); }
 .jump-end { flex: none; min-width: 56px; color: var(--text-3) !important; font-size: var(--text-sm) !important; }
 .jump-go:active, .jump-end:active { background: var(--hover); }
 .more-list { display: grid; }

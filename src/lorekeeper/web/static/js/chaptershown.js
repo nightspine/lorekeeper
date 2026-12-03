@@ -33,6 +33,16 @@ export function chapterShown(c, at, tidy = (t) => t) {
   return unreadName(c);
 }
 
+/** The quiet line a list of every chapter shows once, before its first unread row, so the rows after it read as held
+ *  back on purpose rather than as missing titles. */
+export const UNREAD_NOTE = "Not read yet. Titles appear when you get there.";
+
+/** Where that line goes in a list in book order: the index of the first row not reached (`reached` a list of booleans,
+ *  or of rows with a `reached` flag), or -1 when every row is reached. */
+export function firstUnread(reached) {
+  return (reached || []).findIndex((r) => !(typeof r === "object" && r !== null ? r.reached : r));
+}
+
 /** "Chapter 7" by the book's own number, else "Section k" by its place; never the title. */
 export function unreadName(c) {
   const k = Number.isInteger(c?.k) ? c.k : Number.isInteger(c?.n) ? c.n : null;

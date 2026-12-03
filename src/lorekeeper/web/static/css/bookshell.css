@@ -13,7 +13,7 @@
   background: none; border: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .bk-toc-go:disabled { color: var(--text-3); cursor: default; }
 .bk-toc-go[aria-current="true"] { background: var(--sel); font-weight: 600; }
-.bk-toc-item.ahead .bk-toc-go { color: var(--text-2); }
+.bk-toc-item.ahead .bk-toc-go { color: var(--text-3); }
 .bk-toc-here { flex: 0 0 auto; color: var(--ember); font-size: var(--text-xs, 12px); }
 .bk-toc-empty { padding: 16px 4px; color: var(--text-3); }
 @media (hover: hover) { .bk-toc-go:not(:disabled):hover { background: var(--hover); } }
