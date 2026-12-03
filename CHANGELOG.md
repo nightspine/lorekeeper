@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.50.0](https://github.com/nightspine/lorekeeper/compare/v0.49.0...v0.50.0) (2026-12-03)
+
+
+### Features
+
+* say Not read yet before unread chapters in the chapter lists ([#310](https://github.com/nightspine/lorekeeper/issues/310)) ([8011569](https://github.com/nightspine/lorekeeper/commit/801156910c35efbf5e6e62efc89f1a37948e821a))
+
 ## [0.49.0](https://github.com/nightspine/lorekeeper/compare/v0.48.0...v0.49.0) (2026-12-02)
 
 
