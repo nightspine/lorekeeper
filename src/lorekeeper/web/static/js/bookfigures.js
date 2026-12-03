@@ -166,9 +166,9 @@ const CSS = `
 .lk-fig-icon { opacity: .7; }
 .lk-fig-sum { flex: 1 1 auto; margin: 0; font-size: .85em; line-height: 1.4; text-indent: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .lk-fig-chapter { text-align: center; margin: 0 0 1em; }
-.lk-fig-quiet { border: 0; border-radius: 6px; padding: 0 10px; text-decoration: underline; text-underline-offset: 3px; opacity: .8; }
 .lk-fig-more { min-height: 44px; padding: 0 4px; font: inherit; font-size: .85em; color: inherit; background: none; border: 0; text-decoration: underline; cursor: pointer; }
 .lk-fig-draw { flex: none; min-height: 44px; padding: 0 14px; font: inherit; font-size: .85em; color: inherit; background: transparent; border: 1px solid rgba(127,127,127,.6); border-radius: 12px; cursor: pointer; }
+.lk-fig-draw.lk-fig-quiet { border: 0; border-radius: 6px; padding: 0 10px; text-decoration: underline; text-underline-offset: 3px; opacity: .8; }
 `;
 function sheetFor(doc) {
   if (doc.getElementById("lk-bookfigures")) return;

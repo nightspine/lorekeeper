@@ -114,7 +114,7 @@ export function createReading(ctx) {
     figs: new Map(), spots: new Map(), figBoxes: new Map(), reading: false, figList: [], revealed: new Map(),
     // The Book view: whether each figure arrived while the reader was turning pages forward (decided when first planned),
     // and the block on top at the last plan.
-    arrive: new Map(), bookPrev: null,
+    arrive: new Map(), readFrom: null,
   };
 
   // ---- preferences -------------------------------------------------------------------------------
@@ -838,17 +838,13 @@ export function createReading(ctx) {
   function picOf(p) { return { id: p.rec.id, src: figSrc(p, 1280), aspect: figureAspect(p.rec) }; }
   function bookItems() {
     const m = map();
-    // A figure that came into view as the reader turned pages forward (its reveal point lies between the block on top at the
-    // last plan and the one on top now) is met in the pages on screen, not behind them; decided when it is first planned.
-    // The block on top is noted once per view (a move makes a new one), so a second plan at the same position changes nothing.
-    const v = ctx.view();
-    if (!st.bookPrev || st.bookPrev.view !== v) st.bookPrev = { view: v, prev: st.bookPrev ? st.bookPrev.top : null, top: st.topSeq };
-    const prev = st.bookPrev.prev;
+    // A figure whose reveal block was passed by turning pages (at or after the block the reader last opened or jumped to,
+    // `st.readFrom`) is met in the pages on screen, not behind them, whenever its picture arrives; decided when first planned.
     if (!ctx.moments || !m?.exact || figureMode(prefs.figures) === "none") { st.figList = []; return []; }
     const mode = figureMode(prefs.figures);
     const anchorSeq = (id) => { const at = m.anchorPos(id); return Number.isFinite(at) ? m.seqAt(Math.max(0, at - 1e-9)) : null; };
     const arrived = (id, revealSeq) => {
-      if (!st.arrive.has(id)) st.arrive.set(id, Boolean(st.reading) && prev != null && Number.isInteger(revealSeq) && revealSeq >= prev);
+      if (!st.arrive.has(id)) st.arrive.set(id, Boolean(st.reading) && st.readFrom != null && Number.isInteger(revealSeq) && revealSeq >= st.readFrom);
       return st.arrive.get(id);
     };
     const fromName = (c) => (ctx.chapterName ? ctx.chapterName({ n: c.n, title: c.title }) : tidyTitle(c.title)) || `Section ${c.n}`;
@@ -983,6 +979,7 @@ export function createReading(ctx) {
     placeBook();
     // A move made while it opened (a Book Orbit sync, the ruler) wins over the place it was asked to open at.
     const at = st.topSeq ?? seq;
+    st.readFrom = at; st.reading = false;
     await view.open(at, readAt()[ctx.key()]);
     if (st.book !== view) return;
     refreshBook();
@@ -1017,6 +1014,7 @@ export function createReading(ctx) {
     if (seq == null) return;
     st.topSeq = seq;
     st.reading = false;   // a jump or another move: what it reveals keeps its own place
+    st.readFrom = seq;
     paintBar();
     st.bookAt = null;
     // The last page taken when it still holds this block (a refused page turn comes back to it), else the block's page.
@@ -1300,7 +1298,7 @@ export function createReading(ctx) {
       leave();
       st.gen++;
       st.chapters = []; st.plateKey = new Map(); st.lightKey = null; st.lastView = null; st.topSeq = null; st.myP = null; st.ords = null;
-      st.figs = new Map(); st.spots = new Map(); st.figBoxes = new Map(); st.figList = []; st.reading = false; st.revealed = new Map(); st.arrive = new Map(); st.bookPrev = null;
+      st.figs = new Map(); st.spots = new Map(); st.figBoxes = new Map(); st.figList = []; st.reading = false; st.revealed = new Map(); st.arrive = new Map(); st.readFrom = null;
       clear(flow); clear(status);
     },
     dispose() { this.reset(); root.remove(); },
