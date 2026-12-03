@@ -165,3 +165,8 @@ def test_name_after_an_opening_quote_counts_but_not_inside_a_word():
                    ("o'Brien", 0), ("d’Lucy", 0), ("xLucy", 0)]:
         assert len([f for f in m.find(raw) if "l" in f[2]]) == n, raw
     assert len(m.find("o'Brien")) == 0
+
+
+def test_a_possessive_pronoun_or_article_is_never_a_derived_form():
+    d = mentions.derive(_ents(("pope", "person", ["Her Holiness the Pope"])))
+    assert "Her" not in d["pope"] and "Pope" in d["pope"]

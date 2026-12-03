@@ -20,11 +20,13 @@ const finite = (x) => typeof x === "number" && Number.isFinite(x);
  *   limit     the last block of the chapter the figure belongs to: a section can hold several chapters, and the Timeline lists
  *             the event under its own, so the figure never goes past it: with no later page starting inside the chapter it
  *             waits (null: no limit)
+ *   onScreenFrom  the first block on the page on screen, given only for a figure that reveals nothing: a target at or after it
+ *             stays where it is
  *   arrived   the figure came into view as the reader turned pages forward: its own section is behind the reader, so it goes
  *             into the section on screen, at the first block that starts on a later page, whatever chapter that is (no
  *             limit), and waits while no section on screen has one
  */
-export function resolveSpot({ target, kept = null, displayed = false, later = [], limit = null, arrived = false }) {
+export function resolveSpot({ target, kept = null, displayed = false, later = [], limit = null, arrived = false, onScreenFrom = null }) {
   if (finite(kept)) return kept;
   if (!finite(target)) return null;
   if (arrived) {
@@ -34,6 +36,9 @@ export function resolveSpot({ target, kept = null, displayed = false, later = []
     return finite(first) ? first : null;
   }
   if (!displayed) return target;
+  // A figure that reveals nothing (the chapter-end button) goes right after its target even when that block is on the page:
+  // only the text after it moves, never the page's first block. A target on an earlier page would shift the page, so not that.
+  if (finite(onScreenFrom) && target >= onScreenFrom) return target;
   // On screen: the target itself when it already starts on a later page (it is then below the page), else the first block
   // that does, after the target. None yet: wait (the next page turn tries again).
   if (later.includes(target)) return target;
@@ -131,8 +136,13 @@ export function buildFigure(doc, item) {
         fig.appendChild(more);
       }
     }
-    if (item.caption) fig.appendChild(el(doc, "figcaption", "lk-fig-cap", item.caption));
-    if (item.note) fig.appendChild(el(doc, "p", "lk-fig-note", item.note));
+    // One quiet line for a picture met in another chapter: "From <chapter>." in the caption's own look, no title above it.
+    const from = /^From /.test(item.note || "");
+    if (from) fig.appendChild(el(doc, "figcaption", "lk-fig-cap", item.note));
+    else {
+      if (item.caption) fig.appendChild(el(doc, "figcaption", "lk-fig-cap", item.caption));
+      if (item.note) fig.appendChild(el(doc, "span", "lk-fig-note", item.note));
+    }
     return fig;
   }
   const box = el(doc, "div", "lk-fig lk-fig-empty");
@@ -200,7 +210,8 @@ export function apply(doc, section, ctx) {
   const later = ctx.laterSeqs?.(doc) ?? null;
   const want = new Map();
   for (const it of items) {
-    const spot = resolveSpot({ target: it.seq, kept: kept.get(it.id), displayed: Boolean(later), later: later || [], limit: it.arrived ? null : it.end, arrived: Boolean(it.arrived) });
+    const spot = resolveSpot({ target: it.seq, kept: kept.get(it.id), displayed: Boolean(later), later: later || [], limit: it.arrived ? null : it.end, arrived: Boolean(it.arrived),
+      onScreenFrom: it.variant === "draw" ? ctx.firstOnScreen?.(doc) ?? null : null });
     if (!finite(spot) || spot < lo || spot >= hi || !blockOf(spot)) continue;
     kept.set(it.id, spot);
     // Met after a page turn in another chapter than its own: it says which chapter it is from.

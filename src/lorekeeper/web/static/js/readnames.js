@@ -29,6 +29,9 @@ const isUpper = (c) => Boolean(c) && c !== c.toLowerCase() && c === c.toUpperCas
  * Extra forms for the visible people and creatures, as mentions.py `derive` makes them. `ents` are {id, type, names};
  * the answer maps an id to [[form, a name it came from]], one pair per source name (mentions.py lists each form once).
  */
+// A possessive pronoun or article is never a form on its own (mentions.py NEVER_FORMS).
+const NEVER_FORMS = new Set(["her", "his", "my", "our", "your", "their", "its", "the", "a", "an"]);
+
 export function derive(ents) {
   const people = new Set(ents.filter((e) => ALWAYS.has(e.type)).map((e) => e.id));
   const wordsOf = new Map();
@@ -52,7 +55,7 @@ export function derive(ents) {
       for (const c of cands) {
         const w = trimEnd(c);
         const ok = c.includes(" ") || t.length === 1 ? true
-          : w.length >= 3 && isUpper(w[0]) && !isTitle(w) && !PARTICLES.has(w.toLowerCase());
+          : w.length >= 3 && isUpper(w[0]) && !isTitle(w) && !PARTICLES.has(w.toLowerCase()) && !NEVER_FORMS.has(w.toLowerCase());
         // Every name a form comes from is kept (as [form, name] pairs), so the form is lit from the earliest one's reveal.
         if (ok && !spelled.has(c) && !forms.some((f) => f[0] === c && f[1] === n) && !c.split(" ").some((x) => others.has(x))) forms.push([c, n]);
       }

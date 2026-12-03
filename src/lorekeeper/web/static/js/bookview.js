@@ -170,6 +170,21 @@ export async function createBookView(o) {
   }
   /** The last block that starts on the page on screen or before it (null when `doc` is not the page on screen, or `doc` is
    *  omitted and no page is shown): everything after it is on a later page. */
+  function firstOnScreen(doc) {
+    const loc = view.lastLocation;
+    const c = view.renderer?.getContents?.()[0];
+    const range = loc?.range;
+    if (!range || !c || c.doc !== doc || range.startContainer?.ownerDocument !== doc) return null;
+    const eff = range.cloneRange();
+    if (eff.endContainer.nodeType === 1 && eff.endOffset === 0 && eff.endContainer !== doc.body) eff.setEndAfter(eff.endContainer);
+    for (const el of doc.querySelectorAll("[data-lk-seq]")) {
+      const [n, off] = firstPoint(el);
+      let at;
+      try { at = eff.comparePoint(n, off); } catch { at = 1; }
+      if (at === 0 || el === range.startContainer || el.contains(range.startContainer)) return +el.dataset.lkSeq;
+    }
+    return null;
+  }
   function lastOnScreen(doc = null) {
     const loc = view.lastLocation;
     const c = view.renderer?.getContents?.()[0];
@@ -191,7 +206,7 @@ export async function createBookView(o) {
     const item = items[index];
     if (!o.decorate?.length || !item || !st.mapped.get(index)) return false;
     const section = { index, first: starts[index] ?? 0, count: item.count > 0 ? item.count : 0 };
-    const ctx = { ...(o.context?.() ?? {}), laterSeqs, lastOnScreen, session: o.key };
+    const ctx = { ...(o.context?.() ?? {}), laterSeqs, lastOnScreen, firstOnScreen, session: o.key };
     let changed = false;
     for (const d of o.decorate) { try { if (d.apply(doc, section, ctx)) changed = true; } catch (e) { console.warn("Book view: a decorator failed", e); } }
     return changed;

@@ -38,7 +38,11 @@ test("a figure that arrived by page turns waits for the section on screen and ne
 test("the chapter-end button: where its section is not on screen, after the chapter's last block; on screen only if that block starts on a later page", () => {
   assert.equal(resolveSpot({ target: 41, limit: 41 }), 41);
   assert.equal(resolveSpot({ target: 41, limit: 41, displayed: true, later: [38, 41, 50] }), 41);
-  assert.equal(resolveSpot({ target: 41, limit: 41, displayed: true, later: [50] }), null);   // never in the next chapter, never on the page being read
+  assert.equal(resolveSpot({ target: 41, limit: 41, displayed: true, later: [50] }), null);   // never in the next chapter, never on an earlier page
+  // The block is on the page being read (or after its first block): the button goes right after it, only later text moves
+  assert.equal(resolveSpot({ target: 41, limit: 41, displayed: true, later: [50], onScreenFrom: 36 }), 41);
+  assert.equal(resolveSpot({ target: 41, limit: 41, displayed: true, later: [50], onScreenFrom: 41 }), 41);
+  assert.equal(resolveSpot({ target: 41, limit: 41, displayed: true, later: [50], onScreenFrom: 42 }), null);   // the page starts after it
 });
 const node = (name, parent = null) => ({ nodeType: 1, localName: name, parentNode: parent });
 test("a block in a list goes after the list", () => {
