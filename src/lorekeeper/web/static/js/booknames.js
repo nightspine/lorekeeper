@@ -9,6 +9,8 @@
 // ctx (from the view): { view, blockEnd(seq), prefs: {places}, openEntry(id) } plus two optional members:
 //   nameAt(id, value)  where a visible name is revealed, as a fraction of the book (read.js `nameAt`); without it nothing is lit
 //   openCard(ids, el)  the Reader's name card for a lit name (read.js `openCard`); without it the first entry opens
+//   viewAt(seq)        the view gated at the end of block `seq`, that block counted (read.js); with `lastOnScreen(doc)` from the
+//                      page view (the last block starting on the page on screen) the page on screen is lit from it
 
 import { ALWAYS, WITH_TOGGLE, litForms, litSpans, matcher } from "./readnames.js";
 
@@ -19,7 +21,7 @@ const TYPE = /^[a-z]{1,16}$/;
 let cssText = null;       // the stylesheet, fetched once
 let cssPending = null;
 const marks = new WeakMap();   // document → Map(block element → { sig, swaps: [{ orig, parts }] })
-let memo = { key: null, re: null, owners: null };
+const memos = new Map();   // slot ("base" | "screen") -> { key, re, owners }
 
 function sheetFor(doc) {
   const put = () => {
@@ -34,13 +36,14 @@ function sheetFor(doc) {
   cssPending.then(put);
 }
 
-/** The forms to light for this view and these choices, reused while nothing about them changed. */
-function formsFor(ctx) {
+/** The forms to light for a view and these choices, reused while nothing about them changed (one memo per slot). */
+function formsFor(ctx, view, slot = "base") {
   const types = new Set([...ALWAYS, ...(ctx.prefs?.places ? WITH_TOGGLE : [])]);
-  const forms = litForms(ctx.view, types, ctx.nameAt);
+  const forms = litForms(view, types, ctx.nameAt);
   const key = forms.map(([f, o]) => `${f}\u0001${[...o].map(([id, t]) => `${id}:${t}`).join(",")}`).join("\u0002");
-  if (key !== memo.key) memo = { key, re: matcher(forms), owners: new Map(forms) };
-  return memo;
+  let memo = memos.get(slot);
+  if (!memo || key !== memo.key) memos.set(slot, (memo = { key, re: matcher(forms), owners: new Map(forms) }));
+  return { ...memo, types: new Map(view.entities.map((e) => [e.id, e.type])) };
 }
 
 /** The text nodes that belong to this block alone (not to a block inside it, a link or a lit name already there). */
@@ -83,8 +86,13 @@ export function clear(doc) {
 
 export function apply(doc, section, ctx) {
   if (!doc || !ctx?.view || typeof ctx.nameAt !== "function" || typeof ctx.blockEnd !== "function") { if (doc) clear(doc); return; }
-  const { re, owners } = formsFor(ctx);
-  const types = new Map(ctx.view.entities.map((e) => [e.id, e.type]));
+  const base = formsFor(ctx, ctx.view);
+  // On the page on screen, names are worked out from a view gated at the end of the last block on it, that block counted
+  // (the position's own view stops at the top block, so a name first used on this spread would stay dark until the page
+  // turn). A block after that, and every block of a section not on screen, keeps the position's view.
+  const last = typeof ctx.lastOnScreen === "function" ? ctx.lastOnScreen(doc) : null;
+  const screenView = Number.isInteger(last) && typeof ctx.viewAt === "function" ? ctx.viewAt(last) : null;
+  const screen = screenView ? formsFor(ctx, screenView, "screen") : null;
   let m = marks.get(doc);
   if (!m) marks.set(doc, (m = new Map()));
   sheetFor(doc);
@@ -104,6 +112,7 @@ export function apply(doc, section, ctx) {
     const where = texts.map((t) => { const s = at; at += t.data.length; return { t, s, e: at }; });
     const flat = texts.map((t) => t.data.replace(/\s/g, " ")).join("");
     const end = ctx.blockEnd(seq);
+    const { re, owners, types } = screen && seq <= last ? screen : base;
     // A match must sit inside one text node; one across an inline element is left unlit (it can only under-light).
     const spans = (Number.isFinite(end) || end === Infinity) ? litSpans(flat, re, owners, end) : [];
     const per = new Map();

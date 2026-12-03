@@ -8,7 +8,7 @@
 // - Out: a relocation the reader made (a page turn, a swipe, a scroll) is reported as the seq being read (bookmap
 //   seqOnScreen). A relocation this view asked for (`goTo`, opening) or a re-layout is never reported, so a move made
 //   from outside never comes back as a second one.
-// - Nothing of the index is put in the pages in this phase: the book text only, through foliate's own rendering.
+// - The index's content (lit names, figures, chapter-end buttons) goes in only through `decorate` hooks, after tagging.
 
 import { api } from "./api.js";
 import { blocksFromDocument } from "./lorekeeper-client.js";
@@ -168,11 +168,30 @@ export async function createBookView(o) {
     }
     return out;
   }
+  /** The last block that starts on the page on screen or before it (null when `doc` is not the page on screen, or `doc` is
+   *  omitted and no page is shown): everything after it is on a later page. */
+  function lastOnScreen(doc = null) {
+    const loc = view.lastLocation;
+    const c = view.renderer?.getContents?.()[0];
+    const range = loc?.range;
+    const d = doc || c?.doc;
+    if (!range || !c || !d || c.doc !== d || range.startContainer?.ownerDocument !== d) return null;
+    const eff = range.cloneRange();
+    if (eff.endContainer.nodeType === 1 && eff.endOffset === 0 && eff.endContainer !== d.body) eff.setEndAfter(eff.endContainer);
+    let last = null;
+    for (const el of d.querySelectorAll("[data-lk-seq]")) {
+      const [n, off] = firstPoint(el);
+      let at;
+      try { at = eff.comparePoint(n, off); } catch { at = 0; }
+      if (at <= 0) last = +el.dataset.lkSeq;
+    }
+    return last;
+  }
   function decorate(doc, index) {
     const item = items[index];
     if (!o.decorate?.length || !item || !st.mapped.get(index)) return false;
     const section = { index, first: starts[index] ?? 0, count: item.count > 0 ? item.count : 0 };
-    const ctx = { ...(o.context?.() ?? {}), laterSeqs, session: o.key };
+    const ctx = { ...(o.context?.() ?? {}), laterSeqs, lastOnScreen, session: o.key };
     let changed = false;
     for (const d of o.decorate) { try { if (d.apply(doc, section, ctx)) changed = true; } catch (e) { console.warn("Book view: a decorator failed", e); } }
     return changed;
@@ -246,6 +265,7 @@ export async function createBookView(o) {
     if (st.destroyed) return;
     const r = afterRelayout(st.anchor, current());
     if (r.seq != null && r.seq !== st.seq) { st.seq = r.seq; o.onMove?.(r.seq); }
+    else refresh();   // the page may now hold other blocks (a new size or width): what is lit follows it
   }
 
   // ---- page turns -------------------------------------------------------------------------------------------------
@@ -363,6 +383,8 @@ export async function createBookView(o) {
     relayout() { st.relayoutUntil = performance.now() + 2500; scheduleSettle(); },
     /** Put the decorators' content in every loaded section again (the view or the position changed). */
     refresh,
+    /** The last block that starts on the page on screen or before it, null when nothing is shown yet. */
+    lastOnScreen: () => lastOnScreen(),
     /** Whether section `index` was tagged (a section not loaded yet is undefined). */
     mapped: (index) => st.mapped.get(index),
     destroy() {

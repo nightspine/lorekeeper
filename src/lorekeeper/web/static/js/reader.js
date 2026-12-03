@@ -179,6 +179,9 @@ export function mountReader(root) {
     picturesOn: () => Boolean(s.art.on),   // the head row's Pictures switch: off, the text has no figure or placeholder
     canDrawMoments: () => !preview && !s.edit && s.art.on && s.art.canDraw && imageSetUp(),
     drawMoment: (id) => readDrawMoment(id),
+    drawChapter: (n) => readDrawChapter(n),
+    // The view gated at the end of block `seq`, that block counted (a name or card for what is on the page in front of the reader).
+    viewAt: (seq) => viewAtSeq(seq),
     openEntry: (id, from) => openDrawer(id, { from }),
     canAsk: () => !preview && Boolean(ask.available?.available), ask: (text) => showAsk({ text }),
     jump: () => openJump(),
@@ -352,6 +355,21 @@ export function mountReader(root) {
   function readComics(n) {
     const ch = s.map?.exact ? s.map.chapters[n - 1] : null;
     return ch ? comicsOf({ ch, title: ch.title }) : [];
+  }
+  /** The view gated at the end of block `seq`, that block counted as read; null without the exact map. Kept for the
+   *  last few blocks, dropped when the view changes. */
+  function viewAtSeq(seq) {
+    if (!s.map?.exact || !s.view || !Number.isInteger(seq)) return null;
+    if (!s.viewAtMemo || s.viewAtMemo.base !== s.view) s.viewAtMemo = { base: s.view, byEnd: new Map() };
+    const memo = s.viewAtMemo.byEnd;
+    if (memo.has(seq)) return memo.get(seq);
+    const anchor = s.map.frontier(s.map.blockEnd(seq));
+    let v;
+    try { v = gate(currentIndexes(), { book: s.book, anchor }, s.series, s.order, finishedSet()); }
+    catch { v = gate([s.doc], { book: null, anchor }, null); }
+    if (memo.size > 8) memo.delete(memo.keys().next().value);
+    memo.set(seq, v);
+    return v;
   }
   /** "Draw this moment": the picture sheet for one visible event, as the Timeline's button opens it. */
   function readDrawMoment(id) {
@@ -2326,6 +2344,10 @@ export function mountReader(root) {
     const latest = done.slice(-4).reverse();
     const ovPic = (r) => overviewPicture({ plates: plates.get(r) || [], events: (r.events || []).map(eventPicture).filter(Boolean) });
     const anyPic = latest.some((r) => ovPic(r));
+    // In the Book view's Companion (Home), a "Draw a picture" under the chapter being read or just finished.
+    const hereCh = compTab != null ? hereChapter() : null;
+    const hereRow = hereCh ? rows.find((r) => r.ch && r.ch.start === hereCh.start) : null;
+    const hereDraw = hereRow ? chapterDrawButton(hereRow, plates.get(hereRow) || []) : null;
     const chCard = (r) => {
       const pic = ovPic(r);
       const thumb = pic ? artImg(picSrc(pic), "", "ov-ch-img", { sizes: SIZES.chapter, px: 104 }) : null;
@@ -2334,12 +2356,14 @@ export function mountReader(root) {
       return h("li", h(`button.ov-chapter${thumb ? ".has-pic" : anyPic ? ".long" : ""}`, { type: "button", on: { click: () => openChapter(r.group.key) } },
         thumb ? h("span.ov-ch-pic", thumb) : null,
         h("span.ov-ch-text", label ? h("span.ov-ch-label", label) : null,
-          h("span.ov-ch-title", tidyTitle(r.title)), h("span.ov-ch-recap", r.group.parts.join(" ")))));
+          h("span.ov-ch-title", tidyTitle(r.title)), h("span.ov-ch-recap", r.group.parts.join(" ")))),
+        hereDraw && r === hereRow ? h("div.ov-ch-draw", hereDraw) : null);
     };
     const chapters = h("section.ov-sec", { "aria-labelledby": "ov-ch" },
       h("div.ov-sec-head", h("h3#ov-ch", "Chapters so far"), done.length > 4 ? h("button.linkish", { type: "button", on: { click: () => selectTab("chapters") } },
         `All ${done.length} chapters`) : null),
-      latest.length ? h("ol.ov-chapters", latest.map(chCard)) : h("p.muted", "No chapter finished yet. Each chapter's summary appears once you've read past it."));
+      latest.length ? h("ol.ov-chapters", latest.map(chCard)) : h("p.muted", "No chapter finished yet. Each chapter's summary appears once you've read past it."),
+      hereDraw && !latest.includes(hereRow) ? h("p.ov-ch-draw", hereDraw) : null);
     clear(el.panel, h("div.overview", hero, who, chapters));
   }
   /** Switch tabs from inside a tab (the Overview's links), keeping the tab row and the address in step. */
@@ -2841,6 +2865,14 @@ export function mountReader(root) {
   /** "Draw a picture" for a chapter row of the book being read: the main moment once the chapter is finished, or any
    *  visible drawable moment without a picture. Counts come from visible content only. */
   function chapterDrawButton(r, plates) {
+    const args = chapterDrawArgs(r, plates);
+    if (!args) return null;
+    return h("button.linkish.art-draw", { type: "button", on: { click: (ev) => drawPicture({ ...args, from: ev.currentTarget }) } },
+      icon("sparkle"), "Draw a picture");
+  }
+  /** What the picture sheet is opened with for a chapter row (the Chapters tab's button, the Companion's Home and the Book
+   *  view's chapter end share it), or null when the row has nothing to offer. */
+  function chapterDrawArgs(r, plates) {
     if (!s.art.canDraw || s.edit) return null;
     const key = artChapterKey(r);
     const set = s.art.sets.get(bkKey(s.series ? s.book : null));
@@ -2858,8 +2890,27 @@ export function mountReader(root) {
     if (!choices.length) return null;
     const drawn = plates.length + drawnEv.size;
     const line = screened ? `${moments.length} moment${moments.length === 1 ? "" : "s"} in this chapter so far, ${drawn} drawn` : null;
-    return h("button.linkish.art-draw", { type: "button", on: { click: (ev) => drawPicture({ ...choices[0], title: tidyTitle(r.title), moments: choices, drawnLine: line, from: ev.currentTarget }) } },
-      icon("sparkle"), "Draw a picture");
+    return { ...choices[0], title: tidyTitle(r.title), moments: choices, drawnLine: line };
+  }
+  /** The Book view's "Draw a picture of this chapter": the position first moves to the chapter's end (as "I finished
+   *  Chapter N" does, so the edit-form question and Book Orbit's line apply; a refused move opens nothing), then the picture
+   *  sheet opens with the Chapters tab's choices for that chapter. A position already past the end is not moved. */
+  async function readDrawChapter(n) {
+    if (!s.map?.exact || preview || s.edit) return;
+    const ch = s.map.chapters[n - 1];
+    if (!ch) return;
+    const step = stepChapters().find((c) => c.n === n);
+    const end = step ? step.to : s.map.blockEnd((s.map.chapters[n]?.start ?? s.map.cum.length) - 1);
+    if (s.p < end - 1e-9) {
+      await moveTo(end);
+      if (disposed || s.p < end - 1e-9) return;
+    }
+    if (!s.art.canDraw || s.edit) return;
+    const rows = currentRows(chapterGroups().filter((g) => !s.series || !g.book || g.book === s.book));
+    const r = rows.find((x) => x.ch && x.ch.start === ch.start);
+    const args = r ? chapterDrawArgs(r, platesByRow(rows, s.series ? s.book : null).get(r) || []) : null;
+    if (!args) { toast("Nothing in this chapter can be drawn yet."); return; }
+    drawPicture(args);
   }
   /** The moments a comic of a chapter row can draw: its visible events that are not small moments (every one in an index
    *  that weighs none). The server makes the same choice from the same gated events, at most 6 of them. */

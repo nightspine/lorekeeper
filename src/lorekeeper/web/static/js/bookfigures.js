@@ -20,10 +20,19 @@ const finite = (x) => typeof x === "number" && Number.isFinite(x);
  *   limit     the last block of the chapter the figure belongs to: a section can hold several chapters, and the Timeline lists
  *             the event under its own, so the figure never goes past it: with no later page starting inside the chapter it
  *             waits (null: no limit)
+ *   arrived   the figure came into view as the reader turned pages forward: its own section is behind the reader, so it goes
+ *             into the section on screen, at the first block that starts on a later page, whatever chapter that is (no
+ *             limit), and waits while no section on screen has one
  */
-export function resolveSpot({ target, kept = null, displayed = false, later = [], limit = null }) {
+export function resolveSpot({ target, kept = null, displayed = false, later = [], limit = null, arrived = false }) {
   if (finite(kept)) return kept;
   if (!finite(target)) return null;
+  if (arrived) {
+    if (!displayed) return null;
+    if (later.includes(target)) return target;
+    const first = later.find((s) => s > target);
+    return finite(first) ? first : null;
+  }
   if (!displayed) return target;
   // On screen: the target itself when it already starts on a later page (it is then below the page), else the first block
   // that does, after the target. None yet: wait (the next page turn tries again).
@@ -94,6 +103,18 @@ function pictureBox(doc, item, i, open) {
 /** The node for one item, in the page's document. Opening and drawing are the Reader's (outside the frame). */
 export function buildFigure(doc, item) {
   const open = (i) => item.open?.(i);
+  if (item.variant === "draw") {
+    // The chapter's end with no picture of it yet: one quiet text button (a tap is "I finished this chapter", then the sheet).
+    const box = el(doc, "div", "lk-fig lk-fig-chapter");
+    box.setAttribute("data-lk-fig", item.id);
+    const b = el(doc, "button", "lk-fig-draw lk-fig-quiet");
+    b.type = "button";
+    b.appendChild(el(doc, "span", "lk-fig-icon", "✦")).setAttribute("aria-hidden", "true");
+    b.appendChild(doc.createTextNode(" Draw a picture of this chapter"));
+    b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); item.draw?.(); });
+    box.appendChild(b);
+    return box;
+  }
   if (item.pics?.length) {
     const fig = el(doc, "figure", `lk-fig lk-fig-${item.variant || "moment"}`);
     fig.setAttribute("data-lk-fig", item.id);
@@ -144,6 +165,8 @@ const CSS = `
 .lk-fig-empty { display: flex; align-items: center; gap: .7em; padding: .8em 1em; border: 1px dashed currentColor; border-color: rgba(127,127,127,.5); border-radius: 6px; }
 .lk-fig-icon { opacity: .7; }
 .lk-fig-sum { flex: 1 1 auto; margin: 0; font-size: .85em; line-height: 1.4; text-indent: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.lk-fig-chapter { text-align: center; margin: 0 0 1em; }
+.lk-fig-quiet { border: 0; border-radius: 6px; padding: 0 10px; text-decoration: underline; text-underline-offset: 3px; opacity: .8; }
 .lk-fig-more { min-height: 44px; padding: 0 4px; font: inherit; font-size: .85em; color: inherit; background: none; border: 0; text-decoration: underline; cursor: pointer; }
 .lk-fig-draw { flex: none; min-height: 44px; padding: 0 14px; font: inherit; font-size: .85em; color: inherit; background: transparent; border: 1px solid rgba(127,127,127,.6); border-radius: 12px; cursor: pointer; }
 `;
@@ -177,10 +200,12 @@ export function apply(doc, section, ctx) {
   const later = ctx.laterSeqs?.(doc) ?? null;
   const want = new Map();
   for (const it of items) {
-    const spot = resolveSpot({ target: it.seq, kept: kept.get(it.id), displayed: Boolean(later), later: later || [], limit: it.end });
+    const spot = resolveSpot({ target: it.seq, kept: kept.get(it.id), displayed: Boolean(later), later: later || [], limit: it.arrived ? null : it.end, arrived: Boolean(it.arrived) });
     if (!finite(spot) || spot < lo || spot >= hi || !blockOf(spot)) continue;
     kept.set(it.id, spot);
-    want.set(it.id, { it, spot });
+    // Met after a page turn in another chapter than its own: it says which chapter it is from.
+    const away = it.arrived && it.fromName && Array.isArray(it.own) && (spot < it.own[0] || spot > it.own[1]);
+    want.set(it.id, { it: away ? { ...it, note: `From ${it.fromName}.` } : it, spot });
   }
   let changed = false;
   // Figures no longer wanted here go (and forget their place when no section shows them any more).
