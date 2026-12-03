@@ -39,6 +39,10 @@ def _is_title(tok: str) -> bool:
     return merge._plain(tok.rstrip(".,").casefold()) in merge.HONORIFICS
 
 
+# A possessive pronoun or article is never a form on its own ("Her Holiness the Pope" gives no "Her").
+NEVER_FORMS = frozenset({"her", "his", "my", "our", "your", "their", "its", "the", "a", "an"})
+
+
 def derive(entities: list[dict]) -> dict[str, list[str]]:
     """Extra forms for the visible people and creatures: `entities` are {"id", "type", "names": [...]} of the view.
 
@@ -79,7 +83,8 @@ def derive(entities: list[dict]) -> dict[str, list[str]]:
                 if " " in c or len(t) == 1:
                     ok = True
                 else:
-                    ok = (len(w) >= 3 and w[:1].isupper() and not _is_title(w) and w.casefold() not in merge.PARTICLES)
+                    ok = (len(w) >= 3 and w[:1].isupper() and not _is_title(w) and w.casefold() not in merge.PARTICLES
+                          and w.casefold() not in NEVER_FORMS)
                 if ok and c not in spelled and c not in forms and not (set(c.split()) & others):
                     forms.append(c)
         if forms:

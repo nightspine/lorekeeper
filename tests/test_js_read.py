@@ -24,6 +24,7 @@ ENTITIES = [
     {"id": "stranger", "type": "person", "names": ["the stranger"]},
     {"id": "whitby", "type": "place", "names": ["Whitby", "Whitby Abbey"]},
     {"id": "wolf", "type": "creature", "names": ["Bersicker the Wolf"]},
+    {"id": "pope", "type": "person", "names": ["Her Holiness the Pope"]},   # "Her" is never a form; Holiness and Pope are
 ]
 
 TEXTS = [

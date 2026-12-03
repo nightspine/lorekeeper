@@ -20,6 +20,30 @@ test("on screen, the next page starts past the chapter: wait, never the next cha
   assert.equal(resolveSpot({ target: 14, displayed: true, later: [30, 31], limit: 20 }), null);
   assert.equal(resolveSpot({ target: 14, displayed: true, later: [18, 30], limit: 20 }), 18);
 });
+test("a figure that arrived by page turns waits for the section on screen and never goes behind the reader", () => {
+  // its own section is not on screen: nothing there
+  assert.equal(resolveSpot({ target: 41, arrived: true }), null);
+  assert.equal(resolveSpot({ target: 41, arrived: true, displayed: false, later: [50] }), null);
+  // the section on screen, whose blocks all come after the target: the first block that starts on a later page
+  assert.equal(resolveSpot({ target: 41, arrived: true, displayed: true, later: [44, 46] }), 44);
+  // no later page in the section yet: wait for the next turn
+  assert.equal(resolveSpot({ target: 41, arrived: true, displayed: true, later: [] }), null);
+  // its own chapter's limit never holds it back (it is met in the next chapter)
+  assert.equal(resolveSpot({ target: 41, arrived: true, displayed: true, later: [44], limit: 41 }), 44);
+  // a target already on a later page is the place; a kept place wins
+  assert.equal(resolveSpot({ target: 45, arrived: true, displayed: true, later: [44, 45] }), 45);
+  assert.equal(resolveSpot({ target: 41, arrived: true, displayed: true, later: [44], kept: 44 }), 44);
+  assert.equal(resolveSpot({ target: 41, arrived: true, displayed: false, kept: 44 }), 44);
+});
+test("the chapter-end button: where its section is not on screen, after the chapter's last block; on screen only if that block starts on a later page", () => {
+  assert.equal(resolveSpot({ target: 41, limit: 41 }), 41);
+  assert.equal(resolveSpot({ target: 41, limit: 41, displayed: true, later: [38, 41, 50] }), 41);
+  assert.equal(resolveSpot({ target: 41, limit: 41, displayed: true, later: [50] }), null);   // never in the next chapter, never on an earlier page
+  // The block is on the page being read (or after its first block): the button goes right after it, only later text moves
+  assert.equal(resolveSpot({ target: 41, limit: 41, displayed: true, later: [50], onScreenFrom: 36 }), 41);
+  assert.equal(resolveSpot({ target: 41, limit: 41, displayed: true, later: [50], onScreenFrom: 41 }), 41);
+  assert.equal(resolveSpot({ target: 41, limit: 41, displayed: true, later: [50], onScreenFrom: 42 }), null);   // the page starts after it
+});
 const node = (name, parent = null) => ({ nodeType: 1, localName: name, parentNode: parent });
 test("a block in a list goes after the list", () => {
   const ul = node("ul", node("body")); const li = node("li", ul);

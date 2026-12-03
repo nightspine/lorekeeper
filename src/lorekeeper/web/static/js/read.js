@@ -112,6 +112,9 @@ export function createReading(ctx) {
     // session, so a figure never moves once placed), the boxes after blocks, and whether the last move was the reader
     // scrolling on (a figure revealed then goes below the screen, never above the line being read).
     figs: new Map(), spots: new Map(), figBoxes: new Map(), reading: false, figList: [], revealed: new Map(),
+    // The Book view: whether each figure arrived while the reader was turning pages forward (decided when first planned),
+    // and the block on top at the last plan.
+    arrive: new Map(), readFrom: null,
   };
 
   // ---- preferences -------------------------------------------------------------------------------
@@ -678,17 +681,29 @@ export function createReading(ctx) {
   }
 
   // ---- the card ----------------------------------------------------------------------------------
-  function cardBody(ids) {
-    const ents = ids.map((id) => ctx.entity(id)).filter(Boolean);
+  /** The entity for a card: from the view at the position, else (a name in the pages on screen that the position's view does
+   *  not hold yet) from the view gated at the end of the name's own block, only while that block is on screen. */
+  function cardEntity(id, seq) {
+    const e = ctx.entity(id);
+    if (e) return e;
+    if (st.mode !== "book" || !Number.isInteger(seq) || !ctx.viewAt || !st.book) return null;
+    const last = st.book.lastOnScreen?.();
+    if (!Number.isInteger(last) || seq > last || (st.topSeq != null && seq < st.topSeq)) return null;
+    const e2 = ctx.viewAt(seq)?.entities.find((x) => x.id === id);
+    return e2 ? { ...e2, early: true } : null;
+  }
+  function cardBody(ids, seq = null) {
+    const ents = ids.map((id) => cardEntity(id, seq)).filter(Boolean);
     if (!ents.length) return null;
     return ents.map((e) => {
-      const src = ctx.portrait(e.id);
+      // An entity only the page's own paragraph reveals has no entry to open yet (the entry drawer reads the position's view).
+      const src = e.early ? null : ctx.portrait(e.id);
       const line = describe(e);
       const img = src ? h("img.rd-card-face", { src, alt: "", loading: "lazy", decoding: "async", draggable: "false", on: { error: (ev) => ev.target.remove() } }) : null;
       return h(`div.rd-card-ent.t-${e.type}`,
         h("div.rd-card-head", img, h("div.rd-card-names", h("h3.rd-card-name", { tabindex: "-1" }, e.name), typeTag(e.type))),
         line ? h("p.rd-card-line", line) : null,
-        h("div.rd-card-actions",
+        e.early ? null : h("div.rd-card-actions",
           h("button.btn.primary", { type: "button", on: { click: () => { const from = st.card ? cardFrom(st.card) : null; closeCard(false); ctx.openEntry(e.id, from); } } }, "Open entry"),
           ctx.canAsk() ? h("button.btn.quiet", { type: "button", on: { click: () => { closeCard(false); ctx.ask(`What do I know about ${e.name} so far?`); } } }, `Ask about ${e.name}`) : null));
     });
@@ -710,10 +725,10 @@ export function createReading(ctx) {
     const same = (n) => (n.dataset?.ids ?? n.getAttribute("data-ids")) === (nameEl.dataset?.ids ?? nameEl.getAttribute("data-ids"));
     const nth = [...(blockEl?.querySelectorAll(inPage ? ".lk-name" : ".rd-name") || [])].filter(same).indexOf(nameEl);
     const ids = (nameEl.getAttribute("data-ids") || "").split(" ").filter(Boolean);
-    const body = cardBody(ids);
+    const body = cardBody(ids, seq);
     if (!body) return;
     closeCard(false);
-    const title = ctx.entity(ids[0])?.name || nameEl.textContent;
+    const title = cardEntity(ids[0], seq)?.name || nameEl.textContent;
     if (phone()) {
       const sh = sheet({ title, content: h("div.rd-card.in-sheet", body), className: "rd-card-sheet", onClose: () => { if (st.card?.sheet === sh) st.card = null; } });
       st.card = { ids, from: nameEl, seq, nth, sheet: sh };
@@ -760,7 +775,7 @@ export function createReading(ctx) {
   function refreshCard() {
     const c = st.card;
     if (!c) return;
-    const body = cardBody(c.ids);
+    const body = cardBody(c.ids, c.seq);
     if (!body) { closeCard(false); return; }
     const host = c.sheet ? c.sheet.el.querySelector(".rd-card") : c.pop;
     const had = host?.contains(document.activeElement) ? document.activeElement.textContent : null;
@@ -823,8 +838,16 @@ export function createReading(ctx) {
   function picOf(p) { return { id: p.rec.id, src: figSrc(p, 1280), aspect: figureAspect(p.rec) }; }
   function bookItems() {
     const m = map();
+    // A figure whose reveal block was passed by turning pages (at or after the block the reader last opened or jumped to,
+    // `st.readFrom`) is met in the pages on screen, not behind them, whenever its picture arrives; decided when first planned.
     if (!ctx.moments || !m?.exact || figureMode(prefs.figures) === "none") { st.figList = []; return []; }
     const mode = figureMode(prefs.figures);
+    const anchorSeq = (id) => { const at = m.anchorPos(id); return Number.isFinite(at) ? m.seqAt(Math.max(0, at - 1e-9)) : null; };
+    const arrived = (id, revealSeq) => {
+      if (!st.arrive.has(id)) st.arrive.set(id, Boolean(st.reading) && st.readFrom != null && Number.isInteger(revealSeq) && revealSeq >= st.readFrom);
+      return st.arrive.get(id);
+    };
+    const fromName = (c) => (ctx.chapterName ? ctx.chapterName({ n: c.n, title: c.title }) : tidyTitle(c.title)) || `Section ${c.n}`;
     const out = [];
     const evs = ctx.moments(null);
     const byId = new Map(evs.map((ev) => [ev.id, ev]));
@@ -839,6 +862,7 @@ export function createReading(ctx) {
       // After the paragraph that follows its anchor, else the chapter's last block (Scroll's rule for a figure at load).
       const next = w.seq + 1 <= mapSeqEnd(c) ? w.seq + 1 : w.seq;
       out.push({ id: `ev:${w.id}`, seq: next, end: mapSeqEnd(c), variant: "moment", pics: w.pics.length ? [picOf(w.pics.at(-1))] : [], summary: w.summary, alt: w.summary, caption: w.summary,
+        arrived: arrived(`ev:${w.id}`, w.seq), own: [c.firstSeq, mapSeqEnd(c)], fromName: fromName(c),
         open: () => openFigure(w.id), draw: () => ctx.drawMoment(w.id) });
     }
     // Chapter-end plates, plates anchored past their chapter and the chapter's comic.
@@ -846,7 +870,7 @@ export function createReading(ctx) {
     const chs = m.chapters || [];
     const open = (list, cap) => (i) => ctx.openPictures(list, i, cap);
     for (let i = 0; i < chs.length; i++) {
-      const c = { n: i + 1, title: chs[i].title, firstSeq: chs[i].start, lastSeq: (chs[i + 1]?.start ?? m.cum.length) - 1 };
+      const c = { n: i + 1, title: chs[i].title, firstSeq: chs[i].start, lastSeq: (chs[i + 1]?.start ?? m.cum.length) - 1, story: chs[i].story !== false };
       const lo = m.blockStart(c.firstSeq), hi = m.blockEnd(c.lastSeq);
       const inChapter = (id) => { const at = m.anchorPos(id); return Number.isFinite(at) && at > lo + 1e-12 && at <= hi + 1e-12; };
       const title = tidyTitle(c.title) || `Section ${c.n}`;
@@ -854,7 +878,8 @@ export function createReading(ctx) {
       if (end.length) {
         const own = end.every((p) => [p.rec.from, ...(Array.isArray(p.rec.sources) ? p.rec.sources : [])].every(inChapter));
         out.push({ id: `plate:${c.n}`, seq: c.lastSeq, variant: "plate", pics: end.map(picOf), caption: title, alt: title,
-          note: own ? "Drawn from this chapter, up to where you are." : "", open: open(end, title) });
+          note: own ? "Drawn from this chapter, up to where you are." : "", open: open(end, title),
+          arrived: arrived(`plate:${c.n}`, Math.max(...end.map((p) => anchorSeq(p.rec.from) ?? -1))), own: [c.firstSeq, c.lastSeq], fromName: fromName(c) });
       }
       const after = new Map();
       for (const [p, sp] of spots) {
@@ -865,12 +890,19 @@ export function createReading(ctx) {
       for (const [q, g] of after) {
         const name = g.sp.title || g.sp.name || title;
         out.push({ id: `plate-at:${q}`, seq: q + 1 <= c.lastSeq ? q + 1 : c.lastSeq, variant: "plate", pics: g.pics.map(picOf), caption: name, alt: name,
-          note: g.sp.name ? `From ${g.sp.name}.` : "", open: open(g.pics, name) });
+          note: g.sp.name ? `From ${g.sp.name}.` : "", open: open(g.pics, name),
+          arrived: arrived(`plate-at:${q}`, Math.max(...g.pics.map((p) => anchorSeq(p.rec.from) ?? -1))), own: [c.firstSeq, c.lastSeq], fromName: fromName(c) });
       }
       const comics = ctx.comics ? ctx.comics(c.n) : [];
       if (comics.length) out.push({ id: `comic:${c.n}`, seq: c.lastSeq, variant: "comic", label: "Comic", pics: [picOf(comics.at(-1))], caption: title, alt: `Comic: ${title}`,
-        open: () => ctx.openPictures(comics, comics.length - 1, `Comic: ${title}`) });
+        open: () => ctx.openPictures(comics, comics.length - 1, `Comic: ${title}`),
+        arrived: arrived(`comic:${c.n}`, Math.max(...comics.map((p) => anchorSeq(p.rec.from) ?? -1))), own: [c.firstSeq, c.lastSeq], fromName: fromName(c) });
+      // The chapter's end has no picture of its own yet: a quiet way to ask for one (a tap moves the position to the end).
+      // It shows nothing of the book beyond what the page already holds: the chapter is on the page by its title.
+      if (c.story && !spots.some(([p, sp]) => (sp ? sp.chapter.start === c.firstSeq : inChapter(p.rec.from))) && ctx.canDrawMoments() && (!ctx.picturesOn || ctx.picturesOn()) && ctx.drawChapter)
+        out.push({ id: `draw:${c.n}`, seq: c.lastSeq, end: c.lastSeq, variant: "draw", pics: [], draw: () => ctx.drawChapter(c.n) });
     }
+    for (const id of [...st.arrive.keys()]) if (!out.some((x) => x.id === id)) st.arrive.delete(id);
     return out;
   }
   /** What the decorators in the pages are given: the gated view, the position and the Reader's own openers. */
@@ -878,6 +910,7 @@ export function createReading(ctx) {
     const m = map();
     return {
       view: ctx.view(), frontierSeq: st.topSeq, blockEnd: (seq) => m.blockEnd(seq), prefs: { places: prefs.places },
+      viewAt: (seq) => (ctx.viewAt ? ctx.viewAt(seq) : null),
       nameAt, openEntry: (id) => ctx.openEntry(id, null), openCard: (ids, el) => { if (el) openCard(el); },
       figures: () => (st.plan ||= bookItems()), canDraw: () => ctx.canDrawMoments?.() ?? false, picturesOn: () => (ctx.picturesOn ? ctx.picturesOn() : true),
       drawMoment: (id) => ctx.drawMoment(id),
@@ -946,6 +979,7 @@ export function createReading(ctx) {
     placeBook();
     // A move made while it opened (a Book Orbit sync, the ruler) wins over the place it was asked to open at.
     const at = st.topSeq ?? seq;
+    st.readFrom = at; st.reading = false;
     await view.open(at, readAt()[ctx.key()]);
     if (st.book !== view) return;
     refreshBook();
@@ -957,6 +991,7 @@ export function createReading(ctx) {
     if (!st.active || st.mode !== "book") return;
     if (seq === st.topSeq) { rememberAt(seq, st.book?.cfi()); return; }
     st.topSeq = seq;
+    st.reading = true;   // pages turned forward: what this move reveals is met in the pages on screen
     // Kept as the place to reopen only once the Reader takes the move: a refused one (Book Orbit's line, typed text
     // kept) goes back to the last page it took, not to the start of the paragraph.
     st.bookAt = { seq, cfi: st.book?.cfi() ?? null };
@@ -978,6 +1013,8 @@ export function createReading(ctx) {
     const seq = p >= 1 - 1e-12 ? totalBlocks() : m.seqAt(p);
     if (seq == null) return;
     st.topSeq = seq;
+    st.reading = false;   // a jump or another move: what it reveals keeps its own place
+    st.readFrom = seq;
     paintBar();
     st.bookAt = null;
     // The last page taken when it still holds this block (a refused page turn comes back to it), else the block's page.
@@ -1261,7 +1298,7 @@ export function createReading(ctx) {
       leave();
       st.gen++;
       st.chapters = []; st.plateKey = new Map(); st.lightKey = null; st.lastView = null; st.topSeq = null; st.myP = null; st.ords = null;
-      st.figs = new Map(); st.spots = new Map(); st.figBoxes = new Map(); st.figList = []; st.reading = false; st.revealed = new Map();
+      st.figs = new Map(); st.spots = new Map(); st.figBoxes = new Map(); st.figList = []; st.reading = false; st.revealed = new Map(); st.arrive = new Map(); st.readFrom = null;
       clear(flow); clear(status);
     },
     dispose() { this.reset(); root.remove(); },

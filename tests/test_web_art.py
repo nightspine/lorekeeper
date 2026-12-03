@@ -211,6 +211,23 @@ def test_a_run_is_refused_while_a_build_writes_the_index(env):
     busy.status = "done"
 
 
+def test_prompt_soften_and_draw_are_refused_while_a_build_writes_the_index(env):
+    """A build writes its index with fresh ids and renames them at the end: a picture drawn meanwhile would be left behind."""
+    env.key()
+    build = jobs_mod.Job(id="build1", book_id="", book_title="Millbrook", config={}, output=str(env.index), status="running")
+    env.jobs.jobs["build1"] = build
+    assert env.jobs.writing(env.index)
+    for route, body in (("prompt", {"kind": "plate", "target": "Chapter One", "style": "ink"}),
+                        ("soften", {"kind": "plate", "target": "Chapter One", "style": "ink", "text": "A man by a river.", "reason": "x"}),
+                        ("draw", {"kind": "plate", "target": "Chapter One", "style": "ink", "prompt": "A man by a river."})):
+        r = env.c.post(f"/api/library/{KEY}/art/{route}", json=body)
+        assert r.status_code == 409 and r.json()["code"] == "building", route
+        assert r.json()["detail"] == "This book's index is being rebuilt. Draw once the build has finished.", route
+    build.status = "done"
+    r = env.c.post(f"/api/library/{KEY}/art/prompt", json={"kind": "plate", "target": "Chapter One", "style": "ink"})
+    assert r.json().get("code") != "building"
+
+
 def test_a_bad_config_is_refused_before_anything_is_queued(env):
     for cfg in ({"style": "", "cap": 5}, {"style": "ink", "level": "every", "cap": 5}, {"style": "ink", "cap": -1},
                 {"style": "ink", "provider": "claude", "cap": 5}, {"style": "ink", "quality": "huge", "cap": 5},

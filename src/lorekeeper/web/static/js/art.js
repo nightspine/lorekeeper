@@ -1850,7 +1850,7 @@ export async function openPictureSheet(opts) {
         // read before Draw. A second refusal offers it again.
         const fix = h("button.btn", { type: "button", on: { click: () => soften(sent, e.message || "") } }, icon("sparkle"), "Rewrite it so it can be drawn");
           clear(err, h("p", `The provider would not draw this: ${e.message}. ${byVersion ? "Try again, or have it rewritten." : "Change the prompt and try again, or have it rewritten."}`), fix);
-      } else clear(err, e.code === "not-visible" || e.code === "too-few-moments" || e.code === "bad-position" ? errLine(e, promptError(e)) : h("p", `Couldn't draw it: ${e.message}`));
+      } else clear(err, e.code === "not-visible" || e.code === "too-few-moments" || e.code === "bad-position" || e.code === "building" ? errLine(e, promptError(e)) : h("p", `Couldn't draw it: ${e.message}`));
       paintFoot();
       textarea.focus();
     }
@@ -1873,6 +1873,7 @@ export function moneyRange(lo, hi) {
 
 /** One sentence for an entry's run (or its count) the server refused. */
 function runError(e, what) {
+  if (e.code === "building") return "This book's index is being rebuilt. Draw once the build has finished.";
   if (e.code === "not-visible") return "This isn't revealed at your position yet.";
   if (e.code === "busy") return "Pictures are being drawn for this book. Try again once that run has finished.";
   if (e.code === "bad-entity") return "Only people and creatures can be drawn through the book.";
@@ -1895,6 +1896,7 @@ function promptError(e) {
     return `The prompt that came back didn't pass the checks (${reason}). Write it again for another one.`;
   }
   if (e.code === "busy") return "Pictures are being drawn for this book. Try again once that run has finished.";
+  if (e.code === "building") return "This book's index is being rebuilt. Draw once the build has finished.";
   return `Couldn't write a prompt: ${e.message}`;
 }
 
