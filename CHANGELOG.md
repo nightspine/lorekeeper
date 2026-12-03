@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.51.0](https://github.com/nightspine/lorekeeper/compare/v0.50.0...v0.51.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* y` pass. `Fix: x`, `feature: x` and `fix:x` fail.
+
+### `feat
+
+* y` pass. `Fix: x`, `feature: x` and `fix:x` fail. ([6ce4bb6](https://github.com/nightspine/lorekeeper/commit/6ce4bb6e83d1816596d0182e256c9afd1cbf1e6c))
+
+
+### Features
+
+* draw from the Book view's chapter ends, meet chapter-end pictures reading forward, light names on the page on screen ([#313](https://github.com/nightspine/lorekeeper/issues/313)) ([576cd98](https://github.com/nightspine/lorekeeper/commit/576cd989c8b26756d8003d5a7c9d9afcd1ea974c))
+
 ## [0.50.0](https://github.com/nightspine/lorekeeper/compare/v0.49.0...v0.50.0) (2026-12-03)
 
 
