@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- CONCEPT MARK (placeholder, issue #18): the horizon drawn for 16 and 32 pixels. Thicker strokes, no glow, no gradients. -->
+  <rect width="32" height="32" rx="7" fill="#0B111B"/>
+  <path d="M5 16H16" stroke="#5CE1D6" stroke-width="3.4" stroke-linecap="round"/>
+  <path d="M22.5 16H27" stroke="#3A4659" stroke-width="3.4" stroke-linecap="round"/>
+  <circle cx="18.5" cy="16" r="4.6" fill="#5CE1D6"/>
+</svg>

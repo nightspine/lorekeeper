@@ -485,10 +485,10 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
     app.state.jobs = jobs
     app.mount("/static", Revalidated(directory=STATIC), name="static")
     app.include_router(stylesmod.router(style_store, jobs.image_model, lambda: jobs.describe_model()))   # /api/styles: the picker's styles and previews
-    # The docs site (static/docs) links ../css, ../fonts and ../vendor so that it works unchanged when
+    # The docs site (static/docs) links ../css, ../fonts, ../vendor and ../icons so that it works unchanged when
     # `lorekeeper docs export` copies it to a static host. Serve those folders at the root to match.
     app.mount("/docs", Revalidated(directory=STATIC / "docs", html=True), name="docs")
-    for folder in ("css", "fonts", "vendor"):
+    for folder in ("css", "fonts", "vendor", "icons"):
         app.mount(f"/{folder}", Revalidated(directory=STATIC / folder), name=f"docs-{folder}")
 
     app.add_middleware(JsonGzip)
@@ -756,6 +756,11 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if not path.is_file():
             raise HTTPException(404, f"{name} is not part of this installation")
         return FileResponse(path, media_type="text/markdown; charset=utf-8")
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        """Where browsers look when a page names no icon (a JSON reply, the API docs)."""
+        return FileResponse(STATIC / "icons" / "favicon.ico", headers={"Cache-Control": "no-cache"})
 
     @app.get("/spec.md", include_in_schema=False)
     def spec_md():
@@ -4951,7 +4956,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
 
     proto = protocol.install(app, library, parsed, api_token_value=api_token)   # /v0 and /.well-known/lorekeeper, see protocol.py
 
-    NOT_FOUND_JSON = ("/api/", "/v0/", "/static/", "/docs/", "/css/", "/fonts/", "/vendor/", "/.well-known/")
+    NOT_FOUND_JSON = ("/api/", "/v0/", "/static/", "/docs/", "/css/", "/fonts/", "/vendor/", "/icons/", "/.well-known/")
 
     other_errors = app.exception_handlers[StarletteHTTPException]   # the protocol's: problem+json under /v0, JSON elsewhere
 
