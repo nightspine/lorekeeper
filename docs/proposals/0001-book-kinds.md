@@ -1,0 +1,585 @@
+# Proposal 0001: Book kinds for non-fiction and self-help
+
+- Issue: #13 (ROADMAP §2)
+- Status: **draft, for the maintainer's approval. Nothing here is implemented.**
+- Spec target: SPEC **v0.2.0**. Documents that use the new members carry `"lorekeeper": "0.2"`. Every other document stays `"0.1"` and is byte-identical to today's.
+- Date: 2026-12-05
+
+## 0. Summary
+
+Phase 1 is in place. It added `bookKind` on the index, the view, the series manifest, `/v0` lookup and listings, inference from the EPUB, the build form row and `generate --kind`. Every kind still builds the fiction ("story") index. This proposal covers the rest of #13.
+
+The design keeps today's gating machinery and changes as little as it can:
+
+1. **Concepts, terms, works, principles, practices, exercises and frameworks are entities.** They get names, a `from`, facets and ties like any entity. A concept's **definition is its profile facet**. A profile is already a self-contained description (§4.2), and the view shows the entity's last visible one while every earlier one goes to history (§7.3 rule 4). That is exactly how a definition grows. So definitions need no new gating rule, and today's clients, the KOReader plugin included, already show a tapped term's definition, gated.
+2. **Two new gated item lists** carry what an entity cannot:
+   - `claims`: the argument, as steps with `supports` and `disputes` links that only point backwards.
+   - `actions`: what the book has asked the reader to do.
+   Each has its own current and history lists in the view, built by the same replacement rule as relations.
+3. **Chapter takeaways** are an optional `points` list on a chapter recap, gated with the recap.
+4. **New entity types and new tie kinds** (for the concept map) are allowed only in a `0.2` document whose `bookKind` is `non-fiction` or `self-help`. Fiction, an absent `bookKind` and unknown kinds accept exactly the documents 0.1 accepts.
+5. **`bookKind` never changes what is visible.** It only chooses what a generator extracts and how a client presents it. Gating is kind-blind, so a wrong kind can cost quality but never spoil.
+6. **Old clients degrade by showing less, never more.** `/v0` serves a 0.1 projection of a view unless the client asks for `format=0.2`. The projection drops whole members and never adds one. A client that gates a 0.2 document locally with today's algorithm ignores the new lists and so under-reveals.
+
+## 1. What exists today (the starting point)
+
+| Area | State | Where |
+|---|---|---|
+| `bookKind` | Optional string on index, view, series manifest (when uniform), `/v0` lookup and listings. Absent or unknown means `fiction`. Not gated. | SPEC §4, §5, §7.3 rule 11, §8.2, §8.7 |
+| Inference | Subjects, then chapter-title structure, then one optional model call on the TOC plus up to 1,500 words of each of the first two titled chapters, then the default `fiction`. Returns `{kind, basis, why}`; `why` is stripped from responses that are not choosing screens, because it can quote titles. | `bookkind.py`, `web/app.py kind_only` |
+| Entity types | `person, creature, place, group, object, concept, term`. The extraction prompt can already emit `concept` and `term`, and coerces an unknown type to `concept`. | `index.schema.json $defs/entityType`, `generate.py TYPES` |
+| Generation per kind | None. A non-fiction build logs `NON_STORY_NOTICE` and builds the story index. | `generate.py:2634` |
+| UI per kind | In the Reader, one difference: family trees are hidden for `self-help`. The Library and the book page show a kind label for non-fiction and self-help. | `kinship.js:150`, `graph.js:175`, `library.js:20-23`, `bookpage.js:18` |
+| Story detection | `NOT_STORY` treats "Introduction", "Preface", "Foreword", "Afterword" and "Author's note" as never story. That is right for a novel. For non-fiction it is wrong: the thesis usually lives there. | `web/jobs.py:127-146` |
+| Schemas | Closed (`additionalProperties: false`), closed enums for entity types, tie kinds, event kinds and facet kinds. `lorekeeper` is `const "0.1"` everywhere. | `schema/*.json` |
+| Clients | `gating.js` and `lorekeeper-client.js` validate nothing and ignore unknown members. The KOReader plugin reads only the fields it knows and labels an unknown entity type "Entry". The Reader's Cast tab groups by a fixed `TYPES` list, so an entity of an unknown type passes the filter but is **never drawn**. | `reader.js:32,1765`, `lorekeeper_format.lua:88-95` |
+| Examples | Fiction only. The maintainer's local, gitignored corpus (in the main checkout, not this worktree) reportedly has `pg1228` (*On the Origin of Species*) and `pg935` (Smiles, *Self-Help*). `tests/test_bookkind.py` uses subject strings that match them, though their real `dc:subject` values were not checked here. | `examples/`, README corpus list |
+
+Precedent on versioning: `arc` facets, event `setting`, event `kind` and `bookKind` were all added as optional members inside format `0.1`. This proposal departs from that on purpose. §3.1 explains why, and open question Q1 lets the maintainer keep the precedent instead.
+
+## 2. Design principles
+
+1. **One gating algorithm for every kind.** `bookKind` is never an input to visibility. Every new item has a `from` anchor compared by ordinal (§7.2), and every link between items points backwards, as `replaces` already does.
+2. **Reuse before adding.** A new concept is modelled first as an entity, a facet, a tie or a recap. A new list is added only when the item is neither a property of one entity nor a happening.
+3. **The fiction format is frozen.** For `bookKind` absent, `fiction` or unknown, the 0.2 index schema accepts exactly the set of documents the 0.1 schema accepts. Every existing conformance case keeps its expected view byte for byte.
+4. **Degrade by omission.** A projection to an older format only removes members. It never re-labels an item in a way that could show it earlier.
+5. **Counts and shapes come from visible items only.** That includes tab presence, "N of M", empty slots in a framework, and checklist progress (§6).
+
+## 3. SPEC deltas (section by section, normative text drafted)
+
+New or changed normative text is quoted. Text not quoted here is unchanged.
+
+### 3.0 Header
+
+> # Lorekeeper Specification — v0.2.0 (draft)
+>
+> … The format version that documents carry changes only when a valid document changes shape. Version 0.2.0 adds the members of §4.9 to §4.11 for books of the kinds `non-fiction` and `self-help`. An index or view that uses none of them is still written as `"lorekeeper": "0.1"` and is unchanged; one that uses any of them carries `"0.2"`. Series manifests, listings, share bundles and discovery documents stay `"0.1"`.
+
+### 3.1 Why bump the document version (rationale, informative)
+
+Arcs and settings were added inside `0.1` because an old client that ignored them lost decoration, not meaning. A non-fiction companion is different: an old client that ignores `claims` and `actions` shows a book whose main content is missing, with no hint why. A distinct format value helps three parties:
+
+- A client can say "this companion needs a newer app" instead of rendering a misleading empty page.
+- A registry can see a version mismatch rather than a silent schema failure.
+- The schema can forbid the new members in a `0.1` document, which keeps the fiction set fixed.
+
+The cost: a strict 0.1 validator rejects a 0.2 document outright. That is safe, since it shows nothing. See Q1.
+
+### 3.2 §2 Concepts
+
+Add:
+
+> - **Book kind**: what sort of book a work is (`fiction`, `non-fiction`, `self-help`, …). It decides which members an index may carry (§4.9) and how a client presents it. It never decides what is visible (§7).
+
+### 3.3 §4 Index document: `bookKind` paragraph
+
+Replace the paragraph with:
+
+> `bookKind` (optional) says what kind of book the index describes. The known values are `fiction`, `non-fiction` and `self-help`; any other non-empty string is valid, so later kinds need no schema change. Absent means `fiction`. It is not `kind`, which is the document kind (`index`, `series`, `view`). A client that does not know a value treats it as `fiction`.
+>
+> The members of §4.9 to §4.11 (the entity types `work`, `principle`, `practice`, `exercise` and `framework`; the tie kinds `structure`, `cause`, `contrast`, `application` and `attribution`; `claims`; `actions`; and the `points` of a chapter recap) MAY appear only in a document with `"lorekeeper": "0.2"` and `bookKind` `non-fiction` or `self-help`. Both kinds may use every one of them; the kind says which a producer is expected to fill (§4.12) and how a client presents the book. A `0.2` document that uses none of them SHOULD be written as `0.1`.
+
+### 3.4 §4.2 Entities: `type`
+
+> - `type`: `person`, `creature`, `place`, `group`, `object`, `concept` or `term`, and in a non-fiction or self-help index (§4) also `work`, `principle`, `practice`, `exercise` or `framework`.
+>   - A `concept` is an idea the book discusses (a theory, a mechanism, a phenomenon).
+>   - A `term` is a word or phrase the book gives a special meaning (jargon, a coined name).
+>   - A `work` is a text or other work the book cites: a book, article, study, speech or law.
+>   - A `principle` is a rule or belief the author holds the reader should live or work by.
+>   - A `practice` is something the reader can do repeatedly (a habit, a technique, a routine).
+>   - An `exercise` is a bounded activity the book sets the reader (a worksheet, a quiz, a week-long experiment).
+>   - A `framework` is a named structure the author builds from parts (the "four laws", the "seven habits").
+>
+>   Clients map these to their own labels.
+
+Add after the `facets[].kind` bullet:
+
+> For a `concept`, `term`, `principle`, `practice`, `exercise` or `framework`, the **profile is its definition**: what the book has said the thing is (and, for a practice or exercise, how it is done) as of `from`, written to be read on its own. When the book refines or revises a definition, a new profile replaces the old one, which becomes history (§4.6), exactly as a character description grows. A definition MUST NOT include any part the book gives only later. Before the book defines a thing it has named, the entity has no profile. A `work`'s profile says what the work is and what the book uses it for. It gives only the bibliographic details the book has given by `from`.
+
+### 3.5 §4.3 Relations: tie kinds
+
+Add:
+
+> In a non-fiction or self-help index, `kind` may also be:
+>
+> - `structure`: one is a part, kind or example of the other ("part of", "a kind of", "an example of");
+> - `cause`: one leads to, causes or prevents the other;
+> - `contrast`: the book sets one against the other ("opposed to", "unlike");
+> - `application`: one puts the other into practice ("applies", "a way to practise");
+> - `attribution`: one made, wrote, coined or proposed the other ("wrote", "coined", "first described").
+>
+> These ties connect ideas as the book connects them: each MUST be stated or clearly implied by its evidence, and is a lasting link, never one step of the argument (that is a claim, §4.10). The people of a non-fiction book use the kinds above them as in any index.
+
+Informative: a framework's parts are `structure` ties from each part to the framework. A client draws only the visible ones. See §6.4.
+
+### 3.6 §4.5 Recaps: takeaways
+
+Add after the `"chapter"` bullet:
+
+> In a non-fiction or self-help index a chapter recap MAY carry `points`: one to seven short takeaways of that part of the chapter, each at most 200 characters, in the order the book makes them. Points are part of the recap: gated by its `from`, written as the reader understands things there, held to §6. A client that joins a chapter's parts (above) joins their points in order. The story recap (`scope: "story"`) of a non-fiction index is **the argument so far**; of a self-help index, **the book so far**. The shape is the same; a client SHOULD label it by kind.
+
+### 3.7 New §4.9 Book kinds and their members (overview)
+
+> | Member | non-fiction | self-help | Section |
+> |---|---|---|---|
+> | Entity types `concept`, `term` (definitions as profiles) | expected | expected | §4.2 |
+> | `work`, cited `person` and `group` | expected | as found | §4.2 |
+> | `principle`, `practice`, `exercise`, `framework` | as found | expected | §4.2 |
+> | Tie kinds `structure`, `cause`, `contrast`, `application`, `attribution` | expected | expected | §4.3 |
+> | `claims` | expected | as found | §4.10 |
+> | `actions` | rare | expected | §4.11 |
+> | `events`, people's ties and settings | when the book narrates (history, biography, memoir) | as found | §4.3, §4.4 |
+> | Chapter `points` | expected | expected | §4.5 |
+>
+> "Expected" tells a producer what to look for; no member is required, and an index with none of them is valid.
+
+### 3.8 New §4.10 Claims
+
+> `claims` (optional) is the argument as the book makes it: `{ id, from, text, evidence, basis, stance?, kind?, entities?, supports?, disputes?, replaces? }`, in reading order.
+>
+> - `text`: one claim in the index's own words, at most 280 characters, written as the reader understands it at `from` (§6.2). A claim the author makes is stated plainly ("Small habits compound over years"). A claim the author reports names whose it is ("Some economists hold that …").
+> - `stance`: `author` (the default) when the author asserts it; `reported` when the author presents someone else's view, whether or not they go on to answer it. A claim is written with the stance it has **at its `from`**. If the author later rejects a view they presented neutrally, that is a later claim that `disputes` it, never a change to the earlier one.
+> - `kind`: `thesis` for a main claim of the book or of a chapter, `minor` for a small supporting point; absent for an ordinary step. Clients SHOULD make theses stand out and MAY hide minor claims.
+> - `entities`: the entities the claim is about or attributed to (the person or work whose view a reported claim is). Each MUST be visible at the claim's `from`.
+> - `supports` and `disputes`: ids of earlier claims this one argues for or against. Each target MUST be revealed at or before this claim's `from`, in the same book or an earlier series book (§5.3). A link always lives on the later claim, so a link is never visible before both ends are.
+> - `replaces`: earlier claims of the same stance this one refines or the author revises (§4.6).
+>
+> ```json
+> { "id": "cs.c4", "from": "ch3.para12", "basis": "stated", "evidence": ["ch3.para10", "ch3.para12"],
+>   "kind": "thesis", "text": "Reconciliation with Britain can no longer secure the colonies' safety or trade.",
+>   "supports": ["cs.c1"], "entities": ["great-britain"] }
+> ```
+
+### 3.9 New §4.11 Actions
+
+> `actions` (optional) is what the book has asked the reader to do: `{ id, from, text, evidence, kind?, entities?, replaces? }`, in reading order.
+>
+> - `text`: the request in the index's own words, in the second person and the imperative ("Keep a list of every task you put off this week"), at most 280 characters. It MUST be something the book asks of the reader, not something it reports others doing.
+> - `kind`: `once` (do it one time), `ongoing` (keep doing it) or `reflect` (think or write about it); absent when the book does not say.
+> - `entities`: the practice, exercise, principle or framework the action belongs to, each visible at `from`.
+> - `replaces`: earlier actions this one supersedes ("start with five minutes" → "extend it to twenty").
+>
+> Clients list current actions in reading order as "What you've been asked to do so far".
+
+### 3.10 §4.6 Replacement
+
+Replace the first sentence of the second paragraph:
+
+> An item MUST only replace items of the same kind (facet ↔ facet, relation ↔ relation, claim ↔ claim, action ↔ action) that are revealed earlier, either in the same book or in an earlier series book. A claim replaces only claims of the same `stance`.
+
+### 3.11 §5 Series
+
+Add to §5:
+
+> Books of one series may have different kinds. Entities, claims and actions merge across books by the rules of §7.3 whatever their kinds; `bookKind` of a view is the current book's (§7.3 rule 11).
+
+### 3.12 §6 Content rules
+
+§6.1, add:
+
+> In a non-fiction or self-help index, "the book's own text" is the only source of a definition, a claim or a citation. A definition is the book's, not the field's: a model's or editor's knowledge of what a term usually means MUST NOT fill a gap the book leaves. A cited work carries only the details the book gives by the item's `from`.
+
+§6.2, add:
+
+> A claim, action or definition says what the book has said by its `from`. It MUST NOT anticipate a later chapter ("as the author will show"), and a view presented in order to be refuted later is written with the stance it has at `from` (§4.10). A book that previews its own argument (an introduction that lists what later chapters show) is the book's text, and items MAY rest on the preview, at the preview's anchor.
+
+§6.3, change the two bullets to:
+
+> - Facets, events, recaps, chapter points, claims, actions and relation labels MUST NOT contain more than **8 consecutive words** from the book (after normalization, §3.2). Names, including a work's title, are exempt.
+> - Length limits: facet and event 280 characters (a profile facet 800, an arc 400), claim and action 280, chapter point 200, name 120, relation label 80, story recap 1200, chapter recap 2000.
+
+§6.4, add these rows to the table:
+
+> | A 0.2-only member appears only in a `"0.2"` document of kind `non-fiction` or `self-help` | no |
+> | Claim and action entities visible at the item's `from` | no |
+> | `supports`/`disputes` targets exist, are claims, and are revealed at or before the claim's `from` (series: in the same or an earlier book) | no (series: needs earlier books) |
+> | A claim replaces only claims of the same stance; an action only actions | no |
+> | `points` only on chapter recaps, 1 to 7, each ≤ 200 characters | no |
+
+### 3.13 §7 Gating algorithm
+
+§7.3, add rules 12 to 15 after rule 11:
+
+> 12. **Claims**: `R` (rule 3) also takes the `replaces` of visible claims. Visible claims, in the visible-item order, go to `claimHistory` when in `R` and to `claims` otherwise. Each is rendered as `{ id, text, basis, book, stance?, kind?, entities, supports, disputes }`, where:
+>     - `entities` keeps only ids in the view's `entities`;
+>     - `supports` and `disputes` keep only ids of visible claims (current or history);
+>     - `stance` and `kind` are copied when present.
+> 13. **Actions**: the same with `actions` and `actionHistory`, each `{ id, text, book, kind?, entities }`.
+> 14. **Takeaways**: a chapter in `chapters` carries the recap's `points` unchanged when the recap has them.
+> 15. **Format**: the view is `"0.2"` when the index of the current book `B`, or of a finished book, is `"0.2"`. A `"0.2"` view always has `claims`, `claimHistory`, `actions` and `actionHistory` (possibly empty). Otherwise the view is `"0.1"` and has none of them. The format is a property of the documents, never of what is visible.
+
+Rule 15 is what keeps every existing conformance case byte-identical.
+
+Add §7.3.1:
+
+> **7.3.1 Projection to an older format.** `project(view, "0.1")` turns a `"0.2"` view into one a 0.1 client can read. It:
+>
+> - removes `claims`, `claimHistory`, `actions`, `actionHistory` and every chapter's `points`;
+> - removes each entity whose `type` is not a 0.1 type, every relation with such an entity at either end, and their ids from `events[].entities` and `events[].setting.place`;
+> - removes the `kind` of a relation whose kind is not a 0.1 kind;
+> - sets `"lorekeeper": "0.1"`.
+>
+> It only removes, so it can only under-reveal. A server MUST produce exactly this projection when asked for a 0.1 view (§8.4).
+
+§7.4, add two bullets:
+
+> - derive anything it shows from invisible items: whether a tab, section or map exists, the number of parts a framework is drawn with, "N of M" counters, or a placeholder such as "not defined yet" MUST be computed from the visible view alone (or from `bookKind`, which is not gated);
+> - show reader-kept state (a checked action, a note) for an item that is not visible, or count it.
+
+### 3.14 §7.6 Presentation guidance (informative)
+
+Add:
+
+> - Label tabs and recaps by `bookKind`: the argument so far, key concepts, people and works, what you've been asked to do. A client that does not know the kind presents the book as fiction.
+> - A concept map MAY be drawn from the visible ties among concepts, terms, principles, practices, exercises and frameworks, as the cast map is drawn from people's ties; it must place nothing from items past the position.
+> - Draw a framework only with its visible parts. Do not draw empty slots or "part 3 of 4" unless the book has stated the number by the position (then the number is a visible fact of the profile).
+
+### 3.15 §8 Protocol
+
+§8.1 Discovery, add:
+
+> A server MAY list the index formats it serves as `formats` (for example `["0.1", "0.2"]`); absent means `["0.1"]`.
+
+§8.2 Lookup, add:
+
+> A result carries `format`, the `lorekeeper` value of the index, when it is not `"0.1"`.
+
+§8.4 View, add to "Other parameters":
+
+> `format`: the view format the client reads, `0.1` (the default) or `0.2`. For a `"0.2"` index the server sends the view of §7.3 when `format=0.2`, and its projection (§7.3.1) otherwise. A `format` the server does not serve is `400`.
+
+§8.6 Entity lookup, add:
+
+> With `format=0.2`, each entity also carries `claims` and `actions`: the visible current claims and actions whose `entities` include it, rendered as in the view. The result MUST equal filtering the view (or its projection) for the same position and format.
+
+§8.7 Registries: a listing carries `format` when the latest version's index is not `"0.1"`, copied like `bookKind`. A registry that does not accept a format refuses the bundle with a finding.
+
+### 3.16 §10 Conformance
+
+Add:
+
+> - **Book kinds.** Cases whose indexes are `"0.2"` expect a `"0.2"` view. A case MAY set `"format": "0.1"`, and then expects the projection (§7.3.1). A client that reads 0.2 views MUST pass every case; a 0.1 client MUST pass every case with `format` `0.1` or with only `0.1` indexes.
+
+### 3.17 §11 Open questions
+
+Add one:
+
+> 9. **Endnotes.** Notes printed at the back of a book are blocks there (§3.1), so what they add is revealed only when the reader reaches them, which is safe but late. Whether to attach a note's text to the block that calls it is open.
+
+### 3.18 §12 Changes
+
+> - **0.2.0** (date). Book kinds. Non-fiction and self-help indexes MAY carry:
+>   - the entity types `work`, `principle`, `practice`, `exercise` and `framework`, with a profile read as a definition;
+>   - the tie kinds `structure`, `cause`, `contrast`, `application` and `attribution`;
+>   - `claims` with backward `supports` and `disputes` links, and `actions`;
+>   - takeaways (`points`) on chapter recaps.
+>
+>   Documents using them carry `"lorekeeper": "0.2"`. Fiction documents, and any document that uses none of them, are unchanged and stay `0.1`. Views gain `claims`, `claimHistory`, `actions` and `actionHistory` only when built from a 0.2 index, and a projection to 0.1 is defined. `/v0` view and entity lookup take `format`, defaulting to `0.1`, so existing clients keep getting the views they read. Conformance: new cases 21 to 34; every earlier case is unchanged.
+
+## 4. Schema design
+
+### 4.1 How the kind is expressed
+
+`bookKind` stays where phase 1 put it: a top-level string on index, view and series manifest. The issue's word "kind" collides with the existing document `kind`, so it is not renamed.
+
+### 4.2 One schema file per document type, with a profile per book kind
+
+The issue asks for "one schema per kind". Two shapes are possible:
+
+- **(A, recommended)** Keep one `index.schema.json` and add the new `$defs`: `claim`, `action`, `entityType02` and `relationKind02`. One conditional per known kind selects what is allowed:
+  ```jsonc
+  "allOf": [
+    { "if": { "not": { "properties": {
+                "lorekeeper": { "const": "0.2" },
+                "bookKind": { "enum": ["non-fiction", "self-help"] } },
+              "required": ["lorekeeper", "bookKind"] } },
+      "then": { "$ref": "#/$defs/fictionProfile" } }   // forbids claims, actions, points, 0.2 types and tie kinds
+  ]
+  ```
+  `lorekeeper` becomes `enum ["0.1", "0.2"]`. `fictionProfile` is the frozen 0.1 shape, expressed as "these members are absent and these enums are the 0.1 enums". So the 0.1 set is unchanged by construction, and a test proves it (§9.1).
+- **(B)** Overlay files, `schema/kinds/non-fiction.schema.json` and `schema/kinds/self-help.schema.json`, each `$ref`'d from the main file under its `if`. This reads more literally as "one schema per kind", but it costs a second file per kind to keep in step, and tools that resolve `$ref` by `$id` (the KOReader tests, the docs export) must ship them.
+
+(A) is recommended, because both kinds share every new member and differ only in what a producer is *expected* to fill (§3.7). That is generator policy, not schema. This is Q2.
+
+### 4.3 View schema
+
+- `lorekeeper`: `enum ["0.1", "0.2"]`.
+- The entity `type` enum and the relation `kind` enum gain the new values.
+- New optional `claims`, `claimHistory`, `actions` and `actionHistory`, all **required when `lorekeeper` is `"0.2"` and forbidden when `"0.1"`** (an `if/then`).
+- Chapter items gain optional `points`, forbidden in a `"0.1"` view.
+- A view facet still carries no `kind`. Definitions arrive as `profile`, as today.
+
+### 4.4 Backward compatibility, stated as testable properties
+
+1. Every document valid under the 0.1 index schema is valid under the 0.2 schema. This is checked on the examples, the conformance fixtures, and a property-based generator over the 0.1 schema if one is cheap.
+2. A `"0.1"` document, or any document without `bookKind ∈ {non-fiction, self-help}`, that uses a 0.2 member is invalid.
+3. For every existing conformance case, `gating.view` output is byte-identical. The existing `conformance --update` must produce an empty diff.
+4. `project(view(0.2 index), "0.1")` validates against the 0.1 view schema.
+5. An absent `bookKind` means fiction. That is phase 1's rule, unchanged.
+
+### 4.5 Other schemas
+
+- `api.schema.json`: optional `formats` on discovery, optional `format` on lookup results, and the entity-lookup result's `claims` and `actions` (under the same `if/then` on format).
+- `listing.schema.json`: optional `format`.
+- `share.schema.json`: the embedded index is validated by the 0.2 index schema.
+- `series.schema.json`: unchanged.
+- `stableids.ID_FIELDS` must list `claims[].id`, `claims[].entities[]`, `claims[].supports[]`, `claims[].disputes[]`, `claims[].replaces[]`, `actions[].id`, `actions[].entities[]` and `actions[].replaces[]`. The schema-walking test in `tests/test_stable_ids.py` fails until it does, but only for fields declared under `properties`, `items` and `$defs` refs: it does not look inside `allOf`/`if`/`then`. So `claims` and `actions` must be declared as top-level `properties` (the conditionals only forbid them), or the walker must learn the conditionals.
+
+## 5. Gating semantics per new item
+
+All new items reuse §7.2 unchanged: visible iff the book is finished, or it is the current book and ordinal(`from`) ≤ ordinal(position). Anchor resolution (§3.6) and locators (§3.8) are untouched, so an unresolved anchor still only delays.
+
+| Item | Becomes visible | Current vs history | Links | What could leak, and the rule that stops it |
+|---|---|---|---|---|
+| Concept, term, work, principle, practice, exercise or framework (entity) | Its earliest name's `from` (first naming, not first definition) | — | Ties need both ends visible (rule 6) | A name in a contents page, cast list or back-of-book index would anchor it too early. `validate.counts_as_use` already refuses contents pages and cast lists as first use. A back-of-book index needs the same rule added (PR 1, validate; PR 3, generator). |
+| Definition (profile) | Its `from` | Last visible profile is current; earlier ones are history (rule 4) | — | "Not defined yet" must depend only on the absence of a *visible* profile, never on a hidden one (§7.4 addition). A definition must not include parts given later (§6.2). |
+| Conceptual tie | Its `from`, both ends visible | `replaces` as relations | — | A framework drawn with fixed slots discloses its size. Only visible parts are drawn (§7.6). |
+| Claim | Its `from` | `replaces` among the same stance → `claimHistory` | `supports`/`disputes` point backwards only, and are filtered to visible claims in the view | "Disputed later in the book" is impossible by construction: the link lives on the later claim. A claim that cites an unfinished earlier book's claim keeps the claim and drops the link (rule 12). |
+| Action | Its `from` | `replaces` → `actionHistory` | `entities` filtered to visible | A checklist with "3 of 12 done" must count visible actions only, and a checked state stored for an action id past the position is neither shown nor counted (§7.4 addition). |
+| Chapter points | With the chapter recap | Parts joined in order | — | None beyond the recap's. The recap's own end-of-chapter anchoring (`recap_ends`) applies. |
+| View `format` | Property of the current and finished books' documents | — | — | Computed from documents, never from visibility. Otherwise a flip from 0.1 to 0.2 mid-book would announce that claims are coming. An unfinished later book's format never counts. |
+
+**Counts, maps and recaps.** The rules for non-fiction are the same as for fiction, with three cases specific to it:
+
+1. **Tabs.** A Reader tab (Argument, To do, Map) is offered by `bookKind`, or by the presence of *visible* items. It is never offered because the index has items further on. An empty tab says "Nothing yet" whether or not hidden items exist.
+2. **Concept map.** Built only from visible entities and ties, using the Connections layout rule (seeded from the previous frame, nothing placed from text past the position).
+3. **Argument recap.** The story recap must not summarise chapters the reader has not reached. That is the existing §6.2 rule. Today's `HINDSIGHT` does not catch non-fiction forward references, so §7.3 adds general wording for them ("later chapters", "as we will see", "the author goes on to").
+
+**Chapter titles.** Non-fiction chapter titles often *state* the argument ("Why Willpower Fails"). The 0.1.2 masking rule (§7.4 and §7.5: an unread chapter is "Chapter N") already covers them. No change is needed, but it should be called out in the docs.
+
+**The book's own back matter.** Glossaries, indexes, bibliographies and endnotes sit at the end of the spine. Anything resting on them is revealed late, which is safe. The generator must not use them as evidence for an earlier `from`; §6.4's "evidence ordinal ≤ from" already makes that invalid.
+
+## 6. Protocol and client degradation
+
+| Client | Gets | Shows | Spoiler-safe because |
+|---|---|---|---|
+| Today's KOReader plugin (thin, `/v0`, sends no `format`) | The 0.1 projection | Concepts and terms with their definitions as profile ("Who is this?" on a term works today), the argument recap as "Story so far" (the chapter summaries only when no story recap is visible). No claims, actions or takeaways. Works and practices are dropped. Cosmetic: the "Characters known so far" line counts only cited people. | The projection only removes members (§7.3.1). |
+| Today's `lorekeeper-client.js` or `gating.js` gating a fetched 0.2 index locally | The full document | Entities of new types (all gated), ties, recaps. It ignores `claims`, `actions` and `points`. | Its algorithm never emits members it does not know; every entity is still gated by `from`. |
+| A strict 0.1 validator | A 0.2 document or view | Nothing (validation fails) | Shows less. |
+| Today's web Reader (before PR 5) | A 0.2 view from the updated `gating.js` | Cast groups by a fixed `TYPES` list, so new types would be **silently invisible**, not leaked. PR 1 adds the new types to `TYPE_LABEL`/`TYPE_PLURAL`/`TYPES` so they at least list under Cast and World. | — |
+| Updated clients | `format=0.2` | Everything | §7 |
+
+Why `format` defaults to `0.1`: the only way to protect clients that cannot be updated in lockstep (KOReader installs, third-party readers) is for the server to send them what they were written for. A client that wants 0.2 says so once per request. The alternative, defaulting to 0.2, is Q3.
+
+## 7. Generation and checking
+
+Owners: pipeline-engineer, with the prompt-engineer consulted on prompt wording.
+
+### 7.1 Kind settling and story detection
+
+- `bookkind.py` is unchanged. Today the model step runs only when subjects and chapter titles both say nothing (`bookkind.py:184-193`). Before adjusting any threshold, measure the three steps separately on the local corpus (run the model step even where an earlier step answered, in a bench script only).
+- **`is_story` becomes kind-aware** (`web/jobs.py`). For `non-fiction` and `self-help`, an author's "Introduction", "Preface" or "Author's note" **is** content. Editor's introductions, publisher's prefaces, "Notes", "Bibliography", "References", "Index", "Glossary" and "Further reading" are back matter. A glossary is never read as evidence for an earlier anchor. Bump `STORY_RULES` so cached metadata is recomputed. This is a real bug-in-waiting today: a non-fiction build drops the thesis chapter.
+
+### 7.2 Extraction per kind
+
+- New prompt sets, `extract-nf-v1` and `extract-sh-v1`, recorded in `provenance.generator.promptSet`, beside `extract-v12` for fiction. Every kind uses the same chunking, bridge and anchor assignment. The model still only proposes content; Python assigns anchors, ids and `from`.
+- **Non-fiction reply schema**:
+  - entities (all types) with a `definition` for concept and term, committed as a profile, the same way `desc` is committed today;
+  - ties, including the conceptual kinds;
+  - `claims` (text, stance, kind, supports and disputes by number among claims already in the context block or this reply, entities);
+  - `events` only when the passage narrates;
+  - chapter summary plus 1 to 7 `points`;
+  - the argument-so-far recap.
+- **Self-help reply schema**: principles, practices, exercises and frameworks with their definition or how-to; `actions`; claims (fewer); points; the book-so-far recap.
+- **Context block**: the current claims, theses first, and the current actions, under a character budget like `_ties`, so `supports`, `disputes` and `replaces` can point at them. This mirrors how known entities and ties are offered today.
+
+### 7.3 Checks
+
+These run in Python and in the fact-check call.
+
+- **Outside knowledge is the main risk.** A model defines "entropy" from physics, not from the book, or completes a citation from memory. The `VERIFY` prompt for these kinds asks, per definition: does the passage itself define or plainly imply this? Per work: does the passage give this title and every detail stated? The existing unknown-name check (`_checked`: words the book has not used by the anchor) applies to definitions, claims and actions.
+- **Stance.** The check asks whether the passage shows the author asserting the claim or reporting another's view. A wrong stance is `unsupported`.
+- **Actions** must be addressed to the reader (imperative or "you should"). A description of what someone else did is dropped ("dropped: not asked of the reader").
+- **Hindsight** (`HINDSIGHT`) gains general wording such as "as the author will show", "later chapters", "goes on to argue" and "the rest of the book". `ABOUT_THE_TEXT` still refuses "this passage". "The author argues" stays allowed.
+- **Links point back.** `supports`, `disputes` and `replaces` numbers that resolve to a later claim, or to nothing, are dropped by code ("dropped: link to a later claim").
+- The 8-word copy rule covers claims, actions and points. Titles of works are names and are exempt.
+
+### 7.4 The portrait analogue: definitions that grow
+
+A new `definitions.py` reuses `portraits.py`'s schedule and gates:
+
+- At chapter ends, for concepts, terms, principles, practices and exercises mentioned at least twice, it sends the paragraphs that use the name (up to 40, sampled) plus the entity's checked facts.
+- It asks for **a definition as the book has given it so far, not a summary of the discussion**.
+- The reveal point is the first anchor after the last paragraph used.
+- The "lost looks" gate has an analogue: a rewrite must keep every component of the previous definition unless the passages revise it, and the reply names what was revised.
+- Death and standing logic does not apply.
+- Cost: the portraits stage is the closest analogue. CLAUDE.md records about $0.89 for the descriptions stage on a long novel on Haiku; `portraits.py`'s docstring says about 20 cents a novel. Definitions must be measured, not assumed.
+
+### 7.5 Identity
+
+`merge.py` gains rules for non-person types:
+
+- an acronym matches its expansion when the book links them ("cognitive behavioural therapy (CBT)");
+- singular and plural forms match;
+- a work's title matches with and without its leading article and subtitle.
+
+The rules for people are unchanged. Hidden-identity handling is unchanged (rarely relevant here).
+
+### 7.6 Downstream modules
+
+| Module | Change |
+|---|---|
+| `stableids.py` | Claims and actions match like events (chapter window, word overlap, shared entities, one-to-one, `MARGIN`); `points` follow their recap. |
+| `audit.py` | Samples claims, actions and definitions as well. |
+| `ask.py` | Kind-aware system wording ("the argument", "what the book asks"). `select` adds visible claims and actions to the notes. |
+| `arcs.py` | Not run for the new types (Q8). |
+| `art.py` | Off for these kinds by default (Q9). |
+| `validate.py` | The §6.4 rows above. `check_names` treats work titles as names. |
+| `repair-*` | No change. |
+
+### 7.7 Real-book verification (AGENTS.md)
+
+Measure on at least one non-fiction and one self-help Gutenberg book from the local corpus:
+
+- `pg1228` (Darwin, *On the Origin of Species*): its introduction previews the argument, which makes it a good stress test.
+- `pg935` (Smiles, *Self-Help*): anecdote-heavy, few direct asks, so it is a good precision test for actions.
+- Plus one book with explicit asks, for example Bennett's *How to Live on 24 Hours a Day* (Gutenberg id to be checked).
+
+For each, report:
+
+- the share of definitions the checker and a hand spot-check find supported by the passage;
+- the rate of outside-knowledge definitions;
+- stance accuracy on 30 sampled claims;
+- action precision and recall on two chapters marked by hand;
+- the cost per book;
+- whether every `supports` link points backwards (it must, by code).
+
+## 8. Reader UI per kind
+
+Owners: frontend-engineer for the UI, web-engineer for any routes. Nothing here changes gating.
+
+| | Fiction (today) | Non-fiction | Self-help |
+|---|---|---|---|
+| Tabs | Overview, Read, Chapters, Cast, Timeline, Connections, Ask | Overview, Read, Chapters, **Concepts**, **People & works**, **Argument**, **Map**, Timeline (only when visible events exist), Ask | Overview, Read, Chapters, **Practices**, **Framework**, **To do**, Ask |
+| Overview | Who's who so far, Chapters so far | **Key ideas so far** (concepts by visible ties and mentions), the argument so far, Chapters so far with takeaways | **What you've been asked to do** (the latest 5), principles so far, Chapters so far with takeaways |
+| Recap label | Story so far | The argument so far | The book so far |
+| Entry for a concept or term | — | **Definition** (profile), **Earlier definitions** (history), details, connections, claims that involve it, "Where it comes up" | **How to do it** (profile) for a practice or exercise, the actions that belong to it |
+| Map | People and creatures by ties | **Concept map**: concepts, terms, principles, practices and frameworks by conceptual ties, legend by tie kind | Framework diagram from visible `structure` ties (no empty slots) |
+| Read tab | Lit names: people and creatures; places, groups and objects optional; terms never | Option "Light key terms" (case-sensitive like today; see Q12) | Same |
+
+Rules to carry over:
+
+- Counts are visible-only.
+- Tabs follow §5.
+- Content goes through `h()`/`textContent` only.
+- Unread chapter titles stay masked.
+- The **To do** checklist state is the reader's own (`localStorage` or a per-user server file like bookmarks). It is keyed by action id, never sent to `/v0`, a share bundle or a registry, never shown or counted for an invisible action, and cleared rows reappear only when visible again.
+- The Argument tab lists current claims in reading order: theses marked, minor claims behind a chip (as small moments are), `reported` claims labelled with whose view they are, and a claim's `supports`/`disputes` shown as "argues for: …" / "answers: …" links to earlier claims only.
+- The edit mode treats claims, actions and points as read-only until PR 6 adds the editor ops.
+
+## 9. Conformance and test plan
+
+### 9.1 Conformance (spec-keeper, core-engineer)
+
+**Fixtures.** Two hand-written partial indexes. Partial coverage is valid (§4.7). They are anchored by `seq` and `fill-anchors`, and must pass `validate --epub`:
+
+- **Non-fiction:** *On the Origin of Species* (`pg1228`), the introduction and chapter 1.
+- **Self-help:** a short book with explicit asks (Q7), or Smiles (`pg935`) chapter 1.
+
+Both books are added to the README corpus list, and CI pins them by `textHash`, as it already does for the fiction examples.
+
+**New cases**, numbered after the existing 20:
+
+| # | Checks |
+|---|---|
+| 21 | A term named before it is defined: entity visible, `profile` null |
+| 22 | Definition given: `profile` set |
+| 23 | Definition refined: new profile, old one in `history` |
+| 24 | Reported claim, then a later author claim that `disputes` it: at the earlier position only the reported claim, no link |
+| 25 | Claim `supports` a thesis; the thesis replaced by a refinement: both links kept, thesis in `claimHistory` |
+| 26 | Series: a claim in book 2 supports one in book 1, book 1 unfinished: the claim is kept, the link dropped |
+| 27 | Same, book 1 finished: the link is kept |
+| 28 | Actions accumulate; a superseded action goes to `actionHistory` |
+| 29 | An action whose practice entity is visible: `entities` kept |
+| 30 | Chapter `points` revealed with their recap, not before |
+| 31 | Framework parts: only visible `structure` ties |
+| 32 | A `work` entity and an `attribution` tie |
+| 33 | Case 25 with `"format": "0.1"`: the projection |
+| 34 | Case 31 with `"format": "0.1"`: new types and their ties dropped, `events[].entities` cleaned |
+
+**Invariance tests** in `tests/test_gating.py`:
+
+- every pre-existing case's expect is unchanged and still `"0.1"`;
+- spoiler properties for claims, actions and points are asserted independently of the fixtures (the existing convention);
+- `project` only removes keys (a structural subset check).
+
+**Server cases.** Optional `mentions-05-term`: a concept's mentions count only its visible names.
+
+### 9.2 Tests per module
+
+| Area | Tests |
+|---|---|
+| Schema | Properties 1 to 5 of §4.4. The 0.1-only rule (a fiction document with `claims` is invalid). Every example validates. |
+| `gating.py` / `gating.js` | Conformance in both languages. `project` in both. `tests/test_js_gating.py` runs the new cases. |
+| `validate.py` | Each new §6.4 row, positive and negative. Back-matter evidence after `from` is refused. |
+| `stableids.py` | The schema-walking test. Claims and actions keep ids across two rebuild fixtures. No id is reused for another item. |
+| Protocol | `format` default and explicit values; `400` for an unknown format; a 0.1 projection served to a request with no `format`; lookup `format` present only for 0.2; the entity lookup's `claims`/`actions` equal the filtered view. `tests/test_koreader_plugin.py` stays pinned to the routes. |
+| Generator | The scripted fake model: kind-specific reply schemas, dropped links to later claims, stance check outcomes, actions not addressed to the reader dropped, kind-aware `is_story`, `definitions.py` gates. No model calls in tests (the existing rule). |
+| Reader (node) | `run_*.mjs` for tab presence from visible data only, counts, checklist state for invisible ids hidden, framework drawn without slots, the 0.1 view fallback. |
+| KOReader | `lorekeeper_format.lua` renders definitions, claims and actions with `format=0.2`, and an unknown type as "Entry" (existing). A device check on a real KOReader is owed. |
+
+## 10. Phased PR plan
+
+Each PR keeps SPEC, schemas and code in agreement (AGENTS.md). Roles follow `.claude/agents/`.
+
+1. **PR 1, `feat(spec): book kinds format 0.2, gating and conformance`.** Owners: spec-keeper, core-engineer, client-engineer (`gating.js`), web-engineer (`/v0` `format`), and frontend-engineer for the type labels only.
+   - SPEC v0.2.0 text (§3 above);
+   - the index, view, api and listing schemas;
+   - `gating.py` rules 12 to 15 plus `project`, and the same in `gating.js`;
+   - `validate.py`;
+   - `stableids.ID_FIELDS` with minimal matching;
+   - `protocol.py`: `format`, the projection, discovery `formats`, lookup `format`;
+   - the two hand-written fixtures and cases 21 to 34;
+   - `docs/format.html` and `protocol.html`;
+   - the new types in `dom.js` and `reader.js` `TYPES`, so a 0.2 index never hides entries in today's Reader.
+
+   No generator change, so no 0.2 index can be built yet; only the fixtures are 0.2.
+2. **PR 2, `feat(clients): read 0.2 views`.** Owners: client-engineer, docs-writer.
+   - The KOReader plugin sends `format=0.2`. By kind, it shows "What is this?", "The argument so far", "What I've been asked to do" and the takeaways.
+   - Docs for `lorekeeper-client.js` (`project` exported).
+3. **PR 3, `feat(generate): non-fiction indexes`.** Owner: pipeline-engineer.
+   - Kind-aware `is_story`, `extract-nf-v1`, the checks of §7.3, `definitions.py`, the identity rules, stableids matching for claims, `audit` and `ask`.
+   - `NON_STORY_NOTICE` is removed for non-fiction.
+   - Benched on `pg1228` plus one more book, with the numbers in the PR.
+4. **PR 4, `feat(generate): self-help indexes`.** Owner: pipeline-engineer. `extract-sh-v1`, actions, frameworks; benched.
+5. **PR 5, `feat(reader): non-fiction and self-help companions`.** Owners: frontend-engineer, web-engineer.
+   - §8: tabs, Overview cards, the concept map (reusing `islands.js` with a type and tie-kind filter), the framework view, the To do checklist (local state);
+   - phone layout;
+   - edit mode read-only for the new items.
+6. **PR 6, `feat(editor): claims, actions and takeaways`.** Owners: web-engineer, frontend-engineer. `add/edit/delete-claim`, `-action` and `-points` ops, the same wording checks, reapplied after a rebuild.
+7. **PR 7 (only if Q9 says so).** Owner: pipeline-engineer. A pictures policy for these kinds.
+
+PRs 3 and 4 can run in parallel after PR 1. PR 5 needs PR 1 for data shapes and can start on the fixtures before PRs 3 and 4 land.
+
+## 11. Failure modes of kind inference, and their cost
+
+Misclassification never spoils, because gating is kind-blind (principle 1). It costs quality:
+
+| Book | Likely inference | Effect | Mitigation |
+|---|---|---|---|
+| Memoir, biography, narrative history | non-fiction (subjects) | Needs people and events as much as concepts | The non-fiction prompt keeps events and people when the passage narrates (§3.7 "when the book narrates"); Q10 |
+| Self-help fable (*Who Moved My Cheese*), philosophical novel | fiction or self-help | Story extraction misses the asks, or self-help extraction misses the plot | User override in the build form (exists); Q11 |
+| Essay collections, textbooks, reference works | non-fiction | Claims across unrelated essays read as one argument | Chapter-scoped theses; the "argument so far" recap resets its framing per part; a future `reference` kind |
+| Poetry, plays | fiction (structure rule) | Fine as today | — |
+| No subjects, unnumbered titles, no model | default `fiction` | A non-fiction book gets a story index | The build form shows "Detected: Fiction" with "The usual guess: fiction.", and the person corrects it |
+| The model call | Reads up to 60 TOC titles and about 1,500 words of each of the first two titled chapters that are not front matter | Reads only the opening; `why` is stripped outside choosing screens (exists) | — |
+| A rebuild changes the kind | — | Ids of the old shape do not match the new | `stableids` keeps an entity's id when id and names agree even if its type changed, and matches by name evidence only between compatible types. Claims and actions need their own matching (§7.6). Picture sets and edits keep working where ids survive. |
+
+## 12. Open questions for the maintainer
+
+1. **Q1: version bump.** Should documents that use the new members carry `"lorekeeper": "0.2"` (recommended, §3.1), or stay `"0.1"` with optional members as arcs, settings and `bookKind` did?
+2. **Q2: schema layout.** One `index.schema.json` with `if/then` profiles (recommended), or overlay files under `schema/kinds/` to read literally as "one schema per kind"?
+3. **Q3: `/v0` default format.** Should the default stay `0.1` with a projection, protecting the clients already out there (recommended)? Or `0.2`, which relies on clients ignoring unknown members, as KOReader and the JS client do today?
+4. **Q4: definitions.** Should a definition reuse `profile` (recommended: zero gating change, and old clients show definitions)? Or should there be a new facet kind `definition` with its own view member?
+5. **Q5: entity types.** Are `work`, `principle`, `practice`, `exercise` and `framework` the right set? In particular: should `exercise` be separate from `practice`, and is `framework` an entity type or a `group`?
+6. **Q6: names.** `claims` and `actions`? Alternatives: `argument`/`steps`, `asks`/`tasks`. And is "points" the right word for takeaways?
+7. **Q7: example books.** Should the fixtures use `pg1228` and `pg935` (already in the local corpus)? Or add a short, argument-dense book (Paine, *Common Sense*) and a short self-help book with explicit asks (Bennett, *How to Live on 24 Hours a Day*)? Their Gutenberg ids and EPUBs need checking before they go in the README.
+8. **Q8: arcs.** Should the new types get arcs ("how the book has used this idea in this book"), or none (recommended for now)?
+9. **Q9: pictures.** Off for non-fiction and self-help by default? Portraits of cited people only? No concept illustrations?
+10. **Q10: narrative non-fiction.** For memoir and history, should non-fiction always also run the story extraction (people, events, settings), at roughly 1.3× to 1.5× the cost? Or should there be a separate kind such as `narrative-non-fiction`?
+11. **Q11: fiction using 0.2 members.** Should fiction ever use 0.2 members (works cited in a novel, a philosophical novel's claims)? The recommendation is no in 0.2, so the fiction format stays frozen. Revisit later.
+12. **Q12: lit terms in Read.** Lowercase terms ("flow") collide with ordinary words. Should a term light only in its first-defining chapter and in exact-case matches, or not at all?
+13. **Q13: checklist state.** Should To do state be per device (`localStorage`) or per signed-in user on the server like bookmarks?
+14. **Q14: quoting definitions.** Non-fiction readers expect a definition quoted verbatim. Should the 8-word rule stay absolute (recommended, for copyright), or should a marked quotation of a definition be allowed up to N words?
+15. **Q15: endnotes.** Keep notes revealed where they sit in the spine (safe, late; the new §11.9), or design a call-site attachment, which would be a text-model change and its own proposal?
+16. **Q16: mixed-kind series.** Allowed as drafted, with the view kind being the current book's. Any objection?
