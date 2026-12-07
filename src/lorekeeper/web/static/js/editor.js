@@ -4,7 +4,7 @@
 // merges). Index content and book text are untrusted, so all text is rendered through h().
 import { api } from "./api.js";
 import { confirmDialog, modal } from "./build.js";
-import { clear, foldList, h, icon, sheet, toast, TYPE_LABEL, typeTag } from "./dom.js";
+import { clear, disclosure, foldList, h, icon, sheet, toast, TYPE_LABEL, typeTag } from "./dom.js";
 import { candidates, countsLine, earlierPrimary, isDisplayName, keepAndDrop, mergeWarnings, nameOptions, sameName, shownFromLine, visibleCounts } from "./namemerge.js";
 
 const TYPES = ["person", "creature", "place", "group", "object", "concept", "term"];
@@ -614,7 +614,7 @@ export function createEditor(ctx) {
       namesSection(e.id, e.name),
       mine(found) ? h("div.d-sec.merge-sec", mergeButton(e.id)) : null,
       h("div.d-sec", eyebrow("Details", e.facets.length), e.facets.length ? facts(e.facets) : h("p.muted", "Nothing beyond the name yet."), addFact),
-      e.history.length ? h("details.history", h("summary", `Earlier impressions (${e.history.length})`), facts(e.history)) : null,
+      e.history.length ? disclosure(`Earlier impressions (${e.history.length})`, facts(e.history), { cls: "history" }) : null,
       h("div.d-sec", eyebrow("Connections", rels.length),
         rels.length ? foldList(rels.map((r) => {
           const li = h("li");

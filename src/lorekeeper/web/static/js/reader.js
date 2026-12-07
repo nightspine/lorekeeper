@@ -5,12 +5,12 @@ import { readingList, rememberReading } from "./reading.js";
 import { UNREAD_NOTE, chapterReached, chapterShown, firstUnread, placed } from "./chaptershown.js";
 import { afterFailedSwitch, askAbout, chosenFinished, question, questionHint, rememberedFinished, rememberFinished, seedFromReading, startFinished } from "./finished.js";
 import { loadBookStyle, openBookStyle } from "./bookpreviews.js";
-import { announce, clear, describe, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
+import { announce, clear, describe, disclosure, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
 import { signedOutLine } from "./bookorbit.js";
 import { view as gate } from "./gating.js";
 import { overviewPicture, rowPictures } from "./chapterpics.js";
 import { artChapterKeys, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
-import { aboutText, chapterCount, hereStep, indexEndText, mapTieCount, nextName, seriesPlace, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
+import { aboutText, hereStep, indexEndText, nextName, seriesPlace, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
 import { bookNo, confirmDialog, cover, modal } from "./build.js";
 import { mergeWith, openPairs, reviewDuplicates, visiblePairs } from "./dupes.js";
 import { renderConnections } from "./graph.js";
@@ -1181,7 +1181,7 @@ export function mountReader(root) {
     // Secondary lines sit under the ruler only when they have something to say.
     el.sub = h("div.ruler-sub", el.source, el.hint, el.setting, el.headFacts, el.notice);
     placeJump();
-    el.tabs = h("div.view-tabs", { role: "tablist", "aria-label": "Index views" });
+    el.tabs = h("div.view-tabs", { role: "tablist", "aria-label": "Index views", on: { scroll: () => fadeTabs() } });
     el.panel = h("div.rd-panel", { role: "tabpanel", id: "panel-view", tabindex: "0" });
     // The entry opens beside the list (1101px and up); below that it is the modal drawer.
     el.pane = h("aside.entry-pane.drawer", { role: "complementary", "aria-labelledby": "drawer-title", hidden: true,
@@ -1677,9 +1677,16 @@ export function mountReader(root) {
   }
 
   /** One tab's count, in place, after a filter on that tab changed what it shows. */
-  function paintTabCount(k, n) {
-    const c = el.tabs?.querySelector(`#tab-${k} .count`);
-    if (c) c.textContent = String(n);
+  /** A tab row that scrolls sideways (a phone, large text) fades at the edge where more tabs wait, so a tab cut at the
+   *  edge reads as "scroll for more" (css: .more-left, .more-right). */
+  function fadeTabs() {
+    const t = el.tabs;
+    if (!t) return;
+    // A tab is waiting off an edge when the first or last tab reaches past it (the row's own padding does not count).
+    const box = t.getBoundingClientRect(), first = t.firstElementChild?.getBoundingClientRect(), last = t.lastElementChild?.getBoundingClientRect();
+    const scrolls = t.scrollWidth - t.clientWidth > 2;
+    t.classList.toggle("more-left", Boolean(scrolls && first && first.left < box.left - 1));
+    t.classList.toggle("more-right", Boolean(scrolls && last && last.right > box.right + 1));
   }
   function paintTabs() {
     const v = s.view;
@@ -1704,14 +1711,13 @@ export function mountReader(root) {
     // Leaving Read deep in the book: the page height drops to the other tab's, so it opens at its top with its tab row.
     if (paintedTab === "read" && main !== "read") window.scrollTo({ top: 0, behavior: "instant" });
     paintedTab = main;
-    // The short names are for a phone, where all four tabs share one row without scrolling sideways.
-    const tab = (k, n = null) => [k, TAB_NAMES[k][0], n, TAB_NAMES[k][1]];
-    const tabs = [tab("overview"), ...(canRead() ? [tab("read")] : []), tab("chapters", chapterTabCount()), tab("cast", castEntities().length),
-      tab("timeline", timelineTabCount()), tab("links", linksTabCount())];
+    // The short names are for a phone, where the tabs share one row. No counts: they changed with every move, so the row
+    // shifted width, and each list says its own count where it needs one.
+    const tab = (k) => [k, TAB_NAMES[k][0], TAB_NAMES[k][1]];
+    const tabs = [tab("overview"), ...(canRead() ? [tab("read")] : []), tab("chapters"), tab("cast"), tab("timeline"), tab("links")];
     // Ask needs a library key (not a community preview); with no model the tab stays and says what it needs.
     if (!preview) tabs.push(tab("ask"));
     const keys = tabs.map((x) => x[0]);
-    el.tabs.classList.toggle("five", tabs.length > 4);   // a phone has no room for the counts beside five names
     const select = (k, focus) => {
       const was = mainTab();
       if (compTab != null) { compLeaving = true; try { companion.close(); } finally { compLeaving = false; } }
@@ -1719,13 +1725,15 @@ export function mountReader(root) {
       if (k === "ask" || was === "ask" || k === "read" || was === "read") saveUrl();
       if (focus) document.getElementById(`tab-${k}`)?.focus();
     };
-    clear(el.tabs, tabs.map(([k, label, n, short]) => h("button", { type: "button", role: "tab", id: `tab-${k}`, "aria-controls": "panel-view",
+    // A tab's name is its full label; where a phone shows a shorter one ("Home", "Map") that is part of the name too, so
+    // the visible words are always in it. The short span only exists when it differs.
+    clear(el.tabs, tabs.map(([k, label, short]) => h(`button${short !== label ? ".has-short" : ""}`, { type: "button", role: "tab", id: `tab-${k}`, "aria-controls": "panel-view",
       "aria-selected": String(main === k), tabindex: main === k ? "0" : "-1",
       on: { click: () => select(k, false), keydown: (ev) => {
         const i = keys.indexOf(k);
         const to = { ArrowRight: keys[(i + 1) % keys.length], ArrowLeft: keys[(i + keys.length - 1) % keys.length], Home: keys[0], End: keys[keys.length - 1] }[ev.key];
         if (to) { ev.preventDefault(); select(to, true); }
-      } } }, h("span.tab-full", label), h("span.tab-short", { "aria-hidden": "true" }, short), n == null ? null : h("span.count", String(n)))));
+      } } }, h("span.tab-full", short !== label ? `${label} ` : label), short !== label ? h("span.tab-short", short) : null)));
     // A row that scrolls sideways (a phone, large text) keeps the selected tab in view, without moving the page.
     const sel = el.tabs.querySelector('[aria-selected="true"]');
     if (sel && el.tabs.scrollWidth > el.tabs.clientWidth) {
@@ -1733,6 +1741,8 @@ export function mountReader(root) {
       if (left < el.tabs.scrollLeft) el.tabs.scrollLeft = left - 12;
       else if (right > el.tabs.scrollLeft + el.tabs.clientWidth) el.tabs.scrollLeft = right - el.tabs.clientWidth + 12;
     }
+    fadeTabs();
+    requestAnimationFrame(fadeTabs);   // again once the panel below has laid out and any focus scroll has settled
     el.panel.setAttribute("aria-labelledby", `tab-${s.tab}`);
     if (s.tab !== "links") { clear(el.mapSide); el.split.classList.remove("has-side"); }
     ({ overview: paintOverview, chapters: paintChapterRecaps, cast: paintCast, timeline: paintTimeline, links: paintLinks, ask: () => ask.mount(el.panel), read: () => reading.mount(el.panel) })[s.tab]();
@@ -2183,20 +2193,6 @@ export function mountReader(root) {
     const earlierBooks = s.series ? (s.series.orders[s.order] || []).filter((b) => b !== s.book && groups.some((g) => g.book === b)) : [];
     return { rows: currentRows(mine), earlierBooks };
   }
-  /** The Chapters tab's count: the rows it lists, this book's, plus the earlier books' when "Whole series" shows them. */
-  function chapterTabCount() {
-    const groups = chapterGroups();
-    const { rows, earlierBooks } = chapterListing(groups);
-    return chapterCount(rows.length, s.chSeries ? earlierBooks.map((b) => earlierRows(b, groups.filter((g) => g.book === b)).length) : [], s.chSeries);
-  }
-  /** The Connections tab's count: the ties the map draws (people and creatures; places and things with that switch on). */
-  function linksTabCount() {
-    const cv = castView();
-    const types = new Map(cv.entities.map((e) => [e.id, e.type]));
-    return mapTieCount(cv.relations, (id) => types.get(id), Boolean(s.graph.things));
-  }
-  /** The Timeline tab's count: the events it shows under its chips (small moments hidden unless asked for). */
-  const timelineTabCount = () => timelineShown(s.view.events, { turns: s.tlTurns, minor: s.tlMinor }).length;
 
   function paintChapterRecaps() {
     const v = s.view;
@@ -2226,7 +2222,7 @@ export function mountReader(root) {
     const toggle = orderToggle(s.chaptersNewest, (v) => { s.chaptersNewest = v; paintChapterRecaps(); });
     const seriesChip = earlierBooks.length ? h("button.filter-chip.ch-series", { type: "button", "aria-pressed": String(s.chSeries),
       title: s.chSeries ? "Show this book's chapters only" : "Show the earlier books' chapters too",
-      on: { click: () => { s.chSeries = !s.chSeries; try { localStorage.setItem("lk-ch-series", s.chSeries ? "1" : "0"); } catch {} paintChapterRecaps(); paintTabCount("chapters", chapterTabCount()); } } },
+      on: { click: () => { s.chSeries = !s.chSeries; try { localStorage.setItem("lk-ch-series", s.chSeries ? "1" : "0"); } catch {} paintChapterRecaps(); } } },
       icon("layers"), "Whole series", h("span.n", String(earlierTotal))) : null;
     const count = `${rows.length} chapter${rows.length === 1 ? "" : "s"} so far`;
     const repaint = () => paintChapterRecaps();
@@ -2475,11 +2471,11 @@ export function mountReader(root) {
     const toggle = orderToggle(s.newestFirst, (v) => { s.newestFirst = v; paintTimeline(); });
     const turnChip = hasKinds ? h("button.filter-chip.tl-turns", { type: "button", "aria-pressed": String(s.tlTurns),
       title: "Only the revelations, twists and decisions that change the course of the story",
-      on: { click: () => { s.tlTurns = !s.tlTurns; remember("lk-tl-turns", s.tlTurns); paintTimeline(); paintTabCount("timeline", timelineTabCount()); } } },
+      on: { click: () => { s.tlTurns = !s.tlTurns; remember("lk-tl-turns", s.tlTurns); paintTimeline(); } } },
       icon("sparkle"), "Turning points", h("span.n", String(turns))) : null;
     const minorChip = hasKinds && minor ? h("button.filter-chip.tl-minor", { type: "button", "aria-pressed": String(s.tlMinor),
       title: s.tlMinor ? "Hide the small moments that don't change the story" : "Show the small moments too",
-      on: { click: () => { s.tlMinor = !s.tlMinor; remember("lk-tl-minor", s.tlMinor); paintTimeline(); paintTabCount("timeline", timelineTabCount()); } } },
+      on: { click: () => { s.tlMinor = !s.tlMinor; remember("lk-tl-minor", s.tlMinor); paintTimeline(); } } },
       "Small moments", h("span.n", String(minor))) : null;
     // The same book -> chapters rows as the Chapters tab. The chips filter the events inside the rows; they never
     // change which chapters are listed or the "Show all" count.
@@ -2527,7 +2523,11 @@ export function mountReader(root) {
         : h("div.empty", h("div.art", icon("timeline")), h("h3", empty[0]), h("p", empty[1])));
   }
 
-  function relationRow(r) {
+  /** One connection of the open entry, read from its side: "Host of [Jonathan Harker]" when the entry is the subject,
+   *  "[Count Dracula] host of Jonathan" when it is the object. The entry's own name is never a chip on its own rows. */
+  function relationRow(r, self) {
+    if (r.src === self) return h("li", h("span.lbl", capFirst(r.label)), " ", entityChip(r.dst));
+    if (r.dst === self) return h("li", entityChip(r.src), " ", h("span.lbl", r.label), " ", h("span.rel-self", nameOf(self)?.name || ""));
     return h("li", entityChip(r.src), h("span.lbl", r.label), entityChip(r.dst));
   }
 
@@ -3288,6 +3288,7 @@ export function mountReader(root) {
   let modeWas = paneMode();
   const onResize = () => {
     placeJump();
+    fadeTabs();
     const now = paneMode();
     if (now !== modeWas) {
       modeWas = now;
@@ -3461,8 +3462,8 @@ export function mountReader(root) {
     return h(`section.book-block.arc-card.${now ? "current" : "earlier"}`, { "aria-label": full, dataset: { book: b } },
       h("div.book-head", h("h3.book-title", { title: full }, heading)),
       arcNode, desc, eventsNode,
-      details.length ? h("details.arc-details", h("summary", `${details.length} detail${details.length === 1 ? "" : "s"} from ${full}`), list(details)) : null,
-      impressions.length ? h("details.history", h("summary", `Earlier impressions (${impressions.length})`), list(impressions)) : null);
+      details.length ? disclosure(`${details.length} detail${details.length === 1 ? "" : "s"} from ${full}`, list(details), { cls: "arc-details" }) : null,
+      impressions.length ? disclosure(`Earlier impressions (${impressions.length})`, list(impressions), { cls: "history" }) : null);
   }
 
   /** A list of event rows with some hidden behind one control; with nothing to hide it is just the list. */
@@ -3482,7 +3483,7 @@ export function mountReader(root) {
     const btn = pictureButton(pics, pics.length - 1, () => e.name, "art-face-btn.hero-img", { eager: true, sizes: SIZES.hero, px: 420 });
     if (!btn) return null;
     const hero = h(`div.entry-hero.t-${e.type}`, btn, h("div.hero-foot", typeTag(e.type), h("h2#drawer-title", { tabindex: "-1" }, e.name),
-      e.aliases.length ? h("p.hero-aka", `Also called ${e.aliases.slice(0, 3).join(", ")}`) : null));
+      e.aliases.length && e.aliases.length <= 3 ? h("p.hero-aka", `Also called ${e.aliases.join(", ")}`) : null));
     btn.querySelector("img")?.addEventListener("error", () => hero.classList.add("no-img"));
     return hero;
   }
@@ -3538,7 +3539,7 @@ export function mountReader(root) {
     // example: the profile says who he is, the arc what happens to him, so it is kept.)
     const inThisBookArc = !cards && (e.arcs || [])[0] && !(e.profile && e.profile.text.includes(e.arcs[0].text)) ? e.arcs[0] : null;
     const connections = rels.length ? h("div.d-sec", { dataset: { jump: "rels" } }, eyebrow("Connections", rels.length),
-      foldList(rels.map(relationRow), (nodes) => h("ul.relations", nodes), { show: 3, noun: "connections" }),
+      foldList(rels.map((r) => relationRow(r, id)), (nodes) => h("ul.relations", nodes), { show: 3, noun: "connections" }),
       currentFamilies().some((f) => f.members.includes(id)) ? h("p.d-kin", h("button.linkish", { type: "button", on: { click: () => showFamilyTree(id) } }, "See the family tree")) : null) : null;
     // Picture-first: with a visible portrait the entry opens on it, the name over its foot; else it is as it always was.
     const heroPics = s.edit ? [] : entityPictures(id);
@@ -3551,12 +3552,11 @@ export function mountReader(root) {
         cards && e.profile.book ? h("span.book-label", `From ${s.series.books.find((x) => x.key === e.profile.book)?.title || e.profile.book}`) : bookLabel(e.profile.book))) : face ? h("div.profile.has-face.face-only", face) : null,
       hero ? null : portraits,
       inThisBookArc ? h("div.d-sec", { dataset: { jump: "arc" } }, arcParagraph(inThisBookArc.text, arcLabel(inThisBookArc))) : null,
-      e.aliases.length && !(hero && e.aliases.length <= 3) ? h("div.d-sec", h("span.eyebrow", "Also known as"), h("p.aka-line", e.aliases.join(", "))) : null,
       cards ? h("div.d-sec", { dataset: { jump: "books" } }, h("span.eyebrow", "Through the series", cards.count ? h("span.n", String(cards.count)) : null),
         h("div.series-rail.newest.arc-rail", cards.nodes))
         : [h("div.d-sec", { dataset: { jump: "facts" } }, eyebrow("What you know so far", e.facets.length),
           e.facets.length ? facts(e.facets) : h("p.muted", "Nothing beyond the name yet.")),
-        impressionsOf(e).length ? h("details.history", h("summary", `Earlier impressions (${impressionsOf(e).length})`), facts(impressionsOf(e), 6)) : null],
+        impressionsOf(e).length ? disclosure(`Earlier impressions (${impressionsOf(e).length})`, facts(impressionsOf(e), 6), { cls: "history" }) : null],
       connections,
       cards ? null : evs.length ? h("div.d-sec", { dataset: { jump: "events" } }, eyebrow("Appears in", evs.length),
         foldList(evs.map((ev) => eventRow(ev, { chips: false })), (nodes) => h("ol.timeline", nodes), { show: 3, fromEnd: true, noun: "events" })) : null,
@@ -3579,12 +3579,18 @@ export function mountReader(root) {
     // Jump links under the name, so a long entry (most of them, on a phone) is one tap from each section.
     const jumps = (cards ? [["books", "Books", cards.count], ["rels", "Connections", rels.length]]
       : [["facts", "Details", e.facets.length], ["rels", "Connections", rels.length], ["events", "Events", evs.length]]).filter((j) => j[2]);
-    const jumpNav = !s.edit && jumps.length > 1 ? h("nav.d-jumps", { "aria-label": "Sections" }, jumps.map(([k, label, n]) =>
-      h("button.linkish", { type: "button", on: { click: () => body.querySelector(`[data-jump="${k}"]`)?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }) } },
-        label, h("span.n", String(n))))) : null;
-    // A quiet way into the Ask tab with this entry's question typed, not sent.
-    const askLink = !preview && ask.available?.available ? h("p.d-ask", h("button.linkish", { type: "button",
-      on: { click: () => showAsk({ text: `What do I know about ${e.name} so far?` }) } }, `Ask about ${e.name}`)) : null;
+    // Quiet text, not links: the name leads, and these only scroll the entry.
+    const jumpBtns = !s.edit && jumps.length > 1 ? jumps.map(([k, label, n]) =>
+      h("button.d-jump", { type: "button", on: { click: () => body.querySelector(`[data-jump="${k}"]`)?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }) } },
+        label, h("span.n", String(n)))) : [];
+    // A quiet way into the Ask tab with this entry's question typed, not sent: an icon button beside the jumps.
+    const askBtn = !preview && ask.available?.available ? h("button.d-ask-btn", { type: "button", "aria-label": `Ask about ${e.name}`, title: `Ask about ${e.name}`,
+      on: { click: () => showAsk({ text: `What do I know about ${e.name} so far?` }) } }, icon("sparkle"), "Ask") : null;
+    const jumpNav = jumpBtns.length ? h("nav.d-jumps", { "aria-label": "Sections" }, jumpBtns, askBtn) : null;
+    const askLink = askBtn && !jumpNav ? h("p.d-ask", askBtn) : null;
+    // Other names: one quiet line under the name, as on the Cast rows. With a picture the hero carries them when there
+    // are three or fewer, else this line does.
+    const akaLine = !s.edit && e.aliases.length && !(hero && e.aliases.length <= 3) ? h("p.d-aka", `Also called ${e.aliases.join(", ")}`) : null;
     // "Draw a picture", also when the entry has one (the new one is another version beside it; Redraw in the lightbox
     // replaces one). Only for an entry of the book being read (the prompt is written from this book's passages).
     const drawLink = !s.edit && s.art.canDraw && KIND_OF_TYPE[e.type] && (!s.series || inThisBook(e.id))
@@ -3594,11 +3600,11 @@ export function mountReader(root) {
         through: e.type === "person" || e.type === "creature" }) } }, icon("sparkle"),
 "Draw a picture")) : null;
     const title = s.edit ? h("div.d-title", h("h2#drawer-title.sr-only", { tabindex: "-1" }, e.name), editor.drawerTitle(e), origin, askLink)
-      : h("div.d-title", typeTag(e.type), h("h2#drawer-title", { tabindex: "-1" }, e.name), origin, jumpNav, drawLink, askLink);
+      : h("div.d-title", typeTag(e.type), h("h2#drawer-title", { tabindex: "-1" }, e.name), akaLine, origin, jumpNav, drawLink, askLink);
     let content = [h("header", title, closeBtn), body];
     if (hero) {
       // The header keeps only Close (and the grab handle on a phone) over the picture; the name sits on the picture's foot.
-      body.prepend(hero, h("div.d-title.hero-title", origin, jumpNav, drawLink, askLink), portraits || "", factTiles(e, rels) || "");
+      body.prepend(hero, h("div.d-title.hero-title", akaLine, origin, jumpNav, drawLink, askLink), portraits || "", factTiles(e, rels) || "");
       content = [h("header.hero-head", closeBtn), body];
     }
     s.drawerShows = entryIds(e);

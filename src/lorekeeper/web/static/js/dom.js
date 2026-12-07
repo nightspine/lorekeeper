@@ -87,6 +87,21 @@ export function foldList(nodes, make, { show = 4, fromEnd = false, noun = "", op
   return wrap;
 }
 
+/** A closed section behind one quiet button, the same look as foldList's "Show all N": `label` opens it, "Hide <label>"
+ *  closes it. The button says whether it is open (aria-expanded) and which region it controls. */
+let discloseN = 0;
+export function disclosure(label, content, { cls = "" } = {}) {
+  const id = `disclose-${++discloseN}`;
+  const region = h(`div.disclose-body${cls ? `.${cls}` : ""}`, { id, hidden: true }, content);
+  const btn = h("button.linkish.fold-more.disclose-btn", { type: "button", "aria-expanded": "false", "aria-controls": id, on: { click: () => {
+    const open = region.hidden;
+    region.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
+    btn.textContent = open ? `Hide ${label.charAt(0).toLowerCase()}${label.slice(1)}` : label;
+  } } }, label);
+  return h("div.disclose", btn, region);
+}
+
 /** h("div.card#id", {attrs, on: {click}}, ...children) */
 export function h(spec, props, ...children) {
   if (props instanceof Node || typeof props === "string" || typeof props === "function" || Array.isArray(props) || props == null) {

@@ -260,9 +260,9 @@ ol.tl-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; 
 .arc-more { font-size: var(--text-xs); }
 .arc-card .timeline { border: 0; }
 .arc-card .timeline li { padding-right: 0; }
-details.arc-details { border: 0; background: none; padding: 0; }
-details.arc-details summary { cursor: pointer; padding: 6px 0; font-weight: 600; font-size: var(--text-sm); color: var(--text-2); }
-.arc-card details.history { border-top: 0; }
+.disclose { display: grid; gap: 6px; }
+.disclose-btn { justify-self: start; }
+.disclose-body { min-width: 0; }
 
 /* ---------- entity drawer ---------- */
 dialog.drawer { position: fixed; inset: 0 0 0 auto; z-index: 61; margin: 0; padding: 0; border: 1px solid var(--edge); border-right: 0; border-radius: var(--radius-l) 0 0 var(--radius-l); width: min(520px, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; overflow: hidden; background: var(--pane); color: var(--text); box-shadow: var(--shadow); }
@@ -272,24 +272,24 @@ dialog.drawer::backdrop { background: var(--backdrop); backdrop-filter: blur(6px
 .drawer header { display: flex; gap: var(--space-3); align-items: flex-start; justify-content: space-between; padding: var(--space-5) var(--space-5) var(--space-4); border-bottom: 1px solid var(--edge); }
 .drawer header .type-tag { justify-self: start; }
 .d-title { display: grid; gap: 8px; min-width: 0; }
-.drawer header h2 { font-size: 20px; font-weight: 800; letter-spacing: -.03em; overflow-wrap: break-word; }
+.drawer header h2 { font-size: var(--entry-title); font-weight: 800; letter-spacing: -.03em; overflow-wrap: break-word; }
 .drawer .body { overflow: auto; padding: var(--space-4) var(--space-5) var(--space-6); display: grid; gap: var(--space-5); align-content: start; }
 .d-sec { display: grid; gap: 10px; }
-.aka-line { font-size: var(--text-lg); line-height: 1.4; }
+.d-aka { margin: 0; font-size: var(--text-s); line-height: 1.4; color: var(--text-2); overflow-wrap: anywhere; }
 .drawer .profile { display: grid; gap: 6px; }
 .drawer .profile p { font-size: var(--text-md); line-height: 1.55; }
 .fact-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-3); }
 .fact-list li { position: relative; padding-left: 20px; font-size: var(--text-base); line-height: 1.5; }
 .fact-list li::before { content: ""; position: absolute; left: 2px; top: .6em; width: 6px; height: 6px; border-radius: 50%; background: var(--t, var(--beacon)); }
 .inferred { display: inline-block; margin-left: 8px; padding: 1px 9px; border-radius: var(--radius); border: 1px solid var(--edge); background: transparent; color: var(--text-2); font: 600 var(--text-xs)/1.5 var(--font-ui); vertical-align: 1px; }
-details.history { border: 0; border-top: 1px solid var(--edge); background: none; padding: 0; }
-details.history summary { cursor: pointer; padding: 10px 0; font-weight: 600; font-size: var(--text-sm); color: var(--text-2); }
-details.history .fact-list li { color: var(--text-3); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-3) 50%, transparent); }
-details.history .fact-list { padding-bottom: var(--space-3); }
+.history .fact-list li { color: var(--text-3); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-3) 50%, transparent); }
+.history .fact-list { padding-bottom: var(--space-3); }
 .relations { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 .relations li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) 12px; padding: 10px 0; }
 .relations li + li { border-top: 1px solid var(--edge); }
-.relations .lbl { font-size: var(--text-sm); font-weight: 500; color: var(--text-3); }
+.relations li { gap: var(--space-2) 6px; }
+.relations .lbl { font-size: var(--text-sm); font-weight: 500; color: var(--text-2); }
+.relations .rel-self { font-size: var(--text-sm); color: var(--text-2); }
 .drawer-foot { padding-top: 6px; border-top: 1px solid var(--edge); }
 /* Long lists in the panel open on request; section labels carry their counts. */
 .fold { display: grid; gap: 8px; }
@@ -471,9 +471,13 @@ li.unread-divider { padding: 16px 4px 8px; border-bottom: 1px solid var(--line);
   .para-bar .select { flex-basis: 100%; }
 }
 .tl-earlier { width: 100%; justify-content: center; margin: var(--space-3) 0; }
-.d-jumps { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 6px; }
-.d-jumps .linkish { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; font-size: var(--text-sm); font-weight: 600; }
-.d-jumps .n { color: var(--text-3); font-weight: 600; }
+/* The section jumps and Ask: quiet text under the name, underlined only on hover, so the name leads. */
+.d-jumps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin-top: 6px; }
+.d-jump, .d-ask-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0; border: 0; background: none; color: var(--text-2); font: 500 var(--text-sm)/1.2 var(--font-ui); cursor: pointer; text-underline-offset: 3px; }
+.d-jumps .n { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.d-ask-btn .svg-icon { width: 14px; height: 14px; color: var(--text-3); }
+@media (hover: hover) { .d-jump:hover, .d-ask-btn:hover { color: var(--text); text-decoration: underline; } }
+.d-jump:focus-visible, .d-ask-btn:focus-visible { outline: 2px solid var(--beacon); outline-offset: 2px; border-radius: 2px; }
 .drawer .d-sec { scroll-margin-top: var(--space-3); }
 @media (max-width: 640px) {
   /* The entry is a bottom sheet: full width, rounded top corners, a handle, its own scroll, clear of the home indicator. */
@@ -486,11 +490,11 @@ li.unread-divider { padding: 16px 4px 8px; border-bottom: 1px solid var(--line);
   .drawer .d-title { gap: 2px; }
   .drawer .d-title .d-from { margin: 0; }
   .drawer .d-jumps { margin-top: 0; gap: 0 16px; }
-  .drawer .d-jumps .linkish, .drawer .d-ask .linkish { position: relative; min-height: 30px; }
-  .drawer .d-jumps .linkish::after, .drawer .d-ask .linkish::after { content: ""; position: absolute; inset: -7px -4px; }   /* the hit area stays about 44px */
+  .drawer .d-jump, .drawer .d-ask-btn { position: relative; min-height: 30px; }
+  .drawer .d-jump::after, .drawer .d-ask-btn::after { content: ""; position: absolute; inset: -7px -4px; }   /* the hit area stays about 44px */
   .drawer h2:focus, .drawer h2:focus-visible { outline: none; }   /* a heading takes focus to be announced; it is not a control */
   .drawer .d-ask { margin: 0; }
-  .drawer header h2 { font-size: 20px; line-height: 1.2; }
+  .drawer header h2 { font-size: var(--entry-title); line-height: 1.2; }
   .drawer .body { gap: var(--space-4); padding-top: var(--space-3); }
   .drawer header::before { content: ""; position: absolute; top: 8px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--line-2); }
   .drawer .body { min-height: 0; overscroll-behavior: contain; padding: var(--space-4) var(--space-4) calc(var(--space-6) + env(safe-area-inset-bottom)); }
@@ -556,7 +560,7 @@ li.unread-divider { padding: 16px 4px 8px; border-bottom: 1px solid var(--line);
 .ask-passage-sheet .sheet-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .ask-passage-sheet .sheet-foot > .btn { flex: none; }
 .d-ask { margin: var(--space-2) 0 0; }
-.d-ask .linkish { font-weight: 600; }
+.d-ask .d-ask-btn { font-weight: 600; }
 
 /* ---------- Where it comes up (the entry's mentions per chapter, mentions.js) ---------- */
 .mentions { gap: 12px; }
