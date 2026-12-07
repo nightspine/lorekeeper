@@ -24,6 +24,8 @@ The design keeps today's gating machinery and changes as little as it can:
 
 **Review round 1 (2026-12-05).** This revision answers a REQUEST CHANGES review. It adds the registry and listing producers to PR 1 (§3.15, §4.5, §9.2, §10), adds the mixed-kind series rules and conformance cases 35 to 37 (§3.11, §3.13, §4.3, §9.1), and makes five points precise: event entity ids (§3.13), evidence in the view and entity lookup (§3.15), a formal projection property (§3.13, §9.1), the exact schema conditionals (§4.2) and checklist state across rebuilds (§8).
 
+**Review round 2 (2026-12-06).** A visible event's `entities` are now filtered to the entities in the view (§7.3 rule 10, amended). This closes a leak that exists on main today for plain fiction series, so it is also a separate fix (§3.13, finding in the report). Q17 is resolved by it, and case 36 asserts that no id from the unread book appears in any visible event.
+
 ## 1. What exists today (the starting point)
 
 | Area | State | Where |
@@ -212,6 +214,12 @@ Informative: what a reader sees in the two directions.
 
 ### 3.13 §7 Gating algorithm
 
+§7.3, replace rule 10 with:
+
+> 10. **Event entities and settings**: a visible event carries in `entities` only the ids that are in the view's `entities`, in their order. Ids of entities that are not visible are dropped, so a view never names an entity it does not show. A visible event carries its `setting.text` unchanged. It carries `setting.place` only when that entity is in the view's `entities`; otherwise the view keeps the text and drops the link. An event that is not visible contributes nothing, neither its setting nor a place link.
+
+This is a 0.1 fix as well, not only part of 0.2. Today, with an earlier book unfinished, a visible event can name the id of an entity only that book has introduced (reproduced on main, see the report's finding). Ids are often name slugs, so that is a spoiler. The fix changes none of the 20 existing expected views; I checked that none has an event id outside `entities`. If it lands first as its own patch (SPEC 0.1.5), this proposal inherits it unchanged.
+
 §7.3, add rules 12 to 15 after rule 11:
 
 > 12. **Claims**: `R` (rule 3) also takes the `replaces` of visible claims. Visible claims, in the visible-item order, go to `claimHistory` when in `R` and to `claims` otherwise. Each is rendered as `{ id, text, basis, book, stance?, kind?, entities, supports, disputes }`, where:
@@ -224,7 +232,7 @@ Informative: what a reader sees in the two directions.
 
 Rule 15 is what keeps every existing conformance case byte-identical: no existing case has a `"0.2"` index.
 
-Informative, on event entities. Rule 12 filters a claim's or action's `entities` to the view's entities. Rule 15 does not change events: as in 0.1, a visible event carries its `entities` unchanged (the reference `gating.py` copies them). §6.4 makes every event entity visible at the event's `from` when all earlier books are read. For a reader who has not finished an earlier book, an event of the current book can still name the id of an entity that book introduced and that is not yet in the view. No current conformance case has one; I checked all 20 expected views. This proposal keeps 0.1's behaviour for events. Whether views should filter `events[].entities` as rule 10 filters `setting.place` is open question Q17, because entity ids are often slugs of names. The projection below removes only the ids of the entities it removes. It does not promise more.
+Informative, on entity ids in a view. After rules 6, 10 and 12, every entity id a view references is in its `entities`: relation endpoints (rule 6), event entities and setting places (rule 10), and claim and action entities (rule 12). `supports` and `disputes` reference claims, filtered by rule 12 to visible claims. So a view names nothing it does not show, in a mixed-kind series (§3.11) as in any other.
 
 Add §7.3.1:
 
@@ -238,7 +246,7 @@ Add §7.3.1:
 > Let `V` be a `"0.2"` view and `P = project(V, "0.1")`. Then:
 >
 > - (a) **Deletions only.** `P` can be made from `V` by deleting object members and array elements and by setting `lorekeeper`, with no other change. Every value left in `P` equals the value at the same place in `V`, and arrays keep their order.
-> - (b) **No new dangling ids.** Every entity id that `P` references (a relation's `src` or `dst`, in `relations` or `relationHistory`, `events[].entities`, `events[].setting.place`) is in `P.entities`, or is an id that `V` already referenced without listing it in `V.entities` (the event case of rule 15's note).
+> - (b) **No dangling ids.** Every entity id that `P` references (a relation's `src` or `dst`, in `relations` or `relationHistory`, `events[].entities`, `events[].setting.place`) is in `P.entities`. With rule 10 as amended, the same holds for `V`, so there is no exception.
 > - (c) **Valid.** `P` validates against the view schema as a `"0.1"` view.
 > - (d) **Idempotent.** `project(P, "0.1")` equals `P`, and the projection of a `"0.1"` view is that view.
 >
@@ -303,7 +311,7 @@ Add one:
 >   - `claims` with backward `supports` and `disputes` links, and `actions`;
 >   - takeaways (`points`) on chapter recaps.
 >
->   Documents using them carry `"lorekeeper": "0.2"`. Fiction documents, and any document that uses none of them, are unchanged and stay `0.1`. Views gain `claims`, `claimHistory`, `actions` and `actionHistory` only when built from a 0.2 index, whatever the current book's kind, and a projection to 0.1 is defined. Listings and lookup results carry `format`. `/v0` view and entity lookup take `format`, defaulting to `0.1`, so existing clients keep getting the views they read. Conformance: new cases 21 to 37; every earlier case is unchanged.
+>   Documents using them carry `"lorekeeper": "0.2"`. Fiction documents, and any document that uses none of them, are unchanged and stay `0.1`. Views gain `claims`, `claimHistory`, `actions` and `actionHistory` only when built from a 0.2 index, whatever the current book's kind, and a projection to 0.1 is defined. Listings and lookup results carry `format`. `/v0` view and entity lookup take `format`, defaulting to `0.1`, so existing clients keep getting the views they read. Event `entities` in a view are filtered to visible entities (rule 10; also shipped alone as 0.1.5 if the fix lands first). Conformance: new cases 21 to 37; every earlier case is unchanged.
 
 ## 4. Schema design
 
@@ -531,7 +539,7 @@ Rules to carry over:
 
 Both books are added to the README corpus list, and CI pins them by `textHash`, as it already does for the fiction examples.
 
-**Mixed-kind fixture.** Cases 35 to 37 need a two-book series whose books have different kinds. Gating needs no book text, so this is a small synthetic pair (`conformance/fixtures/mixed-kind-1.json`, `-2.json` and a series manifest), as `standalone-arcs.json` already is. Book 2 is a `"0.1"` fiction index with an event naming book 1's `work` entity, which §3.11 allows; it carries no entity of a 0.2 type.
+**Mixed-kind fixture.** Cases 35 to 37 need a two-book series whose books have different kinds. Gating needs no book text, so this is a small synthetic pair (`conformance/fixtures/mixed-kind-1.json`, `-2.json` and a series manifest), as `standalone-arcs.json` already is. Book 2 is a `"0.1"` fiction index with an event naming book 1's `work` entity, which §3.11 allows, and a relation to it; it carries no entity of a 0.2 type. That reference is the point of case 36: with book 1 unread, it must not reach the view.
 
 **New cases**, numbered after the existing 20:
 
@@ -552,15 +560,16 @@ Both books are added to the README corpus list, and CI pins them by `textHash`, 
 | 33 | Case 25 with `"format": "0.1"`: the projection |
 | 34 | Case 31 with `"format": "0.1"`: new types and their ties dropped, `events[].entities` cleaned |
 | 35 | Mixed series, non-fiction book 1 (`"0.2"`) then fiction book 2 (`"0.1"`), position in book 2, book 1 finished: the view is `"0.2"` with `bookKind: "fiction"`, holds book 1's claims, actions and `work` entity with `book` set to book 1, and validates against the view schema |
-| 36 | Same, book 1 not finished: the view is `"0.1"` and holds nothing of book 1 (rule 15: a book that is not current or finished does not set the format) |
+| 36 | Same, book 1 not finished: the view is `"0.1"` and holds nothing of book 1 (rule 15: a book that is not current or finished does not set the format). The event that names book 1's `work` is visible, and its `entities` do not hold that id (rule 10). Negative assertion: no id of an entity that only book 1 introduces appears anywhere in the view: not in `entities`, `events[].entities`, `events[].setting.place`, `relations` or `relationHistory`. |
 | 37 | Case 35 with `"format": "0.1"`: the projection, with `bookKind: "fiction"` kept |
 
 **Invariance tests** in `tests/test_gating.py`:
 
 - every pre-existing case's expect is unchanged and still `"0.1"`;
 - spoiler properties for claims, actions and points are asserted independently of the fixtures (the existing convention);
-- the projection properties (a) to (d) of §7.3.1, checked on every `"0.2"` case. Property (a) is a recursive walk that allows only deleted members, deleted array elements (order kept) and the `lorekeeper` value. Property (b) collects every referenced entity id in `P` and checks each against `P.entities`, or against the ids `V` already referenced without listing. The cases hold, between them, a relation and a `relationHistory` entry touching a removed entity, an event naming one, a relation of a 0.2 kind between 0.1 entities, a claim and an action linked to entities, and a profile in `history`;
-- a hand-built negative fixture for each property: a projection that leaves one dangling id, or changes one value, must fail the check.
+- the projection properties (a) to (d) of §7.3.1, checked on every `"0.2"` case. Property (a) is a recursive walk that allows only deleted members, deleted array elements (order kept) and the `lorekeeper` value. Property (b) collects every referenced entity id in `P` and checks each against `P.entities`. The cases hold, between them, a relation and a `relationHistory` entry touching a removed entity, an event naming one, a relation of a 0.2 kind between 0.1 entities, a claim and an action linked to entities, and a profile in `history`;
+- a hand-built negative fixture for each property: a projection that leaves one dangling id, or changes one value, must fail the check;
+- **closed references**, on every case, old and new, in both languages: every entity id the view references is in its `entities`. On a series case with an unfinished book, no id that only that book introduces appears anywhere in the view.
 
 **Server cases.** Optional `mentions-05-term`: a concept's mentions count only its visible names.
 
@@ -583,6 +592,12 @@ Both books are added to the README corpus list, and CI pins them by `textHash`, 
 
 Each PR keeps SPEC, schemas and code in agreement (AGENTS.md). Roles follow `.claude/agents/`.
 
+0. **PR 0, `fix(gating): events name only visible entities`.** Owners: spec-keeper, core-engineer, client-engineer. This lands before any 0.2 work and is independent of #13 (Q17).
+   - SPEC 0.1.5: rule 10 as amended in §3.13.
+   - The same filter in `gating.py` and `gating.js`.
+   - Conformance case 21 for 0.1: two series books, book 1 unfinished, and a book-2 event naming an entity only book 1 introduced. This renumbers the cases above by one.
+   - The closed-references check over every case.
+   - Optionally, a `validate` warning when a series event names an entity that has no entry in its own book at or before the event's `from`.
 1. **PR 1, `feat(spec): book kinds format 0.2, gating and conformance`.** Owners: spec-keeper, core-engineer, client-engineer (`gating.js`), web-engineer (`/v0` `format`, registry and community), and frontend-engineer for the type labels only.
    - SPEC v0.2.0 text (§3 above);
    - the index, view, api, listing and share schemas, with the schema conditional of §4.2 written and tested first;
@@ -646,4 +661,4 @@ Misclassification never spoils, because gating is kind-blind (principle 1). It c
 14. **Q14: quoting definitions.** Non-fiction readers expect a definition quoted verbatim. Should the 8-word rule stay absolute (recommended, for copyright), or should a marked quotation of a definition be allowed up to N words?
 15. **Q15: endnotes.** Keep notes revealed where they sit in the spine (safe, late; the new §11.9), or design a call-site attachment, which would be a text-model change and its own proposal?
 16. **Q16: mixed-kind series.** Allowed as drafted (§3.11, rule 15, cases 35 to 37): a view's kind is the current book's, its format comes from the contributing indexes, and a `"0.2"` view of a fiction book holds a finished non-fiction book's claims. Any objection? The alternative, dropping an earlier book's 0.2 members from a later fiction book's view, would make rule 15 depend on `bookKind` and lose content the reader has read.
-17. **Q17: event entity ids (existing 0.1 behaviour).** A visible event carries its `entities` unchanged, so for a reader who has not finished an earlier book it can name an id that is not in the view, and ids are often slugs of names. No conformance case has one today. Should a future patch filter `events[].entities` to the view's entities, as rule 10 filters `setting.place`? It would change no current expected view, but it is a 0.1 gating change and belongs in its own PR, not this proposal.
+17. **Q17: event entity ids. Resolved in round 2.** Rule 10 now filters `events[].entities` to the view's entities (§3.13). The open part is sequencing: should the 0.1 fix land first as its own patch (SPEC 0.1.5, `gating.py`, `gating.js`, one conformance case), as the report recommends, so main stops leaking before 0.2 work starts?
