@@ -1,12 +1,16 @@
 /* ---------- Sign-in and password pages ---------- */
-/* No rail while signed out: the brand and the form, pinned to the left of the page, with the theme switch beside the brand. */
-.auth-page { min-height: 100vh; padding: 40px 56px; }
+/* No rail while signed out: the brand (with the theme switch) and the form are one flat group, a 400px column centred
+   in the screen and a little above the middle, at every width. No card, no shadow: the column on the page ground. */
+.auth-page { min-height: 100vh; min-height: 100dvh; padding: 32px 24px; display: flex; flex-direction: column; box-sizing: border-box; }
 main[data-route="login"], main[data-route="password"] { padding: 0; }
-.auth-col { width: 100%; max-width: 380px; display: grid; gap: var(--space-5); }
-.auth-brand { display: flex; align-items: center; gap: 10px; }
+.auth-col { width: 100%; max-width: 400px; margin: auto; padding-bottom: 8vh; display: grid; gap: 36px; }
+.auth-brand { display: flex; align-items: center; gap: 12px; }
+.auth-brand .brand-name { font-size: 20px; }
+.auth-brand .brand-mark { width: 32px; height: 32px; }
 .auth-brand .icon-btn { margin-left: auto; }
 .auth-card { border-top: 0; padding: 0; }
-.auth-card h1 { font-size: 18px; margin: 0 0 var(--space-1); }
+/* The page's title at the display size, above any page title in the app. */
+.auth-card h1 { font-size: var(--text-2xl); letter-spacing: -.015em; line-height: 1.2; margin: 0 0 var(--space-2); }
 .auth-card .muted { margin: 0; text-wrap: balance; }
 .stack-12 { display: grid; gap: var(--space-3); }
 .auth-form { gap: var(--space-4); }
@@ -22,13 +26,8 @@ main[data-route="login"], main[data-route="password"] { padding: 0; }
 .account-form { max-width: 400px; }
 
 @media (max-width: 640px) {
-  /* A phone: the brand and the form sit as one group, centred in the screen and a little above the middle, with the mark given room. */
-  .auth-page { min-height: 100dvh; padding: 24px 20px 32px; display: flex; flex-direction: column; box-sizing: border-box; }
-  .auth-col { margin: auto; padding-bottom: 8dvh; gap: 36px; max-width: 400px; }
-  .auth-brand { gap: 12px; } .auth-brand .brand-name { font-size: 20px; }
-  .auth-brand .brand-mark { width: 32px; height: 32px; }
-  .auth-card h1 { font-size: 22px; }
-  .auth-card { border-top: 0; }
+  /* A phone: the same group; only the touch targets grow. */
+  .auth-page { padding: 24px 20px 32px; }
   .auth-form .btn, .auth-form .input { min-height: 44px; }
   .auth-form .icon-btn { width: 44px; height: 44px; }
 }
