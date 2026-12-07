@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.53.0](https://github.com/nightspine/lorekeeper/compare/v0.52.0...v0.53.0) (2026-12-07)
+
+
+### Features
+
+* clearer reader tabs and entry pane ([#331](https://github.com/nightspine/lorekeeper/issues/331)) ([15adf37](https://github.com/nightspine/lorekeeper/commit/15adf37490e7e96690f6c5bbbe9f3f6b6fcb90f4))
+* lead with key people and list the jump sheet ([#332](https://github.com/nightspine/lorekeeper/issues/332)) ([2d8e912](https://github.com/nightspine/lorekeeper/commit/2d8e912af16a943c37c8bf4dcc55fb5fe536bffc))
+* one ruler for the reader ([#328](https://github.com/nightspine/lorekeeper/issues/328)) ([05bd31d](https://github.com/nightspine/lorekeeper/commit/05bd31dd575988e5f2c6901bda47e25b8df3b7b3))
+
+
+### Bug Fixes
+
+* make the reader overview match the index ([#330](https://github.com/nightspine/lorekeeper/issues/330)) ([655da23](https://github.com/nightspine/lorekeeper/commit/655da2308fb58dbbbfe0e4f3f28698126a2d356b))
+
 ## [0.52.0](https://github.com/nightspine/lorekeeper/compare/v0.51.0...v0.52.0) (2026-12-07)
 
 
