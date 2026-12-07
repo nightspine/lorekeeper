@@ -87,13 +87,19 @@ export function mountLibrary(root) {
     finally { upload.value = ""; }
   });
   const showGroup = h("div.lib-show", { role: "group", "aria-label": "Show" });
+  // On a phone the Show row scrolls inside itself: it fades at the right edge only while more lies beyond it.
+  const showMore = () => showGroup.classList.toggle("more", showGroup.scrollLeft + showGroup.clientWidth < showGroup.scrollWidth - 2);
+  showGroup.addEventListener("scroll", showMore, { passive: true });
+  const showRo = new ResizeObserver(showMore);
+  showRo.observe(showGroup);
   const sourceSel = h("select.select.lib-source", { id: "lib-source" });
   sourceSel.addEventListener("change", () => { s.source = sourceSel.value; paintFilters(); paintList(); persist(); });
   const boNote = h("span.lib-bo");
   const boWarn = h("p.lib-bo-warn", { hidden: true, role: "status" });
   // The same sorts as the column headers, for where a header isn't shown (Covers, narrow windows, the pane open, a phone).
   const sortSel = h("select.select", { id: "lib-sort", "aria-label": "Sort books" },
-    Object.entries(SORTS).map(([k, label]) => h("option", { value: k, selected: s.sort === k }, `${label}${k === "recent" ? ", newest first" : ""}`)));
+    // The option names the column; "Last indexed" sorts newest first, as its header does.
+    Object.entries(SORTS).map(([k, label]) => h("option", { value: k, selected: s.sort === k }, label)));
   sortSel.addEventListener("change", () => { s.sort = sortSel.value; paintList(); persist(); });
   const viewBtns = [["list", "List"], ["grid", "Covers"]].map(([v, label]) =>
     h("button", { type: "button", dataset: { v }, "aria-pressed": String(s.view === v), on: { click: () => {
@@ -225,21 +231,24 @@ export function mountLibrary(root) {
     clear(showGroup, SHOWS.map(([k, label]) => h("button.lib-filter", { type: "button", dataset: { k }, "aria-pressed": String(s.show === k),
       on: { click: () => { s.show = k; paintFilters(); paintList(); persist(); } } }, label, h("span.n", fmtInt(showCount[k])))));
     if (had) showGroup.querySelector(`[data-k="${had}"]`)?.focus();
+    showMore();
     const sel = sourceSel.value || s.source;
     clear(sourceSel, SOURCES.map(([k, label]) => h("option", { value: k, selected: s.source === k }, `${label}, ${fmtInt(srcCount[k])}`)));
     sourceSel.value = s.source || sel;
     filterBtn.disabled = false;
-    const changed = [s.source !== "all", s.sort !== "title", s.view !== "list"].filter(Boolean).length;
+    // The badge counts filters that narrow the list (Show and From), never the view or the sort.
+    const changed = [s.show !== "all", s.source !== "all"].filter(Boolean).length;
     const badge = filterBtn.querySelector(".n");
     badge.textContent = changed ? String(changed) : "";
-    filterBtn.setAttribute("aria-label", changed ? `Filter and sort, ${changed} changed` : "Filter and sort");
+    filterBtn.setAttribute("aria-label", changed ? `Filter and sort, ${changed} ${changed === 1 ? "filter" : "filters"} on` : "Filter and sort");
     const bo = s.data.bookorbit || {};
     const boSt = boState(bo);
     // Disconnected or signed out with a saved catalog: say so, since its books still list and offer Build.
     const saved = s.data.books.some((b) => b.source === "bookorbit");
     const signedOut = boSt === "signed-out";
     clear(boNote, boSt === "connected" ? [`Book Orbit synced ${relTime(bo.synced)}`]
-      : h("a", { href: SIGN_IN_HREF }, icon("link"), signedOut ? "Sign in to Book Orbit" : "Connect Book Orbit"));
+      : h("a.link.lib-bo-link", { href: SIGN_IN_HREF, title: signedOut ? "Sign in to Book Orbit" : "Connect Book Orbit" }, icon("link"),
+        h("span.lib-bo-txt", signedOut ? "Sign in to Book Orbit" : "Connect Book Orbit")));
     boWarn.hidden = boSt === "connected" || (!saved && !signedOut);
     if (!boWarn.hidden) {
       const at = typeof bo.synced === "number" ? bo.synced : 0;   // unix seconds or null
@@ -280,7 +289,7 @@ export function mountLibrary(root) {
     const buildingN = s.data.books.filter((b) => b.status === "building").length;
     const extra = [ready ? `${fmtInt(ready)} ready to read` : null, buildingN ? `${fmtInt(buildingN)} building` : null].filter(Boolean).join(", ");
     count.textContent = !total ? "No books yet."
-      : books.length === total ? `${plural(total, "book")} in ${plural(s.data.series.length, "series", "series")}.${extra ? ` ${cap(extra)}.` : ""}`
+      : books.length === total ? `${plural(total, "book")}${s.data.series.length ? ` in ${plural(s.data.series.length, "series", "series")}` : ""}.${extra ? ` ${cap(extra)}.` : ""}`
         : `${fmtInt(books.length)} of ${plural(total, "book")}.`;
     // With no books there is nothing to filter.
     toolbar.hidden = !total;
@@ -332,7 +341,8 @@ export function mountLibrary(root) {
   }
 
   function tableView(gs) {
-    const table = h("table.data.books",
+    // No book in a series: the Series column would be empty for every row, so it is left out.
+    const table = h(`table.data.books${s.data.books.some((b) => b.series) ? "" : ".no-series"}`,
       h("caption.sr-only", "Books. Up and down arrows move between books, Enter shows one's details, Tab reaches its action."),
       h("thead", h("tr",
         sortHeader(".c-title", ["title", "author"]),
@@ -651,7 +661,7 @@ export function mountLibrary(root) {
 
   load();
   return () => {
-    disposed = true; clearTimeout(timer); window.removeEventListener("resize", spanGroups); document.removeEventListener("keydown", onKey);
+    disposed = true; clearTimeout(timer); showRo.disconnect(); window.removeEventListener("resize", spanGroups); document.removeEventListener("keydown", onKey);
     phoneMq.removeEventListener("change", onPhoneChange);
     filterSheet?.close(true); bookSheet?.close(true);
   };

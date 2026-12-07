@@ -1,7 +1,9 @@
 /* Home: the indexed books first (the hero and a grid of covers), the rest of the library second, beside it from 1101px. */
 main[data-route="home"] { padding: 0; }
-.home { display: grid; grid-template-columns: minmax(0, 1fr) 300px; min-height: 100%; }
+.home { --cover-w: 160px; display: grid; grid-template-columns: minmax(0, 1fr) 300px; min-height: 100%; }
 .home-body { display: contents; }
+/* Loading and a failed load span both columns and sit at the top, never stretched down the page. */
+.home-body > :is(.loading, .load-error) { grid-column: 1 / -1; align-self: start; }
 .home-main { min-width: 0; padding: 28px 32px 48px; }
 .home-head h1 { margin: 0; font-size: var(--text-2xl); letter-spacing: -.02em; }
 .home-count { margin: 4px 0 0; color: var(--text-2); }
@@ -17,10 +19,9 @@ main[data-route="home"] { padding: 0; }
 .home-hero .home-bar { max-width: 360px; margin-top: 8px; height: 4px; }
 .home-continue { gap: 8px; }
 .home-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin-top: 18px; }
-.home-details { color: var(--text-3); font-size: var(--text-xs); text-decoration: none; padding: 6px 0; }
-.home-details:hover { color: var(--text); text-decoration: underline; }
-.home-hero .home-details { font-size: var(--text-sm); }
-.home-card-details { display: inline-block; margin-top: 2px; }
+/* "Book details" and each card's "Details": the house link (base.css), with a hit area of at least 24px. */
+.home-details { display: inline-flex; align-items: center; min-height: 28px; font-size: var(--text-sm); }
+.home-card-details { justify-self: start; margin-top: 2px; font-size: var(--text-xs); }
 .home-continue svg { width: 16px; height: 16px; }
 
 .home-bar { position: relative; display: block; height: 3px; border-radius: 3px; background: var(--line-2); overflow: hidden; }
@@ -28,8 +29,10 @@ main[data-route="home"] { padding: 0; }
 
 .home-sub { margin: 0; font-size: var(--text-ui); font-weight: 650; }
 .home-shelf { margin-top: 36px; }
-.home-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 24px 20px; margin: 14px 0 0; padding: 0; list-style: none; }
-.home-card { min-width: 0; }
+/* One cover size at every width (--cover-w): the grid adds columns as the page widens instead of stretching three
+   books across it. */
+.home-grid { display: grid; grid-template-columns: repeat(auto-fill, var(--cover-w)); justify-content: start; gap: 24px 20px; margin: 14px 0 0; padding: 0; list-style: none; }
+.home-card { min-width: 0; display: grid; align-content: start; }
 .home-card-link { display: grid; gap: 6px; color: var(--text); text-decoration: none; border-radius: var(--radius); }
 .home-card-link:hover { text-decoration: none; }
 .home-card .cover { transition: transform .15s ease; }
@@ -46,9 +49,9 @@ main[data-route="home"] { padding: 0; }
 .home-then { margin-top: 16px; color: var(--text-2); }
 
 .home-side { border-left: 1px solid var(--line); background: var(--pane); padding: 28px 20px 32px; }
-.home-side-why { color: var(--beacon); font-size: var(--text-xs); }
+.home-side-why { color: var(--text-2); font-size: var(--text-xs); }
 .home-side-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.home-browse { display: inline-flex; align-items: center; gap: 2px; font-size: var(--text-xs); }
+.home-browse { display: inline-flex; align-items: center; gap: 2px; min-height: 24px; font-size: var(--text-xs); }
 .home-browse svg { width: 14px; height: 14px; }
 .home-side-line { margin: 6px 0 0; color: var(--text-3); font-size: var(--text-xs); }
 .home-side-list { margin: 14px 0 0; padding: 0; list-style: none; display: grid; gap: 2px; }
@@ -77,8 +80,9 @@ main[data-route="home"] { padding: 0; }
   .home-hero h2 { font-size: var(--text-lg); }
   .home-where { margin-top: 8px; font-size: var(--text-sm); }
   .home-hero-actions { margin-top: 12px; }
-  .home-details { min-height: 44px; display: inline-flex; align-items: center; padding: 0 10px 0 0; }
+  .home-details { min-height: 44px; padding: 0 10px 0 0; }
   .home-card-details { margin-top: -6px; }
+  /* A phone keeps three covers across, about 110px each at 390px. */
   .home-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 12px; }
   .home-card .cover-md { padding: 8px 6px 6px 10px; }
   .home-card .cover-md .cover-title { font-size: 11px; }

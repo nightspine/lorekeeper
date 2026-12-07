@@ -45,7 +45,12 @@ document.addEventListener("click", (e) => { if (e.target.closest?.("[data-theme-
 const kbd = document.getElementById("palette-kbd");
 const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 kbd.textContent = mac ? "⌘K" : "Ctrl K";
-document.getElementById("palette-btn").title = `Search and commands (${mac ? "⌘K" : "Ctrl K"})`;
+// The rail's Search opens the palette: named "Search everything" (index.html) so it is never confused with a page's own
+// search, such as Book view's "Search this book".
+for (const b of document.querySelectorAll("[data-palette]")) {
+  b.title = `Search and commands (${mac ? "⌘K" : "Ctrl K"})`;
+  b.setAttribute("aria-keyshortcuts", mac ? "Meta+K" : "Control+K");
+}
 
 /** The phone app bar names the book open in the Reader; the rail and tab bar are navigation only. */
 function paintReading() { paintTitle(); }
