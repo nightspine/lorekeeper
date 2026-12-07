@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- CONCEPT MARK (placeholder, issue #18): dawn for 16 and 32 pixels. -->
+  <rect width="32" height="32" rx="7" fill="#0B111B"/>
+  <path d="M9 18a7 7 0 0 1 14 0z" fill="#5CE1D6"/>
+  <path d="M5 19.5H27" stroke="#5CE1D6" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M9 24.5H23" stroke="#3A4659" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

@@ -4,7 +4,6 @@
 main[data-route="login"], main[data-route="password"] { padding: 0; }
 .auth-col { width: 100%; max-width: 380px; display: grid; gap: var(--space-5); }
 .auth-brand { display: flex; align-items: center; gap: 10px; }
-.auth-brand .horizon { width: 22px; height: 10px; flex: none; }
 .auth-brand .icon-btn { margin-left: auto; }
 .auth-card { border-top: 0; padding: 0; }
 .auth-card h1 { font-size: 18px; margin: 0 0 var(--space-1); }
@@ -27,7 +26,7 @@ main[data-route="login"], main[data-route="password"] { padding: 0; }
   .auth-page { min-height: 100dvh; padding: 24px 20px 32px; display: flex; flex-direction: column; box-sizing: border-box; }
   .auth-col { margin: auto; padding-bottom: 8dvh; gap: 36px; max-width: 400px; }
   .auth-brand { gap: 12px; } .auth-brand .brand-name { font-size: 20px; }
-  .auth-brand .horizon { width: 34px; height: 15px; }
+  .auth-brand .brand-mark { width: 32px; height: 32px; }
   .auth-card h1 { font-size: 22px; }
   .auth-card { border-top: 0; }
   .auth-form .btn, .auth-form .input { min-height: 44px; }

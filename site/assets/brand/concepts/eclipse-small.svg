@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- CONCEPT MARK (placeholder, issue #18): the eclipse for 16 and 32 pixels. -->
+  <defs><clipPath id="d"><circle cx="16" cy="16" r="10"/></clipPath></defs>
+  <rect width="32" height="32" rx="7" fill="#0B111B"/>
+  <circle cx="16" cy="16" r="10" fill="#2A3546"/>
+  <g clip-path="url(#d)"><circle cx="11.5" cy="16" r="11" fill="#5CE1D6"/></g>
+</svg>
