@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.52.0](https://github.com/nightspine/lorekeeper/compare/v0.51.0...v0.52.0) (2026-12-07)
+
+
+### Features
+
+* app icon and favicon plumbing with a concept mark ([#318](https://github.com/nightspine/lorekeeper/issues/318)) ([ec1e8f5](https://github.com/nightspine/lorekeeper/commit/ec1e8f5f25181859df02aea0c683baa8d0099e3c))
+* centre the sign-in and password pages ([#326](https://github.com/nightspine/lorekeeper/issues/326)) ([b735905](https://github.com/nightspine/lorekeeper/commit/b7359058d8d2b093c3d26a0a7f7a81b97b284b70))
+* tidy Home and Library layouts ([#325](https://github.com/nightspine/lorekeeper/issues/325)) ([768a0d0](https://github.com/nightspine/lorekeeper/commit/768a0d036f3753b4b8cb852d275e5503bd264910))
+
+
+### Bug Fixes
+
+* hide unread entities named by visible events ([#319](https://github.com/nightspine/lorekeeper/issues/319)) ([1ddef3d](https://github.com/nightspine/lorekeeper/commit/1ddef3d3e278a0baedec7d444712b3191315fcfc))
+* hold back whole-book counts for books not yet read ([#324](https://github.com/nightspine/lorekeeper/issues/324)) ([6f10f91](https://github.com/nightspine/lorekeeper/commit/6f10f9100768b2e3a97cfc550c7d8446fc879997))
+* reader and first-run copy ([#323](https://github.com/nightspine/lorekeeper/issues/323)) ([096ecd2](https://github.com/nightspine/lorekeeper/commit/096ecd2dc8dfe9ea71f16203a7970aa6a1e1ad88))
+* start the landing demo early in Dracula so it can't spoil ([#322](https://github.com/nightspine/lorekeeper/issues/322)) ([18c5d60](https://github.com/nightspine/lorekeeper/commit/18c5d604f57af336d7c542edec6af64be2e853da))
+
+
+### Documentation
+
+* propose book kinds for non-fiction and self-help ([#320](https://github.com/nightspine/lorekeeper/issues/320)) ([0d16e45](https://github.com/nightspine/lorekeeper/commit/0d16e45a22c5142fe15182e4d5e565315f89052a))
+
 ## [0.51.0](https://github.com/nightspine/lorekeeper/compare/v0.50.0...v0.51.0) (2026-12-03)
 
 
