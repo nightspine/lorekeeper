@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const js = join(here, "../../src/lorekeeper/web/static/js");
-const { UNREAD_NOTE, bookReach, chapterReached, chapterShown, firstUnread, maskRunText, maskTitles, placed, unreadName } = await import(join(js, "chaptershown.js"));
+const { UNREAD_NOTE, bookReach, chapterReached, chapterShown, firstUnread, maskRunText, maskTitles, placed, totalsShown, unreadName } = await import(join(js, "chaptershown.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -141,6 +141,20 @@ test("firstUnread: the first row not reached, from flags or rows; -1 when all ar
   assert.equal(firstUnread([]), -1);
   assert.equal(firstUnread(null), -1);
   assert.match(UNREAD_NOTE, /^Not read yet\./);
+});
+
+test("totalsShown: a version's entry and detail totals only for a finished book that the server sent them for", () => {
+  const v = { key: "dracula", complete: true, entities: 133, facts: 354, events: 400 };
+  assert.equal(totalsShown("all", v), true);
+  for (const at of [null, { p: 0 }, { p: 0.35, seq: 1200 }, { p: 0.994 }]) assert.equal(totalsShown(at, v), false, JSON.stringify(at));
+  // the Reading list's own rule decides "all": Finished at 99.5%, or Book Orbit's read status
+  assert.equal(totalsShown(bookReach([{ key: "dracula", p: 0.995 }], ["dracula"]), v), true);
+  assert.equal(totalsShown(bookReach([{ key: "dracula", p: 0.35 }], ["dracula"]), v), false);
+  assert.equal(totalsShown(bookReach([], ["dracula"], { finished: true }), v), true);
+  assert.equal(totalsShown(bookReach([], ["dracula"]), v), false);
+  // finished, but the server held them back (it does not know the position yet): nothing to show
+  assert.equal(totalsShown("all", { key: "dracula", complete: true }), false);
+  assert.equal(totalsShown("all", null), false);
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }

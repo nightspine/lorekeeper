@@ -83,6 +83,13 @@ export function bookReach(entries, keys, { finished = false } = {}) {
   return { p: e.p, ...(Number.isInteger(e.reach) ? { seq: e.reach } : {}) };
 }
 
+/**
+ * Whether a version's whole-book totals (its entries, details and events) may be shown at `at` (a `bookReach` answer):
+ * only for a finished book, and only when the server sent them (it holds them back too). How large the cast grows is
+ * past the position as much as a chapter title is; coverage ("Whole book", "Partial, 18%") is shown at any position.
+ */
+export const totalsShown = (at, v) => at === "all" && v != null && Number.isFinite(v.entities) && Number.isFinite(v.facts);
+
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
