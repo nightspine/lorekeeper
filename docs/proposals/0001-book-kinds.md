@@ -19,7 +19,10 @@ The design keeps today's gating machinery and changes as little as it can:
 3. **Chapter takeaways** are an optional `points` list on a chapter recap, gated with the recap.
 4. **New entity types and new tie kinds** (for the concept map) are allowed only in a `0.2` document whose `bookKind` is `non-fiction` or `self-help`. Fiction, an absent `bookKind` and unknown kinds accept exactly the documents 0.1 accepts.
 5. **`bookKind` never changes what is visible.** It only chooses what a generator extracts and how a client presents it. Gating is kind-blind, so a wrong kind can cost quality but never spoil.
-6. **Old clients degrade by showing less, never more.** `/v0` serves a 0.1 projection of a view unless the client asks for `format=0.2`. The projection drops whole members and never adds one. A client that gates a 0.2 document locally with today's algorithm ignores the new lists and so under-reveals.
+6. **Old clients degrade by showing less, never more.** `/v0` serves a 0.1 projection of a view unless the client asks for `format=0.2`. The projection drops whole members and never adds one. A client that gates a 0.2 document locally with today's algorithm ignores the new lists and so under-reveals. Registries mark a 0.2 listing with `format`, and today's community client already drops such a result, because its lookup schema is closed.
+7. **Mixed-kind series have one rule.** An index's members depend on its own `lorekeeper` and `bookKind`. A view's members depend only on its `lorekeeper`, which comes from the indexes that contribute to it (§7.3 rule 15), never on the view's `bookKind`, which is the current book's. So a fiction book read after a finished non-fiction book gets a `"0.2"` view with `bookKind: "fiction"` that holds the earlier book's claims (§3.11).
+
+**Review round 1 (2026-12-05).** This revision answers a REQUEST CHANGES review. It adds the registry and listing producers to PR 1 (§3.15, §4.5, §9.2, §10), adds the mixed-kind series rules and conformance cases 35 to 37 (§3.11, §3.13, §4.3, §9.1), and makes five points precise: event entity ids (§3.13), evidence in the view and entity lookup (§3.15), a formal projection property (§3.13, §9.1), the exact schema conditionals (§4.2) and checklist state across rebuilds (§8).
 
 ## 1. What exists today (the starting point)
 
@@ -77,7 +80,7 @@ Replace the paragraph with:
 
 > `bookKind` (optional) says what kind of book the index describes. The known values are `fiction`, `non-fiction` and `self-help`; any other non-empty string is valid, so later kinds need no schema change. Absent means `fiction`. It is not `kind`, which is the document kind (`index`, `series`, `view`). A client that does not know a value treats it as `fiction`.
 >
-> The members of §4.9 to §4.11 (the entity types `work`, `principle`, `practice`, `exercise` and `framework`; the tie kinds `structure`, `cause`, `contrast`, `application` and `attribution`; `claims`; `actions`; and the `points` of a chapter recap) MAY appear only in a document with `"lorekeeper": "0.2"` and `bookKind` `non-fiction` or `self-help`. Both kinds may use every one of them; the kind says which a producer is expected to fill (§4.12) and how a client presents the book. A `0.2` document that uses none of them SHOULD be written as `0.1`.
+> The members of §4.9 to §4.11 (the entity types `work`, `principle`, `practice`, `exercise` and `framework`; the tie kinds `structure`, `cause`, `contrast`, `application` and `attribution`; `claims`; `actions`; and the `points` of a chapter recap) MAY appear only in an index with `"lorekeeper": "0.2"`. An index with `"lorekeeper": "0.2"` MUST have `bookKind` `non-fiction` or `self-help`. Both kinds may use every one of these members; the kind says which a producer is expected to fill (§4.9) and how a client presents the book. A `0.2` index that uses none of them SHOULD be written as `0.1`. These rules are about index documents. A view follows §7.3 rule 15 instead, because its `bookKind` is the current book's while its items can come from earlier books.
 
 ### 3.4 §4.2 Entities: `type`
 
@@ -171,7 +174,18 @@ Replace the first sentence of the second paragraph:
 
 Add to §5:
 
-> Books of one series may have different kinds. Entities, claims and actions merge across books by the rules of §7.3 whatever their kinds; `bookKind` of a view is the current book's (§7.3 rule 11).
+> Books of one series may have different kinds and formats. Each index is held to §4 by its own `lorekeeper` and `bookKind`: a `"0.1"` index uses none of the members of §4.9 to §4.11, even when an earlier book of the series uses them. Entities, claims and actions merge across books by the rules of §7.3 whatever their kinds. A view's `bookKind` is the current book's (§7.3 rule 11), and its format comes from the indexes that contribute to it (§7.3 rule 15).
+>
+> In a `"0.1"` index of such a series:
+>
+> - `carried` MUST NOT hold an entity of a 0.2 type (§4.2). Such an entity is left out of `carried`. A reader without the earlier book's index then sees less, which is safe.
+> - A relation endpoint or an event's `entities` MAY name an entity that an earlier `"0.2"` book typed `work`, `principle` and so on (§5.3 allows the reference). The relation's own `kind` stays a 0.1 kind.
+> - `replaces` never targets a claim or an action, because the index has none to replace them with.
+
+Informative: what a reader sees in the two directions.
+
+- **Non-fiction book 1, fiction book 2.** At a position in book 2 with book 1 finished, the view is `"0.2"` with `bookKind: "fiction"`. It holds book 1's claims and actions with `book` set to book 1, and its concepts and works. With book 1 not finished, the view is `"0.1"`, unless book 2's own index is `"0.2"`, which a fiction index cannot be.
+- **Fiction book 1, non-fiction book 2.** At book 2 the view is `"0.2"` with `bookKind: "non-fiction"`, and it holds book 1's people and events when book 1 is finished.
 
 ### 3.12 §6 Content rules
 
@@ -206,18 +220,27 @@ Add to §5:
 >     - `stance` and `kind` are copied when present.
 > 13. **Actions**: the same with `actions` and `actionHistory`, each `{ id, text, book, kind?, entities }`.
 > 14. **Takeaways**: a chapter in `chapters` carries the recap's `points` unchanged when the recap has them.
-> 15. **Format**: the view is `"0.2"` when the index of the current book `B`, or of a finished book, is `"0.2"`. A `"0.2"` view always has `claims`, `claimHistory`, `actions` and `actionHistory` (possibly empty). Otherwise the view is `"0.1"` and has none of them. The format is a property of the documents, never of what is visible.
+> 15. **Format**: the *contributing indexes* are the supplied index of the current book `B` and the supplied indexes of finished books. (Carried entries are not an index, and a supplied index of a book that is neither current nor finished contributes nothing, by §7.2.) The view is `"0.2"` when any contributing index is `"0.2"`, and `"0.1"` otherwise. A `"0.2"` view always has `claims`, `claimHistory`, `actions` and `actionHistory` (possibly empty), and MAY hold 0.2 entity types, 0.2 tie kinds and chapter `points`. A `"0.1"` view has none of them. Which members a view may hold depends on its `lorekeeper` alone, **never on its `bookKind`**: a `"0.2"` view of a fiction book is valid and holds what finished non-fiction books contributed (§5). The format is a property of the documents, never of what is visible.
 
-Rule 15 is what keeps every existing conformance case byte-identical.
+Rule 15 is what keeps every existing conformance case byte-identical: no existing case has a `"0.2"` index.
+
+Informative, on event entities. Rule 12 filters a claim's or action's `entities` to the view's entities. Rule 15 does not change events: as in 0.1, a visible event carries its `entities` unchanged (the reference `gating.py` copies them). §6.4 makes every event entity visible at the event's `from` when all earlier books are read. For a reader who has not finished an earlier book, an event of the current book can still name the id of an entity that book introduced and that is not yet in the view. No current conformance case has one; I checked all 20 expected views. This proposal keeps 0.1's behaviour for events. Whether views should filter `events[].entities` as rule 10 filters `setting.place` is open question Q17, because entity ids are often slugs of names. The projection below removes only the ids of the entities it removes. It does not promise more.
 
 Add §7.3.1:
 
 > **7.3.1 Projection to an older format.** `project(view, "0.1")` turns a `"0.2"` view into one a 0.1 client can read. It:
 >
 > - removes `claims`, `claimHistory`, `actions`, `actionHistory` and every chapter's `points`;
-> - removes each entity whose `type` is not a 0.1 type, every relation with such an entity at either end, and their ids from `events[].entities` and `events[].setting.place`;
-> - removes the `kind` of a relation whose kind is not a 0.1 kind;
+> - removes each entity whose `type` is not a 0.1 type (with its facets, history, profile and arcs), every relation in `relations` or `relationHistory` with such an entity at either end, and the entity's id from every `events[].entities`. It also removes such an id from `events[].setting.place`, although §6.4 already requires that to be a `place`, which is a 0.1 type;
+> - removes the `kind` of a relation (current or history) whose kind is not a 0.1 kind, and keeps the relation;
 > - sets `"lorekeeper": "0.1"`.
+>
+> Let `V` be a `"0.2"` view and `P = project(V, "0.1")`. Then:
+>
+> - (a) **Deletions only.** `P` can be made from `V` by deleting object members and array elements and by setting `lorekeeper`, with no other change. Every value left in `P` equals the value at the same place in `V`, and arrays keep their order.
+> - (b) **No new dangling ids.** Every entity id that `P` references (a relation's `src` or `dst`, in `relations` or `relationHistory`, `events[].entities`, `events[].setting.place`) is in `P.entities`, or is an id that `V` already referenced without listing it in `V.entities` (the event case of rule 15's note).
+> - (c) **Valid.** `P` validates against the view schema as a `"0.1"` view.
+> - (d) **Idempotent.** `project(P, "0.1")` equals `P`, and the projection of a `"0.1"` view is that view.
 >
 > It only removes, so it can only under-reveal. A server MUST produce exactly this projection when asked for a 0.1 view (§8.4).
 
@@ -250,9 +273,15 @@ Add:
 
 §8.6 Entity lookup, add:
 
-> With `format=0.2`, each entity also carries `claims` and `actions`: the visible current claims and actions whose `entities` include it, rendered as in the view. The result MUST equal filtering the view (or its projection) for the same position and format.
+> `format` (as in §8.4). With `format=0.2`, the response carries `"format": "0.2"`, and each entity also carries `claims` and `actions`: the elements of the view's `claims` and `actions` (current only, not history) whose `entities` include it, unchanged. Without it, the response has no `format` member, is built from the projection (§7.3.1) and has exactly today's shape. Either way the result MUST equal filtering the view (or its projection) for the same position and format.
 
-§8.7 Registries: a listing carries `format` when the latest version's index is not `"0.1"`, copied like `bookKind`. A registry that does not accept a format refuses the bundle with a finding.
+Informative, on evidence. In the index a claim or action has `evidence`, like a facet, event or relation. The view drops it, as it drops evidence from every item today: a view item is `{ id, text, basis?, book, … }` and never anchors. So the entity lookup is checked against the view as rendered, without evidence or anchors. The test filters `view.claims` by entity id and compares the result with the lookup's `claims`, and does the same for actions.
+
+§8.7 Registries, add:
+
+> A listing carries `format`, the `lorekeeper` of its latest version's index, when that is not `"0.1"`, copied like `bookKind`. Each element of `versions` carries `format` on the same terms for its own index. A lookup result (§8.2), on a server or in a static registry, carries the listing's `format`. A static registry's discovery document carries `formats` (§8.1) when any listing's `format` is not `"0.1"`: `"0.1"` and every format its listings carry, sorted. A registry that does not accept a format refuses the bundle with a finding. A share bundle stays `"lorekeeper": "0.1"` whatever the format of the index inside it.
+>
+> A static registry cannot project, because a client gates the index itself (§8.7). A client MUST NOT gate an index whose `lorekeeper` it does not read. It SHOULD skip a lookup result or listing whose `format` it does not read, and say that a newer app is needed. An older client that does not know `format` either rejects the result (Lorekeeper's own community client checks results against a closed schema, so it drops one with `format`) or, if it fetches the index, finds a `lorekeeper` value it does not accept (the community client checks the index against the index schema before anything else). Either way it shows nothing. A client that validates nothing and gates the index anyway reads only the 0.1 members, so it under-reveals (§6).
 
 ### 3.16 §10 Conformance
 
@@ -274,7 +303,7 @@ Add one:
 >   - `claims` with backward `supports` and `disputes` links, and `actions`;
 >   - takeaways (`points`) on chapter recaps.
 >
->   Documents using them carry `"lorekeeper": "0.2"`. Fiction documents, and any document that uses none of them, are unchanged and stay `0.1`. Views gain `claims`, `claimHistory`, `actions` and `actionHistory` only when built from a 0.2 index, and a projection to 0.1 is defined. `/v0` view and entity lookup take `format`, defaulting to `0.1`, so existing clients keep getting the views they read. Conformance: new cases 21 to 34; every earlier case is unchanged.
+>   Documents using them carry `"lorekeeper": "0.2"`. Fiction documents, and any document that uses none of them, are unchanged and stay `0.1`. Views gain `claims`, `claimHistory`, `actions` and `actionHistory` only when built from a 0.2 index, whatever the current book's kind, and a projection to 0.1 is defined. Listings and lookup results carry `format`. `/v0` view and entity lookup take `format`, defaulting to `0.1`, so existing clients keep getting the views they read. Conformance: new cases 21 to 37; every earlier case is unchanged.
 
 ## 4. Schema design
 
@@ -286,17 +315,32 @@ Add one:
 
 The issue asks for "one schema per kind". Two shapes are possible:
 
-- **(A, recommended)** Keep one `index.schema.json` and add the new `$defs`: `claim`, `action`, `entityType02` and `relationKind02`. One conditional per known kind selects what is allowed:
-  ```jsonc
-  "allOf": [
-    { "if": { "not": { "properties": {
-                "lorekeeper": { "const": "0.2" },
-                "bookKind": { "enum": ["non-fiction", "self-help"] } },
-              "required": ["lorekeeper", "bookKind"] } },
-      "then": { "$ref": "#/$defs/fictionProfile" } }   // forbids claims, actions, points, 0.2 types and tie kinds
-  ]
-  ```
-  `lorekeeper` becomes `enum ["0.1", "0.2"]`. `fictionProfile` is the frozen 0.1 shape, expressed as "these members are absent and these enums are the 0.1 enums". So the 0.1 set is unchanged by construction, and a test proves it (§9.1).
+- **(A, recommended)** Keep one `index.schema.json`. The schemas are JSON Schema 2020-12 with `additionalProperties: false` on every object, so the frozen 0.1 shape is written as base declarations plus one conditional:
+  - **Base declarations** (allowed by `additionalProperties`, seen by the stable-ids walker):
+    - `lorekeeper`: `enum ["0.1", "0.2"]`;
+    - top-level `properties.claims` (array of `$defs/claim`) and `properties.actions` (array of `$defs/action`);
+    - `$defs/recap` gains `properties.points` (1 to 7 strings, each at most 200 characters);
+    - `$defs/entityType` becomes `$defs/entityType01` (today's seven values) and `$defs/entityType02` (those plus `work`, `principle`, `practice`, `exercise`, `framework`). `$defs/entity` and `$defs/carriedEntity` take `type: {"$ref": "#/$defs/entityType02"}`;
+    - the relation `kind` enum splits the same way into `$defs/relationKind01` and `$defs/relationKind02`, and `$defs/relation` takes `relationKind02`.
+  - **The 0.1 profile.** One top-level conditional:
+    ```jsonc
+    "allOf": [
+      { "if":   { "properties": { "lorekeeper": { "const": "0.2" } }, "required": ["lorekeeper"] },
+        "then": { "required": ["bookKind"],
+                  "properties": { "bookKind": { "enum": ["non-fiction", "self-help"] } } },
+        "else": { "properties": {
+                    "claims":   false,
+                    "actions":  false,
+                    "entities": { "items": { "properties": { "type": { "$ref": "#/$defs/entityType01" } } } },
+                    "carried":  { "items": { "properties": { "type": { "$ref": "#/$defs/entityType01" } } } },
+                    "relations":{ "items": { "properties": { "kind": { "$ref": "#/$defs/relationKind01" } } } },
+                    "recaps":   { "items": { "properties": { "points": false } } } } } }
+    ]
+    ```
+  - **The points rule.** `$defs/recap` already has a top-level `if` (scope and text length), so its new rule goes under `allOf` there: `points` is allowed only when `scope` is `"chapter"`.
+  - **Completeness.** These six places are every place a 0.2 member can appear in an index: `claims`, `actions`, `entities[].type`, `carried[].type`, `relations[].kind` and `recaps[].points`. Facet kinds, name kinds, event kinds and every other enum are unchanged, so they need no conditional. A test walks both schema versions and fails when an enum or member differs from the 0.1 schema anywhere except these six places (§9.2).
+  - **0.1 set unchanged.** A `"0.1"` document meets the `else` branch, which allows exactly today's values in the six places. So the 0.1 set is unchanged by construction, and properties 1 and 2 of §4.4 test it.
+  - **Prerequisite.** The spec-keeper writes this conditional and its tests first, before any other part of PR 1 depends on it. If the maintainer chooses (B), this list is still the content of the overlays.
 - **(B)** Overlay files, `schema/kinds/non-fiction.schema.json` and `schema/kinds/self-help.schema.json`, each `$ref`'d from the main file under its `if`. This reads more literally as "one schema per kind", but it costs a second file per kind to keep in step, and tools that resolve `$ref` by `$id` (the KOReader tests, the docs export) must ship them.
 
 (A) is recommended, because both kinds share every new member and differ only in what a producer is *expected* to fill (§3.7). That is generator policy, not schema. This is Q2.
@@ -304,24 +348,27 @@ The issue asks for "one schema per kind". Two shapes are possible:
 ### 4.3 View schema
 
 - `lorekeeper`: `enum ["0.1", "0.2"]`.
-- The entity `type` enum and the relation `kind` enum gain the new values.
-- New optional `claims`, `claimHistory`, `actions` and `actionHistory`, all **required when `lorekeeper` is `"0.2"` and forbidden when `"0.1"`** (an `if/then`).
-- Chapter items gain optional `points`, forbidden in a `"0.1"` view.
+- Base declarations as in §4.2: `entityType02`, `relationKind02`, `claims`, `claimHistory`, `actions`, `actionHistory`, and `points` on chapter items.
+- One conditional on `lorekeeper` alone, **not on `bookKind`** (rule 15). For `"0.2"`, the four lists are required. Otherwise (`else`) the four lists and `chapters[].points` are `false`, and `entities[].type`, `relations[].kind` and `relationHistory[].kind` take the 0.1 enums.
+- So a `"0.2"` view with `bookKind: "fiction"` (a mixed series, §3.11) is valid, and a `"0.1"` view is exactly today's.
 - A view facet still carries no `kind`. Definitions arrive as `profile`, as today.
 
 ### 4.4 Backward compatibility, stated as testable properties
 
 1. Every document valid under the 0.1 index schema is valid under the 0.2 schema. This is checked on the examples, the conformance fixtures, and a property-based generator over the 0.1 schema if one is cheap.
-2. A `"0.1"` document, or any document without `bookKind ∈ {non-fiction, self-help}`, that uses a 0.2 member is invalid.
+2. A `"0.1"` index that uses a 0.2 member is invalid, and so is a `"0.2"` index without `bookKind ∈ {non-fiction, self-help}`. A `"0.1"` view with a 0.2 member is invalid; a `"0.2"` view is valid whatever its `bookKind`.
 3. For every existing conformance case, `gating.view` output is byte-identical. The existing `conformance --update` must produce an empty diff.
 4. `project(view(0.2 index), "0.1")` validates against the 0.1 view schema.
 5. An absent `bookKind` means fiction. That is phase 1's rule, unchanged.
 
 ### 4.5 Other schemas
 
-- `api.schema.json`: optional `formats` on discovery, optional `format` on lookup results, and the entity-lookup result's `claims` and `actions` (under the same `if/then` on format).
-- `listing.schema.json`: optional `format`.
-- `share.schema.json`: the embedded index is validated by the 0.2 index schema.
+- `api.schema.json`:
+  - optional `formats` on discovery;
+  - optional `format` on lookup results;
+  - optional `format` (`const "0.2"`) on the entity-lookup response, and the entities' `claims` and `actions`, required when `format` is present and forbidden when it is absent. The entities' `type` is a free string there today, so it needs no change.
+- `listing.schema.json`: optional `format` (`enum ["0.2"]`; absent means `"0.1"`), at the top and on each `versions[]` element. `lorekeeper` stays `const "0.1"`.
+- `share.schema.json`: stays `"0.1"`; the embedded index is validated by the 0.2 index schema.
 - `series.schema.json`: unchanged.
 - `stableids.ID_FIELDS` must list `claims[].id`, `claims[].entities[]`, `claims[].supports[]`, `claims[].disputes[]`, `claims[].replaces[]`, `actions[].id`, `actions[].entities[]` and `actions[].replaces[]`. The schema-walking test in `tests/test_stable_ids.py` fails until it does, but only for fields declared under `properties`, `items` and `$defs` refs: it does not look inside `allOf`/`if`/`then`. So `claims` and `actions` must be declared as top-level `properties` (the conditionals only forbid them), or the walker must learn the conditionals.
 
@@ -356,6 +403,8 @@ All new items reuse §7.2 unchanged: visible iff the book is finished, or it is 
 | Today's KOReader plugin (thin, `/v0`, sends no `format`) | The 0.1 projection | Concepts and terms with their definitions as profile ("Who is this?" on a term works today), the argument recap as "Story so far" (the chapter summaries only when no story recap is visible). No claims, actions or takeaways. Works and practices are dropped. Cosmetic: the "Characters known so far" line counts only cited people. | The projection only removes members (§7.3.1). |
 | Today's `lorekeeper-client.js` or `gating.js` gating a fetched 0.2 index locally | The full document | Entities of new types (all gated), ties, recaps. It ignores `claims`, `actions` and `points`. | Its algorithm never emits members it does not know; every entity is still gated by `from`. |
 | A strict 0.1 validator | A 0.2 document or view | Nothing (validation fails) | Shows less. |
+| Today's community client (Lorekeeper's app, reading a registry) | A lookup result or listing with `format: "0.2"` | Nothing: its lookup and listing schemas are closed, so the result is dropped. If it reached the index anyway, the index schema (`lorekeeper` `const "0.1"`) refuses it before install. | Shows less. |
+| A third-party client reading a static registry | A listing with `format`, and the 0.2 index itself (a static host cannot project) | One that knows `format` skips the result and says a newer app is needed (§8.7). One that does not and gates the index anyway shows only 0.1 members. | Under-reveals, as the local-gating row above. |
 | Today's web Reader (before PR 5) | A 0.2 view from the updated `gating.js` | Cast groups by a fixed `TYPES` list, so new types would be **silently invisible**, not leaked. PR 1 adds the new types to `TYPE_LABEL`/`TYPE_PLURAL`/`TYPES` so they at least list under Cast and World. | — |
 | Updated clients | `format=0.2` | Everything | §7 |
 
@@ -463,7 +512,11 @@ Rules to carry over:
 - Tabs follow §5.
 - Content goes through `h()`/`textContent` only.
 - Unread chapter titles stay masked.
-- The **To do** checklist state is the reader's own (`localStorage` or a per-user server file like bookmarks). It is keyed by action id, never sent to `/v0`, a share bundle or a registry, never shown or counted for an invisible action, and cleared rows reappear only when visible again.
+- The **To do** checklist state is the reader's own (`localStorage` or a per-user server file like bookmarks). It is never sent to `/v0`, a share bundle or a registry, and never shown or counted for an invisible action.
+  - **Keyed by id and text.** Each entry records the action id and a hash of the action's normalized text at the moment it was checked, never the text itself. A checked state applies to a visible action only when both its id and its text hash match.
+  - **Why the id alone is not enough.** `stableids` never gives a previous id to a different thing when a rebuild runs with `--previous`, which the web build does. But a build without it numbers ids afresh, and a hand edit can reword an action under the same id. So an id alone could put a tick on a different request.
+  - **Rebuilds.** When a visible action has an entry with its id but another text hash, the entry is dropped and the row shows unchecked. An entry whose id matches no action stays, but is never shown or counted. It is pruned when the index's last action is visible (the book is finished) or when the person clears the list. The cost is accepted: a reworded action loses its tick.
+  - **Tests** (`run_*.mjs`): same id and text keeps the tick; same id with new text (a different action, or a rewording) shows unchecked and drops the entry; an id that is not visible is neither shown nor counted; an id absent from the rebuilt index is never counted.
 - The Argument tab lists current claims in reading order: theses marked, minor claims behind a chip (as small moments are), `reported` claims labelled with whose view they are, and a claim's `supports`/`disputes` shown as "argues for: …" / "answers: …" links to earlier claims only.
 - The edit mode treats claims, actions and points as read-only until PR 6 adds the editor ops.
 
@@ -477,6 +530,8 @@ Rules to carry over:
 - **Self-help:** a short book with explicit asks (Q7), or Smiles (`pg935`) chapter 1.
 
 Both books are added to the README corpus list, and CI pins them by `textHash`, as it already does for the fiction examples.
+
+**Mixed-kind fixture.** Cases 35 to 37 need a two-book series whose books have different kinds. Gating needs no book text, so this is a small synthetic pair (`conformance/fixtures/mixed-kind-1.json`, `-2.json` and a series manifest), as `standalone-arcs.json` already is. Book 2 is a `"0.1"` fiction index with an event naming book 1's `work` entity, which §3.11 allows; it carries no entity of a 0.2 type.
 
 **New cases**, numbered after the existing 20:
 
@@ -496,12 +551,16 @@ Both books are added to the README corpus list, and CI pins them by `textHash`, 
 | 32 | A `work` entity and an `attribution` tie |
 | 33 | Case 25 with `"format": "0.1"`: the projection |
 | 34 | Case 31 with `"format": "0.1"`: new types and their ties dropped, `events[].entities` cleaned |
+| 35 | Mixed series, non-fiction book 1 (`"0.2"`) then fiction book 2 (`"0.1"`), position in book 2, book 1 finished: the view is `"0.2"` with `bookKind: "fiction"`, holds book 1's claims, actions and `work` entity with `book` set to book 1, and validates against the view schema |
+| 36 | Same, book 1 not finished: the view is `"0.1"` and holds nothing of book 1 (rule 15: a book that is not current or finished does not set the format) |
+| 37 | Case 35 with `"format": "0.1"`: the projection, with `bookKind: "fiction"` kept |
 
 **Invariance tests** in `tests/test_gating.py`:
 
 - every pre-existing case's expect is unchanged and still `"0.1"`;
 - spoiler properties for claims, actions and points are asserted independently of the fixtures (the existing convention);
-- `project` only removes keys (a structural subset check).
+- the projection properties (a) to (d) of §7.3.1, checked on every `"0.2"` case. Property (a) is a recursive walk that allows only deleted members, deleted array elements (order kept) and the `lorekeeper` value. Property (b) collects every referenced entity id in `P` and checks each against `P.entities`, or against the ids `V` already referenced without listing. The cases hold, between them, a relation and a `relationHistory` entry touching a removed entity, an event naming one, a relation of a 0.2 kind between 0.1 entities, a claim and an action linked to entities, and a profile in `history`;
+- a hand-built negative fixture for each property: a projection that leaves one dangling id, or changes one value, must fail the check.
 
 **Server cases.** Optional `mentions-05-term`: a concept's mentions count only its visible names.
 
@@ -509,11 +568,13 @@ Both books are added to the README corpus list, and CI pins them by `textHash`, 
 
 | Area | Tests |
 |---|---|
-| Schema | Properties 1 to 5 of §4.4. The 0.1-only rule (a fiction document with `claims` is invalid). Every example validates. |
+| Schema | Properties 1 to 5 of §4.4. The 0.1-only rule (a fiction document with `claims` is invalid; a `"0.2"` index without a non-fiction or self-help kind is invalid; a `"0.2"` view of kind fiction is valid). Every example validates. The completeness walk of §4.2: the 0.2 schemas differ from the 0.1 ones only in the six places listed. |
 | `gating.py` / `gating.js` | Conformance in both languages. `project` in both. `tests/test_js_gating.py` runs the new cases. |
 | `validate.py` | Each new §6.4 row, positive and negative. Back-matter evidence after `from` is refused. |
 | `stableids.py` | The schema-walking test. Claims and actions keep ids across two rebuild fixtures. No id is reused for another item. |
-| Protocol | `format` default and explicit values; `400` for an unknown format; a 0.1 projection served to a request with no `format`; lookup `format` present only for 0.2; the entity lookup's `claims`/`actions` equal the filtered view. `tests/test_koreader_plugin.py` stays pinned to the routes. |
+| Protocol | `format` default and explicit values; `400` for an unknown format; a 0.1 projection served to a request with no `format`; lookup `format` present only for 0.2; the entity lookup's `format`, `claims` and `actions` equal the filtered view, and with no `format` the response is byte-identical to today's. `tests/test_koreader_plugin.py` stays pinned to the routes. |
+| Registry (`tests/test_registry.py`, `test_registry_schema.py`) | `make_listing` writes `format` (and on `versions[]`) for a 0.2 bundle and nothing new for a 0.1 one; `check`/`add` accept a 0.2 bundle and the stored listing validates; `build` writes `format` on lookup results and `formats` on the static discovery only when a listing has a 0.2 format; **`build` on a registry of 0.1 listings is byte-identical to today's output**; a listing with `format` on a 0.1 index is refused. |
+| Community (`tests/test_community.py`) | A lookup result with `format` it does not read is dropped, not shown; after PR 1, a 0.2 result is shown with its format and a 0.2 index passes `_check_fetched`; a 0.2 index whose listing says `"0.1"` (or the reverse) is refused as a mismatch, like a digest mismatch. |
 | Generator | The scripted fake model: kind-specific reply schemas, dropped links to later claims, stance check outcomes, actions not addressed to the reader dropped, kind-aware `is_story`, `definitions.py` gates. No model calls in tests (the existing rule). |
 | Reader (node) | `run_*.mjs` for tab presence from visible data only, counts, checklist state for invisible ids hidden, framework drawn without slots, the 0.1 view fallback. |
 | KOReader | `lorekeeper_format.lua` renders definitions, claims and actions with `format=0.2`, and an unknown type as "Entry" (existing). A device check on a real KOReader is owed. |
@@ -522,18 +583,20 @@ Both books are added to the README corpus list, and CI pins them by `textHash`, 
 
 Each PR keeps SPEC, schemas and code in agreement (AGENTS.md). Roles follow `.claude/agents/`.
 
-1. **PR 1, `feat(spec): book kinds format 0.2, gating and conformance`.** Owners: spec-keeper, core-engineer, client-engineer (`gating.js`), web-engineer (`/v0` `format`), and frontend-engineer for the type labels only.
+1. **PR 1, `feat(spec): book kinds format 0.2, gating and conformance`.** Owners: spec-keeper, core-engineer, client-engineer (`gating.js`), web-engineer (`/v0` `format`, registry and community), and frontend-engineer for the type labels only.
    - SPEC v0.2.0 text (§3 above);
-   - the index, view, api and listing schemas;
+   - the index, view, api, listing and share schemas, with the schema conditional of §4.2 written and tested first;
    - `gating.py` rules 12 to 15 plus `project`, and the same in `gating.js`;
    - `validate.py`;
    - `stableids.ID_FIELDS` with minimal matching;
-   - `protocol.py`: `format`, the projection, discovery `formats`, lookup `format`;
-   - the two hand-written fixtures and cases 21 to 34;
+   - `protocol.py`: `format`, the projection, discovery `formats`, lookup `format`, the entity lookup's `format`, `claims` and `actions`;
+   - `registry.py`, every producer of the §8.7 surface: `make_listing` (`format` at the top and on `versions[]`), `check`/`add` (a 0.2 bundle accepted, the stored listing checked by `listing_problems`), and `build` (`format` on each lookup result, `formats` on the static discovery only when needed, so a 0.1 registry builds byte-identically);
+   - `web/community.py`: read `format` on lookup results and listings, refuse a listing whose `format` does not match the fetched index's `lorekeeper`, and accept 0.2 indexes in `_check_fetched`;
+   - the two hand-written fixtures, the synthetic mixed-kind pair, and cases 21 to 37;
    - `docs/format.html` and `protocol.html`;
    - the new types in `dom.js` and `reader.js` `TYPES`, so a 0.2 index never hides entries in today's Reader.
 
-   No generator change, so no 0.2 index can be built yet; only the fixtures are 0.2.
+   No generator change, so no 0.2 index can be built yet; only the fixtures are 0.2. A hand-written 0.2 index can still be shared, which is why the registry and community surface lands here rather than later: SPEC, schemas and every producer stay in agreement from the first PR.
 2. **PR 2, `feat(clients): read 0.2 views`.** Owners: client-engineer, docs-writer.
    - The KOReader plugin sends `format=0.2`. By kind, it shows "What is this?", "The argument so far", "What I've been asked to do" and the takeaways.
    - Docs for `lorekeeper-client.js` (`project` exported).
@@ -582,4 +645,5 @@ Misclassification never spoils, because gating is kind-blind (principle 1). It c
 13. **Q13: checklist state.** Should To do state be per device (`localStorage`) or per signed-in user on the server like bookmarks?
 14. **Q14: quoting definitions.** Non-fiction readers expect a definition quoted verbatim. Should the 8-word rule stay absolute (recommended, for copyright), or should a marked quotation of a definition be allowed up to N words?
 15. **Q15: endnotes.** Keep notes revealed where they sit in the spine (safe, late; the new §11.9), or design a call-site attachment, which would be a text-model change and its own proposal?
-16. **Q16: mixed-kind series.** Allowed as drafted, with the view kind being the current book's. Any objection?
+16. **Q16: mixed-kind series.** Allowed as drafted (§3.11, rule 15, cases 35 to 37): a view's kind is the current book's, its format comes from the contributing indexes, and a `"0.2"` view of a fiction book holds a finished non-fiction book's claims. Any objection? The alternative, dropping an earlier book's 0.2 members from a later fiction book's view, would make rule 15 depend on `bookKind` and lose content the reader has read.
+17. **Q17: event entity ids (existing 0.1 behaviour).** A visible event carries its `entities` unchanged, so for a reader who has not finished an earlier book it can name an id that is not in the view, and ids are often slugs of names. No conformance case has one today. Should a future patch filter `events[].entities` to the view's entities, as rule 10 filters `setting.place`? It would change no current expected view, but it is a 0.1 gating change and belongs in its own PR, not this proposal.
