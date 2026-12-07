@@ -1,0 +1,84 @@
+{
+  "lorekeeper": "0.1",
+  "kind": "index",
+  "id": "conformance.unread-entity.book-2",
+  "work": {
+    "title": "Unread entity fixture, book 2",
+    "authors": [
+      "Lorekeeper conformance"
+    ],
+    "language": "en"
+  },
+  "editions": [
+    {
+      "textHash": "2222222222222222222222222222222222222222222222222222222222222222",
+      "label": "synthetic",
+      "builtFrom": true
+    }
+  ],
+  "series": {
+    "id": "unread-entity",
+    "book": "book-2"
+  },
+  "coverage": {
+    "complete": true,
+    "through": "q2"
+  },
+  "provenance": {
+    "created": "2026-12-06T00:00:00Z",
+    "license": "CC0-1.0"
+  },
+  "anchors": [
+    {
+      "id": "q1",
+      "fp": "0000000000000065",
+      "seq": 10
+    },
+    {
+      "id": "q2",
+      "fp": "0000000000000066",
+      "seq": 20
+    }
+  ],
+  "entities": [
+    {
+      "id": "ada",
+      "type": "person",
+      "from": "q1",
+      "names": [
+        {
+          "value": "Ada",
+          "kind": "primary",
+          "from": "q1"
+        }
+      ],
+      "facets": [
+        {
+          "id": "x2.ada.1",
+          "from": "q1",
+          "basis": "stated",
+          "evidence": [
+            "q1"
+          ],
+          "text": "A ferry pilot, now with a boat of her own."
+        }
+      ]
+    }
+  ],
+  "relations": [],
+  "events": [
+    {
+      "id": "x2.ev.grave",
+      "from": "q2",
+      "summary": "Ada visits the grave of the man who taught her the channels.",
+      "entities": [
+        "ada",
+        "bram-tolland"
+      ],
+      "evidence": [
+        "q2"
+      ]
+    }
+  ],
+  "recaps": []
+}

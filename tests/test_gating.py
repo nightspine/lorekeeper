@@ -1,6 +1,7 @@
 """Spoiler properties asserted directly, independent of the generated conformance views."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -310,3 +311,45 @@ def test_the_latest_arc_of_a_book_wins_even_without_replaces(scarlet, series):
     assert _arc_ids(v, "holmes") == [("sis.holmes.a2", "study-in-scarlet")]
     assert "sis.holmes.a1" in [f["id"] for f in _ent(v, "holmes")["history"]]
     assert not any(f["id"].startswith("sis.holmes.a") for f in _ent(v, "holmes")["facets"])
+
+
+def _referenced(v):
+    """Every entity id a view mentions outside its own entities list."""
+    refs = {x for r in v["relations"] + v["relationHistory"] for x in (r["src"], r["dst"])}
+    for ev in v["events"]:
+        refs.update(ev["entities"])
+        if ev.get("setting", {}).get("place"):
+            refs.add(ev["setting"]["place"])
+    return refs
+
+
+def test_an_event_never_names_an_entity_of_an_unfinished_earlier_book(scarlet, four, series):
+    """SPEC §7.3 rule 10: Stamford is only in book 1, and his id is his name."""
+    import copy
+    b2 = copy.deepcopy(four)
+    next(e for e in b2["events"] if e["id"] == "sof.ev.cocaine")["entities"].append("stamford")
+    pos = Position("sign-of-four", "ch1.para07")
+    for indexes in ([scarlet, b2], [b2]):
+        v = view(indexes, pos, series, finished=set())
+        assert "stamford" not in json.dumps(v)
+        assert next(e for e in v["events"] if e["id"] == "sof.ev.cocaine")["entities"] == ["watson", "holmes"]
+    v = view([scarlet, b2], pos, series, finished={"study-in-scarlet"})
+    assert _ent(v, "stamford") is not None
+    assert "stamford" in next(e for e in v["events"] if e["id"] == "sof.ev.cocaine")["entities"]
+
+
+def test_a_view_names_only_entities_it_shows(scarlet, four, series):
+    """At every anchor of the series, finished or not, every id a view references is one of its entities."""
+    for book, ix in (("study-in-scarlet", scarlet), ("sign-of-four", four)):
+        for fin in (set(), {"study-in-scarlet"}):
+            for a in [None, *(x["id"] for x in ix["anchors"])]:
+                v = view([scarlet, four], Position(book, a), series, finished=fin)
+                assert _referenced(v) <= {e["id"] for e in v["entities"]}, (book, a, fin)
+
+
+def test_every_conformance_view_names_only_entities_it_shows():
+    from lorekeeper import conformance
+    root = Path(__file__).resolve().parents[1] / "conformance"
+    for path in conformance.cases(root):
+        v = json.loads(path.read_text())["expect"]
+        assert _referenced(v) <= {e["id"] for e in v["entities"]}, path.name

@@ -1,0 +1,60 @@
+{
+  "description": "Book 2's visible event names an entity only book 1 introduced, and book 1 is not finished: the event is shown without that id, so the view never names an entity it does not show.",
+  "series": "fixtures/unread-entity-series.json",
+  "indexes": [
+    "fixtures/unread-entity-1.json",
+    "fixtures/unread-entity-2.json"
+  ],
+  "order": null,
+  "finished": [],
+  "position": {
+    "book": "book-2",
+    "anchor": "q2"
+  },
+  "expect": {
+    "lorekeeper": "0.1",
+    "kind": "view",
+    "position": {
+      "book": "book-2",
+      "anchor": "q2"
+    },
+    "coverage": {
+      "complete": true,
+      "through": "q2",
+      "exhausted": false
+    },
+    "entities": [
+      {
+        "id": "ada",
+        "type": "person",
+        "name": "Ada",
+        "aliases": [],
+        "profile": null,
+        "arcs": [],
+        "facets": [
+          {
+            "id": "x2.ada.1",
+            "text": "A ferry pilot, now with a boat of her own.",
+            "basis": "stated",
+            "book": "book-2"
+          }
+        ],
+        "history": []
+      }
+    ],
+    "relations": [],
+    "relationHistory": [],
+    "events": [
+      {
+        "id": "x2.ev.grave",
+        "summary": "Ada visits the grave of the man who taught her the channels.",
+        "entities": [
+          "ada"
+        ],
+        "book": "book-2"
+      }
+    ],
+    "recap": null,
+    "chapters": []
+  }
+}

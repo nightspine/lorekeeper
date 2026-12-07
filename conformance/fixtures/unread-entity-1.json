@@ -1,0 +1,107 @@
+{
+  "lorekeeper": "0.1",
+  "kind": "index",
+  "id": "conformance.unread-entity.book-1",
+  "work": {
+    "title": "Unread entity fixture, book 1",
+    "authors": [
+      "Lorekeeper conformance"
+    ],
+    "language": "en"
+  },
+  "editions": [
+    {
+      "textHash": "1111111111111111111111111111111111111111111111111111111111111111",
+      "label": "synthetic",
+      "builtFrom": true
+    }
+  ],
+  "series": {
+    "id": "unread-entity",
+    "book": "book-1"
+  },
+  "coverage": {
+    "complete": true,
+    "through": "p2"
+  },
+  "provenance": {
+    "created": "2026-12-06T00:00:00Z",
+    "license": "CC0-1.0"
+  },
+  "anchors": [
+    {
+      "id": "p1",
+      "fp": "0000000000000001",
+      "seq": 10
+    },
+    {
+      "id": "p2",
+      "fp": "0000000000000002",
+      "seq": 20
+    }
+  ],
+  "entities": [
+    {
+      "id": "ada",
+      "type": "person",
+      "from": "p1",
+      "names": [
+        {
+          "value": "Ada",
+          "kind": "primary",
+          "from": "p1"
+        }
+      ],
+      "facets": [
+        {
+          "id": "x.ada.1",
+          "from": "p1",
+          "basis": "stated",
+          "evidence": [
+            "p1"
+          ],
+          "text": "A ferry pilot on the northern lakes."
+        }
+      ]
+    },
+    {
+      "id": "bram-tolland",
+      "type": "person",
+      "from": "p2",
+      "names": [
+        {
+          "value": "Bram Tolland",
+          "kind": "primary",
+          "from": "p2"
+        }
+      ],
+      "facets": [
+        {
+          "id": "x.bram-tolland.1",
+          "from": "p2",
+          "basis": "stated",
+          "evidence": [
+            "p2"
+          ],
+          "text": "An old smuggler who taught Ada the channels."
+        }
+      ]
+    }
+  ],
+  "relations": [],
+  "events": [
+    {
+      "id": "x1.ev.lesson",
+      "from": "p2",
+      "summary": "Bram Tolland shows Ada the hidden channels.",
+      "entities": [
+        "bram-tolland",
+        "ada"
+      ],
+      "evidence": [
+        "p2"
+      ]
+    }
+  ],
+  "recaps": []
+}
