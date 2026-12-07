@@ -84,7 +84,7 @@ export function passwordForm({ onSaved, requireCurrent = true, currentHint = nul
       return show({ [requireCurrent ? fieldFor(ex.message) : "next"]: ex.message });
     }
     restore();
-    for (const i of inputs) i.value = "";
+    for (const f of Object.values(fields)) f.input.value = "";
     toast("Password saved");
     await onSaved?.();
   } } },
