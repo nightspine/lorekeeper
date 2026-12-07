@@ -10,7 +10,7 @@ import { withPosition } from "./serverat.js";
 import { openShare } from "./community.js";
 import { clear, crumbs, fmtInt, h, icon, loadError, loading, STATUS_LABEL, toast } from "./dom.js";
 import { rowAction } from "./library.js";
-import { chapterShown, placed } from "./chaptershown.js";
+import { chapterShown, placed, totalsShown } from "./chaptershown.js";
 import { reachOf, titlesRevealed } from "./reading.js";
 import { titlesToggle } from "./chaptertitles.js";
 
@@ -102,6 +102,8 @@ export function mountBook(root) {
     // A chapter after where the person is (their Reading list position for this book, or Finished) is named by its
     // number only; with no known position every chapter is (chaptershown.js).
     const at = reachOf(b);
+    // Entry and detail totals only once the book is finished (every version's, or none: one column set for the table).
+    const totals = b.versions.length > 0 && b.versions.every((v) => totalsShown(at, v));
     const chapters = placed(b.chapters || [], b.words || null);
     const named = (c) => chapterShown(c, at);
     const story = chapters.filter((c) => c.story !== false);
@@ -177,13 +179,13 @@ export function mountBook(root) {
       h("section.page-sec", { "aria-labelledby": "versions-h" },
         h("h2#versions-h", "Versions"),
         b.versions.length ? h("div.table-wrap", h("table.data.versions",
-          h("thead", h("tr", ["Version", "Covers", "Entries", "Details", "Updated"].map((t) => h("th", { scope: "col" }, t)),
+          h("thead", h("tr", ["Version", "Covers", ...(totals ? ["Entries", "Details"] : []), "Updated"].map((t) => h("th", { scope: "col" }, t)),
             h("th", { scope: "col" }, h("span.sr-only", "Actions")))),
           h("tbody", b.versions.map((v) => h(`tr${v.isDefault ? ".selected" : ""}`,
             h("td.c-ver", h("b", v.model || "Unknown"), h("span.subtle", `${v.source === "community" ? `, shared by ${v.sharedBy || "someone"}` : v.source === "generated" ? ", built here" : `, from ${v.source}`}${v.isDefault ? ", used for reading" : ""}`)),
             h("td.c-cov", v.complete ? "Whole book" : v.coverage != null ? `${v.coverage}%` : "Partial"),
-            h("td.num.c-n", fmtInt(v.entities)), h("td.num.c-n", fmtInt(v.facts)),
-            h("td.c-counts", `${fmtInt(v.entities)} ${v.entities === 1 ? "entry" : "entries"}, ${fmtInt(v.facts)} ${v.facts === 1 ? "detail" : "details"}`),
+            totals ? [h("td.num.c-n", fmtInt(v.entities)), h("td.num.c-n", fmtInt(v.facts)),
+              h("td.c-counts", `${fmtInt(v.entities)} ${v.entities === 1 ? "entry" : "entries"}, ${fmtInt(v.facts)} ${v.facts === 1 ? "detail" : "details"}`)] : null,
             h("td.c-upd", when(v.updated)),
             h("td.cell-actions",
               h("a", { href: `#/reader?i=${encodeURIComponent(v.key)}` }, "Read"),

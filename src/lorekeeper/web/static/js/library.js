@@ -8,6 +8,8 @@ import { bookNo, buildDialog, builtWith, cover, NO_EPUB, numWord, partLine, star
 import { clear, fmtInt, h, icon, loadError, loading, relTime, sheet, toast } from "./dom.js";
 import { boState, SIGN_IN_HREF } from "./bookorbit.js";
 import { exampleCard, exampleLine } from "./examplecard.js";
+import { reachOf } from "./reading.js";
+import { totalsShown } from "./chaptershown.js";
 
 // Column sorts: every sort the old select offered. Recently indexed runs newest first.
 const SORTS = { title: "Title", author: "Author", series: "Series", recent: "Last indexed" };
@@ -503,7 +505,8 @@ export function mountLibrary(root) {
     const sg = b.series && s.data.series.find((g) => g.id === b.series.id);
     const siblings = sg ? sg.books.map((k) => s.data.books.find((x) => x.key === k)).filter(Boolean)
       .map((x) => [x.key, x.status, x.coverage, x.canBuild, x.job?.progress]) : null;
-    const sig = JSON.stringify([b, sg, siblings, b.series && s.data.books.filter((x) => x.series?.id === b.series.id).map((x) => [x.key, x.status])]);
+    const reach = reachOf(b);   // the Reading list's (or Book Orbit's) word on how far the person is: "all" once finished
+    const sig = JSON.stringify([b, reach, sg, siblings, b.series && s.data.books.filter((x) => x.series?.id === b.series.id).map((x) => [x.key, x.status])]);
     if (sig === paneSig) return;   // a reload that changed nothing about this book leaves the pane, its focus and scroll alone
     paneSig = sig;
     const host = asSheet ? (bookSheet?.el || pane) : pane;
@@ -541,10 +544,11 @@ export function mountLibrary(root) {
         h("dt", "Series"), h("dd", series ? h("a", { href: `#/series/${encodeURIComponent(series.id)}` }, `${series.name}${bookNo(b.series) ? `, ${bookNo(b.series)}` : ""}`) : "Standalone")),
       b.versions.length ? h("section.pane-versions", { "aria-labelledby": "pane-ver" },
         h("h3#pane-ver", "Versions"),
+        // Entry and detail totals only once the book is finished: how large the cast grows lies past the position.
         h("ul.pane-list", b.versions.map((v) => h("li",
           h("span", h("b", v.model || "Unknown model"),
             h("small", [v.complete ? "Whole book" : v.coverage != null ? `${v.coverage}% of the book` : "Part of the book",
-              v.entities != null ? plural(v.entities, "entry", "entries") : null, v.facts != null ? plural(v.facts, "detail") : null,
+              ...(totalsShown(reach, v) ? [plural(v.entities, "entry", "entries"), plural(v.facts, "detail")] : []),
               v.updated ? shortDate(Date.parse(v.updated)) : null].filter(Boolean).join(", ") + (v.isDefault ? ". Used for reading." : "."))))))) : null,
       series && series.books.length > 1 ? h("section.pane-series", { "aria-labelledby": "pane-ser" },
         h("h3#pane-ser", "In this series"),

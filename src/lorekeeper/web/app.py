@@ -1034,7 +1034,8 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         entries = catalog.entries()
         # the running build is the run's progress, which the choosing-chapters exception does not reach (SPEC §7.5);
         # `why` quotes titles and goes only to the build form
-        entries = [gated_job_entry(e if build else kind_only(e), request, None, None, None) for e in entries]
+        entries = [held_counts(gated_job_entry(e if build else kind_only(e), request, None, None, None), request)
+                   for e in entries]
         return {"books": entries, "series": catalog.series(entries), "bookorbit": bo_status()}
 
     @app.get("/api/catalog/books/{key}")
@@ -1060,7 +1061,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if chapters and not full:
             # The build form (`build=1`) chooses sections and needs titles; anyone else gets what the position allows.
             chapters = shown_chapters(request, meta, [v["key"] for v in e["versions"]], p, finished, chapters)
-        e = gated_job_entry(e if full else kind_only(e), request, p, finished, read)
+        e = held_counts(gated_job_entry(e if full else kind_only(e), request, p, finished, read), request, p, finished)
         return {**e, "seriesInfo": series, "runs": sorted(runs, key=lambda j: -j["created"]),
                 "chapters": chapters,
                 "preflight": catalog.preflight(key)}
@@ -1072,7 +1073,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if e is None or not any(v["key"] == version for v in e["versions"]):
             raise HTTPException(404, "no such version for this book")
         catalog.update_state(lambda st: st["defaults"].__setitem__(key, version))
-        return catalog.entry(key)
+        return held_counts(kind_only(catalog.entry(key)), request)
 
     @app.put("/api/catalog/books/{key}/series")
     async def set_series(key: str, request: Request):
@@ -1085,7 +1086,7 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
             raise HTTPException(400, "Use a number for the position in the series, like 2 or 2.5.")
         catalog.update_state(lambda st: st["series"].__setitem__(key, {"name": name, "index": index})
                              if name else st["series"].pop(key, None))
-        return catalog.entry(key)
+        return held_counts(kind_only(catalog.entry(key)), request)
 
     @app.get("/api/catalog/books/{key}/preflight")
     def preflight(key: str):
@@ -2444,6 +2445,23 @@ def create_app(data_dir: Path, index_dirs: list[tuple[str, Path]], epub_dirs: li
         if isinstance(d, dict) and isinstance(d.get("bookKind"), dict) and "why" in d["bookKind"]:
             return {**d, "bookKind": {k: v for k, v in d["bookKind"].items() if k != "why"}}
         return d
+
+    COUNT_FIELDS = ("entities", "facts", "events")
+
+    def book_finished(request: Request, e: dict, p=None, finished=None) -> bool:
+        """Whether the reader has finished catalog book `e`: Book Orbit marks it read, or the request's own position (or
+        else the one the Reader last reported for one of its versions) is the whole book."""
+        if e.get("finished"):
+            return True
+        r = reach_of(request, [v["key"] for v in e.get("versions", [])], p, finished)
+        return r.whole or (isinstance(r.p, float) and r.p >= 1)
+
+    def held_counts(e: dict | None, request: Request, p=None, finished=None) -> dict | None:
+        """A catalog entry without its versions' whole-book totals (entries, details, events) unless the reader has finished
+        the book: how large the cast grows is past the position too (SPEC §7.4, §7.5). Coverage stays."""
+        if not e or not e.get("versions") or book_finished(request, e, p, finished):
+            return e
+        return {**e, "versions": [{k: x for k, x in v.items() if k not in COUNT_FIELDS} for v in e["versions"]]}
 
     def gated_job_entry(e: dict, request: Request, p, finished, read) -> dict:
         """The running build a catalog entry carries (`job`), through the same gate as the runs: no total, no text."""
