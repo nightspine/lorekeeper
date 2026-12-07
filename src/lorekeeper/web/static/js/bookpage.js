@@ -76,8 +76,11 @@ export function mountBook(root) {
         if (building) { clearTimeout(timer); timer = setTimeout(load, 5000); }
         return;
       }
-      if (e.status === 404) return clear(wrap, h("div.empty", h("h3", "Book not found"), h("a.btn", { href: "#/library" }, "Back to the library")));
-      return clear(wrap, loadError("open the book", e, () => { clear(wrap, loading("Opening the book…")); load(); }));
+      if (e.status === 404) return clear(wrap, h("div.load-error.start", h("h2", "Book not found"),
+        h("p.muted", "This book isn't in the library any more."), h("a.btn.primary", { href: "#/library" }, "Back to the library")));
+      const failed = loadError("open the book", e, () => { clear(wrap, loading("Opening the book…")); load(); });
+      failed.classList.add("start");
+      return clear(wrap, failed);
     }
     if (disposed) return;
     painted = true; building = b.status === "building";
@@ -266,12 +269,15 @@ export function mountSeries(root) {
         if (building) { clearTimeout(timer); timer = setTimeout(load, 5000); }
         return;
       }
-      return clear(wrap, loadError("load the series", e, () => { clear(wrap, loading("Loading the series…")); load(); }));
+      const failed = loadError("load the series", e, () => { clear(wrap, loading("Loading the series…")); load(); });
+      failed.classList.add("start");
+      return clear(wrap, failed);
     }
     if (disposed) return;
     painted = true;
     const g = data.series.find((x) => x.id === id);
-    if (!g) return clear(wrap, h("div.empty", h("h3", "Series not found"), h("a.btn", { href: "#/library" }, "Back to the library")));
+    if (!g) return clear(wrap, h("div.load-error.start", h("h2", "Series not found"),
+      h("p.muted", "None of the books in your library belongs to this series any more."), h("a.btn.primary", { href: "#/library" }, "Back to the library")));
     const byKey = Object.fromEntries(data.books.map((b) => [b.key, b]));
     const books = g.books.map((k) => byKey[k]).filter(Boolean);
     clearTimeout(timer);

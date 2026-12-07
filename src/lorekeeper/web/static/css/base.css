@@ -442,6 +442,8 @@ body.scroll-locked { position: fixed; left: 0; right: 0; width: 100%; overflow: 
 .load-error { display: grid; justify-items: center; gap: var(--space-3); text-align: center; padding: var(--space-7) var(--space-5); }
 .load-error h2 { font-size: var(--text-xl); }
 .load-error p { max-width: 52ch; overflow-wrap: anywhere; }
+/* on a page that is laid out from the left (the book page), the state starts there too */
+.load-error.start { justify-items: start; text-align: left; padding-inline: 0; }
 
 /* "Show chapter titles" on author tools (build form Sections, Add pictures chapters): one quiet checkbox line. */
 .titles-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--text-sm); cursor: pointer; margin: 6px 0; min-height: 32px; }

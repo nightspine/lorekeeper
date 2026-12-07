@@ -10,7 +10,7 @@ import { signedOutLine } from "./bookorbit.js";
 import { view as gate } from "./gating.js";
 import { overviewPicture, rowPictures } from "./chapterpics.js";
 import { artChapterKeys, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
-import { chapterCount, hereStep, mapTieCount, nextName, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
+import { aboutText, chapterCount, hereStep, mapTieCount, nextName, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
 import { bookNo, confirmDialog, cover, modal } from "./build.js";
 import { mergeWith, openPairs, reviewDuplicates, visiblePairs } from "./dupes.js";
 import { renderConnections } from "./graph.js";
@@ -28,6 +28,7 @@ import { variantUrl } from "./artsrc.js";
 import { currentAt, WHOLE } from "./serverat.js";
 import { artImg, artOn, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageModels, imageProviders, modelProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt } from "./art.js";
 import { pictureNoun } from "./artkind.js";
+import { firstSentences } from "./sentences.js";
 
 const TYPES = ["person", "creature", "place", "group", "object", "concept", "term"];
 
@@ -1586,7 +1587,7 @@ export function mountReader(root) {
     el.hint.hidden = !(s.p === 0 && !v.entities.length && !v.events.length && !v.chapters.length);
     el.hint.textContent = el.hint.hidden ? "" : "Tap the last chapter you finished, or drag the slider to where you are. Everything below updates to what you've read, and nothing further.";
     const ch = hereChapter();
-    setChap(ch ? tidyTitle(ch.title) : anchor ? `after paragraph ${anchor}` : "before the first reveal");
+    setChap(ch ? tidyTitle(ch.title) : anchor ? aboutText(s.p) : "before the first reveal");
     paintSource();
     paintLastSetting();
     paintSteps();
@@ -2265,10 +2266,6 @@ export function mountReader(root) {
   // Everything comes from the gated view and visiblePictures(); every count counts what is visible now.
 
   /** The first one or two sentences of the story so far. */
-  function firstSentences(text, n = 2) {
-    const parts = String(text || "").match(/[^.!?]+[.!?]+["'’”)]*\s*/g) || [String(text || "")];
-    return parts.slice(0, n).join("").trim();
-  }
   /** People and creatures most present first: named by the most visible events, then the most details, then first met. */
   function whoIsWho() {
     const ents = castEntities().filter((e) => e.type === "person" || e.type === "creature");

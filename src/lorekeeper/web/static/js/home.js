@@ -7,7 +7,8 @@ import { parseHash } from "./app.js";
 import { cover, partLine } from "./build.js";
 import { currentHash } from "./openversion.js";
 import { readingLine, readingList, onReading } from "./reading.js";
-import { clear, fmtInt, h, icon, loadError, loading } from "./dom.js";
+import { clear, fmtInt, h, icon, loadError, loading, toast } from "./dom.js";
+import { exampleCard } from "./examplecard.js";
 
 const isReady = (b) => b.status === "complete" || b.status === "partial";
 const plural = (n, one, many = `${one}s`) => `${fmtInt(n)} ${n === 1 ? one : many}`;
@@ -47,14 +48,28 @@ function bar(p) {
 export function mountHome(root) {
   let disposed = false, timer, data = null, demo;
   const body = h("div.home-body");
-  root.append(h("div.home", body));
+  // With an empty library the side column's "Add an EPUB" uploads here, then opens the book in the Library.
+  const upload = h("input", { type: "file", accept: ".epub,application/epub+zip", class: "sr-only", id: "home-upload" });
+  upload.addEventListener("change", async () => {
+    const f = upload.files[0];
+    if (!f) return;
+    const done = toast(`Uploading “${f.name}”… 0%`, "busy");
+    const msg = document.querySelector("#toasts .toast:last-child .toast-msg");
+    try {
+      const b = await api.upload(f, (p) => { if (msg) msg.textContent = `Uploading “${f.name}”… ${Math.round(p * 100)}%`; });
+      done(); toast(b.existing ? `Already in your library: “${b.title}”` : `Added “${b.title}”`);
+      if (!disposed) location.hash = `#/library?book=${encodeURIComponent(`up:${b.id}`)}`;
+    } catch (e) { done(); toast(e.message, "error"); }
+    finally { upload.value = ""; }
+  });
+  root.append(h("div.home", body, upload));
   clear(body, loading("Loading your books…"));
 
   async function load() {
     clearTimeout(timer);
     try { data = await api.catalogShared(5000); } catch (e) {
       if (disposed) return;
-      if (!data) clear(body, loadError("your books", e, load));
+      if (!data) clear(body, loadError("load your books", e, load));
       return;
     }
     if (disposed) return;
@@ -130,17 +145,10 @@ export function mountHome(root) {
       h("a.home-details.home-card-details", { href: bookHref(b), "aria-label": `Book details, ${b.title}` }, "Details"));
   }
 
-  /** No index yet: the bundled example, and the two ways to bring a book. */
+  /** No index yet: the bundled example, and the way to bring a book. */
   function firstRun() {
-    return h("section.home-first",
-      demo ? h("div.home-hero.demo",
-        cover({ title: demo.title, authors: demo.authors || [] }, "lg"),
-        h("div.home-hero-text",
-          h("p.home-kicker", "Try it now"),
-          h("h2", `Read ${demo.title} with a companion that never spoils`),
-          h("p.home-where", "The cast, places and events appear only as the book reveals them."),
-          h("a.btn.primary.home-continue", { href: `#/reader?i=${encodeURIComponent(demo.key)}` }, icon("book-open"), "Open the example"))) : null,
-      h("p.home-then", "Index a book of your own from ", h("a", { href: "#/library" }, "your library"), "."));
+    const then = ["Index a book of your own from ", h("a", { href: "#/library" }, "your library"), "."];
+    return h("section.home-first", exampleCard(demo, { then }) || h("p.home-then", ...then));
   }
 
   /** The rest of the library, second: a few books with no index yet and the way to all of them. */
@@ -171,17 +179,18 @@ export function mountHome(root) {
     return h("aside.home-side", { "aria-labelledby": "home-side-head" },
       h("div.home-side-head",
         h("h2.home-sub", { id: "home-side-head" }, "Library"),
-        h("a.home-browse", { href: "#/library?show=missing" }, "Browse all", icon("chevron"))),
+        data.books.length ? h("a.home-browse", { href: "#/library?show=missing" }, "Browse all", icon("chevron")) : null),
       h("p.home-side-line", rest.length
         ? `${plural(rest.length, "book")} without an index${bo.length ? `, ${fmtInt(bo.length)} from Book Orbit` : ""}. Choose one to build its companion.`
-        : "Every book in your library has an index."),
+        : data.books.length ? "Every book in your library has an index." : "No books in your library yet."),
       shown.length ? h("ul.home-side-list", shown.map((b) =>
         h("li", h("a.home-side-row", { href: `#/library?book=${encodeURIComponent(b.key)}` },
           cover(b, "xs"),
           h("span.home-side-text", h("span.home-side-title", b.title),
             why(b) ? h("span.home-side-why", why(b)) : authors(b) ? h("span.home-side-author", authors(b)) : null))))) : null,
       h("div.home-side-actions",
-        h("a.btn.small", { href: "#/library" }, icon("library"), "Browse library"),
+        data.books.length ? h("a.btn.small", { href: "#/library" }, icon("library"), "Browse library")
+          : h("label.btn.small", { for: "home-upload" }, icon("upload"), "Add an EPUB"),
         data.books.some((x) => x.source === "bookorbit") ? null : h("a.btn.small", { href: "#/settings/bookorbit" }, "Connect Book Orbit")));
   }
 

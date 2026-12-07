@@ -14,7 +14,14 @@
 .library:has(#lib-upload:focus-visible) .demo-link, .demo-then a:focus-visible { outline: 3px solid var(--beacon); outline-offset: 2px; border-radius: 4px; }
 .demo-panel.compact, section.demo-panel.compact { display: flex; align-items: center; gap: var(--space-4); padding: 10px 0; margin-bottom: var(--space-4); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .demo-line { flex: 1; margin: 0; color: var(--text-2); min-width: 0; }
-@media (max-width: 640px) { .demo-panel { flex-direction: column; align-items: flex-start; } }
+@media (max-width: 640px) {
+  /* the example card on a phone: a small cover beside the words, as Home's Continue reading card */
+  .demo-panel { gap: var(--space-4); align-items: flex-start; }
+  .demo-panel .cover-lg { width: 88px; padding: 10px 8px 8px 12px; }
+  .demo-panel .cover-lg .cover-title { font-size: var(--text-s); }
+  .demo-panel .cover-lg .cover-author { display: none; }
+  .demo-text h2 { font-size: var(--text-lg); }
+}
 
 /* ================= build ================= */
 /* The build page: a breadcrumb, the compact head, then one left-aligned column no wider than 720px. Choices are
