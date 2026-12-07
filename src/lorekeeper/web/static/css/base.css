@@ -92,6 +92,8 @@
   --radius-l: 0px;    /* panes and regions */
   /* The docs site and the landing page share this file and keep the reading scale; the app (html.lk-app) uses the workbench scale below. */
   --text-xs: 12px; --text-sm: 13px; --text-s: 14px; --text-ui: 15px; --text-base: 16px; --text-md: 17px; --text-lg: 19px; --text-xl: 22px; --text-2xl: 26px; --text-3xl: 32px;
+  /* One size for an entry's name wherever it heads a panel (entry pane, map side panel, name card); the picture hero keeps 24px. */
+  --entry-title: 20px;
   --rail-w: 224px;
   --main-px: 28px;    /* main's side padding; anything that bleeds to the page edge (the Library bar) pulls out by this */
   --wide-max: 1480px; /* the widest the Library grows; wider screens centre it. Book and series pages keep 1100px (.page) and are centred too */
@@ -430,11 +432,17 @@ body.scroll-locked { position: fixed; left: 0; right: 0; width: 100%; overflow: 
 
 /* ---------- responsive ---------- */
 /* The phone shell (app bar, tab bar, 44px hit areas) lives in features.css. */
+/* A tab row that scrolls sideways fades at the edge where more tabs wait (reader.js fadeTabs): a sticky strip of the
+   row's own ground, so the bar stays opaque over the list scrolling under it. Pseudo-elements are not tabs. */
+.view-tabs.more-left::before, .view-tabs.more-right::after { content: ""; flex: none; align-self: stretch; position: sticky; z-index: 1; width: 28px; pointer-events: none; }
+.view-tabs.more-left::before { left: 0; order: -1; margin-right: -28px; background: linear-gradient(to left, transparent, var(--tabs-ground, var(--bg)) 85%); }
+.view-tabs.more-right::after { right: 0; order: 99; margin-left: -28px; background: linear-gradient(to right, transparent, var(--tabs-ground, var(--bg)) 85%); }
 @media (max-width: 640px) {
-  /* Four equal tabs on one row with short names, so none hides off the edge. */
+  /* Four equal tabs on one row with short names, so none hides off the edge. A full name with a shorter one beside it is
+     visually hidden, not removed, so the tab's name is both ("Overview Home"); without one the full name shows. */
   .view-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
   .view-tabs button { justify-content: center; gap: 5px; min-height: 40px; padding: 0; }
-  .view-tabs .tab-full { display: none; }
+  .view-tabs .has-short .tab-full { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
   .view-tabs .tab-short { display: inline; }
 }
 @media (prefers-reduced-motion: reduce) {
