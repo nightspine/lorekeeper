@@ -27,7 +27,7 @@ export function createBookTools(d, o) {
   const { h, icon, sheet, toast, confirmDialog } = d;
   const st = { key: null, list: null, loading: null, cache: new Map(), sh: null, tab: "search", query: "", whole: false, gen: 0 };
 
-  const searchBtn = h("button.btn.quiet.bk-btn.bk-search", { type: "button", "aria-haspopup": "dialog", title: "Search", on: { click: (ev) => { ev.currentTarget.focus({ preventScroll: true }); openSheet("search"); } } }, icon("search"), h("span.bk-btn-label", "Search"));
+  const searchBtn = h("button.btn.quiet.bk-btn.bk-search", { type: "button", "aria-haspopup": "dialog", "aria-label": "Search this book", title: "Search this book", on: { click: (ev) => { ev.currentTarget.focus({ preventScroll: true }); openSheet("search"); } } }, icon("search"), h("span.bk-btn-label", "Search"));
   const markBtn = h("button.btn.quiet.bk-btn.bk-mark", { type: "button", title: "Bookmark this page", "aria-label": "Bookmark this page", on: { click: (ev) => { ev.currentTarget.focus({ preventScroll: true }); markHere(); } } }, icon("bookmark"), h("span.bk-btn-label", "Bookmark"));
 
   // ---- bookmarks, kept on the server per index ----

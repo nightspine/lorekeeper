@@ -20,16 +20,23 @@ main[data-route="library"] { padding: 0; }
 .lib-filter[aria-pressed="true"], .lib-view button[aria-pressed="true"] { color: var(--text); background: var(--pane-2); box-shadow: inset 0 0 0 1px var(--line); border: 0; }
 .lib-filter .n { font-size: var(--text-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .lib-from { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); white-space: nowrap; }
-.lib-source { width: auto; min-height: 30px; }
+.lib-source, .lib-sort .select { width: auto; min-height: 30px; }
 .lib-bo { color: var(--text-3); font-size: var(--text-xs); white-space: nowrap; }
-.lib-bo a { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.lib-bo a { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; font-weight: 600; }
+.lib-bo a .svg-icon { width: 14px; height: 14px; }
 .lib-view { margin-left: auto; }
 .lib-toolbar[hidden] { display: none; }
 /* The Sort select shows only where some sort has no visible column header. */
 .lib-sort { display: none; }
 .library.covers .lib-sort { display: inline-flex; }
 @media (max-width: 1300px) { .library:has(.with-pane) .lib-sort { display: inline-flex; } }
-@media (max-width: 1100px) { .lib-sort { display: inline-flex; } }
+@media (max-width: 1100px) {
+  .lib-sort { display: inline-flex; }
+  .lib-toolbar { column-gap: 12px; }
+  /* "Connect Book Orbit" becomes its icon (named by its title and the hidden text), so the filters keep one row. */
+  .lib-bo-link { justify-content: center; min-width: 32px; }
+  .lib-bo-txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 
 /* ---------- Library: the table and the pane ---------- */
 .lib-split { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
@@ -189,7 +196,8 @@ table.books { table-layout: fixed; width: 100%; }
 .cov.on { background: color-mix(in srgb, var(--beacon) 70%, transparent); }
 .cov.extra { flex: .4; background: repeating-linear-gradient(135deg, var(--edge) 0 3px, transparent 3px 6px); }
 .coverage-ends { display: flex; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-2); font-size: var(--text-xs); color: var(--text-3); }
-.linkish { border: 0; background: none; padding: 0; color: var(--beacon); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: .18em; }
+.linkish { border: 0; background: none; padding: 0; color: var(--beacon); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
+.linkish:hover { text-decoration-color: currentColor; }
 .cell-actions { text-align: right; white-space: nowrap; }
 .cell-actions > * + * { margin-left: var(--space-4); }
 .cell-actions .linkish { text-decoration: none; }
@@ -213,6 +221,8 @@ body:has(#lib-upload:focus-visible) label[for="lib-upload"] { outline: 2px solid
 /* the versions table on a book page keeps its columns and scrolls sideways when narrow */
 .page table.data.versions { min-width: 640px; }
 .versions .c-counts { display: none; }
+/* No book in any series: the Series column is left out at every width. */
+.books.no-series :is(th, td).c-series { display: none; }
 
 /* ---------- responsive ---------- */
 /* With the pane open the table drops Series and Last indexed until there is room. */
@@ -249,9 +259,11 @@ body:has(#lib-upload:focus-visible) label[for="lib-upload"] { outline: 2px solid
   .lib-search-wrap .svg-icon { left: 12px; width: 16px; height: 16px; }
   .lib-add { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; justify-content: center; }
   .lib-add-txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* Show: one scrolling segmented row that fades at the right edge, never cutting a label. Filter and sort: the next row. */
+  /* Show: one scrolling segmented row that fades at the right edge while more lies beyond it (.more, library.js). */
   .lib-toolbar { display: block; padding: 0 0 8px; border-bottom: 1px solid var(--line); }
-  .lib-show { grid-column: 1 / -1; width: 100%; margin: 0; padding: 0 16px 4px; gap: 6px; overflow-x: auto; scrollbar-width: none; scroll-padding: 0 16px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+  .lib-show { grid-column: 1 / -1; width: 100%; margin: 0; padding: 0 16px 4px; gap: 6px; overflow-x: auto; scrollbar-width: none; scroll-padding: 0 16px; }
+  .lib-show::after { content: ""; flex: none; width: 10px; }   /* room after the last chip, so it scrolls clear of the edge */
+  .lib-show.more { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
   .lib-show::-webkit-scrollbar { display: none; }
   .lib-show > * { flex: none; }
   .lib-filter { min-height: 40px; padding: 0 14px; border-radius: 20px; box-shadow: inset 0 0 0 1px var(--line); }

@@ -121,7 +121,7 @@ export function mountHome(root) {
         bar(entry.p),
         h("div.home-hero-actions",
           h("a.btn.primary.home-continue", { href }, icon("book-open"), "Continue reading"),
-          h("a.home-details", { href: bookHref(b), "aria-label": `Book details, ${b.title}` }, "Book details"))));
+          h("a.link.home-details", { href: bookHref(b), "aria-label": `Book details, ${b.title}` }, "Book details"))));
   }
 
   function shelf(mine, hero) {
@@ -142,7 +142,7 @@ export function mountHome(root) {
         h("span.home-card-title", b.title),
         h("span.home-card-where", { class: building ? "home-building" : null }, where),
         entry && !building ? bar(entry.p) : null),
-      h("a.home-details.home-card-details", { href: bookHref(b), "aria-label": `Book details, ${b.title}` }, "Details"));
+      h("a.link.home-details.home-card-details", { href: bookHref(b), "aria-label": `Book details, ${b.title}` }, "Details"));
   }
 
   /** No index yet: the bundled example, and the way to bring a book. */
@@ -179,7 +179,7 @@ export function mountHome(root) {
     return h("aside.home-side", { "aria-labelledby": "home-side-head" },
       h("div.home-side-head",
         h("h2.home-sub", { id: "home-side-head" }, "Library"),
-        data.books.length ? h("a.home-browse", { href: "#/library?show=missing" }, "Browse all", icon("chevron")) : null),
+        data.books.length ? h("a.link.home-browse", { href: "#/library?show=missing" }, "Browse all", icon("chevron")) : null),
       h("p.home-side-line", rest.length
         ? `${plural(rest.length, "book")} without an index${bo.length ? `, ${fmtInt(bo.length)} from Book Orbit` : ""}. Choose one to build its companion.`
         : data.books.length ? "Every book in your library has an index." : "No books in your library yet."),
