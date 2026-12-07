@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { aboutText, chapterCount, hereStep, mapTieCount, nextName, statedAge, timelineShown, stepList, stepName, stepState, tickInfo, whereText } = await import(join(here, "../../src/lorekeeper/web/static/js/steps.js"));
+const { aboutText, chapterCount, hereStep, indexEndText, mapTieCount, seriesPlace, nextName, statedAge, timelineShown, stepList, stepName, stepState, tickInfo, whereText } = await import(join(here, "../../src/lorekeeper/web/static/js/steps.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -195,6 +195,47 @@ test("without a chapter to name, the ruler says only how far the reader is, neve
   assert.equal(aboutText(0.004), "Near the start");
   assert.equal(aboutText(1), "About 100% of the way through");
   for (const p of [0.004, 0.2, 0.355, 0.999]) assert.ok(!/para|toc|\bof \d/.test(aboutText(p)), aboutText(p));
+});
+
+// A partial index the reader has read past: the Overview names where it stops, never a chapter past the position.
+{
+  const three = [{ title: "Chapter I. The Start", start: 0, story: true }, { title: "Chapter II. The Middle", start: 3, story: true },
+    { title: "Chapter III. The End", start: 6, story: true }];
+  const list = stepList(three, null, pos);   // Chapter I 0–0.3, II 0.3–0.6, III 0.6–1
+  test("index end: past it, the sentence names the chapter it stops in", () => {
+    assert.equal(indexEndText(list, 0.75, 0.45, true), "This index stops at Chapter II. Summaries after it aren’t written yet.");
+  });
+  test("index end: an index ending with a chapter's last block names that chapter, not the next", () => {
+    assert.equal(indexEndText(list, 0.75, 0.6, true), "This index stops at Chapter II. Summaries after it aren’t written yet.");
+  });
+  test("index end: inside what the index covers there is nothing to say", () => {
+    assert.equal(indexEndText(list, 0.4, 0.45, false), null);
+    assert.equal(indexEndText(list, 0.4, NaN, true), null);
+  });
+  test("index end: never a chapter the reader has not entered, whatever the inputs claim", () => {
+    // `exhausted` with the index's end past the position cannot happen in a real view; the sentence still names nothing
+    // ahead: only a share of the book.
+    for (const [p, through] of [[0.2, 0.45], [0.5, 0.75], [0.0, 0.1], [0.59, 0.65]]) {
+      const t = indexEndText(list, p, through, true);
+      assert.ok(!/Chapter/.test(t), `${p} ${through}: ${t}`);
+      assert.match(t, /^This index stops at \d+% of the book\./);
+    }
+    // And whatever it names is a chapter entered at p.
+    for (const p of [0.31, 0.45, 0.61, 0.9, 1]) for (const through of [0.05, 0.3, 0.31, 0.5, 0.6, 0.61, 0.9]) {
+      const t = indexEndText(list, p, through, through <= p);
+      const named = t && t.match(/Chapter (\w+)/);
+      if (!named) continue;
+      const c = list.find((x) => stepName(x) === named[0]);
+      assert.ok(c && c.from <= p, `${p} ${through}: ${t}`);
+    }
+  });
+}
+test("series byline: in the X series, unless the name says what it is", () => {
+  assert.equal(seriesPlace(2, "Sherlock Holmes"), "Book 2 in the Sherlock Holmes series");
+  assert.equal(seriesPlace(1, "The Expanse"), "Book 1 in the Expanse series");
+  assert.equal(seriesPlace(2, "Red Rising Saga"), "Book 2 of the Red Rising Saga");
+  assert.equal(seriesPlace(3, "The Wheel of Time Series"), "Book 3 of The Wheel of Time Series");
+  assert.equal(seriesPlace(1, "Millennium Trilogy"), "Book 1 of the Millennium Trilogy");
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
