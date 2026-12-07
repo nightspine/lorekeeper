@@ -40,6 +40,7 @@ const TYPES = ["person", "creature", "place", "group", "object", "concept", "ter
 /** The Reader's percentage of the book, as the ruler shows it and the Read tab's progress line repeats it: one decimal
  *  below 10%, else a whole number. */
 export function percentText(p) {
+  if (p <= 0) return "0";
   return (p * 100).toFixed(p < 0.1 ? 1 : 0);
 }
 
@@ -627,8 +628,6 @@ export function mountReader(root) {
   /** Put the ruler back where the position is (a move that was refused). */
   function rulerBack() {
     el.range.value = String(Math.round(s.p * 1000));
-    el.pctInput.value = String(Math.round(s.p * 100));
-    el.chapSel.value = "";
   }
 
   let pollTimer;
@@ -974,20 +973,18 @@ export function mountReader(root) {
   }
   const chevronDown = () => glyph(["m6 9 6 6 6-6"]);
   const dots = () => glyph(["c5,12", "c12,12", "c19,12"]);
-  /** The chapter the ruler names: a span beside the track on desktop, the Jump button's text on a phone. `restChap` is
-   *  the label for the position itself, set only by the paint at the position; it alone feeds the `title` attributes
-   *  (so a title cut short stays readable by hover, long press or the Jump sheet). Hovering the track changes the
-   *  visible text only (`showChap`), never a title, and leaving it puts `restChap` back. */
+  /** The chapter the ruler names, as the text of the Jump button at every width (the button opens the chapter list
+   *  and the percent field). `restChap` is the label for the position itself, set only by the paint at the position; it
+   *  alone feeds the `title` attribute (so a title cut short stays readable by hover, long press or the Jump sheet).
+   *  Hovering the track changes the visible text only (`showChap`), never a title, and leaving it puts `restChap` back. */
   let restChap = "";
   function showChap(text) {
-    el.chap.textContent = text;
-    if (el.chapText) el.chapText.textContent = text;
+    el.chapText.textContent = text;
   }
   function setChap(text) {
     restChap = text;
     showChap(text);
-    el.chap.title = text;
-    if (el.jumpBtn) el.jumpBtn.title = text;
+    el.jumpBtn.title = text;
   }
   let top = null;   // the one Reader sheet that is open (Jump, More, series)
   function openSheet(opts) {
@@ -1017,11 +1014,56 @@ export function mountReader(root) {
     const cut = firstUnread(reached);
     if (cut >= 0) rows.splice(cut, 0, h("li.unread-divider", UNREAD_NOTE));
     const list = rows.length ? h("ol.jump-list", rows) : h("p.hint", "Chapter marks need the book file in the library.");
-    const sh = openSheet({ title: "Jump to", focus: pct,
-      content: [h("div.jump-field", h("label.label", { for: "jump-pct" }, "Percent of the book"), h("div.jump-pct-row", pct, h("button.btn.primary", { type: "button", on: { click: submit } }, "Go"))), list] });
+    // On a phone the chapter steps live here, not under the ruler: where you are, the ticks and "I finished Chapter N".
+    const st = stepChapters().length ? stepState() : null;
+    const stepsHead = phone() && st ? h("div.jump-steps",
+      h("p.jump-where", whereText()),
+      stepTicks(".in-sheet", (c) => go(c.to)),
+      st.next ? h("button.btn.primary.step-finish", { type: "button", on: { click: () => go(st.next.to) } }, `I finished ${nextName(st)}`) : null) : null;
+    // Where the slider is folded away (a phone, or up to 1100px with steps), it can be brought back from here too.
+    const fine = st && foldedSlider() ? h("div.jump-fine", fineButton({ fromSheet: true })) : null;
+    const cover = coverageText();
+    // The steps, the percent field and the coverage line stay put; only the chapter list scrolls, opened at the chapter
+    // you are in.
+    const sh = openSheet({ title: "Jump to", focus: pct, className: "jump-sheet",
+      content: [stepsHead, h("div.jump-field", h("label.label", { for: "jump-pct" }, "Percent of the book"), h("div.jump-pct-row", pct, h("button.btn.primary", { type: "button", on: { click: submit } }, "Go"))),
+        fine, cover ? h("p.jump-cover", cover) : null, list] });
     pct.id = "jump-pct";
-    queueMicrotask(() => sh.el.querySelector(".jump-row.now .jump-go")?.scrollIntoView({ block: "center" }));
+    requestAnimationFrame(() => {
+      const row = list.querySelector?.(".jump-row.now");
+      if (row && list.scrollHeight > list.clientHeight) list.scrollTop = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2;   // the list is the rows' offset parent
+    });
     return sh;
+  }
+
+  /** "Fine position": the slider, folded away where the chapter ticks are the track (a phone, and up to 1100px when the
+   *  book has chapter steps). Every copy of the button (the steps row, the Jump sheet) shows the same state. From the
+   *  sheet it closes the sheet first, then puts focus on the slider. */
+  const foldedSlider = () => matchMedia("(max-width: 1100px)").matches;
+  function setFine(on) {
+    wrap.classList.toggle("fine", on);
+    for (const b of document.querySelectorAll(".step-fine")) b.setAttribute("aria-expanded", String(on));
+    if (on) el.range.focus({ preventScroll: true });
+  }
+  function fineButton({ fromSheet = false } = {}) {
+    const on = () => wrap.classList.contains("fine");
+    return h("button.btn.quiet.small.step-fine", { type: "button", "aria-expanded": String(on()), on: { click: () => {
+      const want = !on();
+      if (fromSheet && top) { const sh = top; closeTop(); sh.closed.then(() => setFine(want)); }
+      else setFine(want);
+    } } }, icon("sliders"), "Fine position");
+  }
+  /** How much of the book the index covers, as one sentence, or null for a whole-book index. It says only a share of the
+   *  book, never what lies past the position. */
+  function coverageText() {
+    const cov = s.doc.coverage || {};
+    if (cov.complete || !cov.through) return null;
+    const through = s.map.anchorPos(cov.through);
+    if (!Number.isFinite(through) || through >= 0.995) return null;
+    const pctTxt = `${Math.max(1, Math.round(through * 100))}%`;
+    return s.view?.coverage?.exhausted
+      ? `This index stops at ${pctTxt} of the book, so nothing after that is shown yet.`
+      : `This index covers the first ${pctTxt} of the book.`;
   }
 
   /** The overflow: Edit and Switch book, which have no room on the phone's ruler. */
@@ -1057,18 +1099,16 @@ export function mountReader(root) {
 
     el.pctNum = document.createTextNode("");
     el.pct = h("span.pct.num", el.pctNum, h("span.pct-unit", "%"));
-    el.chap = h("span.chap");
-    // On a phone the chapter name is the way into the Jump sheet (chapter list and percent field); the span stays for desktop.
+    // The chapter name is the way into the Jump sheet (the chapter list and the percent field), at every width. Its
+    // accessible name says where you are and what it does; the visible text is the chapter alone.
     el.chapText = h("span.jt-text");
-    el.jumpBtn = h("button.jump-btn", { type: "button", "aria-haspopup": "dialog", "aria-label": "Jump to a chapter or a percentage", on: { click: openJump } },
-      el.chapText, chevronDown());
+    el.jumpBtn = h("button.jump-btn", { type: "button", "aria-haspopup": "dialog", on: { click: openJump } },
+      el.chapText, h("span.sr-only", ", jump to a chapter or a percentage"), chevronDown());
     el.moreBtn = h("button.icon-btn.rbtn.more-btn", { type: "button", "aria-haspopup": "dialog", "aria-label": "More", title: "More", on: { click: openMore } }, dots());
     el.source = h("div.pos-source");
     el.range = h("input.range", { type: "range", min: "0", max: "1000", step: "1", value: String(Math.round(s.p * 1000)),
       "aria-label": "Reading position in the book" });
     el.ticks = h("div.ticks");
-    el.pctInput = h("input.input.pct-input", { type: "number", min: "0", max: "100", step: "1", "aria-label": "Reading position, percent" });
-    el.chapSel = h("select.select.chsel#jump-chapter", { "aria-label": "Jump to chapter" });
     el.hint = h("span.pos-hint");
     el.setting = h("span.pos-setting");
     el.notice = h("div.pos-notices");
@@ -1088,11 +1128,11 @@ export function mountReader(root) {
       const c = s.map.chapterAt(at);
       // Past the position the chapter under the pointer is named by its number only; the visible text changes, never a title.
       showChap(c ? chapterName(c) : "Before the first chapter");
-      el.chap.classList.add("hovering");
+      el.jumpBtn.classList.add("hovering");
     });
     el.range.addEventListener("pointerleave", () => {
-      if (!el.chap.classList.contains("hovering")) return;
-      el.chap.classList.remove("hovering");
+      if (!el.jumpBtn.classList.contains("hovering")) return;
+      el.jumpBtn.classList.remove("hovering");
       showChap(restChap);   // what paint() last set from hereChapter()
     });
     // Dragging past where Book Orbit says you are stops at that line; letting go there asks first (moveTo).
@@ -1123,34 +1163,19 @@ export function mountReader(root) {
       s.sync.wantAhead = null;
       if (want != null) moveTo(want);
     });
-    el.pctInput.addEventListener("change", () => moveTo(Math.min(100, Math.max(0, +el.pctInput.value || 0)) / 100));
-    el.chapSel.addEventListener("change", () => {
-      const v = el.chapSel.value;
-      if (!v) return;
-      const [kind, seq] = v.split(":");
-      const c = s.map.chapters.find((x) => String(x.start) === seq);
-      const idx = s.map.chapters.indexOf(c);
-      const nextStart = s.map.chapters[idx + 1]?.start;
-      moveTo(kind === "start" ? s.map.blockStart(c.start) : nextStart != null ? s.map.blockStart(nextStart) : 1);
-      el.chapSel.value = "";
-    });
 
     // The ruler, pinned under the head on every tab: what you've read is lit, what is ahead stays dark. The real range
     // input sits transparent over a decorative rail (tick marks), so keyboard and touch work as for any slider.
     el.track = h("div.track", h("div.rail", { "aria-hidden": "true" }, el.ticks), el.range);
-    el.jump = h("div.jump-group", el.chapSel, h("span.pct-group", el.pctInput, h("span.subtle", "%")));
+    // One bar for one value: the step buttons, the percentage, the track and the chapter (the Jump button). From 1100px
+    // down, with chapter steps, the steps row's ticks are the track and the slider folds into "Fine position" (css).
     el.position = h("section.ruler", { "aria-label": "Reading position" },
-      h("div.step-btns", prev, next), el.pct, el.chap, el.jumpBtn, el.track, el.jump);
+      h("div.step-btns", prev, next), el.pct, el.track, el.jumpBtn);
     // The chapter steps: one tick per chapter and "I finished Chapter N", the main way to move for a book read elsewhere.
     el.stepTrack = h("div.step-track");
     el.stepWhere = h("span.step-where");
     el.finishBtn = h("button.btn.primary.small.step-finish", { type: "button", on: { click: () => { const c = stepState().next; if (c) moveTo(c.to); } } });
-    el.fineBtn = h("button.btn.quiet.small.step-fine", { type: "button", "aria-expanded": "false", on: { click: () => {
-      const on = !wrap.classList.contains("fine");
-      wrap.classList.toggle("fine", on);
-      el.fineBtn.setAttribute("aria-expanded", String(on));
-      if (on) el.range.focus({ preventScroll: true });
-    } } }, icon("sliders"), "Fine position");
+    el.fineBtn = fineButton();
     el.steps = h("section.steps", { "aria-label": "Chapters you have finished" }, el.stepWhere, el.stepTrack,
       h("div.step-acts", el.finishBtn, h("button.btn.quiet.small.step-part", { type: "button", "aria-haspopup": "dialog", on: { click: openJump } }, "Part way"), el.fineBtn));
     // Secondary lines sit under the ruler only when they have something to say.
@@ -1279,10 +1304,6 @@ export function mountReader(root) {
     clear(el.headLine, book ? h("a", { href: `#/book/${encodeURIComponent(book.key)}`, title: "Versions, runs and book settings" }, authors) : authors,
       series ? [", ", h("a", { href: `#/series/${encodeURIComponent(series.id)}` }, series.name), bookNo(book.series) ? `, ${bookNo(book.series)}` : ""] : null);
     // Provenance (who built the index, review state, versions) lives on the book page.
-    const cov = s.doc.coverage || {};
-    const through = !cov.complete && cov.through ? s.map.anchorPos(cov.through) : null;
-    clear(el.headFacts, Number.isFinite(through) && through < 0.995
-      ? `This index covers the first ${Math.max(1, Math.round(through * 100))}% of the book.` : null);
   }
 
   /** Pick another book to read: a searchable list of every book with an index. */
@@ -1389,7 +1410,7 @@ export function mountReader(root) {
     return (c && s.map.chapters[c.n - 1]) || s.map.chapterAt(s.p);
   }
   /** The ticks: finished ones lit, the one being read in ember, the rest dark and unnamed. One tab stop; arrows move. */
-  function stepTicks(cls = "") {
+  function stepTicks(cls = "", pick = (c) => moveTo(c.to)) {
     const list = stepChapters();
     const ol = h(`ol.step-ticks${cls}`, { "aria-label": "Chapters", on: { keydown: (ev) => {
       const bs = [...ol.querySelectorAll(".step-tick")];
@@ -1399,10 +1420,14 @@ export function mountReader(root) {
       if (to == null || !bs[to]) return;
       ev.preventDefault();
       bs[i].tabIndex = -1; bs[to].tabIndex = 0; bs[to].focus();
-    } } }, list.map((c) => h("li", h("button.step-tick", { type: "button", tabindex: "-1", on: { click: () => moveTo(c.to) } }))));
+    } } }, list.map((c) => h("li", h("button.step-tick", { type: "button", tabindex: "-1", on: { click: () => pick(c) } }))));
     markTicks(ol);
     // A row that was hidden (the steps row sits out on the Overview) has no width until its tab shows it: centre then.
-    if (typeof ResizeObserver === "function") new ResizeObserver(() => centerTick(ol)).observe(ol);
+    // The observer lets go once its row has left the page (a repaint replaced it, or the Jump sheet closed).
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(() => { if (!ol.isConnected) { ro.disconnect(); return; } centerTick(ol); });
+      ro.observe(ol);
+    }
     return ol;
   }
   function markTicks(ol) {
@@ -1467,10 +1492,9 @@ export function mountReader(root) {
     clear(el.ticks, ticks);
   }
 
-  /** The chapter select: chapters after the position by number only, so it is rebuilt when the reached set changes. */
+  /** The track's tick titles: a chapter after the position is named by its number only, so they follow the position. */
   function paintChapters() {
-    if (!s.map.exact) { el.chapSel.hidden = true; el.chapSel.dataset.sig = ""; return; }
-    el.chapSel.hidden = false;
+    if (!s.map.exact) return;
     const names = s.map.chapters.map((c) => chapterName(c));
     // A "Part" divider's taller tick comes from its title, so it shows only once that divider is reached.
     (el.chTicks || []).forEach((t, i) => {
@@ -1478,16 +1502,6 @@ export function mountReader(root) {
       const c = s.map.chapters[i];
       if (c) t.classList.toggle("part", /^(part|book)\b/i.test(c.title) && chapterIsReached(c));
     });
-    const cut = firstUnread(s.map.chapters.map((c) => chapterIsReached(c)));
-    const sig = `${s.key}|${cut}|${names.join("\u0001")}`;
-    if (el.chapSel.dataset.sig === sig) return;
-    el.chapSel.dataset.sig = sig;
-    const groups = s.map.chapters.map((c, i) => h("optgroup", { label: names[i] },
-      h("option", { value: `start:${c.start}` }, `Start of ${names[i]}`),
-      h("option", { value: `end:${c.start}` }, `End of ${names[i]}`)));
-    // Optgroups cannot nest, so the unread chapters are introduced by one disabled line before the first of them.
-    if (cut >= 0) groups.splice(cut, 0, h("option.unread-divider", { value: "", disabled: true }, UNREAD_NOTE));
-    clear(el.chapSel, h("option", { value: "" }, "Chapter…"), groups);
   }
 
   /** The series controls: which book, the reading order, and which earlier books are finished. They sit in a bar on
@@ -1583,11 +1597,11 @@ export function mountReader(root) {
     el.position.style.setProperty("--f", String(s.p));
     el.range.setAttribute("aria-valuetext", `${(s.p * 100).toFixed(1)} percent${hereChapter() ? ", " + tidyTitle(hereChapter().title) : ""}`);
     el.pctNum.textContent = percentText(s.p);
-    el.pctInput.value = String(Math.round(s.p * 100));
     el.hint.hidden = !(s.p === 0 && !v.entities.length && !v.events.length && !v.chapters.length);
-    el.hint.textContent = el.hint.hidden ? "" : "Tap the last chapter you finished, or drag the slider to where you are. Everything below updates to what you've read, and nothing further.";
-    const ch = hereChapter();
-    setChap(ch ? tidyTitle(ch.title) : anchor ? aboutText(s.p) : "before the first reveal");
+    el.hint.textContent = el.hint.hidden ? "" : "Tap the last chapter you finished, or open the chapter list to say where you are. Everything below shows only what you've read.";
+    // At the very start the chapter text says so plainly; nothing is named before the first chapter is entered.
+    const ch = s.p > 0 ? hereChapter() : null;
+    setChap(ch ? tidyTitle(ch.title) : s.p > 0 ? aboutText(s.p) : "Not started");
     paintSource();
     paintLastSetting();
     paintSteps();
@@ -1596,9 +1610,13 @@ export function mountReader(root) {
     const notices = [];
     if (!s.map.exact) notices.push(h("div.notice.info", icon("info"),
       h("div", h("b", "Approximate positions. "), "The book file for this index isn't in the library, so percentages are estimated from the index itself. Add the EPUB in the Library for exact positions and chapter marks.")));
-    if (v.coverage.exhausted) notices.push(h("div.notice.warn", { role: "status" }, icon("alert"),
-      h("div", h("b", "You've reached the end of this index. "), "It doesn't cover the rest of the book yet, so nothing beyond this point is shown.")));
     clear(el.notice, notices);
+    // How much the index covers: one quiet line under the ruler (in the Jump sheet on a phone), which says when the
+    // position has gone past the index's end; reaching that end is announced once.
+    const cover = coverageText();
+    if (el.headFacts.textContent !== (cover || "")) el.headFacts.textContent = cover || "";
+    if (v.coverage.exhausted && !s.wasExhausted) announce("You've reached the end of this index. Nothing after it is shown yet.");
+    s.wasExhausted = Boolean(v.coverage.exhausted);
     paintSeries();
 
     const ids = new Set([...v.entities.map((e) => e.id), ...v.events.map((e) => e.id), ...v.chapters.map((c) => c.id),
@@ -3798,7 +3816,7 @@ export function mountReader(root) {
     }
     out.push(
       { id: "reader:jump", label: "Jump to chapter…", group: "Reading", keywords: "go chapter position",
-        run: () => setTimeout(() => (phone() ? openJump() : el.chapSel?.focus()), 60) },
+        run: () => setTimeout(() => openJump(), 60) },
       { id: "reader:next", label: "Next reveal", group: "Reading", keywords: "forward step", run: () => stepReveal(1) },
       { id: "reader:prev", label: "Previous reveal", group: "Reading", keywords: "back step", run: () => stepReveal(-1) });
     if (!preview && ask.available?.available) out.push({ id: "reader:ask", label: "Ask about this book", group: "Reading",

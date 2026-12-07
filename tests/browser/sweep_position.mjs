@@ -193,18 +193,26 @@ try {
     if (!(await click(page.getByRole("button", { name: "Discard" })))) return false;
     await wait(2500);
   });
-  // The deliberate move (percent field), then the new position must be used.
+  // The deliberate move (the percent field in the Jump sheet, opened from the ruler's chapter button), then the new
+  // position must be used.
   phase = "move";
-  const pct = page.locator("input.pct-input").first();
-  if (await pct.count()) {
-    await pct.fill("40"); await pct.press("Enter"); await wait(600);
+  const jumpTo = async (v) => {
+    if (!(await click(page.locator(".ruler .jump-btn").first()))) return false;
+    const field = page.locator("input.jump-pct").first();
+    if (!(await field.count())) return false;
+    await field.fill(v); await field.press("Enter");
+    return true;
+  };
+  const moved = await jumpTo("40");
+  if (moved) {
+    await wait(600);
     await click(page.getByRole("button", { name: "Show me anyway" }));   // Book Orbit's line: past it asks first
     await wait(3500);
   }
   else skipped.push("final move: percent field not found");
   // And back: a move to an earlier position is reported and asked again at that position.
   phase = "back";
-  if (await pct.count()) { await pct.fill("2"); await pct.press("Enter"); await wait(3500); }
+  if (moved && (await jumpTo("2"))) await wait(3500);
   const backReqs = requests.filter((r) => r.phase === "back");
   const usedBack = backReqs.some((r) => { const p = new URL(r.url).searchParams.get("p"); let b = null; try { b = JSON.parse(r.body || "null"); } catch {} return (p && Math.abs(+p - 0.02) < 0.006) || (b && Math.abs(b.p - 0.02) < 0.006); });
   const after = requests.filter((r) => r.phase === "move" && /\/(art\?|read\/toc|editions\/)/.test(r.url) || (r.phase === "move" && r.method === "PUT" && /reading/.test(r.url)));
