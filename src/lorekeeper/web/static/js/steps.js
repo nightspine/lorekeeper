@@ -190,3 +190,25 @@ export function seriesPlace(i, name) {
   if (/\b(series|saga|cycle|trilogy|chronicles|sequence|quartet|quintet)$/i.test(n)) return `Book ${i} of ${/^the\b/i.test(n) ? "" : "the "}${n}`;
   return `Book ${i} in the ${n.replace(/^the\s+/i, "")} series`;
 }
+
+/** How much of each entry a view shows: Map(id → {events, ties}), counting each visible event that names it once and
+ *  each visible tie. Pass only what the view at the position holds, so nothing past it is counted. */
+export function castStanding(events, relations) {
+  const by = new Map();
+  const get = (id) => { let t = by.get(id); if (!t) by.set(id, (t = { events: 0, ties: 0 })); return t; };
+  for (const ev of events || []) for (const id of new Set(ev.entities || [])) get(id).events++;
+  for (const r of relations || []) { get(r.src).ties++; get(r.dst).ties++; }
+  return by;
+}
+
+/** Takes part in the story so far: named by two events, or by one and tied to someone. Anyone else is only mentioned
+ *  (a figure in a story another tells, a name on a gravestone). */
+export const takesPart = (t) => Boolean(t) && (t.events >= 2 || (t.events === 1 && t.ties > 0));
+
+/** "Most known" order: those who take part first, then more events, then more ties, then more details; 0 on a tie so a
+ *  stable sort keeps first appearance. `stand(id)` gives castStanding's entry. */
+export function byStanding(stand) {
+  const of = (id) => stand(id) || { events: 0, ties: 0 };
+  return (a, b) => Number(takesPart(of(b.id))) - Number(takesPart(of(a.id))) || of(b.id).events - of(a.id).events
+    || of(b.id).ties - of(a.id).ties || (b.facets || []).length - (a.facets || []).length;
+}

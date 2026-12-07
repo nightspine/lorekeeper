@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { aboutText, chapterCount, hereStep, indexEndText, mapTieCount, seriesPlace, nextName, statedAge, timelineShown, stepList, stepName, stepState, tickInfo, whereText } = await import(join(here, "../../src/lorekeeper/web/static/js/steps.js"));
+const { aboutText, byStanding, castStanding, chapterCount, hereStep, indexEndText, mapTieCount, nextName, seriesPlace, statedAge, timelineShown, stepList, stepName, stepState, takesPart, tickInfo, whereText } = await import(join(here, "../../src/lorekeeper/web/static/js/steps.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -236,6 +236,33 @@ test("series byline: in the X series, unless the name says what it is", () => {
   assert.equal(seriesPlace(2, "Red Rising Saga"), "Book 2 of the Red Rising Saga");
   assert.equal(seriesPlace(3, "The Wheel of Time Series"), "Book 3 of The Wheel of Time Series");
   assert.equal(seriesPlace(1, "Millennium Trilogy"), "Book 1 of the Millennium Trilogy");
+});
+test("standing counts only what the view holds: one per event naming an entry, one per tie end", () => {
+  const by = castStanding([{ entities: ["a", "b"] }, { entities: ["a", "a"] }, { entities: ["c"] }], [{ src: "b", dst: "d" }]);
+  assert.deepEqual(by.get("a"), { events: 2, ties: 0 });
+  assert.deepEqual(by.get("b"), { events: 1, ties: 1 });
+  assert.deepEqual(by.get("c"), { events: 1, ties: 0 });
+  assert.deepEqual(by.get("d"), { events: 0, ties: 1 });
+  assert.equal(by.get("e"), undefined);
+});
+test("takes part: two events, or one with a tie; a name only mentioned does not", () => {
+  assert.ok(takesPart({ events: 2, ties: 0 }));
+  assert.ok(takesPart({ events: 1, ties: 1 }));
+  assert.ok(!takesPart({ events: 1, ties: 0 }));
+  assert.ok(!takesPart({ events: 0, ties: 3 }));
+  assert.ok(!takesPart(undefined));
+});
+test("most known: those who take part first, then events, ties and details; a full tie keeps the list's order", () => {
+  const by = castStanding([{ entities: ["hawkins", "jonathan"] }, { entities: ["jonathan"] }, { entities: ["attila"] }, { entities: ["lucy"] }, { entities: ["lucy"] }],
+    [{ src: "hawkins", dst: "jonathan" }]);
+  const ents = [{ id: "attila", facets: [1, 2, 3, 4] }, { id: "dracula", facets: [1, 2, 3, 4, 5, 6, 7, 8] }, { id: "hawkins", facets: [] },
+    { id: "lucy", facets: [] }, { id: "jonathan", facets: [1] }, { id: "renfield", facets: [] }];
+  const order = [...ents].sort(byStanding((id) => by.get(id))).map((e) => e.id);
+  // Jonathan (2 events, a tie), Lucy (2 events), Hawkins (1 event and a tie), then the mentioned: Attila (one event),
+  // Dracula (no event: details only break ties among the mentioned), Renfield.
+  assert.deepEqual(order, ["jonathan", "lucy", "hawkins", "attila", "dracula", "renfield"]);
+  const flat = [{ id: "x", facets: [] }, { id: "y", facets: [] }, { id: "z", facets: [] }];
+  assert.deepEqual([...flat].sort(byStanding(() => undefined)).map((e) => e.id), ["x", "y", "z"]);
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
