@@ -1,0 +1,23 @@
+{
+  "lorekeeper": "0.1",
+  "kind": "series",
+  "id": "unread-entity",
+  "title": "Unread entity fixture",
+  "books": [
+    {
+      "key": "book-1",
+      "title": "Unread entity fixture, book 1"
+    },
+    {
+      "key": "book-2",
+      "title": "Unread entity fixture, book 2"
+    }
+  ],
+  "orders": {
+    "publication": [
+      "book-1",
+      "book-2"
+    ]
+  },
+  "defaultOrder": "publication"
+}

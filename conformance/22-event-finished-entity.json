@@ -1,0 +1,95 @@
+{
+  "description": "The same event with book 1 finished: the entity is in the view, so the event keeps its id.",
+  "series": "fixtures/unread-entity-series.json",
+  "indexes": [
+    "fixtures/unread-entity-1.json",
+    "fixtures/unread-entity-2.json"
+  ],
+  "order": null,
+  "finished": [
+    "book-1"
+  ],
+  "position": {
+    "book": "book-2",
+    "anchor": "q2"
+  },
+  "expect": {
+    "lorekeeper": "0.1",
+    "kind": "view",
+    "position": {
+      "book": "book-2",
+      "anchor": "q2"
+    },
+    "coverage": {
+      "complete": true,
+      "through": "q2",
+      "exhausted": false
+    },
+    "entities": [
+      {
+        "id": "ada",
+        "type": "person",
+        "name": "Ada",
+        "aliases": [],
+        "profile": null,
+        "arcs": [],
+        "facets": [
+          {
+            "id": "x.ada.1",
+            "text": "A ferry pilot on the northern lakes.",
+            "basis": "stated",
+            "book": "book-1"
+          },
+          {
+            "id": "x2.ada.1",
+            "text": "A ferry pilot, now with a boat of her own.",
+            "basis": "stated",
+            "book": "book-2"
+          }
+        ],
+        "history": []
+      },
+      {
+        "id": "bram-tolland",
+        "type": "person",
+        "name": "Bram Tolland",
+        "aliases": [],
+        "profile": null,
+        "arcs": [],
+        "facets": [
+          {
+            "id": "x.bram-tolland.1",
+            "text": "An old smuggler who taught Ada the channels.",
+            "basis": "stated",
+            "book": "book-1"
+          }
+        ],
+        "history": []
+      }
+    ],
+    "relations": [],
+    "relationHistory": [],
+    "events": [
+      {
+        "id": "x1.ev.lesson",
+        "summary": "Bram Tolland shows Ada the hidden channels.",
+        "entities": [
+          "bram-tolland",
+          "ada"
+        ],
+        "book": "book-1"
+      },
+      {
+        "id": "x2.ev.grave",
+        "summary": "Ada visits the grave of the man who taught her the channels.",
+        "entities": [
+          "ada",
+          "bram-tolland"
+        ],
+        "book": "book-2"
+      }
+    ],
+    "recap": null,
+    "chapters": []
+  }
+}

@@ -95,7 +95,7 @@ console.log(index.lookup(&quot;Holmes&quot;, { cfi }));</code></pre>
     &quot;events&quot;: []
   }
 ]</code></pre>
-<p>The result is an array with one element per matching entity, empty when nothing visible matches. <code>entity</code> is the entity as the view renders it, <code>facets</code> repeats its current facets for convenience, and <code>relations</code> and <code>events</code> list only the visible ones that involve it. Relations appear only when both ends are visible.</p>
+<p>The result is an array with one element per matching entity, empty when nothing visible matches. <code>entity</code> is the entity as the view renders it, <code>facets</code> repeats its current facets for convenience, and <code>relations</code> and <code>events</code> list only the visible ones that involve it. Relations appear only when both ends are visible, and an event lists only entities that are visible too.</p>
 <p>Try the same call with the CFI from the locator page, <code>epubcfi(/6/10!/4/2/14/1:12)</code>, which sits eight paragraphs earlier. It returns <code>[]</code>. Holmes has not been introduced yet, so the lookup finds nothing, and that is the point of the exercise.</p>
 <p>For a series, pass the earlier books' indexes and the manifest: <code>new LorekeeperIndex(indexJson, edition, { series, others: [book1Json] })</code>. Options <code>order</code> and <code>finished</code> match the protocol parameters of the same names. Leave <code>finished</code> out and no earlier book counts as read, so pass the keys of the books the reader has read. <code>index.at(locator)</code> returns just the anchor id.</p>
 

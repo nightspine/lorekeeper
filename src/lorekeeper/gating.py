@@ -186,7 +186,10 @@ def view(
         "entities": out_entities,
         "relations": [_relation(r, b) for r, b in rel_sorted if r["id"] not in replaced],
         "relationHistory": [_relation(r, b) for r, b in rel_sorted if r["id"] in replaced],
-        "events": [{"id": ev["id"], "summary": ev["summary"], "entities": ev["entities"], "book": b,
+        # An event names only entities the view shows (rule 10): an earlier book the reader hasn't finished may have
+        # introduced one, and its id is often its name.
+        "events": [{"id": ev["id"], "summary": ev["summary"],
+                    "entities": [x for x in ev["entities"] if x in visible_ids], "book": b,
                     **({"kind": ev["kind"]} if "kind" in ev else {}),
                     **_setting(ev, visible_ids)}
                    for _, ev, b in sorted(events, key=lambda t: t[0])],
