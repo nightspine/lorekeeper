@@ -93,6 +93,12 @@ export function whereText(st, p) {
   return `You haven't started ${nextName(st)} yet.`;
 }
 
+/** The ruler's label for a position with no chapter to name (no chapter map): the reader's own position as a
+ *  percentage, never an anchor id and never a total of the book. */
+export function aboutText(p) {
+  return p < 0.01 ? "Near the start" : `About ${Math.round(p * 100)}% of the way through`;
+}
+
 /** What tick `c` shows: its state, its tooltip and its accessible name. Ahead of the position it names only a number. */
 export function tickInfo(c, st, p) {
   const state = c.to <= p + 1e-9 ? "done" : c === st.cur ? "here" : "ahead";

@@ -7,6 +7,7 @@ import { parseHash, setParams } from "./app.js";
 import { bookNo, buildDialog, builtWith, cover, NO_EPUB, numWord, partLine, startBuild, statusChip } from "./build.js";
 import { clear, fmtInt, h, icon, loadError, loading, relTime, sheet, toast } from "./dom.js";
 import { boState, SIGN_IN_HREF } from "./bookorbit.js";
+import { exampleCard, exampleLine } from "./examplecard.js";
 
 // Column sorts: every sort the old select offered. Recently indexed runs newest first.
 const SORTS = { title: "Title", author: "Author", series: "Series", recent: "Last indexed" };
@@ -629,25 +630,9 @@ export function mountLibrary(root) {
 
   /** The way in for a stranger: the finished example index opens in the Reader with no build. */
   function demoPanel(compact) {
-    const d = s.demo;
-    if (!d) return null;
-    const entry = { title: d.title, authors: d.authors || [] };
-    const href = `#/reader?i=${encodeURIComponent(d.key)}`;
-    if (compact) {
-      return h("section.demo-panel.compact", { "aria-label": "Try the companion" },
-        cover(entry, "xs"),
-        h("p.demo-line", `While your first index builds, try the companion on ${d.title}.`),
-        h("a.btn.small", { href }, "Try it"));
-    }
-    return h("section.demo-first", { "aria-labelledby": "demo-head" },
-      h("div.demo-panel",
-        cover(entry, "lg"),
-        h("div.demo-text",
-          h("h2", { id: "demo-head" }, `Read ${d.title} with a companion that never spoils`),
-          h("p", "Drag the position slider and watch the cast, places and events appear only as the book reveals them."),
-          h("a.btn.primary.lg", { href }, "Try it now"))),
-      h("p.demo-then", "Then bring your own books: ", h("label.demo-link", { for: "lib-upload" }, "add an EPUB"),
-        ", or ", h("a", { href: "#/settings/bookorbit" }, "connect Book Orbit"), "."));
+    if (compact) return exampleLine(s.demo);
+    return exampleCard(s.demo, { then: ["Then bring your own books: ", h("label.demo-link", { for: "lib-upload" }, "add an EPUB"),
+      ", or ", h("a", { href: "#/settings/bookorbit" }, "connect Book Orbit"), "."] });
   }
 
   // "/" focuses search; Escape clears the selection (unless a field, dialog or drawer has it).

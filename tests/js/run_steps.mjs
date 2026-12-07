@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { chapterCount, hereStep, mapTieCount, nextName, statedAge, timelineShown, stepList, stepName, stepState, tickInfo, whereText } = await import(join(here, "../../src/lorekeeper/web/static/js/steps.js"));
+const { aboutText, chapterCount, hereStep, mapTieCount, nextName, statedAge, timelineShown, stepList, stepName, stepState, tickInfo, whereText } = await import(join(here, "../../src/lorekeeper/web/static/js/steps.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -188,6 +188,13 @@ test("age: a detail that begins with it", () => {
   assert.equal(statedAge("A solicitor.", ["Aged twenty-two", "Lives in Exeter."]), "Aged twenty-two");
   assert.equal(statedAge("", ["Is thirty years old."]), "thirty years old");
   assert.equal(statedAge(undefined, []), null);
+});
+
+test("without a chapter to name, the ruler says only how far the reader is, never an anchor id or a total", () => {
+  assert.equal(aboutText(0.35), "About 35% of the way through");
+  assert.equal(aboutText(0.004), "Near the start");
+  assert.equal(aboutText(1), "About 100% of the way through");
+  for (const p of [0.004, 0.2, 0.355, 0.999]) assert.ok(!/para|toc|\bof \d/.test(aboutText(p)), aboutText(p));
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
