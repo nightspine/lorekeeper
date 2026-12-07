@@ -80,23 +80,14 @@ export function passwordForm({ onSaved, requireCurrent = true, username = state.
   return form;
 }
 
-const SVG = "http://www.w3.org/2000/svg";
-/** The horizon mark: a lit stroke, the orb, the unlit rest. Built with createElementNS, no markup strings. */
-function horizon() {
-  const svg = document.createElementNS(SVG, "svg");
-  svg.setAttribute("class", "horizon"); svg.setAttribute("viewBox", "0 0 22 10"); svg.setAttribute("aria-hidden", "true");
-  const part = (tag, attrs) => { const el = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); svg.append(el); };
-  part("path", { class: "lit", d: "M1 5h11", "stroke-width": "2", "stroke-linecap": "round" });
-  part("path", { class: "unlit", d: "M14 5h7", "stroke-width": "2", "stroke-linecap": "round" });
-  part("circle", { class: "orb", cx: "12.5", cy: "5", r: "3" });
-  return svg;
-}
+/** The app mark, the same file the rail shows. */
+const mark = () => h("img.brand-mark", { src: "/static/icons/mark-small.svg", alt: "", width: "22", height: "22" });
 
 /** Signed out there is no rail, so the brand row carries the theme switch. */
 function brand() {
   const dark = (document.documentElement.dataset.theme || "dark") === "dark";
   const label = dark ? "Switch to light theme" : "Switch to dark theme";
-  return h("div.auth-brand", horizon(), h("span.brand-name", "Lorekeeper"),
+  return h("div.auth-brand", mark(), h("span.brand-name", "Lorekeeper"),
     h("button.icon-btn", { type: "button", "data-theme-toggle": "", "aria-label": label, title: label }, icon(dark ? "sun" : "moon")));
 }
 

@@ -389,7 +389,7 @@ def _repo_root() -> Path:
 
 
 def cmd_docs_export(args) -> int:
-    """Lay out the docs site as DIR/docs, DIR/css, DIR/fonts, DIR/vendor, DIR/spec.md, DIR/readme.md,
+    """Lay out the docs site as DIR/docs, DIR/css, DIR/fonts, DIR/icons, DIR/vendor, DIR/spec.md, DIR/readme.md,
     plus the landing page (the repo's site/ folder: index.html, site.css, site.js, assets) at DIR/ when it exists."""
     import shutil
     static, repo, out = _static_root(), _repo_root(), Path(args.dir)
@@ -412,6 +412,7 @@ def cmd_docs_export(args) -> int:
 
     add_tree(docs, out / "docs")
     add_tree(static / "fonts", out / "fonts")
+    add_tree(static / "icons", out / "icons")   # favicon, touch and manifest icons, the header mark (site/assets/brand/export.py)
     if (repo / "site").is_dir():
         add_tree(repo / "site", out)
     for src, dst in [(static / "css" / "base.css", out / "css" / "base.css"),

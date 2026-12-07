@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- CONCEPT MARK, a placeholder awaiting designed artwork (issue #18).
+       "Eclipse": one disc, the part read is lit, the part ahead is the same disc left dark. -->
+  <defs>
+    <radialGradient id="ground" cx="42%" cy="40%" r="75%">
+      <stop offset="0" stop-color="#121B2A"/>
+      <stop offset="1" stop-color="#070A10"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="40%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#5CE1D6" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#5CE1D6" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="disc"><circle cx="256" cy="256" r="136"/></clipPath>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#ground)"/>
+  <circle cx="230" cy="256" r="210" fill="url(#glow)"/>
+  <circle cx="256" cy="256" r="136" fill="#1A2230"/>
+  <g clip-path="url(#disc)"><circle cx="196" cy="256" r="150" fill="#5CE1D6"/></g>
+  <circle cx="256" cy="256" r="136" fill="none" stroke="#2B3546" stroke-width="6"/>
+</svg>

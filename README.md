@@ -1,3 +1,5 @@
+<p><img src="site/assets/brand/mark.svg" width="72" height="72" alt=""></p>
+
 # Lorekeeper
 
 [![CI](https://img.shields.io/github/actions/workflow/status/nightspine/lorekeeper/ci.yml?branch=main&label=CI)](https://github.com/nightspine/lorekeeper/actions/workflows/ci.yml)
