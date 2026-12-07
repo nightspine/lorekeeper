@@ -176,6 +176,7 @@
             "type": "string"
           },
           "entities": {
+            "description": "Ids of the entities the event involves, only those in the view's entities (SPEC.md \u00a77.3 rule 10).",
             "type": "array",
             "items": {
               "type": "string"

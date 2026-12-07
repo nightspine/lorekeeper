@@ -1,10 +1,10 @@
-# Lorekeeper Specification — v0.1.4 (draft)
+# Lorekeeper Specification — v0.1.5 (draft)
 
-Status: working draft, 2026-11-30. Everything here may change before 1.0.
+Status: working draft, 2026-12-06. Everything here may change before 1.0.
 Revisions are listed in §12. The format version that documents carry
 (`"lorekeeper": "0.1"`) changes only when a valid document changes shape, so a
-revision that changes only how documents are made, read or served, as 0.1.1,
-0.1.2, 0.1.3 and 0.1.4 do, keeps it.
+revision that changes only how documents are made, read or served, as 0.1.1 to
+0.1.5 do, keeps it.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119.
 
@@ -504,7 +504,7 @@ ordinal, file order). Then:
 7. **Recap**: the last visible story recap, or null.
 8. **Chapters**: every visible chapter recap, in reading order, as `{ id, title, text, book }`.
 9. **Coverage**: `exhausted` is true when the index is partial and ordinal(`A`) ≥ ordinal(`coverage.through`).
-10. **Event settings**: a visible event carries its `setting.text` unchanged. It carries `setting.place` only when that entity is in the view's `entities`; otherwise the view keeps the text and drops the link. An event that is not visible contributes nothing, neither its setting nor a place link.
+10. **Event entities and settings**: a visible event carries in `entities` only the ids that are in the view's `entities`, in the index's order. An event of the current book may name an entity that only an earlier book has introduced (§5.3); while that book is not finished, the entity is not in the view, so the event does not name it either, since an id is often a name. A visible event carries its `setting.text` unchanged. It carries `setting.place` only when that entity is in the view's `entities`; otherwise the view keeps the text and drops the link. An event that is not visible contributes nothing, neither its setting nor a place link.
 11. **Book kind**: if the index of the current book `B` has `bookKind`, the view carries the same `bookKind`; otherwise the view has none. It is a property of the book, not a gated item, so it is never withheld.
 
 ### 7.4 Safety requirements
@@ -906,6 +906,13 @@ Embedding changes `fileHash` but not `textHash`.
 Revisions of this draft, newest first. The document format version stays
 `0.1` unless a revision says otherwise.
 
+- **0.1.5** (2026-12-06). Gating (§7.3 rule 10): a visible event's
+  `entities` hold only entities that are in the view. Before, an event of the
+  current book that named an entity only an earlier, unfinished book had
+  introduced carried that entity's id, often its name, into the view. A view
+  now names no entity it does not show. Documents, the schemas and the `/v0`
+  protocol are unchanged. Conformance: new cases `21-event-unread-entity` and
+  `22-event-finished-entity`; every earlier case is unchanged.
 - **0.1.4** (2026-11-30). Hidden identities (§6.2): two names the book keeps
   apart until a reveal are never joined before it, in any book of the series; a
   merge made from the reveal leaves earlier books alone and names each entry
