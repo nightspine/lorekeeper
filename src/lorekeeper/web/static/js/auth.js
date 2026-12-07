@@ -2,10 +2,9 @@
 import { api, safeNext } from "./api.js";
 import { parseHash, refreshSession, signOut, state } from "./app.js";
 import { h, icon, toast } from "./dom.js";
+import { MAX, MIN, fieldFor, passwordProblems } from "./passwordcheck.js";
 
-const MIN = 12, MAX = 128;
-
-/** A password input with the same eye toggle as the key fields in Settings. */
+/** A password input with the same eye toggle as the key fields in Settings, its hint and its own error line. */
 function passwordField({ id, label, autocomplete, hint, name = "password" }) {
   let showing = false;
   const word = (hide) => `${hide ? "Hide" : "Show"} ${name}`;
@@ -18,8 +17,22 @@ function passwordField({ id, label, autocomplete, hint, name = "password" }) {
       reveal.setAttribute("aria-label", word(showing));
       reveal.title = word(showing);
     } } }, icon("eye"));
-  const field = h("div.field", h("label", { for: id }, label), h("div.key-row", input, reveal), hint ? h("p.hint", hint) : null);
-  return { input, field };
+  const hintEl = hint ? h("p.hint", { id: `${id}-hint` }, hint) : null;
+  const error = h("p.hint.field-error", { id: `${id}-error`, hidden: true });
+  const describe = () => {
+    const ids = [hintEl?.id, error.hidden ? null : error.id].filter(Boolean).join(" ");
+    if (ids) input.setAttribute("aria-describedby", ids); else input.removeAttribute("aria-describedby");
+  };
+  /** Show a message under this field and mark it invalid, or clear both with an empty one. */
+  const setError = (message) => {
+    error.textContent = message || "";
+    error.hidden = !message;
+    if (message) input.setAttribute("aria-invalid", "true"); else input.removeAttribute("aria-invalid");
+    describe();
+  };
+  describe();
+  const field = h("div.field", h("label", { for: id }, label), h("div.key-row", input, reveal), hintEl, error);
+  return { input, field, setError };
 }
 
 /** Disable a submit button while a request runs; returns a function that restores it. */
@@ -39,44 +52,43 @@ export const PASSWORD_RULE = `${MIN} to ${MAX} characters, with no other rules`;
 /** The one-line rule shown under New password on both forms. */
 export const PASSWORD_HINT = `${MIN} to ${MAX} characters.`;
 
-export function passwordForm({ onSaved, requireCurrent = true, username = state.session.user?.name || "admin" } = {}) {
-  const current = passwordField({ id: "pw-current", label: "Current password", autocomplete: "current-password", name: "current password" });
+export function passwordForm({ onSaved, requireCurrent = true, currentHint = null, username = state.session.user?.name || "admin" } = {}) {
+  const current = passwordField({ id: "pw-current", label: "Current password", autocomplete: "current-password", hint: currentHint, name: "current password" });
   const next = passwordField({ id: "pw-new", label: "New password", autocomplete: "new-password", hint: PASSWORD_HINT, name: "new password" });
   const confirm = passwordField({ id: "pw-confirm", label: "Confirm new password", autocomplete: "new-password", name: "confirm new password" });
-  const err = h("p.hint.field-error", { role: "alert", id: "pw-error" });
+  // One live line for screen readers: how many fields need attention; each field says what is wrong itself.
+  const status = h("p.sr-only", { role: "alert", id: "pw-status" });
   const save = h("button.btn.primary", { type: "submit" }, "Save password");
   // Password managers file a new password under the account name; the field is there for them, not for people.
   const who = h("input.auth-username", { type: "text", name: "username", autocomplete: "username", value: username, readonly: true, tabindex: "-1", "aria-hidden": "true" });
-  const inputs = [current, next, confirm].map((f) => f.input);
-  const fail = (message, input) => {
-    err.textContent = message;
-    for (const i of inputs) i.removeAttribute("aria-invalid");
-    input.setAttribute("aria-invalid", "true");
-    input.setAttribute("aria-describedby", err.id);
-    input.focus();
+  const fields = { current, next, confirm };
+  /** Mark every field by `problems` ({field: message}), focus the first one that failed, and say how many did. */
+  const show = (problems) => {
+    for (const [k, f] of Object.entries(fields)) f.setError(problems[k] || "");
+    const bad = Object.keys(fields).filter((k) => problems[k]);
+    status.textContent = bad.length === 1 ? problems[bad[0]] : bad.length ? `${bad.length} fields need attention.` : "";
+    if (bad.length) fields[bad[0]].input.focus();
+    return bad.length > 0;
   };
-  for (const i of inputs) i.addEventListener("input", () => { err.textContent = ""; i.removeAttribute("aria-invalid"); });
+  // Typing in a field clears its own message; the others keep theirs until the next try.
+  for (const f of Object.values(fields)) f.input.addEventListener("input", () => { if (f.input.hasAttribute("aria-invalid")) f.setError(""); });
 
   const form = h("form.stack-12.auth-form", { novalidate: true, on: { submit: async (e) => {
     e.preventDefault();
-    err.textContent = "";
-    if (requireCurrent && !current.input.value) return fail("Enter your current password.", current.input);
-    if (next.input.value.length < MIN) return fail(`Use at least ${MIN} characters.`, next.input);
-    if (next.input.value.length > MAX) return fail(`Use at most ${MAX} characters.`, next.input);
-    if (next.input.value !== confirm.input.value) return fail("The passwords don't match.", confirm.input);
+    if (show(passwordProblems({ current: current.input.value, next: next.input.value, confirm: confirm.input.value, requireCurrent }))) return;
     const restore = busy(save, "Saving…");
     try {
       await api.changePassword(requireCurrent ? current.input.value : "", next.input.value);
     } catch (ex) {
       restore();
-      return fail(ex.message, /current/i.test(ex.message) ? current.input : next.input);
+      return show({ [requireCurrent ? fieldFor(ex.message) : "next"]: ex.message });
     }
     restore();
-    for (const i of inputs) i.value = "";
+    for (const f of Object.values(fields)) f.input.value = "";
     toast("Password saved");
     await onSaved?.();
   } } },
-    who, requireCurrent ? current.field : null, next.field, confirm.field, err, h("div.toolbar", save));
+    who, requireCurrent ? current.field : null, next.field, confirm.field, status, h("div.toolbar", save));
   return form;
 }
 
@@ -140,14 +152,16 @@ export function mountLogin(root) {
 
 export function mountPassword(root) {
   const next = safeNext(parseHash().params.get("next") || "");
-  const form = passwordForm({ onSaved: () => refreshSession(next) });
+  // The change route checks the current password itself (web/app.py auth_password), so the field stays, even right
+  // after signing in with the printed one; the lede says why, and the rule is said once, under New password.
+  const form = passwordForm({ onSaved: () => refreshSession(next), currentHint: "The one you just signed in with." });
   root.append(h("div.auth-page",
     h("div.auth-col",
       brand(),
       h("section.card.card-pad.auth-card", { "aria-labelledby": "pw-title" },
         h("div.stack-12",
           h("div", h("h1#pw-title", "Choose a new password"),
-            h("p.muted", "At least 12 characters. A sentence you will remember beats a short scramble.")),
+            h("p.muted", "Before it changes anything, the server asks once more for the password you signed in with. Then choose your own: a sentence you will remember beats a short scramble.")),
           form,
           h("div.toolbar", h("button.btn", { type: "button", on: { click: () => signOut() } }, "Sign out")))),
       h("p.hint.auth-foot", "Forgot the password? Run ", h("span.mono", "lorekeeper reset-password"), " on the server."))));
