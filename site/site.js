@@ -80,15 +80,18 @@ el.range.addEventListener("input", () => { stopSweep(); paint(+el.range.value / 
 paint(0);
 
 // One orchestrated moment: the marker sweeps forward once on load, then it is the reader's.
+// It rests early in the book (Harker a prisoner at the castle, Chapter III), so a visitor who has never
+// read Dracula sees nothing past its opening chapters unless they drag further themselves.
+const REST = 0.08;
 let sweep = null;
 function stopSweep() { if (sweep) { cancelAnimationFrame(sweep); sweep = null; } }
 function startSweep() {
-  if (reduced) { el.range.value = "400"; paint(0.4); return; }
-  const to = 0.4, ms = 7000, t0 = performance.now();
+  if (reduced) { el.range.value = String(Math.round(REST * 1000)); paint(REST); return; }
+  const ms = 4000, t0 = performance.now();
   const ease = (t) => 1 - Math.pow(1 - t, 3);
   const tick = (now) => {
     const t = Math.min(1, Math.max(0, (now - t0) / ms));
-    const p = ease(t) * to;
+    const p = ease(t) * REST;
     el.range.value = String(Math.round(p * 1000));
     paint(p);
     sweep = t < 1 ? requestAnimationFrame(tick) : null;
