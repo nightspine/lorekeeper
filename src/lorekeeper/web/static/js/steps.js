@@ -164,3 +164,29 @@ export function statedAge(profile, details = []) {
   }
   return null;
 }
+
+/** The Overview's one sentence on a partial index the position has gone past (`exhausted`): "This index stops at
+ *  Chapter II." The chapter named is the step the index's last anchor (`through`, a reading position) falls in, and it
+ *  is named only when the reader has entered it: its start, and the index's end, at or before `p`. Anything else says
+ *  only the share of the book. Null when the position is still inside what the index covers.
+ * @param list      stepList()
+ * @param p         the reading position
+ * @param through   the reading position of the index's last anchor (coverage.through)
+ * @param exhausted the view's coverage.exhausted
+ */
+export function indexEndText(list, p, through, exhausted) {
+  if (!exhausted || !Number.isFinite(through)) return null;
+  const tail = " Summaries after it aren’t written yet.";
+  const eps = 1e-9;
+  // A chapter ending exactly at the index's end is the one it stops at, not the next one starting there.
+  const c = (list || []).filter((x) => x.from < through - eps).at(-1);
+  if (c && c.from <= p + eps && through <= p + eps) return `This index stops at ${stepName(c)}.${tail}`;
+  return `This index stops at ${Math.max(1, Math.round(through * 100))}% of the book.${tail}`;
+}
+
+/** "Book 2 in the Sherlock Holmes series", or "Book 2 of the Red Rising Saga" when the name already says what it is. */
+export function seriesPlace(i, name) {
+  const n = String(name || "").trim();
+  if (/\b(series|saga|cycle|trilogy|chronicles|sequence|quartet|quintet)$/i.test(n)) return `Book ${i} of ${/^the\b/i.test(n) ? "" : "the "}${n}`;
+  return `Book ${i} in the ${n.replace(/^the\s+/i, "")} series`;
+}

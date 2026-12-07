@@ -657,6 +657,7 @@ ol.step-ticks li { flex: 1 1 0; min-width: 0; display: flex; }
 .ov-where { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 650; }
 .ov-where .svg-icon { flex: none; width: 16px; height: 16px; color: var(--beacon); }
 .ov-dark { margin: 0; font-size: var(--text-sm); color: var(--text-3); }
+.ov-index-end { margin: 0; color: var(--text-2); }
 .ov-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .ov-sec { display: grid; gap: 14px; min-width: 0; }
 .ov-sec-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }

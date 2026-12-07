@@ -10,7 +10,7 @@ import { signedOutLine } from "./bookorbit.js";
 import { view as gate } from "./gating.js";
 import { overviewPicture, rowPictures } from "./chapterpics.js";
 import { artChapterKeys, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
-import { aboutText, chapterCount, hereStep, mapTieCount, nextName, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
+import { aboutText, chapterCount, hereStep, indexEndText, mapTieCount, nextName, seriesPlace, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
 import { bookNo, confirmDialog, cover, modal } from "./build.js";
 import { mergeWith, openPairs, reviewDuplicates, visiblePairs } from "./dupes.js";
 import { renderConnections } from "./graph.js";
@@ -2274,7 +2274,8 @@ export function mountReader(root) {
     return ents.map((e, i) => ({ e, i })).sort((a, b) => n.get(b.e.id) - n.get(a.e.id) || b.e.facets.length - a.e.facets.length || a.i - b.i).map((x) => x.e);
   }
   const initials = (name) => (name.replace(/\(.*?\)/g, "").match(/\p{L}[\p{L}'’-]*/gu) || []).filter((w) => /^\p{Lu}/u.test(w)).slice(0, 2).map((w) => w[0]).join("") || name.trim().slice(0, 1).toUpperCase();
-  /** "Book 2 of the Red Rising Saga, by Pierce Brown", or "By Bram Stoker". */
+  /** "Book 2 in the Sherlock Holmes series, by Arthur Conan Doyle", "Book 2 of the Red Rising Saga, by Pierce Brown", or
+   *  "By Bram Stoker". */
   function overviewByline() {
     const authors = s.doc.work.authors.join(", ");
     const by = authors ? `by ${authors}` : "";
@@ -2282,14 +2283,19 @@ export function mountReader(root) {
       const order = s.series.orders[s.order] || [];
       const i = order.indexOf(s.book);
       const name = s.series.title || s.series.name || "";
-      if (i >= 0 && name) return `Book ${i + 1} of ${/^the\b/i.test(name) ? "" : "the "}${name}${by ? `, ${by}` : ""}`;
+      if (i >= 0 && name) return `${seriesPlace(i + 1, name)}${by ? `, ${by}` : ""}`;
     }
     return by ? capFirst(by) : "";
   }
-  /** The spoiler card: where the reader is, the chapter ticks, and the way forward. */
+  /** The spoiler card: where the reader is, the chapter ticks, and the way forward. At the end of the book there is no
+   *  way forward, so it says so and nothing else (the Jump button is on the ruler). */
   function overviewCard() {
     const list = stepChapters();
     const st = stepState(), { next } = st;
+    if (s.p >= 1 - 1e-9) return h("section.ov-card.ov-card-end", { "aria-label": "Where you are" },
+      h("p.ov-where", icon("shield"), h("span", "You’ve finished the book.")),
+      h("p.ov-dark", "Everything in the book is lit."),
+      s.view.recap ? h("div.ov-acts", h("button.btn.ov-recap", { type: "button", on: { click: openRecap } }, "Read the whole recap")) : null);
     const finish = next ? h("button.btn.primary.ov-finish", { type: "button", on: { click: () => moveTo(next.to) } }, `I finished ${nextName(st)}`) : null;
     const jump = h("button.btn.quiet.ov-jump", { type: "button", "aria-haspopup": "dialog", on: { click: openJump } }, "Jump");
     return h("section.ov-card", { "aria-label": "Where you are" },
@@ -2298,6 +2304,7 @@ export function mountReader(root) {
       h("p.ov-dark", s.p >= 1 - 1e-9 ? "Everything in the book is lit." : "Everything after it stays dark."),
       h("div.ov-acts", finish, jump));
   }
+  function openRecap() { s.recapOpen = true; selectTab("chapters"); }
   function paintOverview() {
     const v = s.view;
     const book = s.series ? s.book : null;
@@ -2311,7 +2318,8 @@ export function mountReader(root) {
     const hero = h(`section.ov-hero${img ? ".has-img" : ""}${plate ? ".is-plate" : ""}`, { "aria-label": "This book" },
       img, h("div.ov-hero-text", h("h2.ov-title", tidyTitle(bookTitleOf(book))), byline ? h("p.ov-by", byline) : null,
         story ? h("p.ov-story", story) : h("p.ov-story.muted", "The story so far appears here as you read."),
-        story && v.recap.text.length > story.length + 2 ? h("button.linkish.ov-more", { type: "button", on: { click: () => { s.recapOpen = true; selectTab("chapters"); } } }, "Read the whole recap") : null,
+        // At the end of the book the card offers the recap instead.
+        story && v.recap.text.length > story.length + 2 && s.p < 1 - 1e-9 ? h("button.linkish.ov-more", { type: "button", on: { click: openRecap } }, "Read the whole recap") : null,
         plate ? h("p.ov-plate-note", "Drawn from a chapter you have read.") : null),
       overviewCard());
 
@@ -2334,9 +2342,18 @@ export function mountReader(root) {
         `All ${people.length} ${people.every((e) => e.type === "person") ? "people" : "people and creatures"} you've met`) : null),
       people.length ? h("ol.ov-people", people.slice(0, 8).map(card)) : h("p.muted", "Nobody yet. The people you meet appear here as you read."));
 
-    // Chapters so far: the latest 4 finished, each with its picture and recap.
+    // Chapters so far: the latest 4 finished story chapters, each with its picture and recap. Front and back matter
+    // (a contents page, a title page) is not a chapter here, whatever its recap says.
     const rows = currentRows(chapterGroups().filter((g) => !s.series || !g.book || g.book === s.book));
-    const done = rows.filter((r) => r.group);   // a chapter whose recap is revealed
+    // A recap with no chapter in the map counts as front matter when it is anchored before the first story chapter.
+    const firstStory = s.map.exact ? (s.map.chapters || []).find((c) => c.story !== false) : null;
+    const storyStart = firstStory ? s.map.blockStart(firstStory.start) : -1;
+    const recapFrom = new Map((s.doc.recaps || []).map((x) => [x.id, x.from]));
+    const beforeStory = (r) => (r.group.ids || []).every((id) => {
+      const at = recapFrom.has(id) ? s.map.anchorPos(recapFrom.get(id)) : NaN;
+      return Number.isFinite(at) && at <= storyStart;
+    });
+    const done = rows.filter((r) => r.group && (r.ch ? r.ch.story !== false : !beforeStory(r)));   // a chapter whose recap is revealed
     const plates = platesByRow(rows, book);
     const latest = done.slice(-4).reverse();
     const ovPic = (r) => overviewPicture({ plates: plates.get(r) || [], events: (r.events || []).map(eventPicture).filter(Boolean) });
@@ -2345,6 +2362,9 @@ export function mountReader(root) {
     const hereCh = compTab != null ? hereChapter() : null;
     const hereRow = hereCh ? rows.find((r) => r.ch && r.ch.start === hereCh.start) : null;
     const hereDraw = hereRow ? chapterDrawButton(hereRow, plates.get(hereRow) || []) : null;
+    // A partial index read past its end: one sentence on where it stops (a chapter at or before the position only).
+    const reach = s.view.coverage || {};
+    const indexEnd = reach.through ? indexEndText(stepChapters(), s.p, s.map.anchorPos(reach.through), reach.exhausted) : null;
     const chCard = (r) => {
       const pic = ovPic(r);
       const thumb = pic ? artImg(picSrc(pic), "", "ov-ch-img", { sizes: SIZES.chapter, px: 104 }) : null;
@@ -2358,8 +2378,10 @@ export function mountReader(root) {
     };
     const chapters = h("section.ov-sec", { "aria-labelledby": "ov-ch" },
       h("div.ov-sec-head", h("h3#ov-ch", "Chapters so far"), done.length > 4 ? h("button.linkish", { type: "button", on: { click: () => selectTab("chapters") } },
-        `All ${done.length} chapters`) : null),
-      latest.length ? h("ol.ov-chapters", latest.map(chCard)) : h("p.muted", "No chapter finished yet. Each chapter's summary appears once you've read past it."),
+        "All chapters") : null),
+      indexEnd ? h("p.ov-index-end", indexEnd) : null,
+      latest.length ? h("ol.ov-chapters", latest.map(chCard))
+        : indexEnd ? null : h("p.muted", "No chapter finished yet. Each chapter’s summary appears once you’ve read past it."),
       hereDraw && !latest.includes(hereRow) ? h("p.ov-ch-draw", hereDraw) : null);
     clear(el.panel, h("div.overview", hero, who, chapters));
   }
