@@ -189,6 +189,7 @@ export function mountReader(root) {
     openEntry: (id, from) => openDrawer(id, { from }),
     canAsk: () => !preview && Boolean(ask.available?.available), ask: (text) => showAsk({ text }),
     jump: () => openJump(),
+    step: (dir) => stepReveal(dir),   // the previous and next reveal, which the Read tab's bar carries on a wide screen
     percent: (p) => percentText(p),   // the ruler's own figure, so the progress line never disagrees with it
     openTab: (k) => { selectTab(k); saveUrl(); },   // the end of the book's links to the recap and the chapters
     chapterName: (c) => { const m = s.map?.chapters?.[c.n - 1]; return m ? chapterName(m) : `Section ${c.n}`; },

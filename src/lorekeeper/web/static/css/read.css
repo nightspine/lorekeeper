@@ -58,6 +58,8 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
 .read-back .svg-icon { width: 16px; height: 16px; }
 .read-back-short { display: none; }
 .read-back[hidden] { display: none; }
+.read-steps { display: flex; flex: none; }
+@media (max-width: 640px) { .read-steps { display: none; } }
 /* A skip link at the top of the text, seen only when focused: it reaches the progress line without the names. */
 /* Fixed, so focusing it never scrolls the text (a scroll in Read moves the position). */
 .read-skip { position: fixed; left: 50%; top: calc(var(--topbar-h) + var(--ruler-h) + 64px); z-index: 36; transform: translateX(-50%); padding: 8px 16px; border-radius: var(--r-full); background: var(--pane-3); border: 0; box-shadow: var(--e2); color: var(--beacon); font: 600 var(--text-sm)/1.2 var(--font-ui); text-decoration: none; white-space: nowrap; }

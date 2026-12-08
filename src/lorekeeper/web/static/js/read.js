@@ -90,7 +90,11 @@ export function createReading(ctx) {
     icon("chevron-left"), h("span.sr-only", "Back to "), backFull, backShort);
   // A button with an explicit tabindex: Safari leaves links and plain buttons out of the Tab order by default.
   const skip = h("button.read-skip", { type: "button", tabindex: "0", on: { click: () => backBtn.focus({ preventScroll: true }) } }, "Skip the text to the reading controls");
-  const bar = h("div.read-bar", barTrack, h("div.read-bar-row", backBtn, h("p.read-progress", { "aria-live": "off" }, barPct, barLeft), jumpBtn, aaBtn));
+  // The reveal steps the ruler used to carry here: one paragraph's worth of reveal back or on, through the same move as
+  // everywhere (so Book Orbit's line and a form with typed text still ask). Wide screens only; a phone has the scroll.
+  const stepBtn = (dir, label, name) => h("button.icon-btn.read-step", { type: "button", "aria-label": label, title: label, on: { click: () => ctx.step?.(dir) } }, icon(name));
+  const steps = h("span.read-steps", stepBtn(-1, "Previous reveal", "skip-back"), stepBtn(1, "Next reveal", "skip-fwd"));
+  const bar = h("div.read-bar", barTrack, h("div.read-bar-row", backBtn, h("p.read-progress", { "aria-live": "off" }, barPct, barLeft), steps, jumpBtn, aaBtn));
   root.append(skip, status, flow, bookHost, bar);
   function paintBack() {
     const w = ctx.wayBack?.();
