@@ -3,7 +3,7 @@
    list, with the open entry in a pane on the right (1101px and up; the modal drawer below that). Flat rows on
    hairlines, no boxes. Only the position orb glows. */
 main[data-route="reader"], main[data-route="preview"] { padding: 0; }
-.reader { --ruler-h: 48px; min-width: 0; }
+.reader { --ruler-h: 0px; min-width: 0; }
 .reader > *, .rd-split > * { min-width: 0; }
 .rd-head { gap: 8px 16px; min-height: 56px; padding: 8px 28px; }
 .rd-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; min-width: 0; }
@@ -13,43 +13,60 @@ main[data-route="reader"], main[data-route="preview"] { padding: 0; }
 .rd-by a:hover { color: var(--text); }
 .reader-switch { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 
-/* ---------- the ruler ---------- */
-.ruler {
-  --orb: 14px; --ring: 4px; --f: 0;
-  position: sticky; top: var(--topbar-h); z-index: 30;
-  display: flex; align-items: center; gap: 12px; min-height: var(--ruler-h); padding: 0 28px;
-  background: var(--pane); border-bottom: 1px solid var(--line);
+/* ---------- the lantern ----------
+   The reading position, carried the way a music app carries the song that is playing: one floating pill at the foot of
+   the list on every tab but Read (whose progress line is the same bar). The track is lit up to the orb, the one glow in
+   the app, and dark after it. Nothing is pinned above the list but the app bar, so --ruler-h is 0. */
+.ruler.lantern {
+  --orb: 18px; --ring: 4px; --f: 0;
+  position: sticky; bottom: 16px; z-index: 30; margin-top: auto;
+  display: flex; align-items: center; gap: 12px; height: 64px; padding: 0 12px 0 10px;
+  border-radius: var(--r-full); background: var(--pane-3); box-shadow: var(--e2);
 }
 .ruler > * { min-width: 0; }
 .ruler .step-btns { display: inline-flex; flex: none; gap: 2px; }
-.ruler .pct { flex: none; width: 48px; font: 750 15px/1 var(--font-ui); font-variant-numeric: lining-nums tabular-nums; }
+/* The percentage over the chapter you are in. The chapter is the Jump button (the chapter list and the percent field),
+   at a fixed width beside the track: the track must never move or resize while it is dragged or hovered (the chapter
+   text changes). */
+.lt-pos { display: grid; flex: none; width: clamp(120px, 15vw, 210px); line-height: 1.2; }
+.ruler .pct { font: 700 var(--text-lg)/1.15 var(--font-ui); font-variant-numeric: lining-nums tabular-nums; }
 .ruler .pct-unit { margin-left: 1px; font-size: var(--text-xs); font-weight: 600; color: var(--text-3); }
-/* The chapter you are in is the Jump button (the chapter list and the percent field). A fixed width beside the track:
-   the track must never move or resize while it is dragged or hovered (the chapter text changes). */
-.jump-btn { position: relative; flex: none; display: inline-flex; align-items: center; gap: 6px; width: clamp(16ch, 24vw, 38ch); min-height: 32px; padding: 0 8px 0 10px;
-  border: 1px solid var(--edge-ctl); border-radius: var(--r-ctl); background: none; color: var(--text-2); font: 500 var(--text-ui)/1.2 var(--font-ui); text-align: left; cursor: pointer; }
-.jump-btn .jt-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.jump-btn .svg-icon { flex: none; width: 16px; height: 16px; color: var(--text-3); }
+.jump-btn { position: relative; display: flex; align-items: center; gap: 4px; min-height: 28px; margin: 0 -6px; padding: 0 6px; border: 0; border-radius: var(--r-key);
+  background: none; color: var(--text-2); font: 500 var(--text-xs)/1.2 var(--font-ui); text-align: left; cursor: pointer; }
+.jump-btn .jt-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jump-btn .svg-icon { flex: none; width: 14px; height: 14px; color: var(--text-3); }
 .jump-btn.hovering .jt-text { color: var(--text-3); }
 @media (hover: hover) { .jump-btn:hover { background: var(--hover); color: var(--text); } }
 .jump-btn:focus-visible { outline: 2px solid var(--beacon); outline-offset: 1px; }
+.ruler .step-finish { flex: none; height: 40px; }
+.ruler .step-finish[hidden], .ruler .lt-people[hidden] { display: none; }
+.lt-people, .mtrack { display: none; }
 
-/* the track: a real range input, transparent, over a rail with tick marks; only the orb glows */
+/* the track: a real range input, transparent, over a rail with tick marks; only the orb glows. A chapter tick is tinted
+   once the position has reached that chapter, and bare before it (its title stays hidden, see chaptershown.js). */
 .track { position: relative; flex: 1 1 0; min-width: 80px; height: 32px; }
 .track .rail { position: absolute; inset: 0 calc(var(--orb) / 2); pointer-events: none; }
 .track .ticks { position: absolute; inset: 0; }
-.track .tick { position: absolute; top: 50%; width: 1px; height: 10px; margin-top: -5px; background: color-mix(in srgb, var(--text) 22%, transparent); }
-.track .tick.part { width: 2px; height: 14px; margin-top: -7px; background: color-mix(in srgb, var(--text) 40%, transparent); }
-.track .end-mark { position: absolute; top: 50%; width: 2px; height: 18px; margin: -9px 0 0 -1px; border-radius: 2px; background: var(--ember); }
+.track .tick { position: absolute; top: 50%; width: 2px; height: 8px; margin: -4px 0 0 -1px; border-radius: 1px; background: color-mix(in srgb, var(--text) 24%, transparent); }
+.track .tick.read { background: color-mix(in srgb, var(--beacon) 60%, transparent); }
+.track .tick.part { height: 12px; margin-top: -6px; }
+.track .end-mark { position: absolute; top: 50%; width: 2px; height: 16px; margin: -8px 0 0 -1px; border-radius: 2px; background: var(--ember); }
 .ruler input[type="range"].range { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; background: transparent; appearance: none; -webkit-appearance: none; cursor: pointer; }
 .ruler .range:focus-visible { outline: none; }
-.ruler .range::-webkit-slider-runnable-track { height: 2px; border-radius: 2px; background: linear-gradient(to right, var(--beacon) calc(var(--orb) / 2 + (100% - var(--orb)) * var(--f)), var(--track) 0); }
-.ruler .range::-moz-range-track { height: 2px; border-radius: 2px; background: var(--track); }
-.ruler .range::-moz-range-progress { height: 2px; border-radius: 2px; background: var(--beacon); }
-.ruler .range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: var(--orb); height: var(--orb); margin-top: calc((2px - var(--orb)) / 2); border: 0; border-radius: 50%; background: var(--beacon); box-shadow: 0 0 0 var(--ring) color-mix(in srgb, var(--beacon) 16%, transparent), 0 0 18px var(--beacon-glow); }
-.ruler .range::-moz-range-thumb { width: var(--orb); height: var(--orb); border: 0; border-radius: 50%; background: var(--beacon); box-shadow: 0 0 0 var(--ring) color-mix(in srgb, var(--beacon) 16%, transparent), 0 0 18px var(--beacon-glow); }
+.ruler .range::-webkit-slider-runnable-track { height: 4px; border-radius: var(--r-full); background: linear-gradient(to right, var(--beacon) calc(var(--orb) / 2 + (100% - var(--orb)) * var(--f)), var(--pane-4) 0); }
+.ruler .range::-moz-range-track { height: 4px; border-radius: var(--r-full); background: var(--pane-4); }
+.ruler .range::-moz-range-progress { height: 4px; border-radius: var(--r-full); background: var(--beacon); }
+.ruler .range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: var(--orb); height: var(--orb); margin-top: calc((4px - var(--orb)) / 2); border: 0; border-radius: 50%; background: var(--beacon); box-shadow: var(--glow); }
+.ruler .range::-moz-range-thumb { width: var(--orb); height: var(--orb); border: 0; border-radius: 50%; background: var(--beacon); box-shadow: var(--glow); }
 .ruler .range:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--text); outline-offset: calc(var(--ring) + 2px); }
 .ruler .range:focus-visible::-moz-range-thumb { outline: 2px solid var(--text); outline-offset: calc(var(--ring) + 2px); }
+/* The Connections tab runs the list edge to edge: the bar keeps the page's own margin. */
+@media (min-width: 641px) { .reader.wide .ruler.lantern { margin-inline: 28px; } }
+@media (max-width: 900px) { .ruler .step-finish { padding: 0 14px; } .lt-pos { width: clamp(96px, 16vw, 150px); } }
+/* The Overview's card carries "I finished Chapter N" itself, and Read's progress line is this bar. */
+.reader.on-overview .ruler .step-finish { display: none; }
+:root[data-theme="light"] .ruler.lantern, :root[data-theme="light"] .read-bar { background: var(--pane); }   /* white on the grey canvas: --pane-3 is the canvas's own grey there */
+.reader.reading-tab .ruler { display: none; }
 
 /* one quiet line under the ruler, only when it has something to say */
 .ruler-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; padding: 6px 28px; border-bottom: 1px solid var(--line); font-size: var(--text-xs); color: var(--text-3); }
@@ -76,7 +93,7 @@ main[data-route="reader"], main[data-route="preview"] { padding: 0; }
 /* ---------- the list and the entry pane ---------- */
 .rd-split { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .rd-split.has-entry { grid-template-columns: minmax(0, 1fr) 420px; background: linear-gradient(to left, var(--pane) 419px, var(--line) 419px 420px, transparent 420px); min-height: calc(100vh - var(--topbar-h) - var(--ruler-h) - 56px); }
-.rd-list { padding: 0 28px 48px; }
+.rd-list { display: flex; flex-direction: column; min-height: calc(100dvh - var(--topbar-h) - 56px); padding: 0 28px 48px; }
 .rd-list > .view-tabs { padding-top: 10px; }
 .rd-panel { display: grid; gap: 14px; padding-top: 14px; outline: none; }
 /* Chapters and Timeline hold their rows to a reading measure; with no entry open beside them the column sits centred,
@@ -353,29 +370,37 @@ dialog.drawer::backdrop { background: var(--backdrop); backdrop-filter: blur(6px
 .series-line { display: none; }
 .more-btn { display: inline-grid; }   /* it sits in the app bar's slot, which only a phone shows */
 @media (max-width: 640px) {
-  .reader { --ruler-h: 88px; --tabs-h: 52px; }
-  /* No head row on a phone: the app bar has the title; Edit and Switch book are in the overflow on the ruler. */
+  .reader { --tabs-h: 52px; }
+  /* No head row on a phone: the app bar has the title; Edit and Switch book are in the overflow in its slot. */
   .rd-head { display: none; }
-  /* The ruler is two lines under the app bar: the percentage, the chapter (a button into the Jump sheet) and the step
-     buttons, then the track full width with a thumb-sized hit area. */
-  .ruler { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "pct chap act" "track track track"; align-items: center; gap: 0 10px;
-    height: var(--ruler-h); min-height: 0; padding: 4px 6px 0 16px; }
-  .ruler .pct { grid-area: pct; font-size: 18px; width: auto; min-width: 0; }
-  .jump-btn { grid-area: chap; display: flex; gap: 4px; justify-self: start; width: auto; max-width: 100%; height: 44px; padding: 0 4px; border: 0; font-size: var(--text-base); }
+  /* The lantern rides above the tab bar: the step buttons, the percentage over the chapter (a button into the Jump sheet),
+     a thin lit line, and the people button. Its slider is folded into "Fine position" in the Jump sheet when the book has
+     chapter steps; without them, or once asked for, the track is a second row with a thumb-sized hit area. */
+  .rd-list { min-height: 0; padding: 0 16px calc(var(--tabbar-h) + 96px); }
+  .ruler.lantern { position: fixed; left: 10px; right: 10px; bottom: calc(var(--tabbar-h) + 10px); z-index: 28; flex-wrap: wrap; align-content: center; gap: 0 4px; height: auto; min-height: 60px; padding: 0 8px 0 6px; }
+  .ruler .step-btns { gap: 0; }
+  .ruler .step-finish { display: none; }
+  .ruler .rbtn { width: 44px; height: 44px; }
+  .lt-pos { flex: 1 1 0; width: auto; min-width: 0; }
+  .jump-btn { min-height: 44px; margin-block: -12px; }
   .jump-btn .jt-text { flex: 0 1 auto; }
   .jump-btn:active { color: var(--text); }
-  .jump-btn:focus-visible { outline: 2px solid var(--beacon); outline-offset: -2px; border-radius: var(--radius); }
-  .ruler .step-btns { grid-area: act; order: 0; gap: 0; }
-  .ruler .rbtn { width: 40px; height: 44px; }
-  .track { grid-area: track; min-width: 0; height: 40px; flex: none; margin: 0 10px 0 0; }
+  .jump-btn:focus-visible { outline-offset: -2px; }
+  .lt-people { display: inline-flex; align-items: center; gap: 0; flex: none; min-width: 44px; height: 44px; padding: 0 12px 0 6px; border: 0; border-radius: var(--r-full); background: var(--pane-2); color: var(--text-2); font: 600 var(--text-sm)/1 var(--font-ui); cursor: pointer; }
+  .lt-people:active { background: var(--pane-4); }
+  .lt-people:focus-visible { outline: 2px solid var(--beacon); outline-offset: 1px; }
+  .lt-av { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: -6px; border-radius: 50%; background: var(--pane-4); box-shadow: 0 0 0 2px var(--pane-2); color: var(--t-person); font: 700 10px/1 var(--font-ui); }
+  .lt-av:first-child { margin-left: 0; }
+  .lt-n { margin-left: 8px; }
+  .track { flex: 1 1 100%; order: 9; min-width: 0; height: 40px; margin: 0 4px 4px; }
   /* a drag that starts on the track stays a drag: a slightly diagonal swipe must not hand it to the page scroll */
   .track, .ruler input[type="range"].range { touch-action: none; }
+  .reader.has-steps:not(.fine) .ruler .track { display: none; }
+  .reader.has-steps:not(.fine) .ruler .mtrack { display: block; position: absolute; left: 22px; right: 22px; bottom: 6px; height: 3px; border-radius: var(--r-full); background: var(--pane-4); }
+  .mtrack i { display: block; width: calc(var(--f) * 100%); height: 100%; border-radius: inherit; background: var(--beacon); }
   .ruler-sub { padding: 6px 16px; gap: 2px 14px; }
-  /* How much the index covers is said in the Jump sheet on a phone, so the pinned chrome stays one line. */
+  /* How much the index covers is said in the Jump sheet on a phone, so what sits above the text stays short. */
   .pos-hint, .pos-setting, .ruler-sub .rd-cover { display: none; }
-  /* The chapter steps move into the Jump sheet too (the Overview's card keeps its own): only the ruler and the tabs
-     sit above the list. */
-  .reader .steps { display: none; }
   .ruler-sub:not(:has(> :not(:empty):not([hidden]):not(.rd-cover):not(.pos-hint):not(.pos-setting))) { display: none; }
   /* The series is one line; the books and the reading order are in its sheet. */
   .pos-series { padding: 0; }
@@ -384,8 +409,7 @@ dialog.drawer::backdrop { background: var(--backdrop); backdrop-filter: blur(6px
   .series-line .svg-icon { flex: none; width: 16px; height: 16px; color: var(--text-3); }
   .series-line:active { background: var(--hover); }
   .series-line:focus-visible { outline: 2px solid var(--beacon); outline-offset: -2px; }
-  /* The tabs are a segmented control pinned under the ruler. */
-  .rd-list { padding: 0 16px 32px; }
+  /* The tabs are a segmented control pinned under the app bar. */
   .rd-list > .view-tabs { position: sticky; top: calc(var(--topbar-h) + var(--ruler-h)); z-index: 25; margin: 0 -16px; padding: 4px 12px; min-height: var(--tabs-h); background: var(--bg); border-bottom: 1px solid var(--line); }
   .reader.wide .rd-list > .view-tabs { margin-left: 0; margin-right: 0; }
   /* Up to seven short names: an even row that fills the width, each name its own width with the same room around it; when
@@ -628,12 +652,8 @@ details.passages[open] summary .svg-icon { transform: rotate(90deg); }
 .mentions .m-kv dd small { display: block; font-size: var(--text-xs); color: var(--text-3); }
 
 /* ---------- chapter steps: one tick per chapter and "I finished Chapter N" ----------
-   Under the ruler. Finished chapters are lit (beacon), the one being read is ember, the rest stay dark and unnamed.
-   The ticks are flat: only the position orb glows. */
-.steps { display: flex; align-items: center; gap: 8px 16px; min-height: 44px; padding: 6px 28px; border-bottom: 1px solid var(--line); }
-.steps[hidden] { display: none; }
-.step-where { flex: none; width: clamp(18ch, 20vw, 30ch); min-width: 0; font-size: var(--text-sm); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.step-track { flex: 1 1 200px; min-width: 120px; }
+   In the Overview's card and the phone's Jump sheet. Finished chapters are lit (beacon), the one being read is ember, the
+   rest stay dark and unnamed. The ticks are flat: only the position orb glows. */
 ol.step-ticks { list-style: none; margin: 0; padding: 0; display: flex; align-items: stretch; gap: 2px; height: 24px; }
 ol.step-ticks li { flex: 1 1 0; min-width: 0; display: flex; }
 .step-tick { position: relative; flex: 1; min-width: 0; padding: 0; border: 0; background: none; cursor: pointer; }
@@ -642,7 +662,6 @@ ol.step-ticks li { flex: 1 1 0; min-width: 0; display: flex; }
 .step-tick[data-state="here"]::before { height: 10px; margin-top: -5px; background: var(--ember); }
 @media (hover: hover) { .step-tick:hover::before { height: 10px; margin-top: -5px; } }
 .step-tick:focus-visible { outline: 2px solid var(--beacon); outline-offset: 1px; border-radius: 2px; }
-.step-acts { display: inline-flex; align-items: center; gap: 8px; flex: none; }
 .step-finish[hidden] { display: none; }
 .step-fine { display: none; }
 
@@ -726,19 +745,7 @@ ol.ov-chapters { list-style: none; margin: 0; padding: 0; display: grid; grid-te
 @container (max-width: 760px) {
   .ov-hero { grid-template-columns: minmax(0, 1fr); }
 }
-/* Tablet widths: the sentence about where you are gets a line of its own and wraps, instead of being cut to "You haven't started Chapt…". */
-@media (min-width: 641px) and (max-width: 900px) {
-  .steps { flex-wrap: wrap; }
-  .step-where { flex: 1 1 100%; width: auto; white-space: normal; overflow: visible; }
-}
-/* Up to 1100px a book with chapter steps has one track, the steps row's ticks: the slider folds into "Fine position"
-   (as on a phone) and the chapter button takes its room. */
-@media (min-width: 641px) and (max-width: 1100px) {
-  .reader.has-steps:not(.fine) .ruler .track { display: none; }
-  .reader.has-steps:not(.fine) .jump-btn { flex: 0 1 auto; width: auto; max-width: 52ch; }
-  .reader.has-steps .step-fine { display: inline-flex; }
-  .step-fine[aria-expanded="true"] { color: var(--beacon); }
-}
+.step-fine[aria-expanded="true"] { color: var(--beacon); }
 /* The Jump sheet: on a phone it carries the chapter steps; a quiet line says how much the index covers. */
 .jump-steps { display: grid; gap: 10px; padding-bottom: var(--space-4); margin-bottom: var(--space-3); border-bottom: 1px solid var(--line); }
 .jump-where { margin: 0; color: var(--text-2); }
@@ -751,17 +758,8 @@ ol.ov-chapters { list-style: none; margin: 0; padding: 0; display: grid; grid-te
 .jump-fine { padding-bottom: var(--space-2); }
 .jump-fine .step-fine { display: inline-flex; padding-left: 0; }
 .jump-cover { margin: 0 0 var(--space-3); font-size: var(--text-xs); color: var(--text-3); }
-/* On the Overview the spoiler card carries the steps, so the row under the ruler steps aside. */
-.reader.on-overview .steps { display: none; }
 .ov-chapter.long .ov-ch-recap { -webkit-line-clamp: 8; line-clamp: 8; }
 @media (max-width: 640px) {
-  /* With chapter steps the slider folds into "Fine position": the ruler is one line until it is asked for. */
-  .reader.has-steps:not(.fine) { --ruler-h: 48px; }
-  .reader.has-steps:not(.fine) .ruler { grid-template-areas: "pct chap act"; padding-top: 2px; }
-  .reader.has-steps:not(.fine) .ruler .track { display: none; }
-  .steps { flex-wrap: wrap; gap: 8px 10px; padding: 10px 16px 12px; }
-  .step-where { flex: 1 1 100%; width: auto; font-size: var(--text-s); white-space: normal; }
-  .step-track { flex: 1 1 100%; min-width: 0; }
   /* Each chapter is a 44px slot with the same thin bar inside it; when they do not fit the row scrolls inside itself
      (markTicks keeps the chapter being read in view), never the page. */
   ol.step-ticks { height: 44px; gap: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
@@ -769,11 +767,7 @@ ol.ov-chapters { list-style: none; margin: 0; padding: 0; display: grid; grid-te
   ol.step-ticks li { flex: 1 0 44px; }
   .step-tick::before { left: 10px; right: 10px; }
   .step-tick:focus-visible { outline-offset: -3px; }
-  .step-acts { flex: 1 1 100%; }
-  .step-acts .btn { min-height: 44px; }
-  .step-finish { flex: 1 1 auto; font-size: var(--text-s); }
   .step-fine { display: inline-flex; }
-  .step-fine[aria-expanded="true"] { color: var(--beacon); }
   /* The entry sheet opens on the portrait: about 45% of the sheet. */
   .entry-hero { height: 40dvh; margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0; }
   .hero-foot { left: var(--space-4); right: var(--space-4); }

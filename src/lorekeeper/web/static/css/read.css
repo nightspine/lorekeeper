@@ -3,8 +3,6 @@
    in their type colour and open a small card. The book text may use a reading serif (system faces only: nothing is
    fetched), or Manrope from the Aa menu; everything around it stays in the app's type. */
 html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, the same way in every browser */
-/* Reading in Lorekeeper, the scroll is the position: the chapter steps (for books read elsewhere) step aside. */
-.reader.reading-tab .steps { display: none; }
 .read-view {
   --read-size: 18px; --read-lh: 1.65; --read-width: 38em; --read-f: 0;
   --font-book: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
@@ -46,11 +44,13 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
 @media (hover: hover) { .rd-name:hover { color: var(--tc); text-decoration-color: var(--tc); } }
 .rd-name:focus-visible { outline: 2px solid var(--beacon); outline-offset: 1px; }
 
-/* The progress line: pinned to the foot of the screen while the text is in view. */
-.read-bar { position: sticky; bottom: 0; z-index: 20; margin-top: 24px; background: var(--bg); border-top: 1px solid var(--line); }
-.read-track { display: block; height: 2px; background: var(--line-2); }
-.read-fill { display: block; width: calc(var(--read-f) * 100%); height: 100%; background: var(--beacon); }
-.read-bar-row { display: flex; align-items: center; gap: 8px; max-width: var(--read-width); margin: 0 auto; padding: 4px 0; }
+/* The progress line is the lantern on this tab: a pill floating at the foot of the screen at the column's width, the
+   position as a track lit to the orb, dark after it. The scroll is the position, so it has no slider. */
+.read-bar { position: sticky; bottom: 16px; z-index: 20; max-width: calc(var(--read-width) + 24px); margin: 24px auto 0; border-radius: var(--r-full); background: var(--pane-3); box-shadow: var(--e2); }
+.read-track { position: absolute; left: 22px; right: 22px; bottom: 7px; display: block; height: 3px; border-radius: var(--r-full); background: var(--pane-4); }
+.read-fill { position: relative; display: block; width: calc(var(--read-f) * 100%); height: 100%; border-radius: inherit; background: var(--beacon); }
+.read-fill::after { content: ""; position: absolute; right: -7px; top: -5px; width: 13px; height: 13px; border-radius: 50%; background: var(--beacon); box-shadow: var(--glow); }
+.read-bar-row { display: flex; align-items: center; gap: 8px; margin: 0 auto; padding: 8px 12px 14px; }
 .read-progress { display: flex; flex-wrap: wrap; gap: 2px 16px; flex: 1 1 auto; min-width: 0; margin: 0; font-size: var(--text-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .read-left:empty { display: none; }
 /* The way back to the tab Read was opened from: first in the progress line, a chevron and that tab's name. */
@@ -102,15 +102,17 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
 @media (max-width: 640px) {
   /* Reading on a phone: the scroll is the position, so the ruler gives the text its room; Jump and the percentage are
      in the progress line. The tabs stay pinned under the app bar, the bottom tab bar stays. */
-  .reader.reading-tab .ruler, .reader.reading-tab .ruler-sub, .reader.reading-tab .pos-series { display: none; }
-  .reader.reading-tab .rd-list > .view-tabs { top: var(--topbar-h); }
+  .reader.reading-tab .ruler-sub, .reader.reading-tab .pos-series { display: none; }
+  /* Only the app bar stays above the text: the tab row scrolls away with the top of the page, and the way back is in the
+     progress line. */
+  .reader.reading-tab .rd-list > .view-tabs { position: static; }
   /* The reading column ends with room for the progress line (about 60px), the tab bar and the home-indicator inset, so the
      last lines and the end block can always be scrolled fully clear of both. The line itself is opaque. */
   .read-view { padding-top: 4px; }
   .read-flow { padding-bottom: calc(60px + var(--tabbar-h)); }
   /* The progress line sits above the tab bar: scrolling to a name or a paragraph keeps it clear of both. */
   html:has(.reader.reading-tab) { scroll-padding-bottom: calc(var(--tabbar-h) + 72px); }
-  .read-bar { bottom: var(--tabbar-h); margin-left: -16px; margin-right: -16px; padding: 0 16px; }
+  .read-bar { bottom: calc(var(--tabbar-h) + 10px); margin-inline: -6px; }
   .read-bar .btn { min-height: 44px; }
   .read-skip { top: calc(var(--topbar-h) + var(--tabs-h, 48px) + 16px); }
   .read-back { min-width: 44px; padding-left: 2px; padding-right: 8px; }
