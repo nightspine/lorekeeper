@@ -1,29 +1,47 @@
-/* ---------- Runs: a head row, the runs as a table, the monitor of the open run beside it on --pane. Flat regions
-   on hairlines; the log is the one mono panel. ---------- */
-main[data-route="studio"] { padding: 0; }
+/* ---------- Runs (Lantern): a head on the canvas, the runs as tiles in one card, and the monitor of the open run as cards:
+   a hero (how far along, the steps, the rack of tiles, the totals), the discoveries and the rest beside it, and the log,
+   the one mono panel. A lamp is lit when done, ember while working, hollow while waiting, rose when failed, and every tile
+   says the same in words. ---------- */
 .studio { min-width: 0; }
+.studio .page-head { flex-wrap: wrap; gap: 10px 20px; min-height: 0; padding: 0 4px 16px; border: 0; }
+.studio .page-head h1 { font-size: var(--text-2xl); letter-spacing: var(--track-display); }
 .runs-count { margin: 0; color: var(--text-3); }
-.runs-split { display: grid; grid-template-columns: 640px minmax(0, 1fr); align-items: start; background: linear-gradient(to right, transparent 639px, var(--line) 639px 640px, var(--pane) 640px); min-height: calc(100vh - var(--topbar-h) - 61px); }
-.runs-split:has(> .studio-side:empty) { grid-template-columns: minmax(0, 1fr); background: none; }
-.studio-side { position: sticky; top: var(--topbar-h); max-height: calc(100vh - var(--topbar-h)); overflow: auto; min-width: 0; }
+.runs-split { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: var(--gap); align-items: start; }
+.runs-split:has(> .studio-side:empty) { grid-template-columns: minmax(0, 1fr); }
+.studio-side { position: sticky; top: calc(var(--topbar-h) + var(--gap)); max-height: calc(100vh - var(--topbar-h) - 2 * var(--gap)); overflow: auto; min-width: 0; padding: 12px; }
 .studio-side:empty { display: none; }
-.studio-main { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0 28px 40px; }
-table.runs { table-layout: fixed; }
-.runs :is(th, td):first-child { padding-left: 28px; }
-/* Book takes the ellipsis (its full title is the link's tooltip); State and Progress never truncate. */
-.runs th:nth-child(2) { width: 132px; }
-.runs th:nth-child(3) { width: 100px; }
-.runs th:nth-child(4) { width: 112px; }
-/* Started is a date and a time ("Oct 28, 14:05", "Oct 28, 2:05 PM"); the full date is the tooltip. */
-.runs th:nth-child(5) { width: 140px; }
-.runs td:is(.c-state, .c-part) { overflow: visible; text-overflow: clip; }
-.runs td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-.runs td.c-book a { color: var(--text); font-weight: 600; }
-.runs td.c-book a:hover { text-decoration: underline; }
-.runs .badge { font-size: var(--text-base); font-weight: 500; }
 .studio-side .fold { gap: 0; }
-.studio-side .fold-more { margin: 10px 28px; }
-.runs-empty { max-width: 52ch; margin: 24px 0; }
+.studio-side .fold-more { margin: 10px 6px 2px; }
+.studio-main { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); align-content: start; }
+
+/* the runs: tiles in the card, newest first */
+.run-cards { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.run-card { position: relative; display: grid; gap: 6px; padding: 12px 14px; cursor: pointer; transition: background-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease); }
+@media (hover: hover) { .run-card:hover { background: var(--pane-3); } }
+.run-card.selected { background: var(--pane-3); box-shadow: inset 0 0 0 1px var(--beacon); }
+.run-card:has(.run-card-link:focus-visible) { outline: 2px solid var(--beacon); outline-offset: 2px; }
+.run-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+.run-card-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 650; }
+.run-card-link::after { content: ""; position: absolute; inset: 0; }   /* the whole card is the link */
+.run-card-link:hover { text-decoration: underline; }
+.run-card-link:focus-visible { outline: none; }
+.run-state { flex: none; }
+.run-state .badge { font-size: var(--text-sm); }
+.run-card-mid { display: flex; justify-content: space-between; gap: 10px; min-width: 0; color: var(--text-3); font-size: var(--text-sm); }
+.run-card .run-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-part { flex: none; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.run-mini { height: 4px; border-radius: var(--r-full); background: var(--pane-4); overflow: hidden; }
+.run-mini[hidden] { display: none; }
+.run-mini .fill { display: block; height: 100%; border-radius: inherit; background: var(--beacon); transition: width var(--dur-slow) var(--ease); }
+.run-mini[data-lamp="live"] .fill { background: var(--ember); }
+.run-mini[data-lamp="bad"] .fill { background: var(--rose); }
+.run-card-when { font-size: var(--text-xs); color: var(--text-3); }
+
+/* no runs yet */
+.runs-empty { display: grid; justify-items: start; gap: 10px; max-width: 520px; padding: 28px; }
+.runs-empty > .svg-icon { width: 22px; height: 22px; color: var(--beacon); }
+.runs-empty h2 { font-size: var(--text-xl); letter-spacing: var(--track-tight); }
+.runs-empty p { margin: 0; max-width: 46ch; }
 .list { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
 
 /* sections list (the build page) */
@@ -48,45 +66,60 @@ details.advanced summary::-webkit-details-marker { display: none; }
 details.advanced summary .svg-icon { transition: transform var(--dur) var(--ease); color: var(--text-3); }
 details.advanced[open] summary .svg-icon { transform: rotate(90deg); }
 details.advanced .advanced-body { display: grid; gap: var(--space-4); padding-bottom: var(--space-4); }
-.runs-empty { max-width: 46ch; margin: var(--space-4) 0; }
 
 /* monitor */
-.mon-sec { display: grid; gap: 10px; padding: 18px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.mon-sec { display: grid; gap: 10px; min-width: 0; }
+.mon-sec.card { padding: 20px 24px; }
 .mon-sec .section-title { margin: 0; }
 .mon-sec h3 { font-size: var(--text-base); }
-.monitor-top { padding-top: 16px; padding-bottom: 0; border-bottom: 0; }
-.monitor-progress { padding-top: 10px; }
+.mon-hero { display: grid; gap: 18px; padding: 22px 24px 20px; min-width: 0; }
 /* the phone's jump row (shown at 640px and below) */
 .run-jumps { display: none; }
 /* a run the address names but the server doesn't have */
-.run-missing { max-width: 52ch; padding-top: 24px; border-bottom: 0; }
-.run-missing h2 { font-size: 18px; }
+.run-missing { max-width: 52ch; padding: 24px; }
+.run-missing h2 { font-size: var(--text-xl); }
 .run-missing p { margin: 0; }
 .run-missing code { overflow-wrap: anywhere; }
 .monitor-head { display: flex; flex-wrap: wrap; gap: 10px 16px; justify-content: space-between; align-items: flex-start; }
-.monitor-id h2 { font-size: 18px; }
+.monitor-id h2 { font-size: var(--text-xl); letter-spacing: var(--track-tight); }
 .monitor-head .actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.run-meta { margin: 4px 0 0; display: flex; gap: 4px 14px; flex-wrap: wrap; align-items: center; color: var(--text-3); }
+.run-meta { margin: 6px 0 0; display: flex; gap: 4px 14px; flex-wrap: wrap; align-items: center; color: var(--text-3); }
 .run-meta .badge { font-size: var(--text-base); }
-.monitor-right { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
-.progress-hero { display: grid; gap: 10px; margin-top: 6px; }
+.monitor-right { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); align-content: start; min-width: 0; }
+.progress-hero { display: grid; gap: 12px; }
 .progress-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; }
-.progress-pct { font-size: 24px; font-weight: 750; line-height: 1; font-variant-numeric: tabular-nums; }
-.progress-pct small { font-size: .5em; font-weight: 600; color: var(--text-3); margin-left: 2px; }
-.progress-hero .bar { height: 3px; }
-.meta-row { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--text-2); }
-.meta-row b { color: var(--text); font-weight: 650; }
-.phases { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; list-style: none; }
-.phase { display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); font-weight: 600; color: var(--text-3); }
-.phase::before { content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--track); }
+.progress-pct { font-size: var(--text-3xl); font-weight: 750; letter-spacing: var(--track-display); line-height: 1; font-variant-numeric: tabular-nums; }
+.progress-pct small { font-size: .45em; font-weight: 600; color: var(--text-3); margin-left: 3px; letter-spacing: 0; }
+.progress-hero .bar { height: 6px; border-radius: var(--r-full); background: var(--pane-4); }
+/* the steps: lit when done, ember while working, hollow while waiting */
+.phases { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.phase { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: var(--r-full); background: var(--pane-2); font-size: var(--text-sm); font-weight: 600; color: var(--text-3); }
+.phase::before { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1.5px currentColor; }
 .phase .svg-icon { display: none; }
 .phase.done { color: var(--text-2); }
-.phase.done::before { background: var(--beacon); }
-.phase.active { color: var(--text); }
-.phase.active::before { background: var(--beacon); animation: pulse 1.4s var(--ease) infinite; }
+.phase.done::before { background: var(--beacon); box-shadow: none; }
+.phase.active { color: var(--text); box-shadow: inset 0 0 0 1px var(--ember); }
+.phase.active::before { background: var(--ember); box-shadow: none; animation: pulse 1.4s var(--ease) infinite; }
 
-/* totals: one row of plain label / number pairs */
-.stats { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; padding: 14px 0; border-bottom: 1px solid var(--line); }
+/* the rack: where it is, how much is read, the clock and the price */
+.rack { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.rack-tile { display: grid; gap: 4px; align-content: start; min-width: 0; padding: 14px 16px; }
+.rack-tile[data-lamp="lit"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--beacon) 45%, transparent); }
+.rack-tile[data-lamp="live"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ember) 45%, transparent); }
+.rack-tile[data-lamp="bad"] { box-shadow: inset 0 0 0 1px var(--rose); }
+.rack-label { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: var(--text-sm); font-weight: 600; }
+.lamp { width: 8px; height: 8px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+.rack-tile[data-lamp="lit"] .lamp { background: var(--beacon); box-shadow: none; }
+.rack-tile[data-lamp="live"] .lamp { background: var(--ember); box-shadow: none; }
+.rack-tile[data-key="stage"][data-lamp="live"] .lamp { animation: pulse 1.4s var(--ease) infinite; }   /* one lamp breathes, not four */
+.rack-tile[data-lamp="bad"] .lamp { background: var(--rose); box-shadow: none; }
+.rack-value { font-size: var(--text-xl); font-weight: 700; letter-spacing: var(--track-tight); line-height: 1.2; overflow-wrap: anywhere; }
+.rack-tile[data-lamp="unlit"] .rack-value { color: var(--text-2); }
+.rack-tile[data-lamp="bad"] .rack-value { color: var(--rose); }
+.rack-sub { color: var(--text-2); font-size: var(--text-sm); line-height: 1.4; overflow-wrap: anywhere; }
+
+/* totals: one row of plain label / number pairs under the rack */
+.stats { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; padding: 16px 0 0; border-top: 1px solid var(--line); }
 .stat { display: flex; align-items: baseline; gap: 8px; margin: 0; }
 .stat dt { color: var(--text-3); }
 .stat dd { margin: 0; font-variant-numeric: tabular-nums; }
@@ -94,7 +127,7 @@ details.advanced .advanced-body { display: grid; gap: var(--space-4); padding-bo
 .stat .d { font-size: var(--text-xs); color: var(--beacon); }
 .stat.warn .d { color: var(--ember); }
 .split > * { min-width: 0; }
-.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 28px; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--gap); align-items: start; }
 .feed { display: grid; gap: 0; max-height: 420px; overflow: auto; margin: 0; padding: 0; list-style: none; }
 .feed li + li { border-top: 1px solid var(--line); }
 .feed li { display: grid; gap: 2px; padding: 8px 0; animation: feed-in var(--dur-slow) var(--ease); }
@@ -123,7 +156,7 @@ details.advanced .advanced-body { display: grid; gap: var(--space-4); padding-bo
 .studio .spoiler-shield .svg-icon { width: 18px; height: 18px; color: var(--text-3); }
 
 /* the log stays a dark mono panel in both themes */
-.console { margin-top: 18px; border-radius: var(--radius-m); background: var(--console-bg); color: var(--console-ink); overflow: hidden; border: 1px solid var(--line);  font-family: var(--font-mono); }
+.console { border-radius: var(--r-card); background: var(--console-bg); color: var(--console-ink); overflow: hidden; border: 0; box-shadow: var(--e1); font-family: var(--font-mono); }
 .console-bar { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: space-between; padding: 10px var(--space-4); border-bottom: 1px solid rgb(255 255 255 / .08); }
 .console-bar .title { display: flex; align-items: center; gap: var(--space-2); font: 600 var(--text-sm) var(--font-ui); }
 .console-bar .ctrls { display: flex; gap: 6px; align-items: center; }
@@ -140,35 +173,23 @@ details.advanced .advanced-body { display: grid; gap: var(--space-4); padding-bo
 .console .ln.warn { color: var(--console-warn); }
 .console .ln.dim { color: var(--console-dim); }
 
-/* Below about 1320px the table and a readable monitor don't fit side by side: the monitor goes under the table. */
-@media (max-width: 1320px) {
-  .runs-split { grid-template-columns: minmax(0, 1fr); align-content: start; background: none; }
-  .studio-side { position: static; max-height: none; border-bottom: 1px solid var(--line); }
-  .studio-main { background: none; }
-  /* a missing run: the not-found state comes first, the list under it */
-  .studio.missing .studio-main { order: -1; border-bottom: 1px solid var(--line); }
-}
+/* Below 1100px the list and a readable monitor don't fit side by side: the monitor goes under the list, whose cards run in columns. */
 @media (max-width: 1100px) {
+  .runs-split { grid-template-columns: minmax(0, 1fr); }
+  .studio-side { position: static; max-height: none; }
+  .run-cards { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+  /* a missing run: the not-found state comes first, the list under it */
+  .studio.missing .studio-main { order: -1; }
   .split { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
-  /* The runs table becomes two-line rows: the book, then its state and progress. */
-  table.runs, .runs tbody { display: block; width: 100%; }
-  .runs thead { display: none; }
-  .table-wrap:has(> table.runs) { overflow-x: hidden; }
-  .runs tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; min-height: 60px; padding: 10px 16px; border-bottom: 1px solid var(--line); cursor: pointer; }
-  .runs tr:active { background: var(--hover); }
-  table.data.runs tr > td { display: block; padding: 0 !important; border: 0 !important; height: auto !important; min-width: 0; }
-  .runs td.c-book { grid-column: 1 / -1; }
-  .runs td.c-book a { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 0; }
-  .runs td:is(.c-state, .c-part) { font-size: var(--text-xs); color: var(--text-2); }
-  .runs td.c-part { text-align: left; }
-  table.data.runs tr > td:nth-child(2) { display: none; }
-  /* the second line: state, progress, then when it started, so two runs of one book differ without a third line */
-  .runs td.c-when { font-size: var(--text-xs); text-align: right; }
+  .studio .page-head { padding: 0 4px 10px; }
+  .studio .page-head h1 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* the app bar says "Runs"; kept for screen readers */
+  .run-cards { grid-template-columns: minmax(0, 1fr); }
+  .run-card { min-height: 64px; }
+  .studio-side .fold-more { min-height: 44px; }
   /* a missing run is the page itself on a phone */
   .studio.missing .studio-side { display: none; }
-  .studio.missing .studio-main { border-bottom: 0; }
   /* the run's sections, one tap away, pinned under the app bar */
   .run-jumps { display: flex; gap: 0 18px; position: sticky; top: var(--topbar-h); z-index: 5; margin: 0 -16px; padding: 0 16px;
     overflow-x: auto; scrollbar-width: none; background: var(--bg); border-bottom: 1px solid var(--line); }
@@ -177,13 +198,13 @@ details.advanced .advanced-body { display: grid; gap: var(--space-4); padding-bo
   .studio-main [data-jump] { scroll-margin-top: calc(var(--topbar-h) + 52px); }
   .studio-main [data-jump]:focus { outline: none; }
   .studio-main [data-jump]:focus-visible { outline: 2px solid var(--beacon); outline-offset: 2px; }
-  .studio-side .fold-more { margin: 4px 16px; min-height: 44px; }
+  .mon-hero { padding: 18px 16px 16px; }
+  .mon-sec.card { padding: 18px 16px; }
+  .rack { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rack-tile { padding: 12px 14px; }
   /* the run's facts, one per line, instead of a sentence that wraps mid-phrase */
   .run-meta { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; justify-items: start; }
   .run-meta > span:not(.badge) { color: var(--text-2); font-size: var(--text-s); overflow-wrap: anywhere; }
-  .studio-main { padding: 0 16px 32px; }
-  .studio .page-head { min-height: 0; padding: 10px 16px; }
-  .studio .page-head h1 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* the app bar says "Runs"; kept for screen readers */
   .chapter-row { grid-template-columns: auto 1fr 80px; }
   .console .input { width: 130px; }
 }

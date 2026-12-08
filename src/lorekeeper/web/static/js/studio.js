@@ -11,6 +11,7 @@ import { chapterShown, maskRunText, placed } from "./chaptershown.js";
 import { titlesToggle } from "./chaptertitles.js";
 import { reachOf, titlesRevealed } from "./reading.js";
 import { addEvent, newTally, runSections, runTotals, startedLabel, startedTitle } from "./runstats.js";
+import { rackTiles, runCard } from "./runrack.js";
 
 const PHASES = [
   { key: "extract", label: "Reading", icon: "book-open" },
@@ -524,7 +525,7 @@ export function mountStudio(root) {
   let disposed = false;   // set on unmount: a late answer must not rewrite the address or open a stream for a page that is gone
   // A head row, then the runs as a table and the monitor of the open run beside it (under it when narrow).
   const count = h("p.runs-count");
-  const side = h("section.studio-side", { "aria-label": "Runs" });
+  const side = h("section.studio-side.card", { "aria-label": "Runs" });
   const mainCol = h("section.studio-main", { "aria-live": "off" });
   root.append(h("div.studio", h("header.page-head", h("h1", "Runs"), count), h("div.runs-split", side, mainCol)));
 
@@ -544,24 +545,25 @@ export function mountStudio(root) {
   // Always the date and the time ("Oct 28, 14:05"), so two runs of one book on one day read differently; the full
   // date and time as the tooltip.
   const when = (t) => h("span", { title: startedTitle(t) }, startedLabel(t));
-  const rowCells = (j) => [isSideJob(j) ? h("span.subtle", sideLine(j))
-    : h("span.subtle", { title: j.config.model || "default model" }, (j.config.model || "default model").split(":")[0]), statusBadge(j.status), partText(j), when(j.created)];
+  const modelText = (j) => (isSideJob(j) ? sideLine(j) : (j.config.model || "default model").split(":")[0]);
+  const cardOf = (j) => runCard(j, { partText: partText(j), stateLabel: STATUS_LABEL[j.status] || j.status });
   let tableSig = "";
-  /** The runs table. A poll that only changes a run's state or progress updates those cells in place, so focus and
-   *  the open fold survive; a new or removed run rebuilds the rows. */
+  /** The runs as cards, newest first: the book, its state, its part count, a small lit track (done is lit, the rest dark)
+   *  and when it started. A poll that only changes a run's state or progress updates those bits in place, so focus and
+   *  the open fold survive; a new or removed run rebuilds the cards. */
   function renderSide() {
     const active = ctx.jobs.filter((j) => ["running", "queued", "stopping"].includes(j.status)).length;
     count.textContent = ctx.jobs.length ? `${ctx.jobs.length} run${ctx.jobs.length === 1 ? "" : "s"}${active ? `, ${active} building` : ""}.` : "";
     const sig = `${ctx.jobs.map((j) => j.id).join(",")}|${ctx.view === "job" ? ctx.id : ""}`;   // the open run is part of it
-    if (sig === tableSig && side.querySelector("tbody")) {
+    if (sig === tableSig && side.querySelector("ul.run-cards")) {
       for (const j of ctx.jobs) {
-        const tr = side.querySelector(`tr[data-id="${CSS.escape(j.id)}"]`);
-        if (!tr) continue;
-        rowCells(j).forEach((c, i) => {
-          const td = tr.children[i + 1];
-          const next = h("td", c);
-          if (td && td.textContent !== next.textContent) clear(td, c);
-        });
+        const li = side.querySelector(`li[data-id="${CSS.escape(j.id)}"]`);
+        if (!li) continue;
+        const c = cardOf(j);
+        const state = li.querySelector(".run-state"), part = li.querySelector(".run-part"), mini = li.querySelector(".run-mini");
+        if (state && state.textContent !== c.state) clear(state, statusBadge(j.status));
+        if (part && part.textContent !== c.part) part.textContent = c.part;
+        if (mini) { mini.hidden = c.fraction == null; mini.firstChild.style.width = `${Math.round((c.fraction || 0) * 100)}%`; mini.dataset.lamp = c.lamp; }
       }
       return;
     }
@@ -569,22 +571,27 @@ export function mountStudio(root) {
     if (!ctx.jobs.length) return clear(side);
     const rows = ctx.jobs.map((j) => {
       const here = ctx.view === "job" && ctx.id === j.id;
-      return h(`tr${here ? ".selected" : ""}`, { dataset: { id: j.id }, on: { click: (ev) => { if (!ev.target.closest("a")) location.hash = `#/studio/job/${j.id}`; } } },
-        h("td.c-book", h("a", { href: `#/studio/job/${j.id}`, title: j.book_title, "aria-current": here ? "true" : null }, j.book_title)),
-        ...rowCells(j).map((c, i) => h(`td${["", ".c-state", ".c-part.num", ".c-when.subtle"][i]}`, c)));
+      const c = cardOf(j);
+      return h(`li.run-card.tile${here ? ".selected" : ""}`, { dataset: { id: j.id }, on: { click: (ev) => { if (!ev.target.closest("a")) location.hash = `#/studio/job/${j.id}`; } } },
+        h("div.run-card-top",
+          h("a.run-card-link", { href: `#/studio/job/${j.id}`, title: j.book_title, "aria-current": here ? "true" : null }, j.book_title),
+          h("span.run-state", statusBadge(j.status))),
+        h("div.run-card-mid", h("span.run-model", { title: j.config.model || "default model" }, modelText(j)), h("span.run-part", c.part)),
+        // The track says what is done in the lit part and nothing about what is left: it has no ticks and no total in words.
+        h("div.run-mini", { "aria-hidden": "true", hidden: c.fraction == null, dataset: { lamp: c.lamp } }, h("span.fill", { style: { width: `${Math.round((c.fraction || 0) * 100)}%` } })),
+        h("div.run-card-when", when(j.created)));
     });
-    const table = (trs) => h("div.table-wrap", h("table.data.runs",
-      h("caption.sr-only", "Runs, newest first"),
-      h("thead", h("tr", ["Book", "Model", "State", "Progress", "Started"].map((t) => h("th", { scope: "col" }, t)))),
-      h("tbody", trs)));
-    clear(side, foldList(rows, table, { show: matchMedia("(max-width: 640px)").matches ? 5 : 12, noun: "runs", open: runsOpen,
+    const list = (lis) => h("ul.run-cards", { "aria-label": "Runs, newest first" }, lis);
+    clear(side, foldList(rows, list, { show: matchMedia("(max-width: 640px)").matches ? 5 : 12, noun: "runs", open: runsOpen,
       onToggle: (on) => { runsOpen = on; }, keep: ctx.jobs.flatMap((j, i) => (ctx.view === "job" && ctx.id === j.id ? [i] : [])) }));
   }
 
   function renderMain() {
     if (ctx.view === "job" && ctx.id) return monitor(ctx.id);
-    clear(mainCol, h("p.muted.runs-empty", "No runs yet. Start one from a book in ",
-      h("a", { href: "#/library" }, "the Library"), "."));
+    clear(mainCol, h("section.card.runs-empty", icon("pulse"),
+      h("h2", "No runs yet"),
+      h("p.muted", "A run is an index being built, or pictures being drawn, for one of your books. Start one from a book in the Library and it shows up here."),
+      h("a.btn.primary", { href: "#/library" }, "Open the Library")));
   }
 
   /** The address names a run that isn't there: say so in place of the run, with the id and the way back. No row is
@@ -627,7 +634,7 @@ export function mountStudio(root) {
 
     const el = {
       badge: h("span"), pct: h("div.progress-pct", "0", h("small", "%")), fill: h("div.fill"),
-      bar: null, where: h("div.meta-row"), phases: h("ol.phases"), stats: h("dl.stats", { "aria-label": "Totals", dataset: { jump: "totals" } }), drops: h("div.drops"),
+      bar: null, rack: h("div.rack", { role: "group", "aria-label": "This run at a glance" }), phases: h("ol.phases", { "aria-label": "Steps of this run" }), stats: h("dl.stats", { "aria-label": "Totals", dataset: { jump: "totals" } }), drops: h("div.drops"),
       feed: h("ul.feed", { "aria-label": "Latest discoveries" }), recap: h("p.recap-quote"), summary: h("div"), chart: h("div.chunks-chart", { "aria-hidden": "true" }),
       log: h("pre", { tabindex: "0", "aria-label": "Generation log" }), actions: h("div.actions"), error: h("div"),
     };
@@ -637,7 +644,7 @@ export function mountStudio(root) {
     let revealed = false;
     try { revealed = localStorage.getItem(revealKey) === "1"; } catch {}
     el.foundHead = h("div.section-title", h("h3", "Discoveries"), h("span.eyebrow", "Newest first"));
-    el.recapCard = h("section.mon-sec.recap-card", h("div.section-title", h("h3", "Story so far")), el.recap, el.summary);
+    el.recapCard = h("section.mon-sec.card.recap-card", h("div.section-title", h("h3", "Story so far")), el.recap, el.summary);
     el.shield = h("div.spoiler-shield",
       icon("shield"),
       h("h3", "Hidden to avoid spoilers"),
@@ -690,34 +697,36 @@ export function mountStudio(root) {
     // Flat regions on hairlines: the head with its actions, the progress line, the totals as one row, then the
     // discoveries beside the story, the quality gate and the part timings, and the log under everything.
     clear(mainCol,
-      h("section.mon-sec.monitor-top",
-        h("div.monitor-head",
-          h("div.monitor-id", h("h2", job.book_title),
-            h("p.run-meta",
-              el.badge,
-              // A pictures run has no reading model of its own: its style, quality and the provider that draws.
-              isSideJob(job) ? [el.model = h("span.run-model", sideLine(job)),
-                h("span", isPreviewsJob(job) ? "every style on one scene from the opening, for this book's style cards" : "pictures for the index as it is")]
-                : [el.model = h("span.run-model", job.config.model || "default model"),
-                  h("span", job.config.chunk_mode === "chapter" ? "whole chapters" : `${fmtInt(job.config.chunk_words || 1200)}-word parts`),
-                  h("span", job.config.verify === false ? "no fact-check" : "fact-checked"),
-                  job.config.art ? h("span", `with pictures, ${artLine(job)}`) : null])),
-          el.actions),
-        el.error),
       // On a phone the page is long: a row of jumps to its sections, pinned under the app bar (hidden above 640px).
       h("nav.run-jumps", { "aria-label": "Sections of this run" }, runSections({ side: isSideJob(job) }).map(([k, label]) =>
         h("button.linkish", { type: "button", on: { click: () => jumpTo(k) } }, label))),
-      h("section.mon-sec.monitor-progress", { dataset: { jump: "progress" }, "aria-label": "Progress" },
-        h("div.progress-hero",
-          h("div.progress-top", el.pct, el.where), el.bar, el.phases)),
-      isSideJob(job) ? null : el.stats,
+      // One card: the head with its actions, how far along it is (a lit track, the steps), the rack of tiles, the totals.
+      h("div.card.mon-hero",
+        h("section.mon-sec.monitor-top",
+          h("div.monitor-head",
+            h("div.monitor-id", h("h2", job.book_title),
+              h("p.run-meta",
+                el.badge,
+                // A pictures run has no reading model of its own: its style, quality and the provider that draws.
+                isSideJob(job) ? [el.model = h("span.run-model", sideLine(job)),
+                  h("span", isPreviewsJob(job) ? "every style on one scene from the opening, for this book's style cards" : "pictures for the index as it is")]
+                  : [el.model = h("span.run-model", job.config.model || "default model"),
+                    h("span", job.config.chunk_mode === "chapter" ? "whole chapters" : `${fmtInt(job.config.chunk_words || 1200)}-word parts`),
+                    h("span", job.config.verify === false ? "no fact-check" : "fact-checked"),
+                    job.config.art ? h("span", `with pictures, ${artLine(job)}`) : null])),
+            el.actions),
+          el.error),
+        h("section.mon-sec.monitor-progress", { dataset: { jump: "progress" }, "aria-label": "Progress" },
+          h("div.progress-hero", h("div.progress-top", el.pct), el.bar, el.phases)),
+        el.rack,
+        isSideJob(job) ? null : el.stats),
       // A pictures run reads nothing, so it has no discoveries, recap, quality gate or parts: only its progress and log.
       isSideJob(job) ? null : h("div.split",
-        h("section.mon-sec", { dataset: { jump: "found" } }, el.foundHead, el.shield, el.feed),
+        h("section.mon-sec.card", { dataset: { jump: "found" } }, el.foundHead, el.shield, el.feed),
         h("div.monitor-right",
           el.recapCard,
-          h("section.mon-sec", h("div.section-title", h("h3", "Quality gate"), h("span.eyebrow", "Dropped claims")), el.drops),
-          h("section.mon-sec", { dataset: { jump: "parts" } }, h("div.section-title", h("h3", "Parts"), h("span.eyebrow", "Seconds each")), el.chart))),
+          h("section.mon-sec.card", h("div.section-title", h("h3", "Quality gate"), h("span.eyebrow", "Dropped claims")), el.drops),
+          h("section.mon-sec.card", { dataset: { jump: "parts" } }, h("div.section-title", h("h3", "Parts"), h("span.eyebrow", "Seconds each")), el.chart))),
       h("div.console", { dataset: { jump: "log" } },
         h("div.console-bar", h("span.title", icon("terminal"), "Log"), h("div.ctrls", filter, followBtn, copyBtn)),
         el.log));
@@ -829,23 +838,24 @@ export function mountStudio(root) {
       const arcing = m.status === "running" && m.phase === "arcs" && m.arcs;
       // Drawing pictures: a count and the money spent on pictures, never what they show (that would reveal the book).
       const drawing = m.status === "running" && (m.phase === "art" || m.phase === "previews") && m.art;
-      clear(el.where,
-        isSideJob(job) ? null : !m.chunks && m.status === "done" ? h("span", "All parts ", h("b.num", "done"))
-          : !m.chunks && ["stopped", "failed", "interrupted"].includes(m.status) ? h("span", "Parts ", h("b.num", "stopped part way")) : h("span", "Part ", h("b.num", m.chunks ? `${Math.min(m.chunkTimes.length + (m.status === "running" ? 1 : 0), m.chunks)} / ${m.chunks}`
-          : m.chunkTimes.length || m.status === "running" ? String(m.chunkTimes.length + (m.status === "running" ? 1 : 0)) : "—")),
-        m.art && (drawing || isSideJob(job) || m.status !== "running") ? h("span", drawing ? "Drawing pictures " : "Pictures ", h("b.num", m.art[1] > 0 ? `${m.art[0]} of ${m.art[1]}` : String(m.art[0])),
-          m.art[2] ? [", ", h("b.num", `$${m.art[2].toFixed(m.art[2] < 1 ? 3 : 2)}`), " on pictures"] : null) : null,
-        describing && h("span", "Describing the cast ", h("b.num", m.portraits[1] > 0 ? `${m.portraits[0]} / ${m.portraits[1]}` : String(m.portraits[0])), " chapters"),
-        arcing && h("span", "Writing book arcs ", h("b.num", m.arcs[1] > 0 ? `${m.arcs[0]} / ${m.arcs[1]}` : String(m.arcs[0])), " chapters"),
-        cur && m.status === "running" && !describing && !arcing && !drawing && mask(cur.chapter) && h("span", "Reading ", h("b", mask(cur.chapter))),
-        tot.elapsed != null ? h("span", "Elapsed ", h("b.num", fmtDuration(tot.elapsed))) : null,
-        m.status === "running" && !describing && !arcing && !drawing && !isSideJob(job) && h("span", "Remaining ", h("b.num", isFinite(remaining) ? `≈ ${fmtDuration(remaining)}` : (job.config.provider || "ollama") === "ollama" ? "estimating…" : "a few minutes")),
-        rate ? h("span", h("b.num", `${Math.round(rate * 60)}`), " words/min") : null,
-        u && u.seconds ? h("span", h("b.num", `${(u.output_tokens / u.seconds).toFixed(1)}`), " tokens/s") : null,
-        u && u.cost_usd ? h("span", h("b.num", `$${u.cost_usd.toFixed(u.cost_usd < 1 ? 3 : 2)}`), " spent") : null,
-        u && u.refusals ? h("span", h("b.num", String(u.refusals)), " passages declined") : null);
+      // The rack: where it is, how much is read (or drawn), the clock and the price, as tiles (runrack.js). Each says it in
+      // words as well as with its lamp. The line naming the chapter being read is the masked one (a chapter past where the
+      // person is shows by its number only until they say they have read the book).
       const phases = phasesOf(job);
       const at = m.status === "running" ? phases.findIndex((x) => x.key === m.phase) : -1;
+      const stageAt = ["running", "failed"].includes(m.status) ? phases.findIndex((x) => x.key === m.phase) : -1;   // where it is, or where it failed
+      const nowLine = describing ? `Describing the cast, ${m.portraits[1] > 0 ? `${m.portraits[0]} of ${m.portraits[1]}` : m.portraits[0]} chapters`
+        : arcing ? `Writing arcs, ${m.arcs[1] > 0 ? `${m.arcs[0]} of ${m.arcs[1]}` : m.arcs[0]} chapters`
+        : cur && !drawing && mask(cur.chapter) ? `Reading ${mask(cur.chapter)}` : "";
+      const tiles = rackTiles({ status: m.status, side: isSideJob(job), chapterMode: job.config.chunk_mode === "chapter",
+        steps: { at: stageAt, count: phases.length, label: stageAt >= 0 ? phases[stageAt].label : "" },
+        parts: [m.status === "done" && m.chunks ? m.chunks : m.chunkTimes.length, m.chunks], art: m.art, elapsed: tot.elapsed,
+        remaining: m.status === "running" && !describing && !arcing && !drawing && !isSideJob(job) ? remaining : NaN,
+        rate: Math.round(rate * 60), usage: u, local: (job.config.provider || "ollama") === "ollama", now: nowLine });
+      clear(el.rack, tiles.map((x) => h(`div.tile.rack-tile`, { dataset: { key: x.key, lamp: x.lamp } },
+        h("div.rack-label", h("span.lamp", { "aria-hidden": "true" }), x.label),
+        h("div.rack-value.num", x.value),
+        x.sub ? h("div.rack-sub", x.sub) : null)));
       clear(el.phases, phases.map((p, i) => {
         const active = i === at, done = m.status === "done" || (at > 0 && i < at);
         return h(`li.phase${active ? ".active" : done ? ".done" : ""}`, { "aria-current": active ? "step" : null },
