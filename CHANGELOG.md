@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.54.0](https://github.com/nightspine/lorekeeper/compare/v0.53.0...v0.54.0) (2026-12-08)
+
+
+### Features
+
+* lantern foundation: tokens, cards and pill buttons ([#335](https://github.com/nightspine/lorekeeper/issues/335)) ([d4a1cc6](https://github.com/nightspine/lorekeeper/commit/d4a1cc6bcd05c72cc7454ffe8cb2eb269219bd8c))
+
+
+### Bug Fixes
+
+* never move the reader on a stray Enter in Jump ([#334](https://github.com/nightspine/lorekeeper/issues/334)) ([2130a45](https://github.com/nightspine/lorekeeper/commit/2130a4583fbd768ed8e1650e8030410f23b60104))
+
 ## [0.53.0](https://github.com/nightspine/lorekeeper/compare/v0.52.0...v0.53.0) (2026-12-07)
 
 
