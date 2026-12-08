@@ -83,7 +83,8 @@ export function createReading(ctx) {
   const barPct = h("span.read-pct");
   const barLeft = h("span.read-left");
   const aaBtn = h("button.btn.quiet.read-aa", { type: "button", "aria-haspopup": "dialog", "aria-label": "Text settings", title: "Text settings" }, h("span.read-aa-glyph", { "aria-hidden": "true" }, "Aa"));
-  const jumpBtn = h("button.btn.quiet.read-jump", { type: "button", "aria-haspopup": "dialog", title: "Jump to a chapter" }, "Jump");
+  // Icon first, the word beside it only where the bar is wide (read.css): the same buttons as the Book view's tools.
+  const jumpBtn = h("button.btn.quiet.read-jump", { type: "button", "aria-haspopup": "dialog", "aria-label": "Jump to a chapter", title: "Jump to a chapter" }, icon("list"), h("span.read-label", "Jump"));
   // The way back to the tab Read was opened from, named by that tab ("Overview", "Cast & World"; the short name on a
   // phone). First in the bar; a skip link at the top of the view reaches it without walking through every name.
   const backFull = h("span.read-back-full"), backShort = h("span.read-back-short");
@@ -95,7 +96,10 @@ export function createReading(ctx) {
   // everywhere (so Book Orbit's line and a form with typed text still ask). Wide screens only; a phone has the scroll.
   const stepBtn = (dir, label, name) => h("button.icon-btn.read-step", { type: "button", "aria-label": label, title: label, on: { click: () => ctx.step?.(dir) } }, icon(name));
   const steps = h("span.read-steps", stepBtn(-1, "Previous reveal", "skip-back"), stepBtn(1, "Next reveal", "skip-fwd"));
-  const bar = h("div.read-bar", barTrack, h("div.read-bar-row", backBtn, h("p.read-progress", { "aria-live": "off" }, barPct, barLeft), steps, jumpBtn, aaBtn));
+  // The Book view's tools (search, bookmark, contents, companion) are put in `read-tools` by bookcompanion.js; the group
+  // is empty, and so not shown, in the scroll view.
+  const tools = h("span.read-tools");
+  const bar = h("div.read-bar", barTrack, h("div.read-bar-row", backBtn, h("p.read-progress", { "aria-live": "off" }, barPct, barLeft), steps, tools, jumpBtn, aaBtn));
   root.append(skip, status, flow, bookHost, bar);
   function paintBack() {
     const w = ctx.wayBack?.();
@@ -987,6 +991,7 @@ export function createReading(ctx) {
     bookHost.hidden = false;
     window.addEventListener("resize", onBookResize);
     bookRo?.observe(bookHost);
+    bookRo?.observe(bar);   // the bar grows a row on a phone once the Book view's tools are in it
     themeWatch?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     sizeBook();
     placeBook();

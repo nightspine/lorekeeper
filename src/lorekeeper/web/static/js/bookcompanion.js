@@ -140,15 +140,14 @@ export function createCompanion(d, o) {
     retab() { if (sh || paneOn) { const t = o.tabs(paneOn); if (!t.some((x) => x.k === tab)) choose(pickTab(t, tab)); else paintStrip(t, curStrip); } },
     /** The remembered pane choice, applied when the Book view comes up on a wide screen. */
     wantPane: () => wide() && readCompanion(),
-    /** The buttons go on the progress line while the Book view is on, before Jump (read.js's own buttons stay as they are). */
+    /** The buttons go in the progress line's tools group while the Book view is on (read.js's own buttons stay as they are). */
     mountButtons() {
-      const row = o.root.querySelector(".read-bar-row");
-      if (!row) return;
+      const group = o.root.querySelector(".read-bar .read-tools");
+      if (!group) return;
       const book = o.root.classList.contains("is-book");
-      const jump = row.querySelector(".read-jump");
       for (const b of [...(o.extraButtons?.() || []), tocBtn, compBtn]) {
         if (!book) { b.remove(); continue; }
-        if (b.parentNode !== row) row.insertBefore(b, jump);
+        if (b.parentNode !== group) group.append(b);
       }
     },
   };

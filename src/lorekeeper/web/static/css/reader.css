@@ -17,11 +17,12 @@ main[data-route="reader"], main[data-route="preview"] { padding: 0; }
    The reading position, carried the way a music app carries the song that is playing: one floating pill at the foot of
    the list on every tab but Read (whose progress line is the same bar). The track is lit up to the orb, the one glow in
    the app, and dark after it. Nothing is pinned above the list but the app bar, so --ruler-h is 0. */
+/* The pill itself is shared with the Read tab's progress line (.read-bar, read.css): one surface, one orb. */
+.ruler.lantern, .read-bar { --orb: 18px; --ring: 4px; border-radius: var(--r-full); background: var(--pane-3); box-shadow: var(--e2); }
 .ruler.lantern {
-  --orb: 18px; --ring: 4px; --f: 0;
+  --f: 0;
   position: sticky; bottom: 16px; z-index: 30; margin-top: auto;
   display: flex; align-items: center; gap: 12px; height: 64px; padding: 0 12px 0 10px;
-  border-radius: var(--r-full); background: var(--pane-3); box-shadow: var(--e2);
 }
 .ruler > * { min-width: 0; }
 .ruler .step-btns { display: inline-flex; flex: none; gap: 2px; }
