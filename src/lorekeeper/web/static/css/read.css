@@ -83,21 +83,33 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
   .read-bar .read-label, .read-bar .bk-btn-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
   .read-bar .bk-btn, .read-bar .read-jump { padding: 0 12px; }
 }
-/* Below 640px the way back has its short name and the reveal steps go (the Book view's tools need the room); below 480px, a phone, the name goes too. */
+/* Below 640px the way back has its short name. The reveal steps stay at every width (a phone included): with the Book view's
+   tools in the bar the row would not hold nine buttons, so the steps and the tools share a second row, spread evenly
+   (their groups dissolve into the row, display: contents; the empty break between the rows is the pseudo-element). */
 @container (max-width: 639px) {
   .read-back-full { display: none; }
   .read-back-short { display: inline; }
-  .read-steps { display: none; }
+  .read-bar-row:has(.read-tools:not(:empty)) { flex-wrap: wrap; row-gap: 0; justify-content: space-around; }
+  .read-bar-row:has(.read-tools:not(:empty))::after { content: ""; order: 8; flex: 1 0 100%; height: 0; }
+  .read-bar-row:has(.read-tools:not(:empty)) :is(.read-steps, .read-tools) { display: contents; }
+  .read-bar-row:has(.read-tools:not(:empty)) :is(.read-step, .bk-btn) { order: 9; margin-top: 2px; }
 }
 @container (max-width: 479px) {
-  /* A phone: Back, the position, Jump and Aa on the first row; the tools, when the Book view has them, on a second. The
-     bar is the room's width, so the buttons are 44px (thumbs) and the second row keeps them an even distance apart. */
+  /* A phone: Back, the position, Jump and Aa on the first row (the steps too when the Book view's tools are not there to
+     take the second row). The bar is the room's width, so the buttons are 44px (thumbs). */
   .read-back-short { display: none; }
   .read-back { min-width: 44px; padding: 0 6px 0 4px; }
   .read-back-full { display: inline; position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .read-bar-row { flex-wrap: wrap; row-gap: 2px; padding-left: 6px; padding-right: 8px; }
-  .read-progress { flex: 1 1 5rem; min-width: 4.5rem; }
-  .read-tools { order: 9; flex: 1 0 100%; justify-content: space-around; }
+  .read-bar-row { padding-left: 6px; padding-right: 8px; gap: 4px; }
+  .read-steps { gap: 0; }
+  .read-progress { flex: 1 1 4rem; min-width: 3.5rem; }
+}
+@container (max-width: 339px) {
+  /* The narrowest phones: the steps take a second row of their own even without the tools. */
+  .read-bar-row { flex-wrap: wrap; row-gap: 0; justify-content: space-around; }
+  .read-bar-row::after { content: ""; order: 8; flex: 1 0 100%; height: 0; }
+  .read-bar-row :is(.read-steps, .read-tools) { display: contents; }
+  .read-bar-row :is(.read-step, .bk-btn) { order: 9; margin-top: 2px; }
 }
 /* A skip link at the top of the text, seen only when focused: it reaches the progress line without the names. */
 /* Fixed, so focusing it never scrolls the text (a scroll in Read moves the position). */

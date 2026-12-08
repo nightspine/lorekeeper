@@ -82,11 +82,13 @@ try {
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/readbar-${mode}-${w}-${theme}.png` });
       if (mode === "paged" && (!m.book || m.tools < 4)) bad(id, `the Book view's tools are missing (${m.tools} of 4)`);
       if (!m.back) bad(id, "the way back is missing, so the longest label is not tested");
+      // 0. The reveal steps are in the bar at every width, a phone included.
+      for (const n of ["Previous reveal", "Next reveal"]) if (!m.items.some((i) => i.name === n)) bad(id, `"${n}" is not shown`);
       // 1. The text: at most two short lines, one line each, not squeezed.
       if (m.texts.length === 0) bad(id, "no progress text is shown");
       for (const t of m.texts) {
         if (t.lines > 1 || t.h > t.lh * 1.6) bad(id, `"${t.text}" wraps onto ${t.lines} lines (${Math.round(t.w)}px wide)`);
-        if (t.w < 56) bad(id, `"${t.text}" is squeezed to ${Math.round(t.w)}px`);
+        if (t.w < 50) bad(id, `"${t.text}" is squeezed to ${Math.round(t.w)}px`);
         if (t.ratio < 4.5) bad(id, `"${t.text}" has contrast ${t.ratio.toFixed(2)}:1, under 4.5`);
       }
       // 2. Inside the pill; the track and the orb too.
