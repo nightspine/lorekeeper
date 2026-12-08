@@ -11,6 +11,7 @@ import { signedOutLine } from "./bookorbit.js";
 import { view as gate } from "./gating.js";
 import { overviewPicture, rowPictures } from "./chapterpics.js";
 import { artChapterKeys, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
+import { finishLabel, lanternLabel, peopleSummary } from "./lantern.js";
 import { aboutText, byStanding as standingOrder, castStanding, hereStep, indexEndText, nextName, seriesPlace, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
 import { bookNo, confirmDialog, cover, modal } from "./build.js";
 import { mergeWith, openPairs, reviewDuplicates, visiblePairs } from "./dupes.js";
@@ -189,6 +190,7 @@ export function mountReader(root) {
     openEntry: (id, from) => openDrawer(id, { from }),
     canAsk: () => !preview && Boolean(ask.available?.available), ask: (text) => showAsk({ text }),
     jump: () => openJump(),
+    step: (dir) => stepReveal(dir),   // the previous and next reveal, which the Read tab's bar carries on a wide screen
     percent: (p) => percentText(p),   // the ruler's own figure, so the progress line never disagrees with it
     openTab: (k) => { selectTab(k); saveUrl(); },   // the end of the book's links to the recap and the chapters
     chapterName: (c) => { const m = s.map?.chapters?.[c.n - 1]; return m ? chapterName(m) : `Section ${c.n}`; },
@@ -1010,17 +1012,17 @@ export function mountReader(root) {
       h("p.jump-where", whereText()),
       stepTicks(".in-sheet", (c) => go(c.to)),
       st.next ? h("button.btn.primary.step-finish", { type: "button", on: { click: () => go(st.next.to) } }, `I finished ${nextName(st)}`) : null) : null;
-    // Where the slider is folded away (a phone, or up to 1100px with steps), it can be brought back from here too.
+    // Where the slider is folded away (a phone, with steps), it can be brought back from here too.
     const fine = st && foldedSlider() ? h("div.jump-fine", fineButton({ fromSheet: true })) : null;
     // Focus goes to the sheet's heading (jumpSheet's focus is null), never to a row or the field, so one stray Enter
     // moves nobody and a phone keeps its keyboard down. The list opens scrolled to the chapter you are in.
     return openJumpSheet(openSheet, { p: s.p, rows, go, close: closeTop, head, fine, cover: coverageText() });
   }
 
-  /** "Fine position": the slider, folded away where the chapter ticks are the track (a phone, and up to 1100px when the
-   *  book has chapter steps). Every copy of the button (the steps row, the Jump sheet) shows the same state. From the
+  /** "Fine position": the slider, folded away on a phone when the book has chapter steps (the lantern keeps a thin lit
+   *  line there). Every copy of the button (the steps row, the Jump sheet) shows the same state. From the
    *  sheet it closes the sheet first, then puts focus on the slider. */
-  const foldedSlider = () => matchMedia("(max-width: 1100px)").matches;
+  const foldedSlider = () => matchMedia("(max-width: 640px)").matches;
   function setFine(on) {
     wrap.classList.toggle("fine", on);
     for (const b of document.querySelectorAll(".step-fine")) b.setAttribute("aria-expanded", String(on));
@@ -1145,20 +1147,17 @@ export function mountReader(root) {
       if (want != null) moveTo(want);
     });
 
-    // The ruler, pinned under the head on every tab: what you've read is lit, what is ahead stays dark. The real range
-    // input sits transparent over a decorative rail (tick marks), so keyboard and touch work as for any slider.
+    // The lantern, floating at the foot of the list on every tab but Read (whose progress line is the same bar): what
+    // you've read is lit up to the orb, what is ahead stays dark. The real range input sits transparent over a decorative
+    // rail (tick marks), so keyboard and touch work as for any slider.
     el.track = h("div.track", h("div.rail", { "aria-hidden": "true" }, el.ticks), el.range);
-    // One bar for one value: the step buttons, the percentage, the track and the chapter (the Jump button). From 1100px
-    // down, with chapter steps, the steps row's ticks are the track and the slider folds into "Fine position" (css).
-    el.position = h("section.ruler", { "aria-label": "Reading position" },
-      h("div.step-btns", prev, next), el.pct, el.track, el.jumpBtn);
-    // The chapter steps: one tick per chapter and "I finished Chapter N", the main way to move for a book read elsewhere.
-    el.stepTrack = h("div.step-track");
-    el.stepWhere = h("span.step-where");
-    el.finishBtn = h("button.btn.primary.small.step-finish", { type: "button", on: { click: () => { const c = stepState().next; if (c) moveTo(c.to); } } });
-    el.fineBtn = fineButton();
-    el.steps = h("section.steps", { "aria-label": "Chapters you have finished" }, el.stepWhere, el.stepTrack,
-      h("div.step-acts", el.finishBtn, h("button.btn.quiet.small.step-part", { type: "button", "aria-haspopup": "dialog", on: { click: openJump } }, "Part way"), el.fineBtn));
+    // "I finished Chapter N" is the one way forward for a book read elsewhere (the Overview's card has its own copy).
+    el.finishBtn = h("button.btn.primary.step-finish", { type: "button", hidden: true, on: { click: () => { const c = stepState().next; if (c) moveTo(c.to); } } });
+    // On a phone the track is a thin lit line; the real slider comes back through "Fine position" in the Jump sheet.
+    el.mtrack = h("span.mtrack", { "aria-hidden": "true" }, h("i"));
+    el.people = h("button.lt-people", { type: "button", hidden: true, on: { click: () => selectTab("cast") } });
+    el.position = h("section.ruler.lantern", { "aria-label": "Reading position" },
+      h("div.step-btns", prev, next), h("div.lt-pos", el.pct, el.jumpBtn), el.track, el.mtrack, el.finishBtn, el.people);
     // Secondary lines sit under the ruler only when they have something to say.
     el.sub = h("div.ruler-sub", el.source, el.hint, el.setting, el.headFacts, el.notice);
     placeJump();
@@ -1171,14 +1170,13 @@ export function mountReader(root) {
     // The Connections tab's side panel sits in the same right-hand place as the entry.
     el.mapSide = h("div.map-side");
     mainPanel = el.panel;
-    el.split = h("div.rd-split", h("section.rd-list", el.tabs, el.panel), el.pane, el.mapSide, companion.pane);
+    el.split = h("div.rd-split", h("section.rd-list", el.tabs, el.panel, el.position), el.pane, el.mapSide, companion.pane);
     el.panel.addEventListener("keydown", onListKey);
 
     // The overflow (Edit, Switch book) lives in the phone app bar's slot; the slot is hidden beside the rail and emptied on every route change.
     // A read-only community preview has neither Edit nor Switch book: no button then.
     document.getElementById("appbar-slot")?.replaceChildren(...(canEdit() || !preview ? [el.moreBtn] : []));
-    el.stepTicks = null;
-    clear(wrap, head, preview ? previewStrip(preview.info) : null, el.position, el.steps, el.sub, el.series, el.split);
+    clear(wrap, head, preview ? previewStrip(preview.info) : null, el.sub, el.series, el.split);
     paintTicks();
     paintChapters();
     paint();
@@ -1438,19 +1436,28 @@ export function mountReader(root) {
     const o = ol.getBoundingClientRect(), c = cur.getBoundingClientRect();
     ol.scrollLeft += c.left - o.left - (o.width - c.width) / 2;
   }
-  /** The steps row under the ruler, painted on every position change without rebuilding the ticks. */
+  /** What the steps say, on the lantern: "I finished Chapter N" (the chapter after the position, gated by stepState) and
+   *  the where-you-are sentence as the bar's accessible name. The ticks live in the Overview's card and the Jump sheet. */
   function paintSteps() {
-    if (!el.steps) return;
     const list = stepChapters();
-    el.steps.hidden = !list.length;
     wrap.classList.toggle("has-steps", list.length > 0);
-    if (!list.length) return;
-    if (!el.stepTicks || el.stepTicks.childElementCount !== list.length) clear(el.stepTrack, el.stepTicks = stepTicks());
-    else markTicks(el.stepTicks);
-    el.stepWhere.textContent = whereText();
-    const { next } = stepState();
-    el.finishBtn.hidden = !next;
-    if (next) el.finishBtn.textContent = `I finished ${nextName(stepState())}`;
+    const st = stepState();
+    const label = finishLabel(st);
+    el.finishBtn.hidden = !label;
+    if (label) el.finishBtn.textContent = label;
+    el.position.setAttribute("aria-label", lanternLabel(st, s.p));
+  }
+  /** The people button on the phone's lantern: up to two faces and the count of people and creatures met, from the
+   *  view at the position (whoIsWho, the Overview's own list), so it never counts someone the position has not reached. */
+  function paintPeople() {
+    const sum = peopleSummary(whoIsWho(), initials);
+    const key = sum ? `${sum.count}|${sum.faces.join(",")}` : "";
+    if (el.people.dataset.key === key) return;
+    el.people.dataset.key = key;
+    el.people.hidden = !sum;
+    if (!sum) { clear(el.people); return; }
+    el.people.setAttribute("aria-label", sum.label);
+    clear(el.people, sum.faces.map((f) => h("span.lt-av", { "aria-hidden": "true" }, f)), h("span.lt-n.num", { "aria-hidden": "true" }, String(sum.count)));
   }
 
   /** Tick marks on the ruler (each with its chapter as a tooltip; Part and Book starts stronger), and the end of the index. */
@@ -1481,7 +1488,7 @@ export function mountReader(root) {
     (el.chTicks || []).forEach((t, i) => {
       if (names[i] != null && t.title !== names[i]) t.title = names[i];
       const c = s.map.chapters[i];
-      if (c) t.classList.toggle("part", /^(part|book)\b/i.test(c.title) && chapterIsReached(c));
+      if (c) { const reached = chapterIsReached(c); t.classList.toggle("part", /^(part|book)\b/i.test(c.title) && reached); t.classList.toggle("read", reached); }
     });
   }
 
@@ -1586,6 +1593,7 @@ export function mountReader(root) {
     paintSource();
     paintLastSetting();
     paintSteps();
+    paintPeople();
     paintChapters();
 
     const notices = [];
