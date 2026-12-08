@@ -158,6 +158,7 @@ export function mountReader(root) {
     position: askPosition,
     view: () => s.view,
     examples: askExamples, canOpen: canOpenCite, open: openCite, citeLabel: askCiteLabel, hasBook: () => canRead(),
+    where: () => whereText(),
     onStatus: () => { if (!disposed && el.tabs) paintTabs(); },
   });
   if (!preview) ask.refreshStatus();
