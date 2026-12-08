@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.55.0](https://github.com/nightspine/lorekeeper/compare/v0.54.0...v0.55.0) (2026-12-08)
+
+
+### Features
+
+* lantern ask: a conversation card beside the page ([#340](https://github.com/nightspine/lorekeeper/issues/340)) ([194b54b](https://github.com/nightspine/lorekeeper/commit/194b54bac6daf4e51a2cf8112920a94d47b5fa43))
+* lantern bar: the reader's position as one floating bar ([#341](https://github.com/nightspine/lorekeeper/issues/341)) ([28572d4](https://github.com/nightspine/lorekeeper/commit/28572d4ef25208a748ad6f843050762fd911d491))
+* lantern home and library: hero card and cover shelf ([#338](https://github.com/nightspine/lorekeeper/issues/338)) ([9a2144d](https://github.com/nightspine/lorekeeper/commit/9a2144d38d2c135ed1a00365df8bbb611f988102))
+
 ## [0.54.0](https://github.com/nightspine/lorekeeper/compare/v0.53.0...v0.54.0) (2026-12-08)
 
 
