@@ -95,7 +95,7 @@ export function passwordForm({ onSaved, requireCurrent = true, currentHint = nul
 /** The app mark, the same file the rail shows. */
 const mark = () => h("img.brand-mark", { src: "/static/icons/mark-small.svg", alt: "", width: "22", height: "22" });
 
-/** Signed out there is no rail, so the brand row carries the theme switch. */
+/** Signed out there is no rail, so the brand row at the head of the card carries the theme switch. */
 function brand() {
   const dark = (document.documentElement.dataset.theme || "dark") === "dark";
   const label = dark ? "Switch to light theme" : "Switch to dark theme";
@@ -137,8 +137,8 @@ export function mountLogin(root) {
   const setup = state.session.setup;
   root.append(h("div.auth-page",
     h("div.auth-col",
-      brand(),
-      h("section.card.card-pad.auth-card", { "aria-labelledby": "login-title" },
+      h("section.card.raised.auth-card", { "aria-labelledby": "login-title" },
+        brand(),
         h("div.stack-12",
           h("div", h("h1#login-title", "Sign in"),
             h("p.muted", "Your library, runs and keys are behind this sign-in.")),
@@ -157,8 +157,8 @@ export function mountPassword(root) {
   const form = passwordForm({ onSaved: () => refreshSession(next), currentHint: "The one you just signed in with." });
   root.append(h("div.auth-page",
     h("div.auth-col",
-      brand(),
-      h("section.card.card-pad.auth-card", { "aria-labelledby": "pw-title" },
+      h("section.card.raised.auth-card", { "aria-labelledby": "pw-title" },
+        brand(),
         h("div.stack-12",
           h("div", h("h1#pw-title", "Choose a new password"),
             h("p.muted", "Before it changes anything, the server asks once more for the password you signed in with. Then choose your own: a sentence you will remember beats a short scramble.")),
