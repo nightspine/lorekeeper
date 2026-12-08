@@ -1,18 +1,18 @@
 /* Feature styles layered after the area files, in this order: first-run demo, build screen, command palette, the phone shell and Reader chrome, Connections display menu. */
 
 /* ================= demo ================= */
-/* _demo: scratch stylesheet for one work stream; folded into the area files afterwards. */
-.demo-first { display: grid; gap: var(--space-4); padding: var(--space-6) 0; }
-.demo-panel { display: flex; align-items: center; gap: var(--space-6); padding: var(--space-5) 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.demo-panel .cover { flex: none; }
+/* The bundled example (examplecard.js): a card on Home, a tile inside the Library's books card. */
+.demo-first { display: grid; gap: var(--space-4); }
+.demo-panel { display: flex; align-items: center; gap: var(--space-6); padding: var(--space-4); border-radius: var(--r-tile); background: var(--pane-2); }
+.demo-panel .cover { flex: none; box-shadow: inset 5px 0 0 rgb(0 0 0 / .28), var(--e1); }
 .demo-text { display: grid; gap: var(--space-3); justify-items: start; min-width: 0; }
-.demo-text h2 { margin: 0; color: var(--text); text-wrap: balance; }
+.demo-text h2 { margin: 0; color: var(--text); text-wrap: balance; font-size: var(--text-xl); letter-spacing: var(--track-tight); }
 .demo-text p { margin: 0; color: var(--text-2); max-width: 52ch; }
 .demo-then { margin: 0; color: var(--text-3); font-size: var(--text-s); }
 .demo-then a, .demo-link { color: var(--text-2); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .demo-then a:hover, .demo-link:hover { color: var(--text); }
 .library:has(#lib-upload:focus-visible) .demo-link, .demo-then a:focus-visible { outline: 3px solid var(--beacon); outline-offset: 2px; border-radius: 4px; }
-.demo-panel.compact, section.demo-panel.compact { display: flex; align-items: center; gap: var(--space-4); padding: 10px 0; margin-bottom: var(--space-4); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.demo-panel.compact, section.demo-panel.compact { display: flex; align-items: center; gap: var(--space-4); padding: 10px 12px; margin-bottom: var(--space-4); }
 .demo-line { flex: 1; margin: 0; color: var(--text-2); min-width: 0; }
 @media (max-width: 640px) {
   /* the example card on a phone: a small cover beside the words, as Home's Continue reading card */

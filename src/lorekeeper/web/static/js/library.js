@@ -110,7 +110,15 @@ export function mountLibrary(root) {
     icon("sliders"), h("span.lib-filter-txt", "Filter and sort"), h("span.n", { "aria-hidden": "true" }));
   const list = h("div.lib-list");
   const pane = h("aside.lib-pane", { "aria-label": "Book details", hidden: true });
-  const split = h("div.lib-split", list, pane);
+  // The head, then the books as one card (the filter row, the Book Orbit warning and the list) with the chosen book's
+  // pane as a second card beside it.
+  toolbar = h("div.lib-toolbar", { hidden: true },   // shown once there are books to filter
+    showGroup,
+    h("label.lib-from", h("span", "From"), sourceSel),
+    h("label.lib-from.lib-sort", h("span", "Sort"), sortSel),
+    boNote,
+    h("div.seg.lib-view", { role: "group", "aria-label": "View" }, viewBtns));
+  const split = h("div.lib-split", h("div.lib-card", toolbar, boWarn, list), pane);
   root.append(h("div.library",
     h("header.page-head.lib-head",
       h("div.lib-title", h("h1", "Library"), count),
@@ -118,13 +126,6 @@ export function mountLibrary(root) {
         h("div.search.lib-search-wrap", icon("search"), search, h("kbd.kbd", { "aria-hidden": "true" }, "/")),
         filterBtn,
         h("label.btn.primary.lib-add", { for: "lib-upload", title: "Add an EPUB" }, icon("upload"), h("span.lib-add-txt", "Add an EPUB")), upload)),
-    toolbar = h("div.lib-toolbar", { hidden: true },   // shown once there are books to filter
-      showGroup,
-      h("label.lib-from", h("span", "From"), sourceSel),
-      h("label.lib-from.lib-sort", h("span", "Sort"), sortSel),
-      boNote,
-      h("div.seg.lib-view", { role: "group", "aria-label": "View" }, viewBtns)),
-    boWarn,
     split));
   clear(list, loading("Loading your library…"));
 
@@ -228,7 +229,7 @@ export function mountLibrary(root) {
     const srcCount = { all: books.length, bookorbit: n((b) => b.source === "bookorbit"), upload: n((b) => b.source === "upload") };
     // Repainted in place: the pressed button keeps focus across a reload.
     const had = showGroup.contains(document.activeElement) ? document.activeElement.dataset.k : null;
-    clear(showGroup, SHOWS.map(([k, label]) => h("button.lib-filter", { type: "button", dataset: { k }, "aria-pressed": String(s.show === k),
+    clear(showGroup, SHOWS.map(([k, label]) => h("button.lib-filter.filter-chip", { type: "button", dataset: { k }, "aria-pressed": String(s.show === k),
       on: { click: () => { s.show = k; paintFilters(); paintList(); persist(); } } }, label, h("span.n", fmtInt(showCount[k])))));
     if (had) showGroup.querySelector(`[data-k="${had}"]`)?.focus();
     showMore();

@@ -17,6 +17,7 @@ export function exampleCard(d, { then = null } = {}) {
     h("div.demo-panel",
       cover({ title: d.title, authors: d.authors || [] }, "lg"),
       h("div.demo-text",
+        h("span.chip.demo-tag", "Example"),
         h("h2", { id: "demo-head" }, `Read ${d.title} with a companion that never spoils`),
         h("p", "Mark the last chapter you finished. The cast, places and events appear only as far as you've read."),
         h("a.btn.primary", { href: exampleHref(d) }, icon("book-open"), EXAMPLE_BUTTON))),

@@ -1,12 +1,14 @@
-// Home: the books that have an index, as covers, with where the person is in each; the book read last as the hero
-// with Continue reading; the rest of the library (Book Orbit and uploads with no index) as a quiet side section that
-// leads to the full Library. Positions come only from the Reading list (reading.js): what the person set themselves,
-// never anything from an index, so nothing past a position is named or counted here.
+// Home: the book read last as a hero card with its own lit track (Continue reading), the books that have an index as a
+// shelf of cover cards with where the person is in each, and the rest of the library (Book Orbit and uploads with no
+// index) as a side card that leads to the full Library. Positions come only from the Reading list (reading.js): what the
+// person set themselves, never anything from an index, so nothing past a position is named or counted here, and the
+// track is lit up to the position and dark after it (homelit.js), with no chapter list, tick or title beyond it.
 import { api } from "./api.js";
 import { parseHash } from "./app.js";
 import { cover, partLine } from "./build.js";
 import { currentHash } from "./openversion.js";
-import { readingLine, readingList, onReading } from "./reading.js";
+import { readingLine, readingList, readingParts, onReading } from "./reading.js";
+import { heroFacts, litTrack } from "./homelit.js";
 import { clear, fmtInt, h, icon, loadError, loading, toast } from "./dom.js";
 import { exampleCard } from "./examplecard.js";
 
@@ -41,8 +43,16 @@ function whereLine(b, entry) {
   return b.finished ? "Finished in Book Orbit" : "Not started";
 }
 
+/** A shelf card's progress: a flat lit bar, no orb (the hero's track carries the one glow). Decorative: the line above says it. */
 function bar(p) {
-  return h("span.home-bar", { "aria-hidden": "true" }, h("i", { style: { width: `${Math.round(p * 1000) / 10}%` } }));
+  return h("span.home-bar", { "aria-hidden": "true" }, h("i", { style: { width: litTrack(p).width } }));
+}
+
+/** The hero's track: lit to the position with the orb on it, dark after it. Its label is the only text. */
+function track(p) {
+  const t = litTrack(p);
+  return h("div.home-track", { role: "img", "aria-label": t.label },
+    h("span.lit", { style: { width: t.width } }), h("span.orb", { style: { left: t.width } }));
 }
 
 export function mountHome(root) {
@@ -97,6 +107,8 @@ export function mountHome(root) {
       .sort((x, y) => (y.entry?.at || 0) - (x.entry?.at || 0) || updatedAt(y.b) - updatedAt(x.b) || x.b.title.localeCompare(y.b.title));
     const hero = mine.find((m) => m.entry && isReady(m.b) && m.entry.p < 0.995) || null;
     const rest = books.filter((b) => b.status === "missing");
+    body.classList.toggle("has-hero", Boolean(hero));
+    body.classList.toggle("first-run", !mine.length);
     clear(body,
       h("div.home-main",
         h("header.home-head",
@@ -111,16 +123,18 @@ export function mountHome(root) {
 
   function heroCard({ b, entry }) {
     const href = currentHash(b, entry);
+    const f = heroFacts(entry);
+    const where = readingParts(entry);
     return h("section.home-hero", { "aria-labelledby": "home-hero-title" },
       h("a.home-hero-cover", { href, tabindex: "-1", "aria-hidden": "true" }, cover(b, "lg")),
       h("div.home-hero-text",
         h("p.home-kicker", "Continue reading"),
         h("h2", { id: "home-hero-title" }, b.title),
         authors(b) ? h("p.home-author", authors(b)) : null,
-        h("p.home-where", readingLine(entry)),
-        bar(entry.p),
+        h("p.home-where", h("b", where.pct), f.chapter ? h("span", `in ${f.chapter}`) : null),
+        track(f.p),
         h("div.home-hero-actions",
-          h("a.btn.primary.home-continue", { href }, icon("book-open"), "Continue reading"),
+          h("a.btn.primary.lg.home-continue", { href }, icon("book-open"), "Continue reading"),
           h("a.link.home-details", { href: bookHref(b), "aria-label": `Book details, ${b.title}` }, "Book details"))));
   }
 
@@ -136,11 +150,12 @@ export function mountHome(root) {
     const building = b.status === "building";
     const href = building ? (b.job ? `#/studio/job/${b.job.id}` : null) : (entry ? currentHash(b, entry) : readerHref(b));
     const where = whereLine(b, entry);
+    const state = building ? "building" : entry ? "lit" : "new";
     return h("li.home-card",
       h(href ? "a.home-card-link" : "div.home-card-link", { href, "aria-label": `${b.title}, ${where}` },
         cover(b, "md"),
         h("span.home-card-title", b.title),
-        h("span.home-card-where", { class: building ? "home-building" : null }, where),
+        h("span.home-card-where", { class: `is-${state}` }, where),
         entry && !building ? bar(entry.p) : null),
       h("a.link.home-details.home-card-details", { href: bookHref(b), "aria-label": `Book details, ${b.title}` }, "Details"));
   }
