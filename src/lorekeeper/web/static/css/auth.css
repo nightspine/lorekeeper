@@ -8,7 +8,7 @@ main[data-route="login"], main[data-route="password"] { padding: 0; }
 .auth-brand .brand-name { font-size: 20px; }
 .auth-brand .brand-mark { width: 32px; height: 32px; }
 .auth-brand .icon-btn { margin-left: auto; }
-.auth-card { border-top: 0; padding: 0; }
+.auth-card { padding: 0; background: none; border-radius: 0; box-shadow: none; }   /* the sign-in column stays flat on the canvas until its own stage */
 /* The page's title at the display size, above any page title in the app. */
 .auth-card h1 { font-size: var(--text-2xl); letter-spacing: -.015em; line-height: 1.2; margin: 0 0 var(--space-2); }
 .auth-card .muted { margin: 0; text-wrap: balance; }
