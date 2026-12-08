@@ -50,13 +50,14 @@
 
 /* Cloud models: one table, a row per provider */
 .provs { min-width: 860px; }
+table.data.provs :is(th, td) { padding-left: 8px; padding-right: 8px; }   /* the 14px scale and the floating rail take 12px each of the room the 2-pane layout had at 1440 */
 .provs > tbody > tr.prov > :is(th, td) { padding-top: 8px; padding-bottom: 8px; }
 .provs .pn { white-space: nowrap; }
 .provs .ps { width: 1%; white-space: nowrap; }
-.provs .pk { min-width: 220px; }
+.provs .pk { min-width: 180px; }
 .provs .pm { white-space: nowrap; }
 .provs .pp { width: 1%; white-space: nowrap; }
-.provs .pi { min-width: 190px; font-size: var(--text-sm); }
+.provs .pi { min-width: 170px; font-size: var(--text-sm); }
 .provs .pa { width: 1%; }
 .provs .act { display: flex; justify-content: flex-end; gap: 6px; }
 .provs tr.open, .provs tr.expanded, .provs tr.prov-more { background: var(--sel); }

@@ -101,7 +101,7 @@
 .g-face .art-face-btn { width: 120px; aspect-ratio: 3 / 4; }
 
 /* ---- the lightbox ---- */
-dialog.lightbox { position: fixed; inset: 0; margin: auto; padding: 0; width: min(1100px, calc(100% - 40px)); max-width: none; max-height: calc(100dvh - 40px); border: 1px solid var(--line-2); border-radius: var(--radius-m); background: var(--pane); color: var(--text); box-shadow: var(--shadow); overflow: hidden; }
+dialog.lightbox { position: fixed; inset: 0; margin: auto; padding: 0; width: min(1100px, calc(100% - 40px)); max-width: none; max-height: calc(100dvh - 40px); border: 0; border-radius: var(--r-card); background: var(--pane); color: var(--text); box-shadow: var(--e3); overflow: hidden; }
 dialog.lightbox[open] { display: block; animation: toast-in var(--dur-slow) var(--ease); }
 /* The picture viewer covers the page: a dim scrim let the rail, the Reader and the entry pane's own close button show
    beside it, so two close buttons were on screen. Dark in both themes, as a picture is best seen on dark ground. */

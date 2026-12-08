@@ -60,7 +60,7 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
 .read-back[hidden] { display: none; }
 /* A skip link at the top of the text, seen only when focused: it reaches the progress line without the names. */
 /* Fixed, so focusing it never scrolls the text (a scroll in Read moves the position). */
-.read-skip { position: fixed; left: 50%; top: calc(var(--topbar-h) + var(--ruler-h) + 64px); z-index: 36; transform: translateX(-50%); padding: 8px 14px; border-radius: var(--radius); background: var(--pane); border: 1px solid var(--line-2); box-shadow: var(--shadow); color: var(--beacon); font: 600 var(--text-sm)/1.2 var(--font-ui); text-decoration: none; white-space: nowrap; }
+.read-skip { position: fixed; left: 50%; top: calc(var(--topbar-h) + var(--ruler-h) + 64px); z-index: 36; transform: translateX(-50%); padding: 8px 16px; border-radius: var(--r-full); background: var(--pane-3); border: 0; box-shadow: var(--e2); color: var(--beacon); font: 600 var(--text-sm)/1.2 var(--font-ui); text-decoration: none; white-space: nowrap; }
 .read-skip:not(:focus) { width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); border: 0; box-shadow: none; }
 /* Reading, the tab row stays pinned under the ruler (the phone pins it under the app bar below), so every other tab is
    one tap away at any depth of the text. */
@@ -70,7 +70,7 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
 .read-aa-glyph { font: 700 14px/1 var(--font-ui); letter-spacing: -.01em; }
 
 /* The card for a name, and the Aa menu: a popover beside the text above 640px, a bottom sheet on a phone. */
-.rd-card.pop { position: absolute; z-index: 35; padding: 16px; background: var(--pane); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: var(--shadow); font: 400 var(--text-base)/1.5 var(--font-ui); }
+.rd-card.pop { position: absolute; z-index: 35; padding: 16px; background: var(--pane-3); border: 0; border-radius: var(--r-tile); box-shadow: var(--e2); font: 400 var(--text-base)/1.5 var(--font-ui); }
 .rd-card-close { position: absolute; top: 6px; right: 6px; }
 .rd-card-ent + .rd-card-ent { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .rd-card-head { display: flex; align-items: center; gap: 12px; padding-right: 28px; }
@@ -90,9 +90,9 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
 .read-pref { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; border-top: 1px solid var(--line); }
 .read-pref:first-child { border-top: 0; }
 .read-pref-label { font-size: var(--text-s); color: var(--text-2); white-space: nowrap; }
-.read-seg { display: inline-flex; padding: 2px; border: 1px solid var(--line-2); border-radius: var(--radius); }
-.read-seg-btn { min-height: 28px; padding: 0 10px; border: 0; border-radius: 4px; background: none; color: var(--text-2); font: 600 12px/1 var(--font-ui); cursor: pointer; }
-.read-seg-btn[aria-pressed="true"] { background: var(--pane-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
+.read-seg { display: inline-flex; gap: 2px; padding: 3px; border: 0; border-radius: var(--r-full); background: var(--pane-2); }
+.read-seg-btn { min-height: 28px; padding: 0 12px; border: 0; border-radius: var(--r-full); background: none; color: var(--text-2); font: 600 12px/1 var(--font-ui); cursor: pointer; }
+.read-seg-btn[aria-pressed="true"] { background: var(--pane-4); color: var(--text); box-shadow: inset 0 0 0 1px var(--beacon); }
 .read-seg-btn:focus-visible { outline: 2px solid var(--beacon); outline-offset: 1px; }
 .read-size { display: inline-flex; align-items: center; gap: 6px; }
 .read-size-out { min-width: 4ch; text-align: center; font-size: var(--text-s); font-variant-numeric: tabular-nums; }

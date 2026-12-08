@@ -11,7 +11,7 @@
 
 
 .g-search { position: relative; }
-.g-matches { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; right: 0; padding: var(--space-1); border-radius: var(--radius-m); background: var(--pane); border: 1px solid var(--edge); box-shadow: var(--shadow); display: grid; }
+.g-matches { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; right: 0; padding: var(--space-1); border-radius: var(--r-tile); background: var(--pane-3); border: 0; box-shadow: var(--e2); display: grid; }
 .g-matches[hidden] { display: none; }
 .g-matches button, .g-matches [role="option"] { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 10px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text); text-align: left; cursor: pointer; font-size: var(--text-sm); font-weight: 500; }
 .g-matches button:hover, .g-matches button:focus-visible, .g-matches [role="option"]:hover, .g-matches [role="option"][aria-selected="true"] { background: var(--glass-hover); }
@@ -176,7 +176,7 @@ h3.g-pick { margin: 0; font-size: 16px; }
 .g-legend .l-tie { border-top: 2px solid color-mix(in srgb, var(--k) 70%, transparent); }
 .g-tie-swatch { width: 14px; height: 0; border-top: 2px solid var(--k); flex: none; }
 .g-hit { stroke: transparent; stroke-width: 12px; vector-effect: non-scaling-stroke; cursor: pointer; pointer-events: stroke; }
-.g-island-tip { position: absolute; top: 12px; left: 12px; padding: 6px 12px; border-radius: var(--radius-s); border: 1px solid var(--edge); background: color-mix(in srgb, var(--bg) 85%, transparent); font-size: var(--text-sm); font-weight: 600; color: var(--text-2); pointer-events: none; }
+.g-island-tip { position: absolute; top: 12px; left: 12px; padding: 6px 12px; border-radius: var(--r-full); border: 0; background: color-mix(in srgb, var(--pane-3) 92%, transparent); font-size: var(--text-sm); font-weight: 600; color: var(--text-2); pointer-events: none; }
 
 @media (max-width: 640px) {
   .g-stage { min-height: 0; }
@@ -185,7 +185,7 @@ h3.g-pick { margin: 0; font-size: 16px; }
   /* On a phone a selection opens as a sheet over the bottom of the screen, so the map stays in view and the
      buttons are within reach instead of a screen-length scroll below the legend. */
   .g-panel.has-sel { position: fixed; z-index: 35; left: 0; right: 0; bottom: var(--tabbar-h, calc(56px + env(safe-area-inset-bottom, 0px))); top: auto; max-height: min(32dvh, 280px); overflow: auto; overflow-x: hidden;
-    overscroll-behavior: contain; border: 1px solid var(--line-2); border-bottom: 0; border-radius: 12px 12px 0 0; margin: 0;
+    overscroll-behavior: contain; border: 0; border-radius: var(--r-card) var(--r-card) 0 0; margin: 0;
     padding: 24px var(--space-4) var(--space-4); box-shadow: var(--shadow); background: var(--pane);
     animation: drawer-up 220ms var(--ease); transition: transform 180ms var(--ease); }
   .g-panel.has-sel::before { content: ""; position: absolute; top: 8px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--line-2); }

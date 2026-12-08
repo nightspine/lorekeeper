@@ -210,7 +210,7 @@ table.books { table-layout: fixed; width: 100%; }
 .switch-list .cover-xs { width: 28px; }
 .switch-text { display: grid; flex: 1; min-width: 0; }
 .switch-text .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.spoiler-shield { display: grid; justify-items: center; gap: var(--space-2); text-align: center; padding: var(--space-6) var(--space-4); border-radius: var(--radius); border: 1px dashed var(--edge-lit); background: var(--glass); }
+.spoiler-shield { display: grid; justify-items: center; gap: var(--space-2); text-align: center; padding: var(--space-6) var(--space-4); border-radius: var(--r-tile); border: 1px dashed var(--edge-ctl); background: var(--pane-2); }
 .spoiler-shield .svg-icon { width: 28px; height: 28px; color: var(--beacon); }
 .spoiler-shield h3 { margin: var(--space-1) 0 0; }
 .spoiler-shield p { margin: 0 0 var(--space-2); max-width: 42ch; }
@@ -233,7 +233,7 @@ body:has(#lib-upload:focus-visible) label[for="lib-upload"] { outline: 2px solid
 /* Below 1100px the pane floats over the right edge instead of taking a column. */
 @media (max-width: 1100px) {
   .lib-split.with-pane { grid-template-columns: minmax(0, 1fr); background: none; }
-  .lib-pane { position: fixed; z-index: 45; top: calc(var(--topbar-h) + 12px); right: 12px; bottom: 12px; width: min(360px, calc(100vw - 24px)); max-height: none; background: var(--pane); border: 1px solid var(--line-2); border-radius: var(--radius-m); box-shadow: var(--shadow); }
+  .lib-pane { position: fixed; z-index: 45; top: calc(var(--topbar-h) + 12px); right: 12px; bottom: 12px; width: min(360px, calc(100vw - 24px)); max-height: none; background: var(--pane); border: 0; border-radius: var(--r-card); box-shadow: var(--e3); }
   .books :is(th, td).c-date { display: none; }
 }
 @media (max-width: 860px) {

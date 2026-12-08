@@ -4,7 +4,7 @@
 /* ---- Ready-made block on the build page ---- */
 .ready { display: grid; gap: var(--space-3); }
 .ready[hidden] { display: none; }
-.ready-card { display: grid; gap: var(--space-2); align-content: start; min-height: 96px; padding: var(--space-3) var(--space-4); background: var(--pane); border: 1px solid var(--line); border-radius: 6px; }
+.ready-card { display: grid; gap: var(--space-2); align-content: start; min-height: 96px; padding: var(--space-3) var(--space-4); background: var(--pane); border: 0; border-radius: var(--r-tile); box-shadow: var(--e1); }
 .ready-card p { margin: 0; }
 .ready-line { font-size: var(--text-md); font-weight: 600; letter-spacing: -.01em; }
 .ready-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-top: var(--space-2); }
