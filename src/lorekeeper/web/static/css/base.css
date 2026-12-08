@@ -315,9 +315,10 @@ textarea.input { padding: 10px 14px; line-height: 1.5; }
 .select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%); background-position: calc(100% - 19px) 52%, calc(100% - 14px) 52%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 36px; }
 .select option { background: var(--pane-2); color: var(--text); }
 
-/* The switch: a pill track with a round thumb. Off is a --pane-4 track on a control edge; on is beacon. */
+/* The switch: a pill track with a round thumb. Off is a --pane-2 track inside a --edge-ctl edge (3:1 against the track and
+   against every card it sits on); on is beacon. --edge-ctl is never drawn on --pane-4. */
 .switch { display: flex; align-items: flex-start; gap: var(--space-3); cursor: pointer; }
-.switch input { appearance: none; flex: none; width: 40px; height: 24px; margin: 0; border-radius: var(--r-full); background: var(--pane-4); border: 1px solid var(--edge-ctl); position: relative; cursor: pointer; transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease); }
+.switch input { appearance: none; flex: none; width: 40px; height: 24px; margin: 0; border-radius: var(--r-full); background: var(--pane-2); border: 1px solid var(--edge-ctl); position: relative; cursor: pointer; transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease); }
 .switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--text-2); transition: transform var(--dur) var(--ease-soft), background-color var(--dur) var(--ease); }
 .switch input:checked { background: var(--beacon); border-color: transparent; }
 .switch input:checked::after { transform: translateX(16px); background: var(--beacon-ink); }
