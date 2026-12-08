@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const js = join(here, "../../src/lorekeeper/web/static/js");
-const { castCount, splitCast } = await import(join(js, "castsplit.js"));
+const { castCount, castParts, splitCast } = await import(join(js, "castsplit.js"));
 const { view } = await import(join(js, "gating.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
@@ -112,4 +112,38 @@ test("the count sentence", () => {
   assert.equal(castCount([{ type: "person" }, { type: "person" }]), "2 people you've met.");
   assert.equal(castCount([{ type: "person" }, { type: "creature" }]), "2 people and creatures you've met.");
 });
+
+// ---- nobody in the current chapter yet: the sections are decided independently ----
+test("an empty current chapter keeps 'Met earlier' with everyone met and leaves out 'In this chapter'", () => {
+  const rows = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  const parts = castParts(rows, new Set(), null);                      // split mode, nobody in this chapter
+  assert.deepEqual(parts.inChapter, []);
+  assert.deepEqual(parts.earlier.map((e) => e.id), ["a", "b", "c"]);
+  assert.equal(parts.earlierHead, true, "the split is on, so the earlier list says so");
+  const flat = castParts(rows, null, null);                            // A to Z, a search
+  assert.equal(flat.earlierHead, false);
+  assert.deepEqual(flat.earlier.map((e) => e.id), ["a", "b", "c"]);
+});
+test("castParts keeps the order, never invents a row, and sinks only the named-by-nothing ones", () => {
+  const rows = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+  const parts = castParts(rows, new Set(["b"]), new Set(["d"]));
+  assert.deepEqual(parts.inChapter.map((e) => e.id), ["b"]);
+  assert.deepEqual(parts.earlier.map((e) => e.id), ["a", "c"]);
+  assert.deepEqual(parts.quiet.map((e) => e.id), ["d"]);
+  assert.equal(parts.inChapter.length + parts.earlier.length + parts.quiet.length, rows.length);
+});
+test("on Dracula, at a position with nobody in the chapter yet, everyone visible is 'Met earlier'", () => {
+  let found = 0;
+  for (let i = 0; i < N; i++) {
+    const out = run(book.anchors[i].id);
+    if (!out.out || out.out.inChapter.length || !out.out.earlier.length) continue;
+    found++;
+    const parts = castParts(out.out.earlier, new Set(), null);
+    assert.equal(parts.earlier.length, out.people.length);
+    assert.equal(parts.earlierHead, true);
+    for (const e of parts.earlier) assert.ok(pos(rawOf(e.id).from) <= out.p + 1e-12, `${e.name} is past the position`);
+  }
+  assert.ok(found > 0, "no such position on the example");
+});
+
 process.exit(failed ? 1 : 0);

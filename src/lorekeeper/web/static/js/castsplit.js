@@ -36,3 +36,18 @@ export function castCount(people) {
   const noun = people.every((e) => e.type === "person") ? (n === 1 ? "person" : "people") : (n === 1 ? "person or creature" : "people and creatures");
   return `${n} ${noun} you've met.`;
 }
+
+/**
+ * The parts of one type's list. `rows` are its rows in order; `hereIds` the ids of the split's "In this chapter" (a Set),
+ * or null outside split mode (A to Z, a search, a type that is not split); `quietIds` the ids that no visible event names
+ * yet, only when that sink applies, else null. Each part is decided on its own: with nobody in the chapter yet, "Met
+ * earlier" is still the list of everyone met (a flat list would hide that the split is on), and the empty "In this
+ * chapter" is left out. `earlierHead` says whether "Met earlier" carries a heading (always in split mode).
+ */
+export function castParts(rows, hereIds, quietIds = null) {
+  const inChapter = hereIds ? rows.filter((e) => hereIds.has(e.id)) : [];
+  const rest = hereIds ? rows.filter((e) => !hereIds.has(e.id)) : rows;
+  const quiet = quietIds ? rest.filter((e) => quietIds.has(e.id)) : [];
+  const earlier = quietIds ? rest.filter((e) => !quietIds.has(e.id)) : rest;
+  return { inChapter, earlier, quiet, earlierHead: Boolean(hereIds) && (earlier.length > 0 || quiet.length > 0) };
+}

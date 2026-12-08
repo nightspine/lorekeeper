@@ -11,7 +11,7 @@ import { signedOutLine } from "./bookorbit.js";
 import { view as gate } from "./gating.js";
 import { overviewPicture, rowPictures } from "./chapterpics.js";
 import { artChapterKeys, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
-import { castCount, splitCast } from "./castsplit.js";
+import { castCount, castParts, splitCast } from "./castsplit.js";
 import { finishLabel, lanternLabel, markStepTicks, markTrackTicks, peopleSummary, trackTicks } from "./lantern.js";
 import { aboutText, byStanding as standingOrder, castStanding, hereStep, indexEndText, nextName, seriesPlace, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
 import { bookNo, confirmDialog, cover, modal } from "./build.js";
@@ -1792,15 +1792,12 @@ export function mountReader(root) {
         const sink = MENTIONED_TYPES.has(t) && s.sort !== "az" && !q;
         // People and creatures in the chapter being read come first, then those met earlier (castsplit.js; not in A to Z or a search).
         const here = split && MENTIONED_TYPES.has(t) && s.sort !== "az" && !q ? new Set(split.inChapter.map((e) => e.id)) : null;
-        const inRows = here ? rows.filter((e) => here.has(e.id)) : [];
-        const rest = inRows.length ? rows.filter((e) => !here.has(e.id)) : rows;
-        const lead = sink ? rest.filter((e) => standOf(e.id).events > 0) : rest;
-        const quiet = sink ? rest.filter((e) => standOf(e.id).events === 0) : [];
+        const { inChapter: inRows, earlier: lead, quiet, earlierHead } = castParts(rows, here, sink ? new Set(rows.filter((e) => standOf(e.id).events === 0).map((e) => e.id)) : null);
         return h(`section.cast-group.t-${t}`, { "aria-label": TYPE_PLURAL[t] },
           h("h2.cast-group-head", h("span.cast-group-dot", { "aria-hidden": "true" }), TYPE_PLURAL[t], h("span.n", String(rows.length)),
             fresh ? h("span.new-badge", `${fresh} new`) : null),
           inRows.length ? [h("h3.cast-sub", "In this chapter", h("span.n", String(inRows.length))), h("ul.cast-rows", inRows.map(item))] : null,
-          inRows.length && lead.length ? h("h3.cast-sub", "Met earlier", h("span.n", String(lead.length + quiet.length))) : null,
+          earlierHead ? h("h3.cast-sub", "Met earlier", h("span.n", String(lead.length + quiet.length))) : null,
           lead.length ? h("ul.cast-rows", lead.map(item)) : null,
           quiet.length ? [h("h3.cast-sub", "Only mentioned so far", h("span.n", String(quiet.length))), h("ul.cast-rows.mentioned", quiet.map(item))] : null);
       }));
