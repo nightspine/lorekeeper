@@ -1,0 +1,101 @@
+/* Ask: one conversation card (the Lantern "Command / Inspect" shape). The head says where answers come from and what they
+   stop at; the thread is the body; the composer is the sticky foot. Questions are the person's own pill, an answer is plain
+   text with its sources as chips (a source you can open has a hairline ring, one you can't is flat), and nothing here
+   draws from anything but the gated view the Reader already hands Ask. Moved out of reader.css; the Reader's layout is
+   untouched. */
+.ask { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; max-width: 720px; min-width: 0; align-content: start; background: var(--pane); border-radius: var(--r-card); box-shadow: var(--e1); }
+.ask-head { display: grid; gap: var(--space-3); padding: 18px 22px 16px; border-bottom: 1px solid var(--line); min-width: 0; }
+.ask-body { display: grid; gap: var(--space-4); padding: 20px 22px; min-width: 0; align-content: start; }
+.ask-body > :empty { display: none; }
+.ask-body > [hidden] { display: none; }
+.ask-head:not(:has(> :not([hidden]))) { display: none; }
+
+/* where answers come from, and the one quiet line on where the passages go */
+.ask-src { display: grid; gap: 6px; min-width: 0; justify-items: start; }
+.ask-src[hidden] { display: none; }
+.ask-seg { flex-wrap: wrap; row-gap: 0; max-width: 100%; }
+.ask-src-line { margin: 0; }
+.ask-src-line:empty { display: none; }
+/* the scope: a lit dot and a sentence, on a tile. The sentence is the Reader's own where-you-are line. */
+.ask-scope { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 10px 14px; border-radius: var(--r-tile); background: var(--pane-2); color: var(--text-2); font-size: var(--text-sm); line-height: 1.45; min-width: 0; }
+.ask-scope[hidden] { display: none; }
+.ask-scope .svg-icon { width: 15px; height: 15px; margin-top: 2px; flex: none; color: var(--beacon); }
+.ask-scope b { color: var(--text); font-weight: 600; }
+.ask-where:empty { display: none; }
+
+/* the thread */
+.ask-log { display: grid; gap: var(--space-5); }
+.ask-log:empty { display: none; }
+.ask-turn { display: grid; gap: var(--space-3); }
+.ask-q { margin: 0; justify-self: end; max-width: 85%; padding: 9px 16px; border-radius: 18px 18px 6px 18px; background: var(--pane-3); color: var(--text); font-weight: 600; overflow-wrap: anywhere; white-space: pre-line; }
+.ask-reply { display: grid; gap: var(--space-3); min-width: 0; }
+.ask-a { margin: 0; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-line; }
+.ask-from { min-width: 0; display: flex; gap: 6px 10px; align-items: baseline; font-size: var(--text-sm); color: var(--text-3); }
+.ask-from-lbl { flex: none; font-weight: 600; }
+.ask-cites { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.ask-cites li { min-width: 0; max-width: 100%; }
+.ask-cite { max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: inline-block; line-height: 22px; min-height: 26px; padding: 2px 12px; font-weight: 500; background: var(--pane-3); color: var(--text-3); }
+button.ask-cite.is-link { min-height: 28px; color: var(--text); box-shadow: inset 0 0 0 1px var(--edge-ctl); cursor: pointer; }
+@media (hover: hover) { button.ask-cite.is-link:hover:not(:disabled) { background: var(--pane-4); box-shadow: inset 0 0 0 1px var(--beacon); } }
+
+/* waiting, failing, nothing to say yet */
+.ask-wait { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: 6px 8px 6px 14px; border-radius: var(--r-tile); background: var(--pane-2); }
+.ask-wait .loading { padding: var(--space-2) 0; justify-content: flex-start; }
+.ask-err { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: 0; padding: 10px 10px 10px 14px; border-radius: var(--r-tile); background: var(--danger-soft); box-shadow: inset 0 0 0 1px var(--rose); color: var(--text); }
+.ask-err > span { min-width: 0; overflow-wrap: anywhere; }
+.ask-cleared { margin: 0; font-size: var(--text-sm); color: var(--text-3); }
+.ask-cleared:empty { display: none; }
+.ask-empty { display: grid; gap: var(--space-3); justify-items: start; }
+.ask-empty[hidden], .ask-off[hidden] { display: none; }
+.ask-empty p { margin: 0; color: var(--text-2); max-width: 52ch; }
+.ask-empty-mark { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--pane-2); color: var(--beacon); }
+.ask-empty-mark .svg-icon { width: 18px; height: 18px; }
+.ask-examples { display: flex; flex-wrap: wrap; gap: 8px; }
+.ask-example { text-align: left; min-height: 36px; padding: 6px 14px; border: 0; border-radius: var(--r-full); background: var(--pane-2); box-shadow: inset 0 0 0 1px var(--edge-ctl); color: var(--text); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+@media (hover: hover) { .ask-example:hover { background: var(--pane-3); box-shadow: inset 0 0 0 1px var(--beacon); } }
+.ask-off { padding: 0; }
+.ask-off p { margin: 0; color: var(--text-2); }
+
+/* the composer: a field in a pill with a round send button inside it, sticky at the foot of the card */
+.ask-foot { position: sticky; bottom: 0; z-index: 2; display: grid; gap: 6px; padding: 12px 16px 14px; background: var(--pane); border-top: 1px solid var(--line); border-radius: 0 0 var(--r-card) var(--r-card); }
+.ask-foot[hidden], .ask-composer[hidden], .ask-via[hidden] { display: none; }
+.ask-composer { display: grid; gap: 2px; }
+.ask-row { display: flex; gap: var(--space-2); align-items: flex-end; padding: 6px 6px 6px 16px; border-radius: 22px; background: var(--field); box-shadow: inset 0 0 0 1px var(--edge-ctl); transition: box-shadow var(--dur-fast) var(--ease); }
+.ask-row:focus-within { box-shadow: inset 0 0 0 1px var(--beacon), 0 0 0 3px color-mix(in srgb, var(--beacon) 22%, transparent); }
+.ask-field { flex: 1 1 auto; min-width: 0; resize: none; height: auto; min-height: 30px; padding: 5px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; line-height: 1.4; overflow-y: auto; }
+.ask-field:focus { box-shadow: none; border: 0; }
+.ask-send { flex: none; width: 34px; min-height: 34px; padding: 0; }
+.ask-send .svg-icon { width: 16px; height: 16px; transform: rotate(-90deg); }
+.ask-count { min-height: 0; text-align: right; }
+.ask-count:empty { display: none; }
+.ask-via { margin: 0; padding: 0 6px; }
+
+/* In the companion (a pane or a sheet beside or over the page) the pane is already the card. */
+.book-companion .ask, .bk-comp-sheet .ask { background: transparent; box-shadow: none; max-width: none; }
+.book-companion .ask-head, .bk-comp-sheet .ask-head { padding-inline: 0; }
+.book-companion .ask-body, .bk-comp-sheet .ask-body { padding-inline: 0; }
+.book-companion .ask-foot, .bk-comp-sheet .ask-foot { padding-inline: 0; background: var(--pane); }
+
+/* A cited passage of the book, in a sheet: the book's paragraphs at the Read tab's measure. */
+.ask-passage { display: grid; gap: var(--space-3); max-width: 72ch; }
+.ask-passage-p { margin: 0; line-height: 1.65; overflow-wrap: anywhere; }
+.ask-passage-h { margin: 0; font-size: var(--text-base); font-weight: 700; }
+.ask-passage-note { margin: 0; flex: 1 1 16rem; min-width: 0; }
+.ask-passage-sheet .sheet-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.ask-passage-sheet .sheet-foot > .btn { flex: none; }
+
+@media (max-width: 640px) {
+  .ask { border-radius: var(--r-card); }
+  .ask-head { padding: 14px 16px 14px; }
+  .ask-body { padding: 16px; }
+  .ask-foot { bottom: var(--tabbar-h, calc(56px + env(safe-area-inset-bottom, 0px))); padding: 10px 12px 12px; }
+  .ask-field { min-height: 36px; font-size: 16px; }   /* 16px: iOS does not zoom on focus */
+  .ask-send { width: 44px; min-height: 44px; }
+  .ask-example, .ask-cancel { min-height: 44px; }
+  .ask-seg { flex-wrap: nowrap; gap: 2px; }
+  .ask-seg button { min-height: 44px; padding-inline: 10px; font-size: var(--text-sm); }
+  .ask-passage-sheet .sheet-foot .btn { min-height: 44px; flex: 1 1 100%; }
+  .ask-from { flex-direction: column; align-items: stretch; gap: 6px; }
+  button.ask-cite.is-link, .ask-cite { display: block; min-height: 44px; line-height: 40px; padding-block: 2px; }   /* block, so a long label still ends in an ellipsis */
+  .ask-err .btn { min-height: 44px; }
+}
