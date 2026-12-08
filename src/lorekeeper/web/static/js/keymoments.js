@@ -127,3 +127,8 @@ export function figureAspect(rec) {
 export function figureMode(v) {
   return v === "pictures" || v === "none" ? v : "all";
 }
+/** The Aa menu's line under "Pictures in the text": why the text has no "Draw this moment" ("" on the default). */
+export function figuresHint(v) {
+  const m = figureMode(v);
+  return m === "pictures" ? "Moments with no picture yet are hidden." : m === "none" ? "No pictures or moments are shown in the text." : "";
+}

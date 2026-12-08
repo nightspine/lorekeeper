@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { END, figureAspect, figureMode, inlineMoments, keyMoments, plateAfter, positionAt, screenPass } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
+const { END, figureAspect, figureMode, figuresHint, inlineMoments, keyMoments, plateAfter, positionAt, screenPass } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -184,6 +184,14 @@ test("figureMode: the setting's three values, the default for anything else", ()
   assert.equal(figureMode("all"), "all");
   assert.equal(figureMode(undefined), "all");
   assert.equal(figureMode("<b>"), "all");
+});
+
+test("figuresHint: under 'Pictures in the text', why the text has no moments to draw (nothing on the default)", () => {
+  assert.equal(figuresHint("all"), "");
+  assert.equal(figuresHint(undefined), "");
+  assert.match(figuresHint("pictures"), /^Moments with no picture yet are hidden/);
+  assert.match(figuresHint("none"), /^No pictures or moments/);
+  for (const v of ["pictures", "none"]) assert.ok(figuresHint(v).length <= 60, "one short line");
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }

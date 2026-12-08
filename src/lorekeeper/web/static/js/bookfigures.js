@@ -154,7 +154,9 @@ export function buildFigure(doc, item) {
 
 const sigOf = (it) => `${it.variant}|${(it.pics || []).map((p) => p.id).join(",")}|${it.summary || ""}|${it.caption || ""}|${it.note || ""}|${it.label || ""}`;
 
-/** The style rules for the figures, once per page document. */
+/** The style rules for the figures, once per page document. A placeholder's caption needs about 11em beside its button: on a
+ *  narrow page (a phone) the button goes on its own line under the caption, which then has the card's width. The page is the
+ *  book's own document, so this is by width, not by the app's media queries. */
 const CSS = `
 .lk-figs { break-inside: avoid; margin: 1.2em 0; text-indent: 0; text-align: start; }
 .lk-fig { margin: 0 0 1em; padding: 0; break-inside: avoid; text-indent: 0; }
@@ -165,9 +167,9 @@ const CSS = `
 .lk-fig-row .lk-fig-pic { flex: 1 1 0; min-width: 0; }
 .lk-fig-comic .lk-fig-pic { aspect-ratio: 4 / 3 !important; }
 .lk-fig-cap, .lk-fig-note, .lk-fig-label { display: block; margin: .4em 0 0; font-size: .82em; line-height: 1.4; opacity: .75; font-family: inherit; }
-.lk-fig-empty { display: flex; align-items: center; gap: .7em; padding: .8em 1em; border: 1px dashed currentColor; border-color: rgba(127,127,127,.5); border-radius: 6px; }
-.lk-fig-icon { opacity: .7; }
-.lk-fig-sum { flex: 1 1 auto; margin: 0; font-size: .85em; line-height: 1.4; text-indent: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.lk-fig-empty { display: flex; flex-wrap: wrap; align-items: center; gap: .6em .7em; padding: .8em 1em; border: 1px dashed currentColor; border-color: rgba(127,127,127,.5); border-radius: 6px; }
+.lk-fig-icon { flex: none; opacity: .7; }
+.lk-fig-sum { flex: 1 1 11em; min-width: 0; margin: 0; font-size: .85em; line-height: 1.4; text-indent: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .lk-fig-more { min-height: 44px; padding: 0 4px; font: inherit; font-size: .85em; color: inherit; background: none; border: 0; text-decoration: underline; cursor: pointer; }
 .lk-fig-draw { flex: none; min-height: 44px; padding: 0 14px; font: inherit; font-size: .85em; color: inherit; background: transparent; border: 1px solid rgba(127,127,127,.6); border-radius: 12px; cursor: pointer; }
 `;
