@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.56.1](https://github.com/nightspine/lorekeeper/compare/v0.56.0...v0.56.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* pictures in the text stay in their own chapter ([#348](https://github.com/nightspine/lorekeeper/issues/348)) ([cd8b9b4](https://github.com/nightspine/lorekeeper/commit/cd8b9b466eaf6e1e2d5586937cff052bb32a162b))
+
 ## [0.56.0](https://github.com/nightspine/lorekeeper/compare/v0.55.0...v0.56.0) (2026-12-08)
 
 
