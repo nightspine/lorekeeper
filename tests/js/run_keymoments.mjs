@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { END, figureAspect, figureMode, figureSpot, inlineMoments, keyMoments, plateAfter, positionAt, revealedByMove, scrollSpot } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
+const { END, figureAspect, figureMode, inlineMoments, keyMoments, plateAfter, positionAt, screenPass } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -106,25 +106,6 @@ test("inline: only events given: a picture of an event not given is never shown"
   assert.deepEqual(inlineMoments([ev("a", "turn", 5)], { pictured: new Set(["hidden"]) }).map((x) => x.id), ["a"]);
 });
 
-test("figureSpot: at load or after a jump, after the paragraph that follows the anchor, else the chapter's end", () => {
-  assert.equal(figureSpot(12, 40, false, 90, 13), 13);
-  assert.equal(figureSpot(12, null, false, 90, 13), 13);
-  // The anchor is its chapter's last block: at the chapter's end.
-  assert.equal(figureSpot(12, 40, false, 90, null), END);
-  assert.equal(END, "end");
-});
-
-test("figureSpot: revealed while reading, the first boundary below the screen after the anchor", () => {
-  assert.equal(figureSpot(12, 40, true, 90), 40);
-  // The anchor itself reaches below the screen (a long paragraph): right after it.
-  assert.equal(figureSpot(12, 12, true, 90), 12);
-  assert.equal(figureSpot(12, 3, true, 90), 12);
-  // Nothing below the screen (the text ends on screen): after the last loaded block.
-  assert.equal(figureSpot(12, null, true, 90), 90);
-  assert.equal(figureSpot(12, null, true, null), 12);
-  assert.equal(figureSpot(null, 40, true, 90), null);
-});
-
 test("plateAfter: a plate anchored past its chapter goes after the block that follows its anchor", () => {
   assert.equal(plateAfter(4380, [4379, 4380, 4381, 4382], true), 4381);
   assert.equal(plateAfter(4380, [4379, 4380, 4381], false), 4381);
@@ -138,42 +119,23 @@ test("plateAfter: a plate anchored past its chapter goes after the block that fo
   assert.equal(plateAfter(1, null, true), null);
 });
 
-test("revealedByMove: decided from the last move alone, so a picture arriving a moment later is placed the same way", () => {
-  const a = ev("a", "turn", 10), b = ev("b", "turn", 51);
-  // At load or after a jump (not reading): nothing was revealed by scrolling.
-  assert.equal(revealedByMove(a.seq, { reading: false, from: 5 }), false);
-  // The reader scrolls on from block 49 past block 51: b was revealed by this move, a (read long before) was not.
-  assert.equal(revealedByMove(b.seq, { reading: true, from: 49 }), true);
-  assert.equal(revealedByMove(a.seq, { reading: true, from: 49 }), false);
-  // A later paint for the same move (b's picture arrived): the move still began at 49, so b is still below the screen.
-  assert.equal(figureSpot(b.seq, 60, revealedByMove(b.seq, { reading: true, from: 49 }), 90), 60);
-  assert.equal(figureSpot(a.seq, 60, revealedByMove(a.seq, { reading: true, from: 49 }), 90, 11), 11);
-  // No paint before the move: never.
-  assert.equal(revealedByMove(b.seq, { reading: true, from: null }), false);
+test("screenPass: read moments always; the screen's own one at a time, each measured after the ones before it went in", () => {
+  // A screen of 10 lines: blocks take 1 line, a figure 3. The position is block 20 (the top); blocks 20.. are on screen.
+  const figs = new Set();
+  const endOf = (seq) => { if (seq < 20) return "before"; let y = 0; for (let b = 20; b <= seq; b++) y += 1 + (figs.has(b - 1) ? 3 : 0); return y <= 10 ? "on" : "after"; };
+  const out = [];
+  screenPass([{ id: "r", seq: 5 }, { id: "a", seq: 22, ahead: true }, { id: "b", seq: 25, ahead: true }, { id: "c", seq: 27, ahead: true }, { id: "d", seq: 31, ahead: true }], {
+    endOf, place: (w) => { figs.add(w.seq); out.push(`+${w.id}`); }, drop: (w) => out.push(`-${w.id}`),
+  });
+  // 22 ends on line 3 and gets a figure (lines 4-6); 25 then ends on line 9: placed; 27 would end on line 14: dropped, and
+  // so is everything after it (the rest wait for the next look).
+  assert.deepEqual(out, ["+r", "+a", "+b", "-c", "-d"]);
 });
-
-test("revealedByMove: a re-plan after the reader moved on treats a moment read long ago as read, not as revealed now", () => {
-  // The placeholder-toggle repro (The Devils): ev.127 at block 2980 was revealed while scrolling long ago; the last move
-  // began at 3007. Planned again (Pictures in the text None, then all), it goes after its passage, not to the chapter's end.
-  const ch = { firstSeq: 2875, lastSeq: 3016, seqs: Array.from({ length: 142 }, (_, i) => 2875 + i), complete: true };
-  const reading = revealedByMove(2980, { reading: true, from: 3007 });
-  assert.equal(reading, false);
-  assert.equal(scrollSpot(2980, ch, { reading, below: 3016 }), 2981);
+test("screenPass: an unknown measure places nothing of the screen's own", () => {
+  const out = [];
+  screenPass([{ id: "a", seq: 3, ahead: true }, { id: "r", seq: 1 }], { endOf: () => null, place: (w) => out.push(w.id), drop: () => {} });
+  assert.deepEqual(out, ["r"]);
 });
-
-test("scrollSpot: never outside the chapter holding the anchor", () => {
-  const ch = { firstSeq: 100, lastSeq: 120, seqs: Array.from({ length: 21 }, (_, i) => 100 + i), complete: true };
-  assert.equal(scrollSpot(105, ch), 106);                                     // after the paragraph that follows its anchor
-  assert.equal(scrollSpot(120, ch), END);                                     // the chapter's last block: its end
-  assert.equal(scrollSpot(105, ch, { reading: true, below: 112 }), 112);      // revealed by scrolling: below the screen
-  assert.equal(scrollSpot(105, ch, { reading: true, below: 130 }), 120);      // the foot of the screen is past the chapter
-  assert.equal(scrollSpot(105, ch, { reading: true, below: null }), 120);
-  assert.equal(scrollSpot(99, ch), null);                                     // an anchor in another chapter: nothing
-  assert.equal(scrollSpot(125, ch, { reading: true, below: 126 }), null);
-  // The chapter not all in the page yet and the anchor its last loaded block: wait.
-  assert.equal(scrollSpot(110, { ...ch, seqs: ch.seqs.slice(0, 11), complete: false }), null);
-});
-
 test("positionAt: just inside the top block, a millionth in and at most half of it", () => {
   // Block 5 of 10, from 0.3 to 0.4 of the book: a millionth in.
   const p = positionAt(5, 10, 0.3, 0.4);

@@ -177,6 +177,8 @@ export function mountReader(root) {
     platesNode: (pics, title) => platesNode(pics, title),
     // Pictures in the text (keymoments.js picks which events): only the view's events and visiblePictures().
     moments: (chapters) => readMoments(chapters),
+    // The same, from the view gated at the end of block `seq` (the screen frontier: the last block whose end is on screen).
+    momentsAt: (seq, chapters = null) => { const v = viewAtSeq(seq); return v ? readMoments(chapters, v) : []; },
     eventPictures: (id) => readEventPictures(id),
     pictureSrc: (p) => picSrc(p),
     openPictures: (pics, i, caption = null) => showPictures(pics, i, caption ? () => caption : (p) => clampSummary(eventSummary(p.rec.target, s.series ? s.book : null) || "")),
@@ -185,7 +187,6 @@ export function mountReader(root) {
     picturesOn: () => Boolean(s.art.on),   // the head row's Pictures switch: off, the text has no figure or placeholder
     canDrawMoments: () => !preview && !s.edit && s.art.on && s.art.canDraw && imageSetUp(),
     drawMoment: (id) => readDrawMoment(id),
-    drawChapter: (n) => readDrawChapter(n),
     // The view gated at the end of block `seq`, that block counted (a name or card for what is on the page in front of the reader).
     viewAt: (seq) => viewAtSeq(seq),
     openEntry: (id, from) => openDrawer(id, { from }),
@@ -321,13 +322,16 @@ export function mountReader(root) {
    *  chapter } with `seq` the block the event's anchor resolves to and `chapter` its map chapter's number (1-based, the
    *  read route's `n`), the same chapter the Timeline puts it under. Only chapters in `chapters` (a Set of numbers), when
    *  given. Memoised per view; empty without the exact map. */
-  function readMoments(chapters = null) {
-    if (!s.view || !s.map?.exact) return [];
-    if (!s.readEvs || s.readEvs.view !== s.view || s.readEvs.map !== s.map) {
+  function readMoments(chapters = null, view = s.view) {
+    if (!view || !s.map?.exact) return [];
+    s.readEvs ||= new Map();
+    let memo = s.readEvs.get(view);
+    if (!memo || memo.map !== s.map) {
+      if (s.readEvs.size > 8) s.readEvs.delete(s.readEvs.keys().next().value);
       const ords = ordsOf(s.doc);
       const from = new Map((s.doc.events || []).map((ev) => [ev.id, ev.from]));
       const list = [];
-      for (const ev of s.view.events) {
+      for (const ev of view.events) {
         if (s.series && ev.book && ev.book !== s.book) continue;   // an earlier book's events never go in this book's text
         const i = ords.get(from.get(ev.id));
         const at = i == null ? null : s.map.eff[i];
@@ -337,9 +341,10 @@ export function mountReader(root) {
         list.push({ id: ev.id, kind: ev.kind, entities: Array.isArray(ev.entities) ? ev.entities : [], summary: typeof ev.summary === "string" ? ev.summary : "",
           ord: i, seq: s.map.seqAt(Math.max(0, at - 1e-9)), chapter: n > 0 ? n : null });
       }
-      s.readEvs = { view: s.view, map: s.map, list };
+      memo = { map: s.map, list };
+      s.readEvs.set(view, memo);
     }
-    return chapters ? s.readEvs.list.filter((ev) => chapters.has(ev.chapter)) : s.readEvs.list;
+    return chapters ? memo.list.filter((ev) => chapters.has(ev.chapter)) : memo.list;
   }
   /** An image provider is set up: one that can draw now, or one with a key whose check fails (the picture sheet then says
    *  what the key needs, as it does from the Timeline). Asked once per page; the text repaints when the answer comes. */
@@ -2945,8 +2950,8 @@ export function mountReader(root) {
     return h("button.linkish.art-draw", { type: "button", on: { click: (ev) => drawPicture({ ...args, from: ev.currentTarget }) } },
       icon("sparkle"), "Draw a picture");
   }
-  /** What the picture sheet is opened with for a chapter row (the Chapters tab's button, the Companion's Home and the Book
-   *  view's chapter end share it), or null when the row has nothing to offer. */
+  /** What the picture sheet is opened with for a chapter row (the Chapters tab's button, and the Companion's Home share
+   *  it), or null when the row has nothing to offer. */
   function chapterDrawArgs(r, plates) {
     if (!s.art.canDraw || s.edit) return null;
     const key = artChapterKey(r);
@@ -2966,26 +2971,6 @@ export function mountReader(root) {
     const drawn = plates.length + drawnEv.size;
     const line = screened ? `${moments.length} moment${moments.length === 1 ? "" : "s"} in this chapter so far, ${drawn} drawn` : null;
     return { ...choices[0], title: tidyTitle(r.title), moments: choices, drawnLine: line };
-  }
-  /** The Book view's "Draw a picture of this chapter": the position first moves to the chapter's end (as "I finished
-   *  Chapter N" does, so the edit-form question and Book Orbit's line apply; a refused move opens nothing), then the picture
-   *  sheet opens with the Chapters tab's choices for that chapter. A position already past the end is not moved. */
-  async function readDrawChapter(n) {
-    if (!s.map?.exact || preview || s.edit) return;
-    const ch = s.map.chapters[n - 1];
-    if (!ch) return;
-    const step = stepChapters().find((c) => c.n === n);
-    const end = step ? step.to : s.map.blockEnd((s.map.chapters[n]?.start ?? s.map.cum.length) - 1);
-    if (s.p < end - 1e-9) {
-      await moveTo(end);
-      if (disposed || s.p < end - 1e-9) return;
-    }
-    if (!s.art.canDraw || s.edit) return;
-    const rows = currentRows(chapterGroups().filter((g) => !s.series || !g.book || g.book === s.book));
-    const r = rows.find((x) => x.ch && x.ch.start === ch.start);
-    const args = r ? chapterDrawArgs(r, platesByRow(rows, s.series ? s.book : null).get(r) || []) : null;
-    if (!args) { toast("Nothing in this chapter can be drawn yet."); return; }
-    drawPicture(args);
   }
   /** The moments a comic of a chapter row can draw: its visible events that are not small moments (every one in an index
    *  that weighs none). The server makes the same choice from the same gated events, at most 6 of them. */

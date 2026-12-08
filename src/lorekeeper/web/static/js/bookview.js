@@ -202,11 +202,50 @@ export async function createBookView(o) {
     }
     return last;
   }
+  /** Where block `seq` of `doc` ends against the page on screen: "before", "on" or "after" it (null when `doc` is not the
+   *  page on screen, the block is not in it, or the book runs right to left or vertically, where figures keep the old rule).
+   *  Paginated: the page holding the left edge of the block's last line against the page on screen (foliate's columns run
+   *  left to right, `renderer.size` px a page, with one page before the section's first, so x is on page floor(x/size) + 1;
+   *  `renderer.page` is the one shown); scrolled: the last line's bottom against the view's box. Measured now, so a figure
+   *  put in just before is counted. */
+  function endOf(doc, seq) {
+    const r = view.renderer;
+    const c = r?.getContents?.()[0];
+    if (!c || c.doc !== doc) return null;
+    const el = doc.querySelector(`[data-lk-seq="${seq}"]`);
+    if (!el) return null;
+    const win = doc.defaultView;
+    const cs = win?.getComputedStyle?.(doc.documentElement);
+    if (!cs || /^vertical/.test(cs.writingMode || "") || cs.direction === "rtl") return null;
+    const rs = el.getClientRects();
+    const last = rs.length ? rs[rs.length - 1] : el.getBoundingClientRect();
+    if (st.flow === "scrolled") {
+      const fr = win.frameElement?.getBoundingClientRect();
+      const vr = view.getBoundingClientRect();
+      if (!fr) return null;
+      const y = fr.top + last.bottom;
+      return y <= vr.top + 1 ? "before" : y <= vr.bottom + 1 ? "on" : "after";
+    }
+    const size = r.size;
+    if (!(size > 0)) return null;
+    const at = Math.floor((last.left + 1) / size) + 1;
+    const shown = r.page;
+    return at < shown ? "before" : at === shown ? "on" : "after";
+  }
+  /** The screen frontier: the last block of `doc` whose end is on the page on screen or before it (null when `doc` is not
+   *  the page on screen). Blocks end in reading order, so a binary search. */
+  function screenFrontier(doc) {
+    const els = [...doc.querySelectorAll("[data-lk-seq]")];
+    if (!els.length || endOf(doc, +els[0].dataset.lkSeq) == null) return null;
+    let lo = 0, hi = els.length;   // the first block ending after the page
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (endOf(doc, +els[mid].dataset.lkSeq) === "after") hi = mid; else lo = mid + 1; }
+    return lo > 0 ? +els[lo - 1].dataset.lkSeq : null;
+  }
   function decorate(doc, index) {
     const item = items[index];
     if (!o.decorate?.length || !item || !st.mapped.get(index)) return false;
     const section = { index, first: starts[index] ?? 0, count: item.count > 0 ? item.count : 0 };
-    const ctx = { ...(o.context?.() ?? {}), laterSeqs, lastOnScreen, firstOnScreen, session: o.key };
+    const ctx = { ...(o.context?.() ?? {}), laterSeqs, lastOnScreen, firstOnScreen, endOf, screenFrontier, session: o.key };
     let changed = false;
     for (const d of o.decorate) { try { if (d.apply(doc, section, ctx)) changed = true; } catch (e) { console.warn("Book view: a decorator failed", e); } }
     return changed;
@@ -218,8 +257,14 @@ export async function createBookView(o) {
       if (!doc.defaultView) { st.docs.delete(index); continue; }
       decorate(doc, index);
     }
-    // Content only ever goes after the page on screen (or into a section that is not): foliate re-flows around the same
-    // place on its own, and a relocation that keeps the block being read is ignored (readerMoved), so nothing moves.
+    // On the page on screen content only goes after a block that ends on it (or on a later page), never before the page's
+    // first block: foliate re-flows around the same place, and a relocation that keeps the block being read is ignored
+    // (readerMoved), so nothing moves.
+  }
+  /** The page on screen only, at once (a page turn): its key moments are in before the browser paints the new page. */
+  function decorateShown() {
+    const c = view.renderer?.getContents?.()[0];
+    if (c?.doc && st.docs.get(c.index) === c.doc) decorate(c.doc, c.index);
   }
   view.addEventListener("load", ({ detail: { doc, index } }) => {
     tag(doc, index);
@@ -258,6 +303,8 @@ export async function createBookView(o) {
     // The block being read now, and whether it changed since the last relocation (this view's own navigations count
     // here, so a re-layout after one, keeping the page, is not taken for a move).
     const seq = seqNow(detail);
+    // The new page's own key moments go in now, before it is painted (only what follows each one's passage moves).
+    decorateShown();
     // A re-layout moves the pages around the same place: never a move by the reader. Once the reflows stop (fonts load,
     // the pane settles) `settle` puts the pages back on the layout anchor and reports the page's first block.
     if (detail.reason === "anchor" && st.anchor != null && performance.now() < st.relayoutUntil) { scheduleSettle(); return; }
