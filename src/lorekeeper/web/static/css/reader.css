@@ -50,10 +50,10 @@ html:has(.reader:not(.reading-tab) .ruler.lantern) { scroll-padding-bottom: 96px
 .track { position: relative; flex: 1 1 0; min-width: 80px; height: 32px; }
 .track .rail { position: absolute; inset: 0 calc(var(--orb) / 2); pointer-events: none; }
 .track .ticks { position: absolute; inset: 0; }
-.track .tick { position: absolute; top: 50%; width: 2px; height: 8px; margin: -4px 0 0 -1px; border-radius: 1px; background: color-mix(in srgb, var(--text) 24%, transparent); }
+.track .tick { position: absolute; top: 50%; width: 2px; height: 8px; margin: -4px 0 0 -1px; border-radius: var(--r-tick); background: color-mix(in srgb, var(--text) 24%, transparent); }
 .track .tick.read { background: color-mix(in srgb, var(--beacon) 60%, transparent); }
 .track .tick.part { height: 12px; margin-top: -6px; }
-.track .end-mark { position: absolute; top: 50%; width: 2px; height: 16px; margin: -8px 0 0 -1px; border-radius: 2px; background: var(--ember); }
+.track .end-mark { position: absolute; top: 50%; width: 2px; height: 16px; margin: -8px 0 0 -1px; border-radius: var(--r-tick); background: var(--ember); }
 .ruler input[type="range"].range { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; background: transparent; appearance: none; -webkit-appearance: none; cursor: pointer; }
 .ruler .range:focus-visible { outline: none; }
 .ruler .range::-webkit-slider-runnable-track { height: 4px; border-radius: var(--r-full); background: linear-gradient(to right, var(--beacon) calc(var(--orb) / 2 + (100% - var(--orb)) * var(--f)), var(--line-2) 0); }
@@ -95,7 +95,7 @@ html:has(.reader:not(.reading-tab) .ruler.lantern) { scroll-padding-bottom: 96px
 
 /* ---------- the list and the entry pane ---------- */
 .rd-split { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
-.rd-split.has-entry { grid-template-columns: minmax(0, 1fr) 420px; background: linear-gradient(to left, var(--pane) 419px, var(--line) 419px 420px, transparent 420px); min-height: calc(100vh - var(--topbar-h) - var(--ruler-h) - 56px); }
+.rd-split.has-entry { grid-template-columns: minmax(0, 1fr) 436px; column-gap: 0; min-height: calc(100vh - var(--topbar-h) - var(--ruler-h) - 56px); }
 .rd-list { display: flex; flex-direction: column; min-height: calc(100dvh - var(--topbar-h) - 56px); padding: 0 28px 48px; }
 .rd-list > .view-tabs { padding-top: 10px; }
 .rd-panel { display: grid; gap: 14px; padding-top: 14px; outline: none; }
@@ -119,7 +119,8 @@ html:has(.reader:not(.reading-tab) .ruler.lantern) { scroll-padding-bottom: 96px
 :is(.tl-bar, .chapters-bar) .filter-chip { min-height: 32px; padding: 0 12px; border: 1px solid var(--edge-ctl); font-size: var(--text-sm); }
 :is(.tl-bar, .chapters-bar) .filter-chip[aria-pressed="true"] { border-color: var(--beacon); background: var(--beacon-soft); color: var(--text); }
 .reader.wide .rd-list { padding-right: 0; }
-.entry-pane { position: sticky; top: calc(var(--topbar-h) + var(--ruler-h)); display: flex; flex-direction: column; height: calc(100vh - var(--topbar-h) - var(--ruler-h)); overflow: auto; overscroll-behavior: contain; }
+/* The entry is one raised card beside the list (--pane-3 on the page ground, --e2), not a full-height column. */
+.entry-pane { --card: var(--pane-3); position: sticky; top: calc(var(--topbar-h) + var(--ruler-h) + 12px); display: flex; flex-direction: column; height: calc(100vh - var(--topbar-h) - var(--ruler-h) - 24px); margin: 12px 16px 12px 0; overflow: auto; overscroll-behavior: contain; border-radius: var(--r-card); background: var(--card); box-shadow: var(--e2); }
 .entry-pane[hidden] { display: none; }
 .entry-pane .body { overflow: visible; }
 .entry-pane h2:focus { outline: none; }
@@ -316,9 +317,9 @@ dialog.drawer::backdrop { background: var(--backdrop); backdrop-filter: blur(6px
 .drawer header h2 { font-size: var(--entry-title); font-weight: 800; letter-spacing: -.03em; overflow-wrap: break-word; }
 .drawer .body { overflow: auto; padding: var(--space-4) var(--space-5) var(--space-6); display: grid; gap: var(--space-5); align-content: start; }
 .d-sec { display: grid; gap: 10px; }
-.d-aka { margin: 0; font-size: var(--text-s); line-height: 1.4; color: var(--text-2); overflow-wrap: anywhere; }
+.d-aka { margin: 0; font-size: var(--text-sm); line-height: 1.4; color: var(--text-3); overflow-wrap: anywhere; }
 .drawer .profile { display: grid; gap: 6px; }
-.drawer .profile p { font-size: var(--text-md); line-height: 1.55; }
+.drawer .profile p { font-size: var(--text-base); line-height: 1.55; }
 .fact-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-3); }
 .fact-list li { position: relative; padding-left: 20px; font-size: var(--text-base); line-height: 1.5; }
 .fact-list li::before { content: ""; position: absolute; left: 2px; top: .6em; width: 6px; height: 6px; border-radius: 50%; background: var(--t, var(--beacon)); }
@@ -394,7 +395,7 @@ dialog.drawer::backdrop { background: var(--backdrop); backdrop-filter: blur(6px
   .lt-people:active { background: var(--pane-4); }
   html:has(.reader:not(.reading-tab) .ruler.lantern) { scroll-padding-bottom: calc(var(--tabbar-h) + 84px); }
   .lt-people:focus-visible { outline: 2px solid var(--beacon); outline-offset: 1px; }
-  .lt-av { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: -6px; border-radius: 50%; background: var(--pane-4); box-shadow: 0 0 0 2px var(--pane-2); color: var(--t-person); font: 700 10px/1 var(--font-ui); }
+  .lt-av { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: -6px; border-radius: 50%; background: var(--pane-4); box-shadow: 0 0 0 var(--ring-gap) var(--pane-2); color: var(--t-person); font: 700 10px/1 var(--font-ui); }
   .lt-av:first-child { margin-left: 0; }
   .lt-n { margin-left: 8px; }
   .track { flex: 1 1 100%; order: 9; min-width: 0; height: 40px; margin: 0 4px 4px; }
@@ -525,13 +526,13 @@ li.unread-divider { padding: 16px 4px 8px; border-bottom: 1px solid var(--line);
   .para-bar .select { flex-basis: 100%; }
 }
 .tl-earlier { width: 100%; justify-content: center; margin: var(--space-3) 0; }
-/* The section jumps and Ask: quiet text under the name, underlined only on hover, so the name leads. */
-.d-jumps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin-top: 6px; }
-.d-jump, .d-ask-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0; border: 0; background: none; color: var(--text-2); font: 500 var(--text-sm)/1.2 var(--font-ui); cursor: pointer; text-underline-offset: 3px; }
+/* The section jumps and Ask: quiet capsules under the name (words, never underlined), so the name leads. */
+.d-jumps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.d-jump, .d-ask-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 0; border-radius: var(--r-full); background: var(--pane-2); color: var(--text-2); font: 500 var(--text-sm)/1.2 var(--font-ui); cursor: pointer; }
 .d-jumps .n { color: var(--text-3); font-variant-numeric: tabular-nums; }
 .d-ask-btn .svg-icon { width: 14px; height: 14px; color: var(--text-3); }
-@media (hover: hover) { .d-jump:hover, .d-ask-btn:hover { color: var(--text); text-decoration: underline; } }
-.d-jump:focus-visible, .d-ask-btn:focus-visible { outline: 2px solid var(--beacon); outline-offset: 2px; border-radius: 2px; }
+@media (hover: hover) { .d-jump:hover, .d-ask-btn:hover { color: var(--text); background: var(--pane-4); } }
+.d-jump:focus-visible, .d-ask-btn:focus-visible { outline: 2px solid var(--beacon); outline-offset: 2px; }
 .drawer .d-sec { scroll-margin-top: var(--space-3); }
 @media (max-width: 640px) {
   /* The entry is a bottom sheet: full width, rounded top corners, a handle, its own scroll, clear of the home indicator. */
@@ -633,17 +634,17 @@ ol.step-ticks li { flex: 1 1 0; min-width: 0; display: flex; }
 /* ---------- the picture-first entry: the portrait fills the top, the name over its foot ---------- */
 .drawer header.hero-head { position: absolute; top: 0; left: 0; right: 0; z-index: 3; display: flex; justify-content: flex-end; min-height: 48px; padding: 10px 10px 0; border: 0; background: none; pointer-events: none; }
 .drawer header.hero-head > * { pointer-events: auto; }
-.drawer header.hero-head .icon-btn { background: color-mix(in srgb, var(--pane) 82%, transparent); color: var(--text); }
+.drawer header.hero-head .icon-btn { background: color-mix(in srgb, var(--card, var(--pane)) 82%, transparent); color: var(--text); }
 .drawer .body:has(> .entry-hero) { position: relative; }
 .entry-hero { position: relative; isolation: isolate; height: 260px; margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-5)) 0; overflow: hidden; background: var(--pane-2); }
 .entry-hero .hero-img { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0; background: none; }
 .entry-hero .hero-img .art-img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 22%; }
-.entry-hero::after { content: ""; position: absolute; inset: 38% 0 0; z-index: 1; pointer-events: none; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--pane) 72%, transparent) 55%, var(--pane)); }
+.entry-hero::after { content: ""; position: absolute; inset: 38% 0 0; z-index: 1; pointer-events: none; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--card, var(--pane)) 72%, transparent) 55%, var(--card, var(--pane))); }
 .hero-foot { position: absolute; left: var(--space-5); right: var(--space-5); bottom: 10px; z-index: 2; display: grid; gap: 2px; justify-items: start; pointer-events: none; }
 .hero-foot h2 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -.03em; line-height: 1.15; overflow-wrap: break-word; pointer-events: auto; }
 .hero-foot h2:focus { outline: none; }
 .hero-foot h2:focus-visible { outline: 2px solid var(--beacon); outline-offset: 2px; }
-.hero-aka { margin: 0; font-size: var(--text-sm); color: var(--text-2); }
+.hero-aka { margin: 0; font-size: var(--text-sm); color: var(--text-2); }   /* over the picture, so --text-2 */
 .entry-hero.no-img { height: auto; background: none; }
 .entry-hero.no-img::after { display: none; }
 .entry-hero.no-img .hero-foot { position: static; padding: 52px var(--space-5) 0; }
@@ -797,3 +798,14 @@ a.more-item { text-decoration: none; }
 .book-details[hidden] { display: none; }
 /* The Companion's Home: "Draw a picture" under the chapter being read. */
 .ov-ch-draw { margin: 6px 0 0; }
+
+/* ---------- Lantern panel: the Cast list's foot and sub-heads, empty lines, the entry's quiet controls ---------- */
+.cast-count { margin: var(--space-4) 0 0; font-size: var(--text-sm); color: var(--text-3); }
+.empty-line { display: grid; justify-items: start; gap: var(--space-3); margin: var(--space-4) 0; color: var(--text-2); }
+.empty-line p { margin: 0; }
+.ov-sub { margin: var(--space-3) 0 var(--space-2); font: 500 var(--text-sm)/1.3 var(--font-ui); color: var(--text-3); }
+.ov-sub:first-of-type { margin-top: 0; }
+/* "Show all N", "Earlier impressions", "See the family tree": one quiet capsule look in the entry, not underlined link rows. */
+.entry-pane .fold-more, .entry-pane .disclose-btn, .drawer .fold-more, .drawer .disclose-btn, .d-kin .linkish { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border-radius: var(--r-full); background: var(--pane-2); color: var(--text-2); font: 500 var(--text-sm)/1.2 var(--font-ui); text-decoration: none; }
+@media (hover: hover) { .entry-pane .fold-more:hover, .entry-pane .disclose-btn:hover, .drawer .fold-more:hover, .drawer .disclose-btn:hover, .d-kin .linkish:hover { background: var(--pane-4); color: var(--text); text-decoration: none; } }
+.rel-self { color: var(--text-3); }

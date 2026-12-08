@@ -11,7 +11,8 @@ import { signedOutLine } from "./bookorbit.js";
 import { view as gate } from "./gating.js";
 import { overviewPicture, rowPictures } from "./chapterpics.js";
 import { artChapterKeys, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
-import { finishLabel, lanternLabel, peopleSummary } from "./lantern.js";
+import { castCount, castParts, splitCast } from "./castsplit.js";
+import { finishLabel, lanternLabel, markStepTicks, markTrackTicks, peopleSummary, trackTicks } from "./lantern.js";
 import { aboutText, byStanding as standingOrder, castStanding, hereStep, indexEndText, nextName, seriesPlace, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
 import { bookNo, confirmDialog, cover, modal } from "./build.js";
 import { mergeWith, openPairs, reviewDuplicates, visiblePairs } from "./dupes.js";
@@ -1414,18 +1415,8 @@ export function mountReader(root) {
     const bs = ol.querySelectorAll(".step-tick");
     const focusAt = list.indexOf(next || list[list.length - 1]);
     const keep = ol.contains(document.activeElement);
-    let moved = false;
-    bs.forEach((b, i) => {
-      const c = list[i];
-      if (!c) return;
-      if (!keep) b.tabIndex = i === focusAt ? 0 : -1;
-      const t = tickInfo(c, st, s.p);
-      if (b.dataset.state === t.state) return;
-      moved = true;
-      b.dataset.state = t.state;
-      b.title = t.title;
-      b.setAttribute("aria-label", t.label);
-    });
+    if (!keep) bs.forEach((b, i) => { b.tabIndex = i === focusAt ? 0 : -1; });
+    const moved = markStepTicks(bs, st, s.p);
     // On a phone the row scrolls inside itself when its 44px slots do not fit: keep the chapter being read in view.
     ol._cur = bs[focusAt];
     if (moved) requestAnimationFrame(() => centerTick(ol));
@@ -1467,7 +1458,7 @@ export function mountReader(root) {
       const isPart = (c) => /^(part|book)\b/i.test(c.title);
       // Each tick's tooltip names its chapter as chapterName does (a chapter past the position by its number only); it is
       // renamed in paintChapters as the position moves.
-      el.chTicks = s.map.chapters.map((c) => h(`span.tick${isPart(c) && chapterIsReached(c) ? ".part" : ""}`, { style: { left: `${s.map.blockStart(c.start) * 100}%` }, title: chapterName(c) }));
+      el.chTicks = trackTicks(h, s.map.chapters, { name: chapterName, reached: chapterIsReached, isPart, left: (c) => s.map.blockStart(c.start) * 100 });
       ticks.push(...el.chTicks);
     }
     if (!s.doc.coverage.complete) {
@@ -1483,13 +1474,8 @@ export function mountReader(root) {
   /** The track's tick titles: a chapter after the position is named by its number only, so they follow the position. */
   function paintChapters() {
     if (!s.map.exact) return;
-    const names = s.map.chapters.map((c) => chapterName(c));
     // A "Part" divider's taller tick comes from its title, so it shows only once that divider is reached.
-    (el.chTicks || []).forEach((t, i) => {
-      if (names[i] != null && t.title !== names[i]) t.title = names[i];
-      const c = s.map.chapters[i];
-      if (c) { const reached = chapterIsReached(c); t.classList.toggle("part", /^(part|book)\b/i.test(c.title) && reached); t.classList.toggle("read", reached); }
-    });
+    markTrackTicks(el.chTicks || [], s.map.chapters, { name: chapterName, reached: chapterIsReached, isPart: (c) => /^(part|book)\b/i.test(c.title) });
   }
 
   /** The series controls: which book, the reading order, and which earlier books are finished. They sit in a bar on
@@ -1779,6 +1765,8 @@ export function mountReader(root) {
         paintTabs();
       } } }, icon("layers"), "From earlier books", h("span.n", String(dormantN))) : null;
     const list = h("div.cast-list");
+    const split = castSplit(whoIsWho());
+    const total = castCount(whoIsWho());
     function paintList() {
       const q = s.q.trim().toLowerCase();
       const pool = q ? v.entities : castEntities();
@@ -1787,9 +1775,11 @@ export function mountReader(root) {
       const by = { first: () => 0, az: (a, b) => a.name.localeCompare(b.name), known: byStanding }[s.sort] || byStanding;
       const order = (a, b) => (s.series ? Number(dormant(a)) - Number(dormant(b)) : 0) || by(a, b);   // this book's cast first
       if (!shown.length) {
-        return clear(list, h("div.empty", h("div.art", icon(v.entities.length ? "search" : "book-open")),
-          h("h3", v.entities.length ? "No matches" : "Nothing revealed yet"),
-          h("p", v.entities.length ? "Try another name or clear the filters." : "Move the slider forward to start meeting the cast.")));
+        // One left-aligned line and the way out, as every other empty state (no centred icon).
+        if (!v.entities.length) return clear(list, h("p.empty-line", "Nobody revealed yet. Move the slider forward to start meeting the cast."));
+        const clearAll = () => { s.q = ""; s.types = new Set(); s.typesRestore = null; paintTabs(); };
+        return clear(list, h("div.empty-line", h("p", q ? `No one matches “${s.q.trim()}”.` : "No one matches these filters."),
+          h("button.btn.quiet", { type: "button", on: { click: clearAll } }, q ? "Clear the search" : "Clear the filters")));
       }
       const item = (e) => (s.edit && editable(e.id)
         ? h("li.cast-edit", row(e), editor.mergeButton(e.id, { label: "Merge", cls: ".cast-merge" }))
@@ -1800,17 +1790,20 @@ export function mountReader(root) {
         const fresh = rows.filter(entityFresh).length;
         // People and creatures no visible event names yet sink under "Only mentioned so far" (not in A to Z or a search).
         const sink = MENTIONED_TYPES.has(t) && s.sort !== "az" && !q;
-        const lead = sink ? rows.filter((e) => standOf(e.id).events > 0) : rows;
-        const quiet = sink ? rows.filter((e) => standOf(e.id).events === 0) : [];
+        // People and creatures in the chapter being read come first, then those met earlier (castsplit.js; not in A to Z or a search).
+        const here = split && MENTIONED_TYPES.has(t) && s.sort !== "az" && !q ? new Set(split.inChapter.map((e) => e.id)) : null;
+        const { inChapter: inRows, earlier: lead, quiet, earlierHead } = castParts(rows, here, sink ? new Set(rows.filter((e) => standOf(e.id).events === 0).map((e) => e.id)) : null);
         return h(`section.cast-group.t-${t}`, { "aria-label": TYPE_PLURAL[t] },
           h("h2.cast-group-head", h("span.cast-group-dot", { "aria-hidden": "true" }), TYPE_PLURAL[t], h("span.n", String(rows.length)),
             fresh ? h("span.new-badge", `${fresh} new`) : null),
+          inRows.length ? [h("h3.cast-sub", "In this chapter", h("span.n", String(inRows.length))), h("ul.cast-rows", inRows.map(item))] : null,
+          earlierHead ? h("h3.cast-sub", "Met earlier", h("span.n", String(lead.length + quiet.length))) : null,
           lead.length ? h("ul.cast-rows", lead.map(item)) : null,
           quiet.length ? [h("h3.cast-sub", "Only mentioned so far", h("span.n", String(quiet.length))), h("ul.cast-rows.mentioned", quiet.map(item))] : null);
       }));
     }
     clear(el.panel, h("div.filters", h("div.search", icon("search"), search), h("div.type-chips", { role: "group", "aria-label": "Show types" }, chips, earlierChip), sort), el.dupesSlot = h("div.dupes-slot", dupesNotice()),
-      s.edit ? editor.addEntityButton() : null, list);
+      s.edit ? editor.addEntityButton() : null, list, total ? h("p.cast-count", total) : null);
     paintList();
     el.dupesSlot.dataset.key = dupesKey();
   }
@@ -2303,6 +2296,28 @@ export function mountReader(root) {
     const ents = castEntities().filter((e) => e.type === "person" || e.type === "creature");
     return ents.map((e, i) => ({ e, i })).sort((a, b) => byStanding(a.e, b.e) || a.i - b.i).map((x) => x.e);
   }
+  /** People and creatures split into who is in the chapter the reader is in and who was met earlier (castsplit.js), from
+   *  the view at the position only; null without the book file's exact map or a chapter to name (front matter). */
+  function castSplit(people) {
+    if (!s.map.exact || !stepChapters().length) return null;
+    const here = hereStep(stepState(), s.p);
+    if (!here) return null;
+    if (s.namedMemo?.view !== s.view || s.namedMemo.map !== s.map) {
+      const by = new Map();
+      for (const ev of s.view.events) {
+        const r = revealInfo(ev.id);
+        if (!r || (s.series && r.book !== s.book)) continue;
+        const at = s.map.anchorPos(r.from);
+        if (!Number.isFinite(at)) continue;
+        for (const id of ev.entities) { if (!by.has(id)) by.set(id, []); by.get(id).push(at); }
+      }
+      s.namedMemo = { view: s.view, map: s.map, by };
+    }
+    return splitCast(people, here, s.p, {
+      first: (id) => { const r = revealInfo(id); if (!r || (s.series && r.book !== s.book)) return null; const at = s.map.anchorPos(r.from); return Number.isFinite(at) ? at : null; },
+      named: (id) => s.namedMemo.by.get(id) || [],
+    });
+  }
   const initials = (name) => (name.replace(/\(.*?\)/g, "").match(/\p{L}[\p{L}'’-]*/gu) || []).filter((w) => /^\p{Lu}/u.test(w)).slice(0, 2).map((w) => w[0]).join("") || name.trim().slice(0, 1).toUpperCase();
   /** "Book 2 in the Sherlock Holmes series, by Arthur Conan Doyle", "Book 2 of the Red Rising Saga, by Pierce Brown", or
    *  "By Bram Stoker". */
@@ -2367,10 +2382,16 @@ export function mountReader(root) {
         h("span.ov-name", e.name),
         fresh.has(e.id) ? h("span.ov-new", newLabel) : null));
     };
+    // Beside a chapter being read, the people in it come first and the ones met earlier after them (castsplit.js).
+    const split = castSplit(people);
+    const inHere = split ? split.inChapter.slice(0, 4) : [];
+    const grid = (list, label) => [label ? h("p.ov-sub", label) : null, h("ol.ov-people", list.map(card))];
     const who = h("section.ov-sec", { "aria-labelledby": "ov-who" },
       h("div.ov-sec-head", h("h3#ov-who", "Who's who so far"), people.length > 8 ? h("button.linkish", { type: "button", on: { click: () => { s.typesRestore ??= s.types; s.types = new Set(["person", "creature"]); selectTab("cast"); } } },
         `All ${people.length} ${people.every((e) => e.type === "person") ? "people" : "people and creatures"} you've met`) : null),
-      people.length ? h("ol.ov-people", people.slice(0, 8).map(card)) : h("p.muted", "Nobody yet. The people you meet appear here as you read."));
+      !people.length ? h("p.muted", "Nobody yet. The people you meet appear here as you read.")
+        : inHere.length ? [grid(inHere, "In this chapter"), grid(split.earlier.slice(0, Math.max(4, 8 - inHere.length)), "Met earlier")]
+        : h("ol.ov-people", people.slice(0, 8).map(card)));
 
     // Chapters so far: the latest 4 finished story chapters, each with its picture and recap. Front and back matter
     // (a contents page, a title page) is not a chapter here, whatever its recap says.
@@ -2543,7 +2564,8 @@ export function mountReader(root) {
    *  "[Count Dracula] host of Jonathan" when it is the object. The entry's own name is never a chip on its own rows. */
   function relationRow(r, self) {
     if (r.src === self) return h("li", h("span.lbl", capFirst(r.label)), " ", entityChip(r.dst));
-    if (r.dst === self) return h("li", entityChip(r.src), " ", h("span.lbl", r.label), " ", h("span.rel-self", nameOf(self)?.name || ""));
+    // The entry's own name is the heading above; the row says "this entry" instead of repeating it.
+    if (r.dst === self) return h("li", entityChip(r.src), " ", h("span.lbl", r.label), " ", h("span.rel-self", "this entry"));
     return h("li", entityChip(r.src), h("span.lbl", r.label), entityChip(r.dst));
   }
 

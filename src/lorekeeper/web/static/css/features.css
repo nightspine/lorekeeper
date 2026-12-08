@@ -211,10 +211,10 @@
   .d-ask .d-ask-btn { display: inline-flex; align-items: center; min-height: 44px; }
 }
 @media (max-width: 640px) {
-  .g-toolbar .filters { display: flex; align-items: center; gap: var(--space-2); flex: 1 1 0; min-width: 0; }
-  .g-toolbar .filters .search.g-search { flex: 1 1 0; min-width: 0; }
-  .g-trees-chip { flex: none; padding-inline: 4px; min-height: 44px; }
-  .g-trees-chip .g-long { display: none; }
+  /* The map's search takes the whole row and the Family trees chip sits below it, so the field is never squeezed to a few letters. */
+  .g-toolbar .filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); flex: 1 1 0; min-width: 0; }
+  .g-toolbar .filters .search.g-search { flex: 1 1 100%; min-width: 0; max-width: none; }
+  .g-trees-chip { flex: none; padding-inline: 8px; min-height: 44px; }
   .d-kin .linkish { display: inline-flex; align-items: center; min-height: 44px; }
   .g-trees, .g-trees-wrap { min-height: 360px; height: 55vh; max-height: 460px; }
 }
