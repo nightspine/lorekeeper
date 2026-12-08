@@ -29,7 +29,8 @@ import { createBookTools } from "./bookmarks.js";
 import { blocksFromDocument } from "./lorekeeper-client.js";
 import { variantUrl } from "./artsrc.js";
 import { currentAt, WHOLE } from "./serverat.js";
-import { artImg, artOn, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, imageModels, imageProviders, modelProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt } from "./art.js";
+import { drawState } from "./drawgate.js";
+import { artImg, artOn, lightboxHides, refParts, artStyle, artUrl, ENTITY_KINDS, forgetArt, modelProviders, SIZES, KIND_OF_TYPE, loadArt, openLightbox, openPictureSheet, modalToasts, setArtOn, setArtStyle, sheetWorld as worldForSheet, styleLabel, unfinishedSources, visibleArt } from "./art.js";
 import { pictureNoun } from "./artkind.js";
 import { firstSentences } from "./sentences.js";
 
@@ -347,20 +348,9 @@ export function mountReader(root) {
     return chapters ? memo.list.filter((ev) => chapters.has(ev.chapter)) : memo.list;
   }
   /** An image provider is set up: one that can draw now, or one with a key whose check fails (the picture sheet then says
-   *  what the key needs, as it does from the Timeline). Asked once per page; the text repaints when the answer comes. */
-  function imageSetUp() {
-    if (s.art.hasProvider) return true;
-    if (s.art.imageSetUp === undefined) {
-      s.art.imageSetUp = false;
-      modelProviders().then((x) => {
-        const set = x.image.length > 0 || x.broken.some((p) => imageModels(p).length > 0);
-        if (disposed || !set) return;
-        s.art.imageSetUp = true;
-        if (s.tab === "read") repaintPictures();
-      }).catch(() => {});
-    }
-    return s.art.imageSetUp;
-  }
+   *  what is wrong with the key, as it does from the Timeline). drawgate.js decides, from the providers answer that
+   *  loadPictures asks for on every load; false until it comes, and the text repaints when it does. */
+  const imageSetUp = () => s.art.imageSetUp === true;
   /** An event's visible pictures in the book being read, in the order the Timeline takes its latest from. */
   const readEventPictures = (id) => visiblePictures().filter((p) => p.rec.kind === "event" && p.rec.target === id && (!s.series || p.book === s.book));
   /** A chapter's visible comics (map chapter number n), oldest first, as the Timeline row of that chapter shows them. */
@@ -2705,16 +2695,21 @@ export function mountReader(root) {
     const gone = () => stale() || disposed || mine !== s.art.loadSeq;
     // "Draw a picture" shows when an image provider is set up, or when the book already has pictures (the sheet then says a key
     // is needed). Drawing needs the book file (the prompt is written from the passage), so never without it.
+    // One rule (drawgate.js): an image provider counts as set up when its key works or when its check fails (then the
+    // sheet says why), so a failing or slow key check never takes the draw buttons out of a book with no pictures yet.
+    let providers = null;
     const decide = () => {
-      const could = s.art.canDraw;
-      s.art.canDraw = (s.art.hasProvider || s.art.styles.length > 0) && Boolean(s.hash && s.map?.exact) && !preview;
-      return could !== s.art.canDraw;
+      const was = [s.art.canDraw, s.art.imageSetUp];
+      const st = drawState(providers, { pictures: s.art.styles.length > 0, book: Boolean(s.hash && s.map?.exact), preview: Boolean(preview),
+        known: { hasProvider: s.art.hasProvider, setUp: s.art.imageSetUp } });
+      s.art.canDraw = st.canDraw; s.art.hasProvider = st.hasProvider; s.art.imageSetUp = st.setUp;
+      return was[0] !== s.art.canDraw || was[1] !== s.art.imageSetUp;
     };
-    imageProviders().then((list) => {
+    modelProviders().then((x) => {
       if (gone()) return;
-      s.art.hasProvider = list.length > 0;
+      providers = x;
       if (decide()) repaintPictures();
-    });
+    }).catch(() => {});
     const at = serverAt();
     s.art.fetchedP = at.p;
     s.art.at = at;

@@ -17,7 +17,7 @@ import { clear, describe, h, icon, scrollPageBy, sheet, tidyTitle, typeTag } fro
 import { ALWAYS, WITH_TOGGLE, litForms, litSpans, matcher } from "./readnames.js";
 import { artImg, SIZES as ART_SIZES } from "./art.js";
 import { bookPlan } from "./figureplan.js";
-import { END, figureAspect, figureMode, inlineMoments, plateAfter, positionAt, screenPass } from "./keymoments.js";
+import { END, figureAspect, figureMode, figuresHint, inlineMoments, plateAfter, positionAt, screenPass } from "./keymoments.js";
 import { variantUrl } from "./artsrc.js";
 import { escapeGoesBack } from "./wayback.js";
 import { arrowTurns, mergePrefs, BOOK_FONTS, BOOK_THEMES, MARGINS, bookPrefs, columnCount, flowOf, fontStack, marginPx, resolveTheme, themeChoices } from "./booktype.js";
@@ -1068,12 +1068,15 @@ export function createReading(ctx) {
   function figuresPref() {
     const label = "Pictures in the text";
     const cur = figureMode(prefs.figures);
+    // One quiet line under the choices says why the text has no moments to draw ("Pictures only", "None"); none on the default.
+    const hint = h("p.read-pref-hint", { id: "read-figures-hint", hidden: !figuresHint(cur) }, figuresHint(cur));
     return h("div.read-pref.read-pref-stack", h("span.read-pref-label", label),
-      h("div.read-seg.read-seg-wide", { role: "group", "aria-label": label }, Object.entries(FIGURES).map(([v, [text]]) =>
+      h("div.read-seg.read-seg-wide", { role: "group", "aria-label": label, "aria-describedby": "read-figures-hint" }, Object.entries(FIGURES).map(([v, [text]]) =>
         h("button.read-seg-btn", { type: "button", "aria-pressed": String(cur === v), on: { click: (ev) => {
           setPref("figures", v);
           ev.currentTarget.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === ev.currentTarget)));
-        } } }, text))));
+          hint.textContent = figuresHint(v); hint.hidden = !figuresHint(v);
+        } } }, text))), hint);
   }
   function openPrefs() {
     closeCard(false);

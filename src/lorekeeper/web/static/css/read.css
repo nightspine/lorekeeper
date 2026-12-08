@@ -195,10 +195,15 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
 /* The Aa menu's "Pictures in the text": the label over its choices, which wrap rather than widen the menu. */
 .read-pref-stack { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 0; }
 .read-seg-wide { display: flex; }
+.read-pref-hint { margin: 0; font: 400 var(--text-s)/1.4 var(--font-ui); color: var(--text-3); }
+.read-pref-hint[hidden] { display: none; }
 .read-seg-wide .read-seg-btn { flex: 1 1 0; min-width: 0; padding: 6px 8px; line-height: 1.25; white-space: normal; }
 @media (max-width: 640px) {
   .read-fig-draw.btn.small { min-height: 44px; }
-  .read-fig-empty { padding: 4px 4px 4px 12px; }
+  /* The caption has the card's width, up to three lines, and the button goes on its own line under it. */
+  .read-fig-empty { flex-wrap: wrap; row-gap: 8px; padding: 10px 12px; }
+  .read-fig-sum { flex: 1 1 calc(100% - 26px); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3; line-clamp: 3; }
 }
 /* A chapter's latest comic beside its plates at the chapter's end, at the column's width. */
 .read-plates .tl-comic { max-width: none; }

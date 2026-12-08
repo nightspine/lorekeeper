@@ -11,6 +11,7 @@ import { confirmDialog } from "./build.js";
 import { doneWhere } from "./chapterpics.js";
 import { deleteMessage, deleteTitle, UNDO_LINGER } from "./artremoved.js";
 import { startStyle } from "./bookstyle.js";
+import { drawsPictures, imageModels, noDrawText, providerLists } from "./drawgate.js";
 import { clear, foldList, h, icon, loading, sheet, showModalLocked, closeLocked, toast } from "./dom.js";
 import { galleryName, gallerySentence, loadStyles, savedStyle, styleRow } from "./styles.js";
 import { cleanUserRefs, describeCost, describeModel, earlyProblem, leftOutLine, MAX_REFS, pathLine, REF_ACCEPT, REF_NOTE_CHARS,
@@ -153,7 +154,7 @@ function allProviders({ fresh = false } = {}) {
 }
 /** The image providers that can draw now: configured cloud providers that have an image table. */
 export function imageProviders(opts = {}) {
-  return allProviders(opts).then((all) => all.filter((p) => canDraw(p)));
+  return allProviders(opts).then((all) => providerLists(all).image);
 }
 /** The providers that can write prompts now: every cloud provider whose key works and that lists a text model (Ollama is
  *  not one of them: /api/providers lists cloud providers only). */
@@ -163,8 +164,7 @@ export function textProviders(opts = {}) {
 /** Both lists from one request: { image, text }, plus `broken`, the providers with a key set whose check failed or has
  *  not passed yet (Settings says why they are not offered). */
 export function modelProviders(opts = {}) {
-  return allProviders(opts).then((all) => ({ image: all.filter((p) => canDraw(p)), text: all.filter((p) => p && p.ok && textModels(p).length),
-    broken: all.filter((p) => p && p.configured && !p.ok),
+  return allProviders(opts).then((all) => ({ ...providerLists(all), text: all.filter((p) => p && p.ok && textModels(p).length),
     // the model that would describe reference pictures for an image model that takes none (null: none can)
     describer: describeModel(all, describeTop) }));
 }
@@ -264,14 +264,8 @@ export function portraitImageSelect({ id, provs, provider = null, model = null, 
 const MODEL_LABEL = new Map();
 /** A model's name ("Nano Banana Pro"), else its id when the server has not said (or no longer lists it). */
 export const modelLabel = (provider, id) => (id ? MODEL_LABEL.get(`${provider}\n${id}`) || id : "");
-/** A provider row from /api/providers that draws: its image table, or (older server) Gemini or OpenAI by id. */
-export const drawsPictures = (p) => Boolean(p && (p.images || p.id === "gemini" || p.id === "openai"));
-const canDraw = (p) => drawsPictures(p) && p.ok;
-/** The image models a provider offers ([{ id, label, price, levels }]), as the server lists them; [] without a table. */
-export function imageModels(p) {
-  const ms = p?.images && Array.isArray(p.images.models) ? p.images.models : [];
-  return ms.filter((m) => m && typeof m.id === "string" && m.id);
-}
+// A provider row that draws (`drawsPictures`) and its image models (`imageModels`) are drawgate.js's, passed on here.
+export { drawsPictures, imageModels };
 /** The image model to use with a provider: the wanted one when the provider lists it, else its default. Null without a
  *  table (an older server: it then picks the default itself). */
 export function modelFor(p, want = null) {
@@ -1165,11 +1159,13 @@ function refsRow({ key, kind = null, subject = () => null, initial = [], onChang
  * Returns the sheet, with `current()` → { kind, target } (the moment selected now) and `listed()` → every item named on it.
  */
 export async function openPictureSheet(opts) {
-  const [{ image: provs, text: writers, describer }, styleList] = await Promise.all([modelProviders({ fresh: true }), loadStyles()]);
+  const [{ image: provs, text: writers, describer, broken }, styleList] = await Promise.all([modelProviders({ fresh: true }), loadStyles()]);
   if (!provs.length) {
+    // No provider can draw now: no key ("add one"), or a key whose check fails (it says so, with the server's reason).
+    const why = noDrawText(broken);
     const sh = sheet({ title: "Draw a picture", className: "art-sheet",
-      content: h("div.art-sheet-body", h("p", "Pictures need a Gemini or OpenAI key."),
-        h("p", h("a", { href: "#/settings/cloud" }, "Add one in Settings, Cloud models"))) });
+      content: h("div.art-sheet-body", h("p", why.title), why.reason ? h("p.subtle.art-key-reason", why.reason) : null,
+        h("p", h("a", { href: "#/settings/cloud" }, why.link))) });
     sh.current = () => ({ kind: opts.kind, target: opts.target });
     sh.listed = () => [sh.current()];
     return sh;
