@@ -108,6 +108,8 @@
   --r-ctl: 12px;      /* fields, rows, the places a control sits */
   --r-tile: 16px;     /* tiles inside a card, floating things */
   --r-card: 22px;     /* a card */
+  --r-tick: 2px;      /* ticks, rails and pips: a 2px mark with round ends */
+  --ring-gap: 2px;    /* the gap a ring leaves between overlapping avatars */
   --r-full: 999px;    /* buttons, capsules, avatars */
   --radius-s: var(--r-key);
   --radius: var(--r-ctl);
