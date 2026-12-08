@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.56.2](https://github.com/nightspine/lorekeeper/compare/v0.56.1...v0.56.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* the Book view's bottom bar holds its items at every width ([#353](https://github.com/nightspine/lorekeeper/issues/353)) ([2be9864](https://github.com/nightspine/lorekeeper/commit/2be9864d5abedf3f30eedaed56b7f7d13e5e8298))
+* turning points in the text, on the page holding their passage ([#351](https://github.com/nightspine/lorekeeper/issues/351)) ([12138cb](https://github.com/nightspine/lorekeeper/commit/12138cb5c421fa3bf0adf931623df5bb4daaf508))
+
 ## [0.56.1](https://github.com/nightspine/lorekeeper/compare/v0.56.0...v0.56.1) (2026-12-08)
 
 
