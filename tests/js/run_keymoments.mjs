@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { END, figureAspect, figureMode, figureSpot, inlineMoments, keyMoments, noteReveals, plateAfter, positionAt } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
+const { END, figureAspect, figureMode, figureSpot, inlineMoments, keyMoments, plateAfter, positionAt, revealedByMove, scrollSpot } = await import(join(here, "../../src/lorekeeper/web/static/js/keymoments.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -138,35 +138,40 @@ test("plateAfter: a plate anchored past its chapter goes after the block that fo
   assert.equal(plateAfter(1, null, true), null);
 });
 
-test("noteReveals: an event the scroll reveals keeps that mark until its picture comes, a moment read before does not", () => {
-  const log = new Map();
+test("revealedByMove: decided from the last move alone, so a picture arriving a moment later is placed the same way", () => {
   const a = ev("a", "turn", 10), b = ev("b", "turn", 51);
-  // At load (not reading): what is visible was not revealed by scrolling.
-  noteReveals(log, [a], { reading: false, fromSeq: null });
-  assert.equal(log.get("a"), false);
-  // The reader scrolls from block 49 past block 51: b is revealed by the scroll.
-  noteReveals(log, [a, b], { reading: true, fromSeq: 49 });
-  assert.equal(log.get("b"), true);
-  // A later paint (the art set came back with b's picture; the position is now at block 53): b keeps its mark, and a,
-  // read long before, stays unmarked even though the reader is scrolling.
-  noteReveals(log, [a, b], { reading: true, fromSeq: 53 });
-  assert.equal(log.get("b"), true);
-  assert.equal(log.get("a"), false);
-  // This is the decision read.js makes with figureSpot: b below the screen, a after its anchor.
-  assert.equal(figureSpot(b.seq, 60, log.get("b"), 90), 60);
-  assert.equal(figureSpot(a.seq, 60, log.get("a"), 90, 11), 11);
+  // At load or after a jump (not reading): nothing was revealed by scrolling.
+  assert.equal(revealedByMove(a.seq, { reading: false, from: 5 }), false);
+  // The reader scrolls on from block 49 past block 51: b was revealed by this move, a (read long before) was not.
+  assert.equal(revealedByMove(b.seq, { reading: true, from: 49 }), true);
+  assert.equal(revealedByMove(a.seq, { reading: true, from: 49 }), false);
+  // A later paint for the same move (b's picture arrived): the move still began at 49, so b is still below the screen.
+  assert.equal(figureSpot(b.seq, 60, revealedByMove(b.seq, { reading: true, from: 49 }), 90), 60);
+  assert.equal(figureSpot(a.seq, 60, revealedByMove(a.seq, { reading: true, from: 49 }), 90, 11), 11);
+  // No paint before the move: never.
+  assert.equal(revealedByMove(b.seq, { reading: true, from: null }), false);
 });
 
-test("noteReveals: moving back forgets an event; seen again after a jump it is not marked", () => {
-  const log = new Map();
-  const b = ev("b", "turn", 51);
-  noteReveals(log, [b], { reading: true, fromSeq: 49 });
-  noteReveals(log, [], { reading: true, fromSeq: 60 });
-  assert.equal(log.has("b"), false);
-  noteReveals(log, [b], { reading: false, fromSeq: 40 });
-  assert.equal(log.get("b"), false);
-  // No previous paint: never marked.
-  assert.equal(noteReveals(new Map(), [b], { reading: true, fromSeq: null }).get("b"), false);
+test("revealedByMove: a re-plan after the reader moved on treats a moment read long ago as read, not as revealed now", () => {
+  // The placeholder-toggle repro (The Devils): ev.127 at block 2980 was revealed while scrolling long ago; the last move
+  // began at 3007. Planned again (Pictures in the text None, then all), it goes after its passage, not to the chapter's end.
+  const ch = { firstSeq: 2875, lastSeq: 3016, seqs: Array.from({ length: 142 }, (_, i) => 2875 + i), complete: true };
+  const reading = revealedByMove(2980, { reading: true, from: 3007 });
+  assert.equal(reading, false);
+  assert.equal(scrollSpot(2980, ch, { reading, below: 3016 }), 2981);
+});
+
+test("scrollSpot: never outside the chapter holding the anchor", () => {
+  const ch = { firstSeq: 100, lastSeq: 120, seqs: Array.from({ length: 21 }, (_, i) => 100 + i), complete: true };
+  assert.equal(scrollSpot(105, ch), 106);                                     // after the paragraph that follows its anchor
+  assert.equal(scrollSpot(120, ch), END);                                     // the chapter's last block: its end
+  assert.equal(scrollSpot(105, ch, { reading: true, below: 112 }), 112);      // revealed by scrolling: below the screen
+  assert.equal(scrollSpot(105, ch, { reading: true, below: 130 }), 120);      // the foot of the screen is past the chapter
+  assert.equal(scrollSpot(105, ch, { reading: true, below: null }), 120);
+  assert.equal(scrollSpot(99, ch), null);                                     // an anchor in another chapter: nothing
+  assert.equal(scrollSpot(125, ch, { reading: true, below: 126 }), null);
+  // The chapter not all in the page yet and the anchor its last loaded block: wait.
+  assert.equal(scrollSpot(110, { ...ch, seqs: ch.seqs.slice(0, 11), complete: false }), null);
 });
 
 test("positionAt: just inside the top block, a millionth in and at most half of it", () => {

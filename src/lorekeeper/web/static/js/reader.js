@@ -10,7 +10,7 @@ import { announce, clear, describe, disclosure, tidyTitle, foldList, h, icon, lo
 import { signedOutLine } from "./bookorbit.js";
 import { view as gate } from "./gating.js";
 import { overviewPicture, rowPictures } from "./chapterpics.js";
-import { artChapterKeys, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
+import { artChapterKeys, chapterKeysMemo, numbersByStart, plateChapter, plateSpot, recapChapter, recapNumbers } from "./chapters.js";
 import { castCount, castParts, splitCast } from "./castsplit.js";
 import { finishLabel, lanternLabel, markStepTicks, markTrackTicks, peopleSummary, trackTicks } from "./lantern.js";
 import { aboutText, byStanding as standingOrder, castStanding, hereStep, indexEndText, nextName, seriesPlace, SELF_NAMED_SHORT, stepList, stepName, statedAge, stepState as stepStateAt, tickInfo, timelineShown, whereText as whereAt } from "./steps.js";
@@ -935,7 +935,7 @@ export function mountReader(root) {
     }
     await loadToc(key, () => disposed || s.key !== key, at);
     if (!changed) return;
-    s.stepMemo = null; s.numMemo = null; s.placedMemo = null; s.art.memo = null;
+    s.stepMemo = null; s.numMemo = null; s.placedMemo = null; s.art.memo = null; s.art.chKeys = null;
     paint();
   }
 
@@ -2835,14 +2835,14 @@ export function mountReader(root) {
    *  artChapterKeys (a chapter recap counted in the chapter it summarises, as art.py does). Empty without the exact map. */
   function artKeys() {
     if (!s.map?.exact) return new Map();
-    if (!s.art.chKeys || s.art.chKeys.doc !== s.doc || s.art.chKeys.map !== s.map) {
+    s.art.chKeys = chapterKeysMemo(s.art.chKeys, s.doc, s.map, () => {
       const seqs = (s.doc.anchors || []).map((a) => a.seq);
       const ord = ordsOf(s.doc);
       const at = (id) => { const i = ord.get(id); return i == null ? null : seqs[i]; };
       const events = (s.doc.events || []).map((e) => at(e.from)).filter((x) => x != null);
       const recaps = (s.doc.recaps || []).filter((x) => x.scope === "chapter").map((x) => ({ seq: at(x.from), title: x.title })).filter((x) => x.seq != null);
-      s.art.chKeys = { doc: s.doc, map: s.map, keys: artChapterKeys(s.map.chapters, events, recaps, s.map.words) };
-    }
+      return artChapterKeys(s.map.chapters, events, recaps, s.map.words);
+    });
     return s.art.chKeys.keys;
   }
   /** The chapter key the pipeline files a chapter under (its title, " (2)" for a repeated one), for the current book. */
