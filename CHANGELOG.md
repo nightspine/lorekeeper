@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.56.3](https://github.com/nightspine/lorekeeper/compare/v0.56.2...v0.56.3) (2026-12-08)
+
+
+### Bug Fixes
+
+* draw buttons stay when an image key's check fails ([#355](https://github.com/nightspine/lorekeeper/issues/355)) ([8d362cd](https://github.com/nightspine/lorekeeper/commit/8d362cd9b45ed95453fc15121d0e2245ad27660d))
+
 ## [0.56.2](https://github.com/nightspine/lorekeeper/compare/v0.56.1...v0.56.2) (2026-12-08)
 
 
