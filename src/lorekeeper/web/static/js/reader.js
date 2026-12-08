@@ -2,7 +2,8 @@ import { api } from "./api.js";
 import { claimHash, parseHash, pushParams, setParams } from "./app.js";
 import { entryTab, readEntry, TAB_NAMES, tabSwitchEntry, wayBack, wayBackLabel } from "./wayback.js";
 import { readingList, rememberReading } from "./reading.js";
-import { UNREAD_NOTE, chapterReached, chapterShown, firstUnread, placed } from "./chaptershown.js";
+import { chapterReached, chapterShown, placed } from "./chaptershown.js";
+import { openJumpSheet } from "./jumpsheet.js";
 import { afterFailedSwitch, askAbout, chosenFinished, question, questionHint, rememberedFinished, rememberFinished, seedFromReading, startFinished } from "./finished.js";
 import { loadBookStyle, openBookStyle } from "./bookpreviews.js";
 import { announce, clear, describe, disclosure, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
@@ -996,49 +997,23 @@ export function mountReader(root) {
   /** Jump to a chapter or a percentage. Every move goes through moveTo, which asks before dropping an edit form. */
   function openJump() {
     const go = (p) => { closeTop(); moveTo(p); };
-    const pct = h("input.input.jump-pct", { type: "number", inputmode: "numeric", min: "0", max: "100", step: "1", value: String(Math.round(s.p * 100)), "aria-label": "Percent of the book" });
-    const submit = () => go(Math.min(100, Math.max(0, +pct.value || 0)) / 100);
-    pct.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); submit(); } });
     const here = hereChapter();
-    const reached = s.map.exact ? s.map.chapters.map((c) => chapterIsReached(c)) : [];
-    const rows = s.map.exact ? s.map.chapters.map((c, i) => {
-      const next = s.map.chapters[i + 1]?.start;
-      const nowHere = here && here.start === c.start;
-      // A chapter after the position is named by its number only (chaptershown.js), never by its title.
-      const name = chapterName(c);
-      // One action per row: the chapter's end, as "I finished Chapter N" does. A chapter's start is the end of the one
-      // before it, or the percent field.
-      return h(`li.jump-row${nowHere ? ".now" : ""}${reached[i] ? "" : ".ahead"}`,
-        h("button.jump-go", { type: "button", "aria-current": nowHere ? "true" : null, on: { click: () => go(next != null ? s.map.blockStart(next) : 1) } },
-          h("span.jump-name", name), nowHere ? [" ", h("span.jump-here", "You’re here")] : null));
-    }) : [];
-    // One quiet line before the first unread chapter, so the numbered rows read as held back, not as missing titles.
-    const cut = firstUnread(reached);
-    if (cut >= 0) rows.splice(cut, 0, h("li.unread-divider", UNREAD_NOTE));
-    const list = rows.length ? h("ol.jump-list", { "aria-labelledby": "jump-list-head" }, rows) : h("p.hint", "Chapter marks need the book file in the library.");
+    const chs = s.map.exact ? s.map.chapters : [];
+    // A chapter after the position is named by its number only (chaptershown.js), never by its title. A row goes to its
+    // chapter's end, as "I finished Chapter N" does.
+    const rows = chs.map((c, i) => ({ name: chapterName(c), now: Boolean(here && here.start === c.start), reached: chapterIsReached(c),
+      end: chs[i + 1] ? s.map.blockStart(chs[i + 1].start) : 1 }));
     // On a phone the chapter steps live here, not under the ruler: where you are, the ticks and "I finished Chapter N".
     const st = stepChapters().length ? stepState() : null;
-    const stepsHead = phone() && st ? h("div.jump-steps",
+    const head = phone() && st ? h("div.jump-steps",
       h("p.jump-where", whereText()),
       stepTicks(".in-sheet", (c) => go(c.to)),
       st.next ? h("button.btn.primary.step-finish", { type: "button", on: { click: () => go(st.next.to) } }, `I finished ${nextName(st)}`) : null) : null;
     // Where the slider is folded away (a phone, or up to 1100px with steps), it can be brought back from here too.
     const fine = st && foldedSlider() ? h("div.jump-fine", fineButton({ fromSheet: true })) : null;
-    const cover = coverageText();
-    // The steps, the percent field and the coverage line stay put; only the chapter list scrolls, opened at the chapter
-    // you are in.
-    // Focus goes to the chapter you are in, not to the field: on a phone a focused field brings the keyboard up over
-    // the list. Without a current chapter (the start of the book) the field takes it.
-    const nowBtn = rows.find((r) => r.classList?.contains("now"))?.querySelector(".jump-go") || null;
-    const sh = openSheet({ title: "Jump to", focus: nowBtn || pct, className: "jump-sheet",
-      content: [stepsHead, h("div.jump-field", h("label.label", { for: "jump-pct" }, "Percent of the book"), h("div.jump-pct-row", pct, h("button.btn.primary", { type: "button", on: { click: submit } }, "Go"))),
-        fine, cover ? h("p.jump-cover", cover) : null, rows.length ? h("p.jump-help#jump-list-head", "Or choose the last chapter you've finished.") : null, list] });
-    pct.id = "jump-pct";
-    requestAnimationFrame(() => {
-      const row = list.querySelector?.(".jump-row.now");
-      if (row && list.scrollHeight > list.clientHeight) list.scrollTop = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2;   // the list is the rows' offset parent
-    });
-    return sh;
+    // Focus goes to the sheet's heading (jumpSheet's focus is null), never to a row or the field, so one stray Enter
+    // moves nobody and a phone keeps its keyboard down. The list opens scrolled to the chapter you are in.
+    return openJumpSheet(openSheet, { p: s.p, rows, go, close: closeTop, head, fine, cover: coverageText() });
   }
 
   /** "Fine position": the slider, folded away where the chapter ticks are the track (a phone, and up to 1100px when the
