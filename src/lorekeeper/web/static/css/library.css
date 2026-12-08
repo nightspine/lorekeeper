@@ -103,6 +103,7 @@ table.books { table-layout: fixed; width: 100%; }
 .lib-pane .cover-md .cover-author { display: none; }
 .lib-pane h2 { margin-top: 6px; font-size: var(--text-xl); letter-spacing: var(--track-tight); overflow-wrap: anywhere; }
 .lib-pane h2:focus { outline: none; }
+.lib-pane h2:focus-visible { outline: 2px solid var(--beacon); outline-offset: 4px; border-radius: 4px; }   /* the pane takes focus on open: show it for the keyboard */
 .lib-pane .by { margin: -8px 0 0; color: var(--text-2); }
 .pane-state { color: var(--text-2); }
 .pane-actions { margin: 4px 0 8px; }

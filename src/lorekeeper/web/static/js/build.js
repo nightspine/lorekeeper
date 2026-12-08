@@ -213,12 +213,13 @@ export function clothColor(title) {
   return CLOTH[n % CLOTH.length];
 }
 
-/** Cover art: Book Orbit's thumbnail when there is one, else a cloth-bound placeholder with the title. */
-export function cover(entry, size = "md") {
+/** Cover art: Book Orbit's thumbnail when there is one, else a cloth-bound placeholder with the title. `priority`: the
+ *  picture is the first thing on the page (Home's hero), so it loads at once instead of lazily. */
+export function cover(entry, size = "md", { priority = false } = {}) {
   const c = clothColor(entry.title);
   const el = h(`span.cover.cover-${size}`, { style: { background: `linear-gradient(160deg, ${c}, color-mix(in srgb, ${c} 45%, black))` }, "aria-hidden": "true" });
   if (entry.cover) {
-    const img = h("img", { src: entry.cover, alt: "", loading: "lazy" });
+    const img = h("img", { src: entry.cover, alt: "", loading: priority ? "eager" : "lazy", ...(priority ? { fetchpriority: "high" } : {}) });
     img.addEventListener("load", () => el.classList.add("has-img"));
     img.addEventListener("error", () => img.remove());
     el.append(img);
