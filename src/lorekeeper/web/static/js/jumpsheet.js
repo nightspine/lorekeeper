@@ -54,8 +54,19 @@ export function jumpSheet({ p, rows, go, close = () => {}, head = null, fine = n
     h("div.jump-field", h("label.label", { for: "jump-pct" }, "Percent of the book"),
       h("div.jump-pct-row", field, h("button.btn.primary", { type: "button", on: { click: () => submit(false) } }, "Go"))),
     fine, cover ? h("p.jump-cover", cover) : null,
-    items.length ? h("p.jump-help#jump-list-head", "Or choose the last chapter you’ve finished.") : null, list];
+    items.length ? h("p.jump-help#jump-list-head", "Or choose the last chapter you've finished.") : null, list];
   return { title: "Jump to", className: "jump-sheet", focus: null, content, list, field };
+}
+
+/** Open Jump: builds the sheet with jumpSheet(o) and hands it to `open` (dom.js sheet(), or the Reader's wrapper around it),
+ *  which focuses the sheet's own heading because `focus` is null; then, a frame later, scrolls the list to the chapter
+ *  being read without focusing it. The Reader opens Jump only through here, so the node test drives this same path
+ *  with the real sheet(). Returns what `open` returned. */
+export function openJumpSheet(open, o) {
+  const js = jumpSheet(o);
+  const sh = open(js);
+  requestAnimationFrame(() => centreCurrent(js.list));
+  return sh;
 }
 
 /** Scroll the list so the current chapter's row sits in its middle (the list is the rows' offset parent). Never

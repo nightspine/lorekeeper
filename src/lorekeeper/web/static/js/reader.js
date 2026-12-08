@@ -3,7 +3,7 @@ import { claimHash, parseHash, pushParams, setParams } from "./app.js";
 import { entryTab, readEntry, TAB_NAMES, tabSwitchEntry, wayBack, wayBackLabel } from "./wayback.js";
 import { readingList, rememberReading } from "./reading.js";
 import { chapterReached, chapterShown, placed } from "./chaptershown.js";
-import { centreCurrent, jumpSheet } from "./jumpsheet.js";
+import { openJumpSheet } from "./jumpsheet.js";
 import { afterFailedSwitch, askAbout, chosenFinished, question, questionHint, rememberedFinished, rememberFinished, seedFromReading, startFinished } from "./finished.js";
 import { loadBookStyle, openBookStyle } from "./bookpreviews.js";
 import { announce, clear, describe, disclosure, tidyTitle, foldList, h, icon, loadError, loading, relTime, sheet, showModalLocked, TYPE_LABEL, TYPE_PLURAL, toast, typeTag } from "./dom.js";
@@ -1013,10 +1013,7 @@ export function mountReader(root) {
     const fine = st && foldedSlider() ? h("div.jump-fine", fineButton({ fromSheet: true })) : null;
     // Focus goes to the sheet's heading (jumpSheet's focus is null), never to a row or the field, so one stray Enter
     // moves nobody and a phone keeps its keyboard down. The list opens scrolled to the chapter you are in.
-    const js = jumpSheet({ p: s.p, rows, go, close: closeTop, head, fine, cover: coverageText() });
-    const sh = openSheet(js);
-    requestAnimationFrame(() => centreCurrent(js.list));
-    return sh;
+    return openJumpSheet(openSheet, { p: s.p, rows, go, close: closeTop, head, fine, cover: coverageText() });
   }
 
   /** "Fine position": the slider, folded away where the chapter ticks are the track (a phone, and up to 1100px when the
