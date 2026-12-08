@@ -42,11 +42,18 @@ export function keepReading(keys) {
   if (kept.length !== list.length) save(kept);
 }
 
+/** The parts of a Reading entry's "where": the percentage as the Reader writes it and the chapter name the Reader stored
+ *  for that position (null when it stored none), or `finished`. Only what the person's own position holds. */
+export function readingParts(e) {
+  if (e.p >= 0.995) return { finished: true, pct: "100%", chapter: null };
+  return { finished: false, pct: `${(e.p * 100).toFixed(e.p < 0.1 && e.p > 0 ? 1 : 0)}%`, chapter: e.chapter || null };
+}
+
 /** "35%, in Chapter XI", or "Finished". The percentage reads like the Reader's. */
 export function readingLine(e) {
-  if (e.p >= 0.995) return "Finished";
-  const pct = `${(e.p * 100).toFixed(e.p < 0.1 && e.p > 0 ? 1 : 0)}%`;
-  return e.chapter ? `${pct}, in ${e.chapter}` : pct;
+  const { finished, pct, chapter } = readingParts(e);
+  if (finished) return "Finished";
+  return chapter ? `${pct}, in ${chapter}` : pct;
 }
 
 export function onReading(fn) {
