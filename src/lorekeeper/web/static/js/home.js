@@ -126,7 +126,7 @@ export function mountHome(root) {
     const f = heroFacts(entry);
     const where = readingParts(entry);
     return h("section.home-hero", { "aria-labelledby": "home-hero-title" },
-      h("a.home-hero-cover", { href, tabindex: "-1", "aria-hidden": "true" }, cover(b, "lg")),
+      h("a.home-hero-cover", { href, tabindex: "-1", "aria-hidden": "true" }, cover(b, "lg", { priority: true })),
       h("div.home-hero-text",
         h("p.home-kicker", "Continue reading"),
         h("h2", { id: "home-hero-title" }, b.title),

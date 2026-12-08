@@ -208,18 +208,7 @@
 .d-kin { margin: var(--space-2) 0 0; }
 .d-kin .linkish { font-weight: 600; }
 @media (max-width: 640px) {
-  .ask-composer { bottom: var(--tabbar-h, calc(56px + env(safe-area-inset-bottom, 0px))); }
-  .ask-field { min-height: 44px; }
-  .ask-send { min-height: 44px; }
-  .ask-example, .ask-cancel { min-height: 44px; }
-  .ask-seg { gap: var(--space-3); }
-  .ask-seg button { min-height: 44px; }
-  .ask-passage-sheet .sheet-foot .btn { min-height: 44px; flex: 1 1 100%; }
-  .ask-cites { flex-direction: column; gap: 0; }
-  .ask-from { flex-direction: column; gap: 0; }
-  .ask-from-lbl { line-height: 44px; }
-  .ask-cites .ask-cite { display: block; max-width: 100%; line-height: 44px; text-align: left; }
-  .ask-err .linkish, .d-ask .d-ask-btn { display: inline-flex; align-items: center; min-height: 44px; }
+  .d-ask .d-ask-btn { display: inline-flex; align-items: center; min-height: 44px; }
 }
 @media (max-width: 640px) {
   .g-toolbar .filters { display: flex; align-items: center; gap: var(--space-2); flex: 1 1 0; min-width: 0; }

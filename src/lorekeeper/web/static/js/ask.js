@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { clear, h, loading } from "./dom.js";
+import { clear, h, icon, loading } from "./dom.js";
 
 // The Reader's Ask tab: a question answered by the server from the index's notes at the reader's position.
 // The conversation lives in this closure only (never localStorage, never the URL). Every answer remembers the
@@ -122,7 +122,9 @@ export function historyFor(turns, keep = KEEP_TURNS) {
 /**
  * ctx: key() the library key; position() { anchor, finished, order, key, book, rank, ord } the view on screen was computed with;
  * view() the gated view; examples() three question strings; canOpen(cite), open(cite) for the sources; citeLabel(cite) a label
- * the Reader writes (passages), else the server's; hasBook() true when the book file is here (the source choice is offered).
+ * the Reader writes (passages), else the server's; hasBook() true when the book file is here (the source choice is offered);
+ * where() the Reader's one sentence on where the person is ("You're part way through Chapter VI."), which names only chapters
+ * entered or finished (steps.js whereText): the card says what the answers stop at with it and nothing else about the book.
  */
 export function createAsk(ctx) {
   let info = null;                 // GET /api/ask
@@ -139,17 +141,28 @@ export function createAsk(ctx) {
   const cleared = h("p.ask-cleared", { role: "status" });
   const empty = h("div.ask-empty");
   const unavailable = h("div.ask-off", { role: "status" });
+  const where = h("span.ask-where");
+  const scope = h("p.ask-scope", icon("shield"), h("span.ask-scope-text", h("b", "Answers use only what you've read."), " ", where));
   const field = h("textarea.input.ask-field", { rows: "1", maxlength: String(MAX_Q), placeholder: "Ask about this book so far",
     "aria-label": "Your question", enterkeyhint: "send" });
   const count = h("span.ask-count.hint", { "aria-hidden": "true" });
-  const send = h("button.btn.primary.ask-send", { type: "submit" }, "Ask");
+  const send = h("button.btn.primary.ask-send", { type: "submit", "aria-label": "Ask", title: "Ask" }, icon("arrow"));
   const composer = h("form.ask-composer", { on: { submit: (ev) => { ev.preventDefault(); ask(field.value); } } },
     h("div.ask-row", field, send), count);
   const via = h("p.ask-via.hint");
   const srcBtns = SOURCES.map((v) => h("button", { type: "button", dataset: { src: v }, on: { click: () => pick(v) } }, SOURCE_LABEL[v]));
   const srcLine = h("p.ask-src-line.hint");
   const srcBox = h("div.ask-src", h("div.seg.ask-seg", { role: "group", "aria-label": "Answer from" }, srcBtns), srcLine);
-  const root = h("div.ask", srcBox, log, cleared, empty, unavailable, composer, via);
+  // One card: the head (where answers come from, what they stop at), the conversation, the composer as its sticky foot.
+  const foot = h("div.ask-foot", composer, via);
+  const root = h("section.ask.card", { "aria-label": "Ask about this book" },
+    h("div.ask-head", srcBox, scope), h("div.ask-body", log, cleared, empty, unavailable), foot);
+
+  /** The scope line: the sentence the Reader's steps give for the position (chapters entered or finished only), else none. */
+  function paintScope() {
+    scope.hidden = !info?.available;
+    where.textContent = String(ctx.where?.() || "");
+  }
 
   function pick(v) {
     if (!SOURCES.includes(v) || v === chosen) return;
@@ -159,6 +172,7 @@ export function createAsk(ctx) {
   function paintSource() {
     const show = Boolean(ctx.hasBook?.()) && Boolean(info?.available);
     srcBox.hidden = !show;
+    paintScope();
     if (!show) return;
     const now = source();
     for (const b of srcBtns) b.setAttribute("aria-pressed", String(b.dataset.src === now));
@@ -193,6 +207,7 @@ export function createAsk(ctx) {
     const off = info && !info.available;
     unavailable.hidden = !off;
     composer.hidden = !info || off;
+    foot.hidden = !info || off;
     via.hidden = !info || off;
     if (off) {
       clear(unavailable, info.reason === "ollama-busy"
@@ -222,7 +237,8 @@ export function createAsk(ctx) {
     if (!show) return clear(empty);
     const ex = ctx.examples();
     const src = source();
-    clear(empty, h("p", `Ask about anyone or anything you've read so far. ${src === "both" ? "Answers come from this index and the book's own text, up to your position."
+    clear(empty, h("span.ask-empty-mark", icon("sparkle")),
+      h("p", `Ask about anyone or anything you've read so far. ${src === "both" ? "Answers come from this index and the book's own text, up to your position."
       : src === "book" ? "Answers come from the book's own text, up to your position." : "Answers come from this index up to your position, not from the book's text."}`),
       ex.length ? h("div.ask-examples", ex.map((q) => h("button.ask-example", { type: "button", on: { click: () => ask(q) } }, q))) : null);
   }
@@ -235,11 +251,11 @@ export function createAsk(ctx) {
     if (!list.length) return null;
     const label = (c) => String(ctx.citeLabel?.(c) || c.label || c.kind || "source");
     const items = list.map((c) => {
-      const plain = () => h("span.ask-cite", { title: label(c) }, label(c));
+      const plain = () => h("span.chip.ask-cite", { title: label(c) }, label(c));
       if (!ctx.canOpen(c)) return h("li", plain());
       const li = h("li");
       let btn;
-      btn = h("button.linkish.ask-cite", { type: "button", title: label(c), on: { click: () => {
+      btn = h("button.chip.ask-cite.is-link", { type: "button", title: label(c), on: { click: () => {
         if (ctx.canOpen(c)) ctx.open(c);
         else btn.replaceWith(plain());   // no longer in the view on screen
       } } }, label(c));
@@ -247,19 +263,18 @@ export function createAsk(ctx) {
       reg.push({ btn, c, plain });
       return li;
     });
-    return h("div.ask-from", h("span.ask-from-lbl", "From:"), h("ul.ask-cites", items));
+    return h("div.ask-from", h("span.ask-from-lbl", "From"), h("ul.ask-cites", { "aria-label": "Sources" }, items));
   }
 
   function paintTurn(t) {
-    const body = [h("p.ask-q", t.q)];
+    const body = [h("p.ask-q", t.q)];   // the person's own words
     if (t.state === "pending") {
       body.push(h("div.ask-wait", loading(t.source === "index" ? "Reading the index…" : t.source === "book" ? "Reading the book…" : "Reading the index and the book…"),
         h("button.btn.quiet.ask-cancel", { type: "button", on: { click: cancel } }, "Cancel")));
     } else if (t.state === "error") {
-      body.push(h("p.ask-err", { role: "alert" }, t.err, " ",
-        h("button.linkish", { type: "button", on: { click: () => retry(t) } }, "Try again")));
+      body.push(h("div.ask-err", { role: "alert" }, h("span", t.err), h("button.btn.small", { type: "button", on: { click: () => retry(t) } }, "Try again")));
     } else {
-      body.push(h("p.ask-a", t.a.answer), t.a.found ? citeLinks(t.a.cites, t.links = []) : null);
+      body.push(h("div.ask-reply", h("p.ask-a", t.a.answer), t.a.found ? citeLinks(t.a.cites, t.links = []) : null));
     }
     if (!t.el) { t.el = h("div.ask-turn"); log.append(t.el); }
     t.el.dataset.state = t.state;
@@ -371,6 +386,7 @@ export function createAsk(ctx) {
     },
     /** Called on every Reader repaint: the thread goes when the view no longer holds what it was asked at. */
     check() {
+      paintScope();
       const snaps = [...turns.map((t) => t.at), busy?.at, draft].filter(Boolean);
       if (snaps.length && anyRevealsLess(snaps, ctx.view(), ctx.position())) { reset(); return; }
       // The thread stays: a source whose item has left the view (a replaced recap, an edit, a passage now at or past the
