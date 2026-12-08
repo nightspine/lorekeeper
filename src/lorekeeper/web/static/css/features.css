@@ -139,7 +139,6 @@
   .tab-busy[hidden] { display: none; }
   :root { --main-px: 16px; }
   main { padding: 16px var(--main-px) calc(60px + env(safe-area-inset-bottom, 0px) + 32px); }
-  main[data-route="settings"] { padding: 0 0 calc(60px + env(safe-area-inset-bottom, 0px) + 16px); }
   body[data-signed-in="false"] main, body[data-must-change-password="true"] main { padding-bottom: 32px; }
   .toasts { left: 12px; right: 12px; bottom: calc(var(--tabbar-h, calc(56px + env(safe-area-inset-bottom, 0px))) + 12px); max-width: none; }
   body[data-signed-in="false"] .toasts, body[data-must-change-password="true"] .toasts { bottom: 12px; }

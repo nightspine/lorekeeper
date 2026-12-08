@@ -1,22 +1,25 @@
-/* ---------- Settings ---------- */
-/* Two panes: the sections (name and one line of state) on the left, the chosen one on the right, divided by a hairline.
-   On a phone the list is a page and a section is the next page with a back link. */
-.settings .set { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: calc(100vh - 61px); }
-.set-nav { position: sticky; top: var(--topbar-h); align-self: start; display: flex; flex-direction: column; gap: 2px; padding: 16px 10px; }
-.settings .set { background: linear-gradient(to right, transparent 219px, var(--line) 219px 220px, transparent 220px); }
-.set-link { display: block; padding: 8px 12px; border-radius: var(--radius); color: var(--text); text-decoration: none; }
-.set-link:hover { background: var(--hover); text-decoration: none; }
-.set-link[aria-current="page"] { background: var(--pane-2); box-shadow: inset 0 0 0 1px var(--line); }
+/* ---------- Settings (Lantern) ---------- */
+/* A head on the canvas, the sections as a capsule rail in one card on the left, and the chosen section as a card beside it.
+   Up to 1560px the rail runs across the top as a strip of capsules. On a phone the list is a page and a section is the next
+   page with a back link. */
+.settings .page-head { min-height: 0; padding: 0 4px 16px; border: 0; }
+.settings .page-head h1 { font-size: var(--text-2xl); letter-spacing: var(--track-display); }
+.settings .set { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--gap); align-items: start; }
+.set-nav { position: sticky; top: calc(var(--topbar-h) + var(--gap)); display: flex; flex-direction: column; gap: 4px; padding: 10px; border-radius: var(--r-card); background: var(--pane); box-shadow: var(--e1); }
+.set-link { display: block; padding: 8px 14px; border-radius: var(--r-full); color: var(--text); text-decoration: none; }
+@media (hover: hover) { .set-link:hover { background: var(--hover); text-decoration: none; } }
+.set-link:focus-visible { outline: 2px solid var(--beacon); outline-offset: 1px; text-decoration: none; }
+.set-link[aria-current="page"] { background: var(--pane-3); box-shadow: inset 0 0 0 1px var(--beacon); }
 .set-name { display: block; font-weight: 600; }
 .set-state { display: block; font-size: var(--text-xs); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.set-version { margin: 12px 12px 0; font-size: var(--text-xs); color: var(--text-3); }
+.set-version { margin: 8px 14px 4px; font-size: var(--text-xs); color: var(--text-3); }
 .set-version[hidden] { display: none; }
 .set-body { min-width: 0; }
 .set-back { display: none; }
-.sec { padding: 24px 28px 48px; }
+.sec { padding: 22px 28px 28px; border-radius: var(--r-card); background: var(--pane); box-shadow: var(--e1); }
 .sec[hidden] { display: none; }
 .sec-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 18px; }
-.sec-head h2 { font-size: 16px; }
+.sec-head h2 { font-size: var(--text-xl); letter-spacing: var(--track-tight); }
 .sec-lede { color: var(--text-3); }
 .set-note { color: var(--text-2); }
 .load-error.inline { justify-items: start; text-align: left; padding: 0; }
@@ -92,16 +95,20 @@ table.data.subt { width: auto; min-width: 520px; margin-bottom: 10px; }
 .bo-lib input { width: 16px; height: 16px; margin: 0; accent-color: var(--beacon); }
 .bo-lib-name { font-weight: 600; overflow-wrap: anywhere; }
 
-/* Up to 1420px (below that the full rail plus two panes leave the 860px provider table too little room) the section list runs
-   across the top, and the table drops the default model. */
+/* Up to 1560px (below that the rail, the capsule list and the card's own padding leave the 860px provider table too little room) the capsules run
+   across the top in one card. */
+@media (max-width: 1560px) {
+  .settings .set { display: block; }
+  .set-nav { position: static; flex-direction: row; align-items: center; gap: 4px; padding: 8px; margin-bottom: var(--gap); overflow-x: auto; scrollbar-width: none; }
+  .set-nav::-webkit-scrollbar { display: none; }
+  .set-link { flex: none; padding: 6px 14px; }
+  .set-version { flex: none; align-self: center; margin: 0 8px 0 auto; padding-left: 12px; white-space: nowrap; }
+  .sec { padding: 20px 20px 24px; }
+}
+/* Up to 1420px the provider table also drops the default model. */
 @media (max-width: 1420px) {
-  .settings .set { display: block; background: none; }
-  .set-nav { position: static; flex-direction: row; gap: 4px; padding: 10px 20px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
-  .set-link { flex: none; padding: 6px 12px; }
-  .set-version { flex: none; align-self: center; margin: 0 0 0 auto; padding-left: 12px; white-space: nowrap; }
   .provs { min-width: 0; }
   .provs > :is(thead, tbody) > tr > :nth-child(4) { display: none; }
-  .sec { padding: 24px 20px 48px; }
 }
 
 /* Narrow (860px and below, and on a phone): the provider table becomes stacked rows: name and price on top, state, key and model under
@@ -132,17 +139,15 @@ table.data.subt { width: auto; min-width: 520px; margin-bottom: 10px; }
 /* Phone: the list is a page and a section is the next page with a back link. */
 @media (max-width: 640px) {
   .settings .page-head { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* the app bar says "Settings"; the heading stays for screen readers */
-  .settings .set { min-height: 0; }
-  .set-nav { flex-direction: column; overflow: visible; padding: 8px 0; gap: 0; border-bottom: 0; }
-  .set-link { display: flex; flex-direction: column; justify-content: center; min-height: 60px; padding: 10px 16px; border-radius: 0; border-bottom: 1px solid var(--line); }
+  .set-nav { flex-direction: column; align-items: stretch; overflow: visible; padding: 6px; gap: 2px; margin-bottom: 0; }
+  .set-link { display: flex; flex-direction: column; justify-content: center; min-height: 60px; padding: 10px 40px 10px 16px; position: relative; }
   .set-link[aria-current="page"] { background: none; box-shadow: none; }
-  .set-link { position: relative; padding-right: 40px; }
   .set-link::after { content: ""; position: absolute; right: 18px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-top: 2px solid var(--text-3); border-right: 2px solid var(--text-3); transform: rotate(45deg); }
-  .set-version { align-self: stretch; margin: 14px 16px 0; padding: 0; }
+  .set-version { align-self: stretch; margin: 10px 16px 6px; padding: 0; }
   .settings:not(.picking) .set-nav { display: none; }
   .settings.picking .set-body { display: none; }
-  .set-back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 16px; margin-top: 4px; color: var(--beacon); font-weight: 600; text-decoration: none; }
-  .sec { padding: 4px 16px 32px; }
+  .set-back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 8px; margin-bottom: 4px; color: var(--beacon); font-weight: 600; text-decoration: none; }
+  .sec { padding: 18px 16px 24px; }
   .sec-head { flex-direction: column; }
   .set-act { justify-content: flex-start; }
   .how-body { padding-left: 0; }

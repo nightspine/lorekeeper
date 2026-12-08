@@ -41,7 +41,6 @@
   .tabbar a:focus-visible { outline: 2px solid var(--beacon); outline-offset: -4px; border-radius: 8px; }
   .tab-busy { top: 7px; }
   main { padding-left: max(var(--main-px), env(safe-area-inset-left, 0px)); padding-right: max(var(--main-px), env(safe-area-inset-right, 0px)); padding-bottom: calc(var(--tabbar-h) + 28px); }
-  main[data-route="settings"] { padding-left: 0; padding-right: 0; }
   /* These pages zero main's padding in their own files (more specific than `main` above); keep the tab bar's clearance. */
   main[data-route="reader"], main[data-route="preview"], main[data-route="library"], main[data-route="studio"] { padding-bottom: calc(var(--tabbar-h) + 28px); }
   .toasts { bottom: calc(var(--tabbar-h) + 12px); }

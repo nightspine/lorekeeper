@@ -1,16 +1,17 @@
-/* ---------- Sign-in and password pages ---------- */
-/* No rail while signed out: the brand (with the theme switch) and the form are one flat group, a 400px column centred
-   in the screen and a little above the middle, at every width. No card, no shadow: the column on the page ground. */
+/* ---------- Sign-in and password pages (Lantern) ---------- */
+/* No rail while signed out: one raised card, the brand (with the theme switch) at its head and the form under it, centred
+   in the screen and a little above the middle, at every width. The forgot-password line sits under the card. */
 .auth-page { min-height: 100vh; min-height: 100dvh; padding: 32px 24px; display: flex; flex-direction: column; box-sizing: border-box; }
 main[data-route="login"], main[data-route="password"] { padding: 0; }
-.auth-col { width: 100%; max-width: 400px; margin: auto; padding-bottom: 8vh; display: grid; gap: 36px; }
-.auth-brand { display: flex; align-items: center; gap: 12px; }
-.auth-brand .brand-name { font-size: 20px; }
+.auth-col { width: 100%; max-width: 440px; margin: auto; padding-bottom: 6vh; display: grid; gap: 18px; }
+.auth-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 26px; }
+.auth-brand .brand-name { font-size: var(--text-xl); letter-spacing: var(--track-tight); font-weight: 650; }
 .auth-brand .brand-mark { width: 32px; height: 32px; }
 .auth-brand .icon-btn { margin-left: auto; }
-.auth-card { padding: 0; background: none; border-radius: 0; box-shadow: none; }   /* the sign-in column stays flat on the canvas until its own stage */
+.auth-card { padding: 28px 32px 32px; }
 /* The page's title at the display size, above any page title in the app. */
-.auth-card h1 { font-size: var(--text-2xl); letter-spacing: -.015em; line-height: 1.2; margin: 0 0 var(--space-2); }
+.auth-foot a { white-space: nowrap; }
+.auth-card h1 { font-size: var(--text-2xl); letter-spacing: var(--track-display); line-height: 1.2; margin: 0 0 var(--space-2); }
 .auth-card .muted { margin: 0; text-wrap: balance; }
 .stack-12 { display: grid; gap: var(--space-3); }
 .auth-form { gap: var(--space-4); }
@@ -27,7 +28,8 @@ main[data-route="login"], main[data-route="password"] { padding: 0; }
 
 @media (max-width: 640px) {
   /* A phone: the same group; only the touch targets grow. */
-  .auth-page { padding: 24px 20px 32px; }
+  .auth-page { padding: 20px 16px 32px; }
+  .auth-card { padding: 22px 20px 24px; }
   .auth-form .btn, .auth-form .input { min-height: 44px; }
   .auth-form .icon-btn { width: 44px; height: 44px; }
 }
