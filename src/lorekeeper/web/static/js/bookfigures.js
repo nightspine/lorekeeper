@@ -6,46 +6,46 @@
 // after its target block, and into the section on screen only at the first block that starts on a later page, so the page
 // being read never re-lays out under the reader. A figure keeps its place for the session once placed.
 //
+// The invariant: a figure goes only inside its own chapter (`own`, the chapter holding the anchor of what it shows), never
+// in another one, whatever the timing; one whose chapter is behind the reader stays there.
+//
 // The rules (`resolveSpot`) are dependency-free so Node tests them (tests/js/run_bookfigures.mjs); the node building uses
 // only createElement/textContent in the page's own document, never innerHTML.
 
 const finite = (x) => typeof x === "number" && Number.isFinite(x);
 
+/** Whether `own` is a chapter span [first, last] of blocks. */
+const span = (own) => Array.isArray(own) && finite(own[0]) && finite(own[1]) && own[0] <= own[1];
+/** Whether block `seq` lies in the span `own`. */
+export const inOwn = (seq, own) => span(own) && finite(seq) && seq >= own[0] && seq <= own[1];
+
 /**
- * The block a figure goes after, or null while it must wait.
- *   target    the block it would follow by Scroll's rule (at or after its anchor)
- *   kept      the place it already has in this session (wins when given)
- *   displayed whether the target's section is the one on screen
+ * The block a figure goes after, or null while it must wait. Never a block outside `own`, the chapter that holds the anchor
+ * of what the figure shows (figureplan.js): whatever the timing, a figure goes only in its own chapter, and one whose
+ * chapter is behind the reader stays there (the reader meets it going back).
+ *   target    the block it would follow by Scroll's rule (at or after its anchor, inside `own`)
+ *   own       [first, last]: the blocks of its own chapter (required: without it, nothing is placed)
+ *   kept      the place it already has in this session (wins when given and inside `own`)
+ *   displayed whether this page's section is the one on screen
  *   later     the seqs of the section's blocks that start on a later page than the one on screen, in order (displayed only)
- *   limit     the last block of the chapter the figure belongs to: a section can hold several chapters, and the Timeline lists
- *             the event under its own, so the figure never goes past it: with no later page starting inside the chapter it
- *             waits (null: no limit)
  *   onScreenFrom  the first block on the page on screen, given only for a figure that reveals nothing: a target at or after it
  *             stays where it is
- *   arrived   the figure came into view as the reader turned pages forward: its own section is behind the reader, so it goes
- *             into the section on screen, at the first block that starts on a later page, whatever chapter that is (no
- *             limit), and waits while no section on screen has one
+ * A section can hold several chapters, so on the page on screen a figure goes at the first block of a later page only when
+ * that block is still in its chapter; else it waits (the page being read never re-lays out under the reader).
  */
-export function resolveSpot({ target, kept = null, displayed = false, later = [], limit = null, arrived = false, onScreenFrom = null }) {
-  if (finite(kept)) return kept;
-  if (!finite(target)) return null;
-  if (arrived) {
-    if (!displayed) return null;
-    if (later.includes(target)) return target;
-    const first = later.find((s) => s > target);
-    return finite(first) ? first : null;
-  }
+export function resolveSpot({ target, own, kept = null, displayed = false, later = [], onScreenFrom = null }) {
+  if (!span(own)) return null;
+  if (finite(kept)) return inOwn(kept, own) ? kept : null;
+  if (!inOwn(target, own)) return null;
   if (!displayed) return target;
   // A figure that reveals nothing (the chapter-end button) goes right after its target even when that block is on the page:
   // only the text after it moves, never the page's first block. A target on an earlier page would shift the page, so not that.
   if (finite(onScreenFrom) && target >= onScreenFrom) return target;
   // On screen: the target itself when it already starts on a later page (it is then below the page), else the first block
-  // that does, after the target. None yet: wait (the next page turn tries again).
+  // that does, after the target, while that block is still in the figure's chapter. None: wait (the next page turn tries again).
   if (later.includes(target)) return target;
   const next = later.find((s) => s > target);
-  if (!finite(next)) return null;
-  if (finite(limit) && next > limit) return null;   // that page starts in a later chapter: wait, never on the page being read
-  return next;
+  return inOwn(next, own) ? next : null;
 }
 
 /** The block element to insert after: the block itself, lifted out of a list or table it sits in. */
@@ -136,7 +136,7 @@ export function buildFigure(doc, item) {
         fig.appendChild(more);
       }
     }
-    // One quiet line for a picture met in another chapter: "From <chapter>." in the caption's own look, no title above it.
+    // One quiet line for a plate anchored past its own chapter: "From <chapter>." in the caption's own look, no title above it.
     const from = /^From /.test(item.note || "");
     if (from) fig.appendChild(el(doc, "figcaption", "lk-fig-cap", item.note));
     else {
@@ -210,13 +210,12 @@ export function apply(doc, section, ctx) {
   const later = ctx.laterSeqs?.(doc) ?? null;
   const want = new Map();
   for (const it of items) {
-    const spot = resolveSpot({ target: it.seq, kept: kept.get(it.id), displayed: Boolean(later), later: later || [], limit: it.arrived ? null : it.end, arrived: Boolean(it.arrived),
+    const spot = resolveSpot({ target: it.seq, own: it.own, kept: kept.get(it.id), displayed: Boolean(later), later: later || [],
       onScreenFrom: it.variant === "draw" ? ctx.firstOnScreen?.(doc) ?? null : null });
-    if (!finite(spot) || spot < lo || spot >= hi || !blockOf(spot)) continue;
+    // The invariant again, at the last step: nothing goes in a block outside the figure's own chapter.
+    if (!inOwn(spot, it.own) || spot < lo || spot >= hi || !blockOf(spot)) continue;
     kept.set(it.id, spot);
-    // Met after a page turn in another chapter than its own: it says which chapter it is from.
-    const away = it.arrived && it.fromName && Array.isArray(it.own) && (spot < it.own[0] || spot > it.own[1]);
-    want.set(it.id, { it: away ? { ...it, note: `From ${it.fromName}.` } : it, spot });
+    want.set(it.id, { it, spot });
   }
   let changed = false;
   // Figures no longer wanted here go (and forget their place when no section shows them any more).

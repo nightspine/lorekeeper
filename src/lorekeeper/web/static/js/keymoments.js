@@ -81,6 +81,28 @@ export function figureSpot(anchorSeq, belowSeq, whileReading, lastSeq = null, ne
 }
 
 /**
+ * Where a key-moment figure goes in the Read tab's text, inside its own chapter only: the seq of a block of that chapter,
+ * END (that chapter's end), or null while it must wait (or when the anchor is not in the chapter's loaded blocks).
+ *   anchorSeq  the block the event's anchor resolves to
+ *   chapter    { firstSeq, lastSeq, seqs, complete }: the chapter holding the anchor, the seqs of its blocks in the page
+ *              (in order) and whether the whole chapter is in the page
+ *   reading    the reader's last scroll revealed it (revealedByMove)
+ *   below      the first block in the page whose bottom is below the screen (firstBelow), or null
+ * The rule is figureSpot's; `below` counts only inside the chapter (below the screen may lie in the next one), and the
+ * answer is checked against the chapter, so no figure ever goes in another chapter whatever the timing.
+ */
+export function scrollSpot(anchorSeq, chapter, { reading = false, below = null } = {}) {
+  const seqs = Array.isArray(chapter?.seqs) ? chapter.seqs : [];
+  const inC = (q) => finite(q) && q >= chapter.firstSeq && q <= chapter.lastSeq && seqs.includes(q);
+  const i = seqs.indexOf(anchorSeq);
+  if (!inC(anchorSeq) || i < 0) return null;
+  const next = i + 1 < seqs.length ? seqs[i + 1] : null;
+  if (!reading && next == null && !chapter.complete) return null;   // the block after it is still to come
+  const spot = figureSpot(anchorSeq, reading && inC(below) ? below : null, reading, seqs.at(-1), next);
+  return spot === END || inC(spot) ? spot : null;
+}
+
+/**
  * Where a chapter plate anchored past its own chapter (chapters.js plateSpot "after") goes in the Read tab's text, given
  * `seqs`, the blocks of the chapter holding its anchor that are in the page, in order, and `complete`, whether the whole
  * chapter is in the page. After the block that follows the anchor (right after the anchor the plate would leave as soon
@@ -96,22 +118,15 @@ export function plateAfter(anchorSeq, seqs, complete) {
 }
 
 /**
- * How each visible event was revealed, kept across paints: `log` is a Map(event id -> true when the reader's scroll
- * revealed it). An event seen for the first time is marked revealed by scrolling when the last move was the reader
- * scrolling on (`reading`) and its anchor block is at or past `fromSeq`, the block the position was in at the previous
- * paint. The mark is kept while the event stays visible, so a picture that arrives later (the server sends a picture only
- * once the position reaches it, a moment after the scroll) is placed the same way; an event no longer given is forgotten.
- * Returns the same Map.
+ * Whether the reader's own scroll revealed the event whose anchor is block `seq`: the last move was the reader scrolling on
+ * (`reading`) and the anchor lies at or past `from`, the block the position was in when that move began (the last paint
+ * before it). Decided afresh from the move alone, never from what happened earlier in the session: a figure planned again
+ * later (a setting changed, a picture arriving, the chapter put back in the page) for an event read long ago goes after
+ * its passage, not below the screen; one the last move revealed still goes below the screen, also when its picture arrives
+ * a moment after the scroll.
  */
-export function noteReveals(log, events, { reading = false, fromSeq = null } = {}) {
-  const now = new Set();
-  for (const ev of Array.isArray(events) ? events : []) {
-    if (!ev || typeof ev.id !== "string") continue;
-    now.add(ev.id);
-    if (!log.has(ev.id)) log.set(ev.id, Boolean(reading) && finite(fromSeq) && finite(ev.seq) && ev.seq >= fromSeq);
-  }
-  for (const id of [...log.keys()]) if (!now.has(id)) log.delete(id);
-  return log;
+export function revealedByMove(seq, { reading = false, from = null } = {}) {
+  return Boolean(reading) && finite(from) && finite(seq) && seq >= from;
 }
 
 /**

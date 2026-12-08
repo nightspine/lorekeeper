@@ -16,7 +16,8 @@ import { setAppbarTitle } from "./app.js";
 import { clear, describe, h, icon, scrollPageBy, sheet, tidyTitle, typeTag } from "./dom.js";
 import { ALWAYS, WITH_TOGGLE, litForms, litSpans, matcher } from "./readnames.js";
 import { artImg, SIZES as ART_SIZES } from "./art.js";
-import { END, figureAspect, figureMode, figureSpot, inlineMoments, noteReveals, plateAfter, positionAt } from "./keymoments.js";
+import { bookPlan } from "./figureplan.js";
+import { END, figureAspect, figureMode, inlineMoments, plateAfter, revealedByMove, positionAt, scrollSpot } from "./keymoments.js";
 import { variantUrl } from "./artsrc.js";
 import { escapeGoesBack } from "./wayback.js";
 import { arrowTurns, mergePrefs, BOOK_FONTS, BOOK_THEMES, MARGINS, bookPrefs, columnCount, flowOf, fontStack, marginPx, resolveTheme, themeChoices } from "./booktype.js";
@@ -115,10 +116,7 @@ export function createReading(ctx) {
     // Pictures in the text: the figure of each event shown ({ el, sig }), the block each was put after (kept for the
     // session, so a figure never moves once placed), the boxes after blocks, and whether the last move was the reader
     // scrolling on (a figure revealed then goes below the screen, never above the line being read).
-    figs: new Map(), spots: new Map(), figBoxes: new Map(), reading: false, figList: [], revealed: new Map(),
-    // The Book view: whether each figure arrived while the reader was turning pages forward (decided when first planned),
-    // and the block on top at the last plan.
-    arrive: new Map(), readFrom: null,
+    figs: new Map(), spots: new Map(), figBoxes: new Map(), reading: false, figList: [], moveFrom: null,
   };
 
   // ---- preferences -------------------------------------------------------------------------------
@@ -257,7 +255,7 @@ export function createReading(ctx) {
   async function openAt(seq) {
     st.gen++;
     st.chapters = []; st.plateKey = new Map(); st.loading.clear(); st.pending = null; st.reading = false;
-    st.figs = new Map(); st.spots = new Map(); st.figBoxes = new Map(); st.figList = []; st.revealed = new Map();
+    st.figs = new Map(); st.spots = new Map(); st.figBoxes = new Map(); st.figList = []; st.moveFrom = null;
     clear(flow);
     clear(status, h("p.read-loading", "Opening the book…"));
     const total = totalBlocks();
@@ -349,6 +347,7 @@ export function createReading(ctx) {
     if (seq === st.topSeq) return;
     st.topSeq = seq;
     st.reading = true;   // the figures this move reveals go below the screen
+    st.moveFrom = st.paintedSeq ?? seq;   // this move began at the block of the last paint (moves before a paint share it)
     rememberAt(seq);
     commit(readP(seq));
     paintBar();
@@ -599,9 +598,6 @@ export function createReading(ctx) {
     const mode = figureMode(prefs.figures);
     let want = [];
     const evs = ctx.moments(new Set(st.chapters.map((c) => c.n)));
-    // Which of the visible events the reader's scroll revealed (their anchor at or past the block the position was in at
-    // the last paint), noted when each is first seen and kept, since its picture may come later than the event.
-    noteReveals(st.revealed, evs, { reading: st.reading, fromSeq: st.paintedSeq });
     if (mode !== "none") {
       const byId = new Map(evs.map((ev) => [ev.id, ev]));
       const pics = new Map();
@@ -620,24 +616,23 @@ export function createReading(ctx) {
     const groups = new Map();
     // Revealed by scrolling on: below the screen. Anything else (at load, after a jump, a picture or the draw button
     // arriving for a moment read long ago) goes one paragraph after its anchor, kept in place.
-    const now = (w) => st.reading && st.revealed.get(w.id) === true;
+    // Revealed by the reader's last scroll (its anchor at or past the block that move began at), decided per move.
+    const now = (w) => revealedByMove(w.seq, { reading: st.reading, from: st.moveFrom });
     for (const w of want) {
       // A kept place: a block's seq, or "end:<chapter n>" for its chapter's end.
       let after = st.spots.get(w.id);
+      const c = chapterOfSeq(w.seq);
+      // A kept place counts only inside the figure's own chapter (the chapter holding its anchor).
+      if (after != null && c && !(typeof after === "string" ? after === `end:${c.n}` : chapterOfSeq(after) === c)) { st.spots.delete(w.id); after = null; }
       if (after == null) {
-        const c = chapterOfSeq(w.seq);
-        const i = c ? c.blocks.findIndex((x) => x.seq === w.seq) : -1;
-        if (i < 0) continue;
+        if (!c) continue;
         const reading = now(w);
-        // Not revealed by scrolling: after the paragraph that follows the anchor, else the chapter's end (only once the
-        // chapter is all in the page; a block still to come is waited for).
-        const next = c.blocks[i + 1]?.seq ?? null;
-        if (!reading && next == null && c.rest.length) continue;
         if (reading && below === undefined) below = firstBelow();
-        // Only inside the figure's own chapter: below the screen may lie in the next chapter, and the Timeline lists the
-        // event under the chapter its anchor is in. The chapter's last block when the screen's foot is past it.
-        const inC = reading && below != null && below >= c.firstSeq && below <= c.lastSeq;
-        const spot = figureSpot(w.seq, inC ? below : null, reading, c.blocks.at(-1)?.seq ?? w.seq, next);
+        // Not revealed by scrolling: after the paragraph that follows the anchor, else the chapter's end (only once the
+        // chapter is all in the page). Revealed by scrolling: the first block below the screen, inside its own chapter.
+        const spot = scrollSpot(w.seq, { firstSeq: c.firstSeq, lastSeq: c.lastSeq, seqs: c.blocks.map((x) => x.seq), complete: !c.rest.length },
+          { reading, below: below ?? null });
+        if (spot == null) continue;
         after = spot === END ? `end:${c.n}` : spot;
         st.spots.set(w.id, after);
       }
@@ -837,77 +832,24 @@ export function createReading(ctx) {
   }
   // Index content in the pages: lit names (booknames.js) and figures (bookfigures.js), the same rules as the Scroll text.
   // The plan is worked out once per refresh from the gated view alone; bookfigures.js decides only where in a page it goes.
-  const mapSeqEnd = (c) => c.lastSeq;
   function figSrc(p, w) { const u = ctx.pictureSrc(p); return variantUrl(u, w) || u; }
   function picOf(p) { return { id: p.rec.id, src: figSrc(p, 1280), aspect: figureAspect(p.rec) }; }
   function bookItems() {
     const m = map();
-    // A figure whose reveal block was passed by turning pages (at or after the block the reader last opened or jumped to,
-    // `st.readFrom`) is met in the pages on screen, not behind them, whenever its picture arrives; decided when first planned.
     if (!ctx.moments || !m?.exact || figureMode(prefs.figures) === "none") { st.figList = []; return []; }
-    const mode = figureMode(prefs.figures);
-    const anchorSeq = (id) => { const at = m.anchorPos(id); return Number.isFinite(at) ? m.seqAt(Math.max(0, at - 1e-9)) : null; };
-    const arrived = (id, revealSeq) => {
-      if (!st.arrive.has(id)) st.arrive.set(id, Boolean(st.reading) && st.readFrom != null && Number.isInteger(revealSeq) && revealSeq >= st.readFrom);
-      return st.arrive.get(id);
-    };
-    const fromName = (c) => (ctx.chapterName ? ctx.chapterName({ n: c.n, title: c.title }) : tidyTitle(c.title)) || `Section ${c.n}`;
-    const out = [];
     const evs = ctx.moments(null);
+    // The lightbox's arrows (openFigure) go through the figures of a chapter in reading order, as in Scroll.
     const byId = new Map(evs.map((ev) => [ev.id, ev]));
-    const pics = new Map();
-    for (const ev of evs) { const p = ctx.eventPictures(ev.id); if (p.length) pics.set(ev.id, p); }
-    const want = inlineMoments(evs, { pictured: new Set(pics.keys()), placeholders: mode === "all" && ctx.canDrawMoments(),
-      picturesOn: ctx.picturesOn ? ctx.picturesOn() : true }).map((w) => ({ ...w, summary: byId.get(w.id)?.summary || "", pics: pics.get(w.id) || [] }));
-    st.figList = want;
-    for (const w of want) {
-      const c = mapChapterOf(w.seq);
-      if (!c) continue;
-      // After the paragraph that follows its anchor, else the chapter's last block (Scroll's rule for a figure at load).
-      const next = w.seq + 1 <= mapSeqEnd(c) ? w.seq + 1 : w.seq;
-      out.push({ id: `ev:${w.id}`, seq: next, end: mapSeqEnd(c), variant: "moment", pics: w.pics.length ? [picOf(w.pics.at(-1))] : [], summary: w.summary, alt: w.summary, caption: w.summary,
-        arrived: arrived(`ev:${w.id}`, w.seq), own: [c.firstSeq, mapSeqEnd(c)], fromName: fromName(c),
-        open: () => openFigure(w.id), draw: () => ctx.drawMoment(w.id) });
-    }
-    // Chapter-end plates, plates anchored past their chapter and the chapter's comic.
-    const spots = ctx.plates().map((p) => [p, ctx.plateSpot ? ctx.plateSpot(p) : null]);
-    const chs = m.chapters || [];
-    const open = (list, cap) => (i) => ctx.openPictures(list, i, cap);
-    for (let i = 0; i < chs.length; i++) {
-      const c = { n: i + 1, title: chs[i].title, firstSeq: chs[i].start, lastSeq: (chs[i + 1]?.start ?? m.cum.length) - 1, story: chs[i].story !== false };
-      const lo = m.blockStart(c.firstSeq), hi = m.blockEnd(c.lastSeq);
-      const inChapter = (id) => { const at = m.anchorPos(id); return Number.isFinite(at) && at > lo + 1e-12 && at <= hi + 1e-12; };
-      const title = tidyTitle(c.title) || `Section ${c.n}`;
-      const end = spots.filter(([p, sp]) => (sp ? sp.at === "end" && sp.chapter.start === c.firstSeq : inChapter(p.rec.from))).map(([p]) => p);
-      if (end.length) {
-        const own = end.every((p) => [p.rec.from, ...(Array.isArray(p.rec.sources) ? p.rec.sources : [])].every(inChapter));
-        out.push({ id: `plate:${c.n}`, seq: c.lastSeq, variant: "plate", pics: end.map(picOf), caption: title, alt: title,
-          note: own ? "Drawn from this chapter, up to where you are." : "", open: open(end, title),
-          arrived: arrived(`plate:${c.n}`, Math.max(...end.map((p) => anchorSeq(p.rec.from) ?? -1))), own: [c.firstSeq, c.lastSeq], fromName: fromName(c) });
-      }
-      const after = new Map();
-      for (const [p, sp] of spots) {
-        if (!sp || sp.at !== "after" || sp.seq < c.firstSeq || sp.seq > c.lastSeq) continue;
-        if (!after.has(sp.seq)) after.set(sp.seq, { sp, pics: [] });
-        after.get(sp.seq).pics.push(p);
-      }
-      for (const [q, g] of after) {
-        const name = g.sp.title || g.sp.name || title;
-        out.push({ id: `plate-at:${q}`, seq: q + 1 <= c.lastSeq ? q + 1 : c.lastSeq, variant: "plate", pics: g.pics.map(picOf), caption: name, alt: name,
-          note: g.sp.name ? `From ${g.sp.name}.` : "", open: open(g.pics, name),
-          arrived: arrived(`plate-at:${q}`, Math.max(...g.pics.map((p) => anchorSeq(p.rec.from) ?? -1))), own: [c.firstSeq, c.lastSeq], fromName: fromName(c) });
-      }
-      const comics = ctx.comics ? ctx.comics(c.n) : [];
-      if (comics.length) out.push({ id: `comic:${c.n}`, seq: c.lastSeq, variant: "comic", label: "Comic", pics: [picOf(comics.at(-1))], caption: title, alt: `Comic: ${title}`,
-        open: () => ctx.openPictures(comics, comics.length - 1, `Comic: ${title}`),
-        arrived: arrived(`comic:${c.n}`, Math.max(...comics.map((p) => anchorSeq(p.rec.from) ?? -1))), own: [c.firstSeq, c.lastSeq], fromName: fromName(c) });
-      // The chapter's end has no picture of its own yet: a quiet way to ask for one (a tap moves the position to the end).
-      // It shows nothing of the book beyond what the page already holds: the chapter is on the page by its title.
-      if (c.story && !spots.some(([p, sp]) => (sp ? sp.chapter.start === c.firstSeq : inChapter(p.rec.from))) && ctx.canDrawMoments() && (!ctx.picturesOn || ctx.picturesOn()) && ctx.drawChapter)
-        out.push({ id: `draw:${c.n}`, seq: c.lastSeq, end: c.lastSeq, variant: "draw", pics: [], draw: () => ctx.drawChapter(c.n) });
-    }
-    for (const id of [...st.arrive.keys()]) if (!out.some((x) => x.id === id)) st.arrive.delete(id);
-    return out;
+    const picturesOn = ctx.picturesOn ? ctx.picturesOn() : true;
+    st.figList = inlineMoments(evs, { pictured: new Set(evs.filter((ev) => ctx.eventPictures(ev.id).length).map((ev) => ev.id)),
+      placeholders: figureMode(prefs.figures) === "all" && ctx.canDrawMoments(), picturesOn })
+      .map((w) => ({ ...w, summary: byId.get(w.id)?.summary || "", pics: ctx.eventPictures(w.id) }));
+    return bookPlan({ map: m, moments: evs, eventPictures: (id) => ctx.eventPictures(id), plates: ctx.plates(),
+      plateSpot: ctx.plateSpot ? (p) => ctx.plateSpot(p) : null, comics: ctx.comics ? (n) => ctx.comics(n) : null,
+      mode: figureMode(prefs.figures), canDraw: ctx.canDrawMoments(), picturesOn, picOf,
+      title: (c) => tidyTitle(c.title) || `Section ${c.n}`,
+      openFigure: (id) => openFigure(id), drawMoment: (id) => ctx.drawMoment(id),
+      openPictures: (list, i, cap) => ctx.openPictures(list, i, cap), drawChapter: ctx.drawChapter ? (n) => ctx.drawChapter(n) : null });
   }
   /** What the decorators in the pages are given: the gated view, the position and the Reader's own openers. */
   function bookContext() {
@@ -983,7 +925,6 @@ export function createReading(ctx) {
     placeBook();
     // A move made while it opened (a Book Orbit sync, the ruler) wins over the place it was asked to open at.
     const at = st.topSeq ?? seq;
-    st.readFrom = at; st.reading = false;
     await view.open(at, readAt()[ctx.key()]);
     if (st.book !== view) return;
     refreshBook();
@@ -995,7 +936,6 @@ export function createReading(ctx) {
     if (!st.active || st.mode !== "book") return;
     if (seq === st.topSeq) { rememberAt(seq, st.book?.cfi()); return; }
     st.topSeq = seq;
-    st.reading = true;   // pages turned forward: what this move reveals is met in the pages on screen
     // Kept as the place to reopen only once the Reader takes the move: a refused one (Book Orbit's line, typed text
     // kept) goes back to the last page it took, not to the start of the paragraph.
     st.bookAt = { seq, cfi: st.book?.cfi() ?? null };
@@ -1017,8 +957,6 @@ export function createReading(ctx) {
     const seq = p >= 1 - 1e-12 ? totalBlocks() : m.seqAt(p);
     if (seq == null) return;
     st.topSeq = seq;
-    st.reading = false;   // a jump or another move: what it reveals keeps its own place
-    st.readFrom = seq;
     paintBar();
     st.bookAt = null;
     // The last page taken when it still holds this block (a refused page turn comes back to it), else the block's page.
@@ -1302,7 +1240,7 @@ export function createReading(ctx) {
       leave();
       st.gen++;
       st.chapters = []; st.plateKey = new Map(); st.lightKey = null; st.lastView = null; st.topSeq = null; st.myP = null; st.ords = null;
-      st.figs = new Map(); st.spots = new Map(); st.figBoxes = new Map(); st.figList = []; st.reading = false; st.revealed = new Map(); st.arrive = new Map(); st.readFrom = null;
+      st.figs = new Map(); st.spots = new Map(); st.figBoxes = new Map(); st.figList = []; st.reading = false; st.moveFrom = null;
       clear(flow); clear(status);
     },
     dispose() { this.reset(); root.remove(); },

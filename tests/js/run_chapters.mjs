@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { artChapterKeys, classify, label, numbering, numbersByStart, ownNumber, plateChapter, plateSpot, recapChapter, recapNumbers, roman } = await import(join(here, "../../src/lorekeeper/web/static/js/chapters.js"));
+const { artChapterKeys, chapterKeysMemo, classify, label, numbering, numbersByStart, ownNumber, plateChapter, plateSpot, recapChapter, recapNumbers, roman } = await import(join(here, "../../src/lorekeeper/web/static/js/chapters.js"));
 let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); } };
 
@@ -144,6 +144,19 @@ test("recaps: a book that numbers its chapters keeps the numbers whichever recap
     assert.deepEqual([...artChapterKeys(twin, [13], [{ seq: 11, title: "Interlude" }], tw)], [[0, "Interlude"], [10, "Interlude (2)"]]);
   });
 }
+
+test("chapterKeysMemo: keys made from masked titles are made again once the real titles arrive (a comic of a chapter reached after load)", () => {
+  // The Reader loads at the start: every chapter past the position is named only "Chapter N" by the server. Reading on,
+  // retitle writes the real titles into the same map object; the keys must follow, so the comic filed under "Greed" shows.
+  const doc = {}, map = { chapters: [{ title: "Chapter 1", start: 0 }, { title: "Chapter 2", start: 10 }] };
+  const make = () => artChapterKeys(map.chapters, [2, 12], [], null);
+  let memo = chapterKeysMemo(null, doc, map, make);
+  assert.equal(memo.keys.get(10), "Chapter 2");
+  assert.equal(chapterKeysMemo(memo, doc, map, make), memo);   // nothing changed: the same answer
+  map.chapters[1].title = "Greed";                              // retitle, in place
+  memo = chapterKeysMemo(memo, doc, map, make);
+  assert.equal(memo.keys.get(10), "Greed");
+});
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log("all passed");

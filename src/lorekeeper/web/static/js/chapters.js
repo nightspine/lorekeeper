@@ -260,6 +260,21 @@ export function artChapterKeys(chapters, eventSeqs, recaps, blockWords) {
 }
 
 /**
+ * The chapter keys (artChapterKeys) for a map, remembered while the map, the document and every chapter's title are the
+ * same. A title can change in place: the server names a chapter past the reader's position only by its number, and the
+ * Reader writes the real title into the map once the position reaches it (retitle), so keys worked out from the masked
+ * titles ("Chapter 29") must not be kept, or a comic or plate filed under its real chapter key is never found.
+ * @param memo the previous answer ({ doc, map, titles, keys }) or null
+ * @param compute () => Map, artChapterKeys for the map as it is now
+ * @returns the memo to keep, with `keys`
+ */
+export function chapterKeysMemo(memo, doc, map, compute) {
+  const titles = (map?.chapters || []).map((c) => c.title).join("\u0000");
+  if (memo && memo.doc === doc && memo.map === map && memo.titles === titles) return memo;
+  return { doc, map, titles, keys: compute() };
+}
+
+/**
  * The map chapter a chapter plate belongs to. A plate is anchored at its chapter's last anchor, which is its own recap's
  * when that comes last, and a recap's anchor is often the next chapter's first long paragraph; so a plate is placed as a
  * recap is (recapChapter), by its `target`, the chapter key the pipeline filed it under.
