@@ -40,14 +40,15 @@ test("a figure of an earlier chapter is never pulled onto a later page of the se
   // A turning point on a chapter's last page, met after the page turn: it stays in its chapter.
   assert.equal(resolveSpot({ target: 2630, own: [2485, 2630], displayed: true, later: [2642, 2652] }), null);
 });
-test("the chapter-end button: where its section is not on screen, after the chapter's last block; on screen only if that block starts on a later page", () => {
-  assert.equal(resolveSpot({ target: 41, own: [0, 41] }), 41);
-  assert.equal(resolveSpot({ target: 41, own: [0, 41], displayed: true, later: [38, 41, 50] }), 41);
-  assert.equal(resolveSpot({ target: 41, own: [0, 41], displayed: true, later: [50] }), null);   // never in the next chapter, never on an earlier page
-  // The block is on the page being read (or after its first block): the button goes right after it, only later text moves
-  assert.equal(resolveSpot({ target: 41, own: [0, 41], displayed: true, later: [50], onScreenFrom: 36 }), 41);
-  assert.equal(resolveSpot({ target: 41, own: [0, 41], displayed: true, later: [50], onScreenFrom: 41 }), 41);
-  assert.equal(resolveSpot({ target: 41, own: [0, 41], displayed: true, later: [50], onScreenFrom: 42 }), null);   // the page starts after it
+test("on screen, a target block that ends on the page being read: right after it, only inside its own chapter", () => {
+  // A key moment of the page on screen: right after its passage (only what follows it on the page moves).
+  assert.equal(resolveSpot({ target: 11, own: A, displayed: true, later: [14, 15], onPage: true }), 11);
+  assert.equal(resolveSpot({ target: 41, own: [0, 41], displayed: true, later: [50], onPage: true }), 41);
+  // Never outside its chapter, and a kept place still wins.
+  assert.equal(resolveSpot({ target: 44, own: A, displayed: true, later: [50], onPage: true }), null);
+  assert.equal(resolveSpot({ target: 11, own: A, kept: 12, displayed: true, later: [14], onPage: true }), 12);
+  // Not on the page: the old rule (a later page, else wait).
+  assert.equal(resolveSpot({ target: 11, own: A, displayed: true, later: [14, 15], onPage: false }), 14);
 });
 const node = (name, parent = null) => ({ nodeType: 1, localName: name, parentNode: parent });
 test("a block in a list goes after the list", () => {

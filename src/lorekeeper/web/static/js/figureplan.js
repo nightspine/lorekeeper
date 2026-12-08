@@ -6,14 +6,14 @@
 // the anchor of what it shows. Every item carries `own`, that chapter's first and last block, and bookfigures.resolveSpot
 // never puts it anywhere else, whatever the timing (a picture arriving late, a jump, page turns, a setting changed). A
 // figure whose chapter is behind the reader stays there: the reader meets it going back.
-//   key moment   the chapter holding the event's anchor; after the paragraph that follows the anchor, else that chapter's
-//                last block
+//   key moment   the chapter holding the event's anchor, right after the anchor's block (the paragraph it pictures)
 //   plate        the chapter it was drawn for (chapters.js plateSpot "end"), at its last block
 //   plate-at     a plate anchored past its own chapter (plateSpot "after"): the chapter holding that anchor, after the
 //                block that follows it, with "From <its chapter>." (its own chapter's end is above the anchor, where it
 //                could never be revealed and on screen at once)
 //   comic        the chapter it was drawn for, at its last block
-//   draw         the chapter's end with no picture of it yet
+// There is no "draw a picture of this chapter" in the text: drawing a chapter picture is the Chapters tab's and the
+// Companion's (each turning point has its own "Draw this moment" right after its passage).
 import { inlineMoments } from "./keymoments.js";
 
 const finite = (x) => typeof x === "number" && Number.isFinite(x);
@@ -44,10 +44,8 @@ export function chapterHolding(chapters, seq) {
  *   plates         the visible plates of the book being read; plateSpot(p) where each goes (null: unplaced)
  *   comics         n -> the chapter's visible comics, oldest first
  *   mode           "all" | "pictures" (none is never asked)
- *   canDraw        an image provider can draw here (not a preview, not edit mode): placeholders in mode "all", and the
- *                  chapter-end draw button
+ *   canDraw        an image provider can draw here (not a preview, not edit mode): placeholders in mode "all"
  *   picturesOn     the Pictures switch
- *   drawChapter    whether the chapter-end draw button is offered (and its handler)
  *   picOf(p), title(c) the picture's page item and the chapter's caption; open, draw: the Reader's openers
  */
 export function bookPlan(o) {
@@ -65,9 +63,9 @@ export function bookPlan(o) {
     if (!c) continue;
     const pics = pictures.get(w.id) || [];
     const summary = byId.get(w.id)?.summary || "";
-    // After the paragraph that follows its anchor, else the chapter's last block (Scroll's rule for a figure at load).
-    out.push({ id: `ev:${w.id}`, seq: Math.min(w.seq + 1, c.lastSeq), own: [c.firstSeq, c.lastSeq], variant: "moment",
-      pics: pics.length ? [o.picOf(pics.at(-1))] : [], summary, alt: summary, caption: summary, open: () => o.openFigure?.(w.id), draw: () => o.drawMoment?.(w.id) });
+    // Right after its anchor's block: the passage it pictures.
+    out.push({ id: `ev:${w.id}`, seq: w.seq, anchor: w.seq, own: [c.firstSeq, c.lastSeq], variant: "moment",
+      pics: pics.length ? [o.picOf(pics.at(-1))] : [], summary, alt: summary, caption: summary, open: () => o.openFigure?.(w.id), draw: () => o.drawMoment?.(w.id, w.seq) });
   }
   const spots = (o.plates || []).map((p) => [p, o.plateSpot ? o.plateSpot(p) : null]);
   const inChapter = (c, id) => {
@@ -97,10 +95,6 @@ export function bookPlan(o) {
     const comics = o.comics ? o.comics(c.n) : [];
     if (comics.length) out.push({ id: `comic:${c.n}`, seq: c.lastSeq, own, variant: "comic", label: "Comic", pics: [o.picOf(comics.at(-1))], caption: title,
       alt: `Comic: ${title}`, open: () => o.openPictures?.(comics, comics.length - 1, `Comic: ${title}`) });
-    // The chapter's end has no picture of its own yet: a quiet way to ask for one (a tap moves the position to the end).
-    if (c.story && o.drawChapter && o.canDraw && o.picturesOn !== false
-      && !spots.some(([p, sp]) => (sp ? sp.chapter.start === c.firstSeq : inChapter(c, p.rec.from))))
-      out.push({ id: `draw:${c.n}`, seq: c.lastSeq, own, variant: "draw", pics: [], draw: () => o.drawChapter(c.n) });
   }
   return out;
 }

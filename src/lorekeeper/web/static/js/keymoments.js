@@ -1,8 +1,9 @@
 // Key moments: which events of the book being read get a figure in the Read tab's text. Dependency-free, so Node tests it
 // (tests/js/run_keymoments.mjs).
 //
-// The input is only what the gated view shows at the position (SPEC §7.4): an event past the position is never given, so
-// nothing here can count, mark or place it. A chapter's key moments are worked out from its visible events alone, so a
+// The input is only what a gated view shows (SPEC §7.4): the view at the position, or the view at the screen frontier F
+// (the end of the last block whose end is on screen, at or past the position: screenPass below), so an event whose anchor
+// ends past the screen is never given, and nothing here can count, mark or place it. A chapter's key moments are worked out from its visible events alone, so a
 // key moment never depends on an event the reader has not reached.
 //
 // The rule: every turning point (`kind: "turn"`) of the book being read is a key moment, with no cap and no gap, so each
@@ -60,53 +61,32 @@ export function inlineMoments(events, { pictured = new Set(), placeholders = tru
   return out.filter((x) => (seen.has(x.id) ? false : (seen.add(x.id), true)));
 }
 
-/**
- * Where a figure goes: the seq of the block it goes after, or END (its chapter's end, where the plates go).
- * anchorSeq: the block the event's anchor resolves to; belowSeq: the first loaded block at or after the anchor whose
- * bottom lies at or below the bottom of the reading viewport (null when none does: the loaded text ends on screen);
- * lastSeq: the last loaded block; nextSeq: the loaded block right after the anchor in the same chapter (null: the anchor
- * is the chapter's last block); whileReading: the figure became visible because the reader scrolled past its anchor.
- * Revealed while reading, it goes at the first paragraph boundary after its anchor that is below the screen, so the
- * reader meets it next and the text never jumps. Otherwise (at load, after a jump) after the paragraph that follows its
- * anchor: the position is the top block, so a figure right after the anchor would leave as soon as it came fully into
- * view (the anchor crossing the top line moves the position back before it); one paragraph further down the picture
- * and that paragraph can be on screen while the anchor is still above the line.
- */
 export const END = "end";
-export function figureSpot(anchorSeq, belowSeq, whileReading, lastSeq = null, nextSeq = null) {
-  if (!finite(anchorSeq)) return null;
-  if (!whileReading) return finite(nextSeq) ? nextSeq : END;
-  if (finite(belowSeq)) return Math.max(anchorSeq, belowSeq);
-  return finite(lastSeq) ? Math.max(anchorSeq, lastSeq) : anchorSeq;
-}
 
 /**
- * Where a key-moment figure goes in the Read tab's text, inside its own chapter only: the seq of a block of that chapter,
- * END (that chapter's end), or null while it must wait (or when the anchor is not in the chapter's loaded blocks).
- *   anchorSeq  the block the event's anchor resolves to
- *   chapter    { firstSeq, lastSeq, seqs, complete }: the chapter holding the anchor, the seqs of its blocks in the page
- *              (in order) and whether the whole chapter is in the page
- *   reading    the reader's last scroll revealed it (revealedByMove)
- *   below      the first block in the page whose bottom is below the screen (firstBelow), or null
- * The rule is figureSpot's; `below` counts only inside the chapter (below the screen may lie in the next one), and the
- * answer is checked against the chapter, so no figure ever goes in another chapter whatever the timing.
+ * The key moments of the screen, put in one at a time (the Read tab's Scroll text and, by the same rule, the Book view's
+ * page on screen). `items` are figures in any order, each { seq (its anchor block), ahead }: `ahead` when the position has
+ * not passed its anchor yet, so it may show only while its anchor block ends on screen. In reading order: a figure not
+ * ahead is placed; one ahead is placed only when `endOf(seq)`, measured now (after the figures before it went in, since
+ * a figure pushes only what follows it), is "on" or "before"; the first one that is not ("after", or unknown) and every
+ * one after it are dropped, so nothing whose anchor ends past the screen is ever in the page.
  */
-export function scrollSpot(anchorSeq, chapter, { reading = false, below = null } = {}) {
-  const seqs = Array.isArray(chapter?.seqs) ? chapter.seqs : [];
-  const inC = (q) => finite(q) && q >= chapter.firstSeq && q <= chapter.lastSeq && seqs.includes(q);
-  const i = seqs.indexOf(anchorSeq);
-  if (!inC(anchorSeq) || i < 0) return null;
-  const next = i + 1 < seqs.length ? seqs[i + 1] : null;
-  if (!reading && next == null && !chapter.complete) return null;   // the block after it is still to come
-  const spot = figureSpot(anchorSeq, reading && inC(below) ? below : null, reading, seqs.at(-1), next);
-  return spot === END || inC(spot) ? spot : null;
+export function screenPass(items, { endOf, place, drop }) {
+  let stop = false;
+  for (const w of [...items].sort((a, b) => a.seq - b.seq)) {
+    if (w.ahead) {
+      const where = stop ? null : endOf(w.seq);
+      if (where !== "on" && where !== "before") { stop = true; drop(w); continue; }
+    }
+    place(w);
+  }
 }
 
 /**
  * Where a chapter plate anchored past its own chapter (chapters.js plateSpot "after") goes in the Read tab's text, given
  * `seqs`, the blocks of the chapter holding its anchor that are in the page, in order, and `complete`, whether the whole
- * chapter is in the page. After the block that follows the anchor (right after the anchor the plate would leave as soon
- * as it came fully into view, as figureSpot explains), or END when the anchor is the chapter's last block; null while
+ * chapter is in the page. After the block that follows the anchor (a plate is shown at the position's view, so right
+ * after its anchor it would leave as soon as it came fully into view), or END when the anchor is the chapter's last block; null while
  * the anchor or the block after it is still to come.
  */
 export function plateAfter(anchorSeq, seqs, complete) {
@@ -115,18 +95,6 @@ export function plateAfter(anchorSeq, seqs, complete) {
   if (i < 0) return null;
   if (i + 1 < seqs.length) return seqs[i + 1];
   return complete ? END : null;
-}
-
-/**
- * Whether the reader's own scroll revealed the event whose anchor is block `seq`: the last move was the reader scrolling on
- * (`reading`) and the anchor lies at or past `from`, the block the position was in when that move began (the last paint
- * before it). Decided afresh from the move alone, never from what happened earlier in the session: a figure planned again
- * later (a setting changed, a picture arriving, the chapter put back in the page) for an event read long ago goes after
- * its passage, not below the screen; one the last move revealed still goes below the screen, also when its picture arrives
- * a moment after the scroll.
- */
-export function revealedByMove(seq, { reading = false, from = null } = {}) {
-  return Boolean(reading) && finite(from) && finite(seq) && seq >= from;
 }
 
 /**
