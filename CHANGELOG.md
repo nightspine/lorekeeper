@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.56.0](https://github.com/nightspine/lorekeeper/compare/v0.55.0...v0.56.0) (2026-12-08)
+
+
+### Features
+
+* lantern reader panel: cards, capsule tabs and met-earlier cast ([#345](https://github.com/nightspine/lorekeeper/issues/345)) ([34b1838](https://github.com/nightspine/lorekeeper/commit/34b183801a403b0972add4c484155c3291d8bae6))
+* lantern runs and studio: run cards and a monitor rack ([#343](https://github.com/nightspine/lorekeeper/issues/343)) ([a53bb3e](https://github.com/nightspine/lorekeeper/commit/a53bb3ebe195a9712f2e8687f624cf9a312a52ea))
+* lantern sign-in and settings ([#346](https://github.com/nightspine/lorekeeper/issues/346)) ([0eb446e](https://github.com/nightspine/lorekeeper/commit/0eb446e5b853cfdf41ac688079da0a2a702c07ed))
+
 ## [0.55.0](https://github.com/nightspine/lorekeeper/compare/v0.54.0...v0.55.0) (2026-12-08)
 
 
