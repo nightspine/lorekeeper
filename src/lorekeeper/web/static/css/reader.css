@@ -41,6 +41,9 @@ main[data-route="reader"], main[data-route="preview"] { padding: 0; }
 .ruler .step-finish { flex: none; height: 40px; }
 .ruler .step-finish[hidden], .ruler .lt-people[hidden] { display: none; }
 .lt-people, .mtrack { display: none; }
+.ruler button, .ruler .range { touch-action: manipulation; }
+/* A focused row or name is never left under the floating bar: scrolling to it keeps clear of the bar. */
+html:has(.reader:not(.reading-tab) .ruler.lantern) { scroll-padding-bottom: 96px; }
 
 /* the track: a real range input, transparent, over a rail with tick marks; only the orb glows. A chapter tick is tinted
    once the position has reached that chapter, and bare before it (its title stays hidden, see chaptershown.js). */
@@ -53,8 +56,8 @@ main[data-route="reader"], main[data-route="preview"] { padding: 0; }
 .track .end-mark { position: absolute; top: 50%; width: 2px; height: 16px; margin: -8px 0 0 -1px; border-radius: 2px; background: var(--ember); }
 .ruler input[type="range"].range { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; background: transparent; appearance: none; -webkit-appearance: none; cursor: pointer; }
 .ruler .range:focus-visible { outline: none; }
-.ruler .range::-webkit-slider-runnable-track { height: 4px; border-radius: var(--r-full); background: linear-gradient(to right, var(--beacon) calc(var(--orb) / 2 + (100% - var(--orb)) * var(--f)), var(--pane-4) 0); }
-.ruler .range::-moz-range-track { height: 4px; border-radius: var(--r-full); background: var(--pane-4); }
+.ruler .range::-webkit-slider-runnable-track { height: 4px; border-radius: var(--r-full); background: linear-gradient(to right, var(--beacon) calc(var(--orb) / 2 + (100% - var(--orb)) * var(--f)), var(--line-2) 0); }
+.ruler .range::-moz-range-track { height: 4px; border-radius: var(--r-full); background: var(--line-2); }
 .ruler .range::-moz-range-progress { height: 4px; border-radius: var(--r-full); background: var(--beacon); }
 .ruler .range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: var(--orb); height: var(--orb); margin-top: calc((4px - var(--orb)) / 2); border: 0; border-radius: 50%; background: var(--beacon); box-shadow: var(--glow); }
 .ruler .range::-moz-range-thumb { width: var(--orb); height: var(--orb); border: 0; border-radius: 50%; background: var(--beacon); box-shadow: var(--glow); }
@@ -387,7 +390,9 @@ dialog.drawer::backdrop { background: var(--backdrop); backdrop-filter: blur(6px
   .jump-btn:active { color: var(--text); }
   .jump-btn:focus-visible { outline-offset: -2px; }
   .lt-people { display: inline-flex; align-items: center; gap: 0; flex: none; min-width: 44px; height: 44px; padding: 0 12px 0 6px; border: 0; border-radius: var(--r-full); background: var(--pane-2); color: var(--text-2); font: 600 var(--text-sm)/1 var(--font-ui); cursor: pointer; }
+  @media (hover: hover) { .lt-people:hover { background: var(--pane-4); color: var(--text); } }
   .lt-people:active { background: var(--pane-4); }
+  html:has(.reader:not(.reading-tab) .ruler.lantern) { scroll-padding-bottom: calc(var(--tabbar-h) + 84px); }
   .lt-people:focus-visible { outline: 2px solid var(--beacon); outline-offset: 1px; }
   .lt-av { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: -6px; border-radius: 50%; background: var(--pane-4); box-shadow: 0 0 0 2px var(--pane-2); color: var(--t-person); font: 700 10px/1 var(--font-ui); }
   .lt-av:first-child { margin-left: 0; }
@@ -396,7 +401,7 @@ dialog.drawer::backdrop { background: var(--backdrop); backdrop-filter: blur(6px
   /* a drag that starts on the track stays a drag: a slightly diagonal swipe must not hand it to the page scroll */
   .track, .ruler input[type="range"].range { touch-action: none; }
   .reader.has-steps:not(.fine) .ruler .track { display: none; }
-  .reader.has-steps:not(.fine) .ruler .mtrack { display: block; position: absolute; left: 22px; right: 22px; bottom: 6px; height: 3px; border-radius: var(--r-full); background: var(--pane-4); }
+  .reader.has-steps:not(.fine) .ruler .mtrack { display: block; position: absolute; left: 22px; right: 22px; bottom: 6px; height: 3px; border-radius: var(--r-full); background: var(--line-2); }
   .mtrack i { display: block; width: calc(var(--f) * 100%); height: 100%; border-radius: inherit; background: var(--beacon); }
   .ruler-sub { padding: 6px 16px; gap: 2px 14px; }
   /* How much the index covers is said in the Jump sheet on a phone, so what sits above the text stays short. */

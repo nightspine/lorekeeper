@@ -47,7 +47,7 @@ html.lk-reading { overflow-anchor: none; }   /* read.js keeps the place itself, 
 /* The progress line is the lantern on this tab: a pill floating at the foot of the screen at the column's width, the
    position as a track lit to the orb, dark after it. The scroll is the position, so it has no slider. */
 .read-bar { position: sticky; bottom: 16px; z-index: 20; max-width: calc(var(--read-width) + 24px); margin: 24px auto 0; border-radius: var(--r-full); background: var(--pane-3); box-shadow: var(--e2); }
-.read-track { position: absolute; left: 22px; right: 22px; bottom: 7px; display: block; height: 3px; border-radius: var(--r-full); background: var(--pane-4); }
+.read-track { position: absolute; left: 22px; right: 22px; bottom: 7px; display: block; height: 3px; border-radius: var(--r-full); background: var(--line-2); }
 .read-fill { position: relative; display: block; width: calc(var(--read-f) * 100%); height: 100%; border-radius: inherit; background: var(--beacon); }
 .read-fill::after { content: ""; position: absolute; right: -7px; top: -5px; width: 13px; height: 13px; border-radius: 50%; background: var(--beacon); box-shadow: var(--glow); }
 .read-bar-row { display: flex; align-items: center; gap: 8px; margin: 0 auto; padding: 8px 12px 14px; }
