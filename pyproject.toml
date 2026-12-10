@@ -11,13 +11,13 @@ lorekeeper = "lorekeeper.cli:main"
 
 [project.optional-dependencies]
 web = [
-    "fastapi>=0.165.0",
+    "fastapi>=0.165.2",
     "pillow>=11",
     "python-multipart>=0.0.34",
     "uvicorn>=0.55.0",
 ]
 claude = [
-    "anthropic>=2.14.0",
+    "anthropic>=2.17.0",
 ]
 
 [dependency-groups]
